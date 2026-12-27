@@ -7,7 +7,7 @@
  * search box · Artifacts / Marketplace teasers. Archived shows finished, merged and discarded agents as a list.
  * Line (./line/LineView.tsx, ADR 0067): one row per agent in five columns, with a project picker in the bar.
  * Keys, on tiles and rows alike: J / K move between agents, N jumps to the next one that needs you, / searches, Enter
- * opens Focus, Y / D answer the focused agent's permission prompt, Esc clears the selection.
+ * opens Focus, Y / D answer the focused agent's permission prompt, Esc unpins a status chip of the line, then clears the selection.
  *
  * Re-render budget: this component subscribes to the visible id list and the counts (both
  * shallow-compared), so an activity line on one agent re-renders only that agent's tile.
@@ -164,6 +164,7 @@ export default function WallScreen() {
     'permission.allow': () => answerFocused('allow'),
     'permission.deny': () => answerFocused('deny'),
     'view.back': () => {
+      if (line && useWall.getState().pinned) return useWall.setState({ pinned: null, pointed: null });
       if (!useWall.getState().focusedId) return false;
       useWall.getState().setFocused(null);
       const active = document.activeElement as HTMLElement | null;

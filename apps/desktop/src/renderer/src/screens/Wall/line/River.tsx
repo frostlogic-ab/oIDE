@@ -1,0 +1,166 @@
+import { useEffect } from 'react';
+import { useShallow } from 'zustand/react/shallow';
+import type { Scope } from '@oide/protocol';
+import { cn } from '@oide/ui';
+import { LINE_MARKS, LINE_STEPS, lineMarkOf, lineParts, type LineMark, type LinePart, type LineStep } from '../../../lib/line';
+import { trackLineChipPinned } from '../../../lib/telemetry';
+import { useAgents } from '../../../stores/agents';
+import { useProjects } from '../../../stores/projects';
+import { inWallView, queryWords } from '../logic';
+import { useWall } from '../wallState';
+import { COLUMNS } from './LineColumn';
+import { RIVER_HEIGHT, RIVER_WIDTH, riverBody, riverLayer } from './riverPath';
+import { StatusMark } from './StatusMark';
+import { useLandedShown } from './useLineHistory';
+
+/** The body's colour along the steps: level inside a step, a blend between two. */
+const STOPS: ReadonlyArray<[offset: number, className: string]> = [
+  [0, '[stop-color:var(--color-line-4)]'],
+  [0.125, '[stop-color:var(--color-line-4)]'],
+  [0.19, '[stop-color:var(--color-river-working)]'],
+  [0.56, '[stop-color:var(--color-river-working)]'],
+  [0.66, '[stop-color:var(--color-river-checking)]'],
+  [0.74, '[stop-color:var(--color-river-ready)]'],
+  [0.85, '[stop-color:var(--color-river-ready)]'],
+  [0.885, '[stop-color:var(--color-line-4)]'],
+  [1, '[stop-color:var(--color-line-4)]'],
+];
+
+/** The layers inside Working, drawn in this order: each lies on the one before, so its agents are counted in that one too. */
+const LAYERS: ReadonlyArray<{ marks: readonly LineMark[]; fill?: string; className?: string }> = [
+  { marks: ['failing', 'permission', 'question', 'stopped'], className: 'fill-river-stuck' },
+  { marks: ['permission', 'question', 'stopped'], fill: 'url(#river-needs)' },
+  { marks: ['stopped'], className: 'fill-bad' },
+];
+
+const EASE = 'motion-safe:transition-[d] motion-safe:duration-300 motion-safe:ease-out';
+
+/**
+ * The picture of the line above its columns: one body as thick as the work in each step, the agents that are stuck as
+ * layers inside Working, the count of each step, and the status chips. Subscribes to the counts only.
+ */
+export function River({ scope, query }: { scope: Scope; query: string }) {
+  const projects = useProjects((s) => s.list);
+  const words = queryWords(query);
+  const live = useAgents(
+    useShallow((s) => {
+      const count = Object.fromEntries(LINE_MARKS.map((mark) => [mark, 0])) as Record<LineMark, number>;
+      for (const id of s.order) {
+        const a = s.byId[id];
+        const at = inWallView(a, { scope, words, projects }) ? lineMarkOf(a) : undefined;
+        if (at) count[at.mark]++;
+      }
+      return count;
+    }),
+  );
+  // Not read yet: the river has no number there, and claims none.
+  const landed = useLandedShown(scope, query)?.length;
+  const of = (marks: readonly LineMark[]) => marks.reduce((sum, mark) => sum + live[mark], 0);
+  const steps: Record<LineStep, number | undefined> = {
+    queued: live.queued,
+    working: of(lineParts('working').map((p) => p.mark)),
+    checking: of(lineParts('checking').map((p) => p.mark)),
+    ready: live.ready,
+    landed,
+  };
+  const working = steps.working ?? 0;
+  const known = LINE_STEPS.filter((step) => steps[step] !== undefined);
+
+  const pinned = useWall((s) => s.pinned);
+  const pinEmpty = pinned !== null && live[pinned] === 0;
+  useEffect(() => {
+    if (pinEmpty) useWall.getState().pin(null);
+  }, [pinEmpty]);
+
+  return (
+    <div className="relative shrink-0 h-28" data-testid="river">
+      <svg
+        role="img"
+        aria-label={`Agents in each step: ${known.map((step) => `${COLUMNS[step].title} ${steps[step]}`).join(', ')}`}
+        viewBox={`0 0 ${RIVER_WIDTH} ${RIVER_HEIGHT}`}
+        preserveAspectRatio="none"
+        className="block w-full h-full"
+      >
+        <defs>
+          <linearGradient id="river-body">
+            {STOPS.map(([offset, className]) => (
+              <stop key={offset} offset={offset} className={className} />
+            ))}
+          </linearGradient>
+          <pattern id="river-needs" width="7" height="7" patternUnits="userSpaceOnUse">
+            <rect width="7" height="7" className="fill-river-needs" />
+            <path d="M-1 8L8 -1" strokeWidth="1.6" className="stroke-river-needs-line" />
+          </pattern>
+        </defs>
+        <path d={riverBody({ ...steps, landed: landed ?? 0 } as Record<LineStep, number>)} fill="url(#river-body)" className={EASE} />
+        {LAYERS.map(({ marks, fill, className }) => (
+          <path key={marks.length} d={riverLayer(of(marks), working)} fill={fill} className={cn(EASE, className)} />
+        ))}
+      </svg>
+      <div className="absolute inset-0 flex">
+        {LINE_STEPS.map((step) => (
+          <StepNumbers key={step} step={step} count={steps[step]} live={live} />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** A step's count, and its chips below it. The width of this box decides how much the chips say. */
+function StepNumbers({ step, count, live }: { step: LineStep; count: number | undefined; live: Record<LineMark, number> }) {
+  const working = step === 'working';
+  const parts = lineParts(step).filter((p) => live[p.mark] > 0);
+  return (
+    <div className={cn('@container relative min-w-0 basis-0 flex flex-col items-center', working ? 'grow-3 pt-3.5 gap-[7px]' : 'grow justify-center')}>
+      {/* The picture's name has the counts, in words. */}
+      <span aria-hidden="true" data-testid={`count-${step}`} className="text-[18px] font-semibold tracking-[-0.01em] tabular-nums">
+        {count}
+      </span>
+      {parts.length > 0 && (
+        <div role="group" aria-label={`${COLUMNS[step].title}, by status`} className={cn('flex gap-[5px]', !working && 'absolute bottom-3')}>
+          {parts.map((part) => (
+            <Chip key={part.mark} part={part} count={live[part.mark]} step={step} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Hover or focus lights up the chip's agents, a click keeps them lit. */
+function Chip({ part, count, step }: { part: LinePart; count: number; step: LineStep }) {
+  const { mark } = part;
+  const pinned = useWall((s) => s.pinned === mark);
+  const working = step === 'working';
+  const name = `${count} ${part.label(count)}`;
+  const { point, unpoint, pin } = useWall.getState();
+  // A chip that goes away under the pointer gets no leave event.
+  useEffect(() => () => useWall.getState().unpoint(mark), [mark]);
+  return (
+    <button
+      type="button"
+      data-chip={mark}
+      aria-pressed={pinned}
+      aria-label={name}
+      title={name}
+      onPointerEnter={() => point(mark)}
+      onPointerLeave={() => unpoint(mark)}
+      onFocus={() => point(mark)}
+      onBlur={() => unpoint(mark)}
+      onClick={() => {
+        pin(pinned ? null : mark);
+        if (!pinned) trackLineChipPinned(mark);
+      }}
+      className={cn(
+        'h-[22px] inline-flex items-center gap-[5px] border rounded-full text-[11px] text-ink-2 whitespace-nowrap hover:border-line-hover hover:bg-ground hover:text-ink',
+        working ? 'px-2 @max-[580px]:px-[7px]' : 'px-[5px]',
+        pinned ? 'border-line-hover bg-ground text-ink' : cn('border-transparent', working ? 'bg-ground/82' : 'bg-transparent'),
+      )}
+    >
+      {working && <StatusMark mark={mark} />}
+      <b className="font-semibold text-ink tabular-nums">{count}</b>
+      <span className={working ? '@max-[580px]:hidden' : '@max-[180px]:hidden'}>{part.label(count)}</span>
+      <span className={working ? 'hidden @max-[580px]:inline @max-[460px]:hidden' : 'hidden @max-[180px]:inline'}>{part.short(count)}</span>
+    </button>
+  );
+}

@@ -12,6 +12,7 @@
  * - a perf summary every 30 minutes: sampled IPC round trips (p50 / p95), long tasks, JS heap bucket,
  *   and Wall render time with the number of agents on it;
  * - built-in command bar commands (never extension commands);
+ * - a status chip pinned on the line's river (which kind of status);
  * - clicks on the Wall's promo card (which promo only);
  * - Usage › Per subscription: a subscription or plan window picked (provider, window kind, range; never which one);
  * - one-time teaching tips closing (which tip, and closed, acted on, or its anchor went away);
@@ -50,6 +51,7 @@ import { useRouter, type Route } from '../stores/router';
 import { useSettings } from '../stores/settings';
 import { oide, setInvokeTimer } from './bridge';
 import { isBenignWindowError } from './benignErrors';
+import type { ChipMark } from './line';
 
 const usageOn = (): boolean => !!useSettings.getState().settings?.privacy?.usageAnalytics;
 const errorsOn = (): boolean => !!useSettings.getState().settings?.privacy?.errorReports;
@@ -454,6 +456,12 @@ export function trackWallSearch(results: number, agents: number): void {
 export function trackWallView(view: 'line' | 'tiles' | 'archived'): void {
   if (!usageOn()) return;
   send({ type: 'event', name: 'wall_view_changed', props: { view } });
+}
+
+/** A status chip on the line's river was pinned (never sent for unpinning). */
+export function trackLineChipPinned(chip: ChipMark): void {
+  if (!usageOn()) return;
+  send({ type: 'event', name: 'wall_line_chip_pinned', props: { chip } });
 }
 
 /** The orchestrator's top bar button (ADR 0059): its panel opened, pinned or unpinned, Stop, an action line followed, held to talk, or scrolled back to older messages. */

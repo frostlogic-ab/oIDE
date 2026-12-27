@@ -11,7 +11,8 @@ import { useNow } from '../actions';
 import { tileDomId } from '../components/AgentTile';
 import { useArchiveAgent } from '../components/VideoTakes';
 import { latestActivity, permissionView } from '../logic';
-import { useWall } from '../wallState';
+import { rowLight, useWall } from '../wallState';
+import { ROW_LIGHT } from './rowLight';
 import { StatusMark } from './StatusMark';
 
 /** Marks that ask for a look: their titles are the brightest. */
@@ -37,6 +38,7 @@ export const LineRow = memo(function LineRow({ agentId }: { agentId: string }) {
 function Row({ agent, place }: { agent: AgentSummary; place: LinePlace }) {
   const focused = useWall((s) => s.focusedId === agent.id);
   const highlighted = useWall((s) => s.highlighted[agent.id] === true);
+  const light = useWall((s) => rowLight(s, agent.id, place.mark));
   const ref = useRef<HTMLButtonElement>(null);
   const menu = useContextMenu({ onOpen: (via) => trackContextMenuOpened('wall_line', via) });
   const { archive, dialog } = useArchiveAgent(agent);
@@ -62,14 +64,16 @@ function Row({ agent, place }: { agent: AgentSummary; place: LinePlace }) {
           data-status={agent.status}
           data-focused={focused || undefined}
           data-highlighted={highlighted || undefined}
+          data-light={light}
           aria-label={`${agent.title}: ${place.text}`}
           onClick={() => navigate('focus', { agentId: agent.id })}
           onFocus={() => useWall.getState().setFocused(agent.id)}
           {...menu.bind()}
           className={cn(
             'w-full h-[26px] px-1.5 grid grid-cols-[16px_minmax(0,1fr)] items-center gap-2 border-0 rounded-sm text-left text-[12px] outline-none',
-            highlighted || menu.open ? 'bg-selected' : 'bg-transparent hover:bg-raised',
-            place.mark === 'landed' ? 'text-ink-3' : BRIGHT.has(place.mark) || highlighted ? 'text-ink' : 'text-ink-2 hover:text-ink',
+            ROW_LIGHT,
+            highlighted || menu.open || light === 'lit' ? 'bg-selected' : 'bg-transparent hover:bg-raised',
+            place.mark === 'landed' ? 'text-ink-3' : BRIGHT.has(place.mark) || highlighted || light === 'lit' ? 'text-ink' : 'text-ink-2 hover:text-ink',
             // Inside the row: its column scrolls, which would cut an outer ring off.
             focused && 'ring-2 ring-inset ring-accent',
           )}

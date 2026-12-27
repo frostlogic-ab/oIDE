@@ -9,7 +9,9 @@ import type { AgentSummary, LineRun, Scope } from '@oide/protocol';
 import { oide } from '../../../lib/bridge';
 import { lineStepOf, sortStep } from '../../../lib/line';
 import { agentsInScope, useAgents } from '../../../stores/agents';
+import { useProjects } from '../../../stores/projects';
 import { useNow } from '../actions';
+import { inWallView, queryWords } from '../logic';
 
 /** Several agents often land or finish together: one read for all of them. */
 export const RELOAD_DEBOUNCE_MS = 500;
@@ -130,6 +132,14 @@ export function useLineHistoryLoader(scope: Scope): void {
     const { day, load } = useLineHistory.getState();
     if (day !== 0 && day !== startOfDay(Date.now())) void load(scope);
   }, [today, scope]);
+}
+
+/** What merged today in the project scope and the search, newest first; null while that is not known. */
+export function useLandedShown(scope: Scope, query: string): AgentSummary[] | null {
+  const projects = useProjects((s) => s.list);
+  const landed = useLineHistory((s) => s.landed);
+  const words = queryWords(query);
+  return landed && landed.filter((a) => inWallView(a, { scope, words, projects }));
 }
 
 const NO_RUNS: LineRun[] = [];
