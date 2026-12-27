@@ -88,7 +88,8 @@ through `needsPerson(summary)` ([ADR 0035](../../adr/0035-paths-that-always-need
   ([the words for both](#first-time-or-changed)). Both come with the commands and **Accept** (`checks.accept { projectId, hash }`). Saving from Settings ›
   Projects › Checks writes the file (trusted projects only) and accepts it. Either way the person
   confirms in a native dialog in main that lists the commands (skipped when saving an unchanged
-  or empty list).
+  or empty list). Turning on Merge into main asks the same question. Once accepted or saved, main sends
+  `checks.listChanged { projectId }`, and every screen that shows the list (`useProjectChecks`) reads it again.
 
 ### oIDE's own checks (this repository)
 
@@ -1879,6 +1880,9 @@ What happens after Verified is measured too when the landing queue merges the wo
   project; "Merge into main" needs declared checks ("Declare checks first: oIDE merges only after they pass.";
   the option is disabled in Settings too) and, the first time for a project, a native confirmation that oIDE
   merges Verified work into main and pushes it, with no pull request (`localmerge-confirmed:<projectId>`).
+  Turned on while the checks are not accepted here, the accept question follows at once, after the mode is saved
+  (`askChecksForMergeMain`, every time the mode goes on): declining it keeps the mode, and nothing lands until they are
+  accepted ([orchestrator](orchestrator.md#every-command-oide_commands-and-oide_invoke)).
   "And push main" turning on later asks every time. The switches from before (`openPr: 'verified'`,
   `localMerge.*.on: true`) are refused, so nothing gets around these rules.
 - **Migration.** Once, at startup (`migrateLandingModes`, core): a project with the local merge queue on starts on
