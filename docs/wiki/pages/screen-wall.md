@@ -609,8 +609,9 @@ ready. The tile reads `AgentSummary.verification`:
   the steps say "Checks: waiting for the machine" while the gate's run waits for room, and the badge
   "Checks retry later" (steps: "retry in 2 min") after a failure that looked like the machine. Agents
   held for one line alarm carry "Line problem" instead of "Gate failed", count once under Needs you, and
-  share one banner above the tiles (All and Needs you): "The line has a problem: same failures in N
-  agents", the shared test files, and a button per agent that focuses its tile (`LineAlarmBanners` in
+  share one banner above the tiles (All and Needs you): "The same tests fail in N agents", the shared
+  test files, a button per agent that focuses its tile, and **Run their checks again**, busy while they run,
+  which then names the agents that could not start and why (`LineAlarmBanners` in
   `components/LineAlarms.tsx`, grouped by `lineAlarms` in `stores/agents.ts`).
 - A changed checks list ([verification](verification.md#a-changed-checks-list)): agents held because their
   project's `.oide/checks.json` changed and is not accepted here carry "Checks list changed: accept it",

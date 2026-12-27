@@ -329,11 +329,13 @@ export const BOARD_MERGED_IN_LEAD = 'Main merged in';
 export const BOARD_CHANGED_LEAD = 'Checked again after the work changed';
 /** How oIDE's one line starts when gate failed work came back on its own after main moved. */
 export const BOARD_MAIN_MOVED_LEAD = 'Checked again after main moved';
+/** How oIDE's one line starts when a person ran the checks of work held for a line alarm again. */
+export const BOARD_LINE_RERUN_LEAD = 'Checked again on request';
 /**
  * The first line of an oIDE comment that states the verification gate's outcome (main's `gateLine`, and
  * the re-verify lines above). The card pins the newest one above its comments.
  */
-const GATE_LEAD = new RegExp(`^(?:Verified|Gate failed|Needs a person|Checks did not run|${BOARD_MERGED_IN_LEAD}|${BOARD_CHANGED_LEAD}|${BOARD_MAIN_MOVED_LEAD})(?:$|[\\s·:,(])`);
+const GATE_LEAD = new RegExp(`^(?:Verified|Gate failed|Needs a person|Checks did not run|${BOARD_MERGED_IN_LEAD}|${BOARD_CHANGED_LEAD}|${BOARD_MAIN_MOVED_LEAD}|${BOARD_LINE_RERUN_LEAD})(?:$|[\\s·:,(])`);
 
 /** Whether a gate line says the work is Verified ("Verified · …", "… · Verified again · …"). */
 export function gateLineVerified(line: string | undefined): boolean {
