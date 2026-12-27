@@ -18,7 +18,11 @@ interface CliState {
   /** A detection this window asked for is running. */
   checking: boolean;
   usage: UsageSummary | null;
-  detect(): Promise<void>;
+  /**
+   * Looks for the CLI again. `refresh`: the person checks its own sign-in again (Check again, closing its sign-in
+   * dialog), so a known "signed out" goes back to unknown; without it that is kept.
+   */
+  detect(refresh?: boolean): Promise<void>;
   refreshUsage(): Promise<void>;
   apply(info: CliInfo): void;
   /** Opens a terminal running `claude` so the user signs in through Anthropic's own flow. */
@@ -29,10 +33,11 @@ export const useCli = create<CliState>()((set) => ({
   detected: false,
   checking: false,
   usage: null,
-  detect: async () => {
+  detect: async (refresh = false) => {
     set({ checking: true });
     try {
-      set({ info: await invokeOr('cli.detect', undefined, null), detected: true });
+      const info = await (refresh ? invokeOr('providers.detect', { provider: 'claude', refresh }, null) : invokeOr('cli.detect', undefined, null));
+      set({ info, detected: true });
     } finally {
       set({ checking: false });
     }

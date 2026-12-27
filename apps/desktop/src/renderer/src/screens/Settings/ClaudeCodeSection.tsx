@@ -56,7 +56,7 @@ function ClaudeCliTab({ settings, goModels }: { settings: Settings; goModels: ()
   const signIn = () => {
     useTerminals.getState().openSignIn();
   };
-  const check = () => useCli.getState().detect();
+  const check = () => useCli.getState().detect(true);
 
   const tone = health === 'connected' || health === 'untested' ? 'ok' : health === 'missing' ? 'bad' : health === 'sign-in-checking' || health === 'sign-in-unknown' ? 'idle' : 'warn';
   const title =
