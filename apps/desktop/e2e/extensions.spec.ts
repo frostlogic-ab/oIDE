@@ -41,6 +41,9 @@ test.beforeAll(async () => {
   devUrl = `http://127.0.0.1:${(site.address() as AddressInfo).port}/`;
   // OIDE_E2E_OPEN_PATHS: the test-only stand-in for a folder-picker pick (SEC-08).
   ctx = await launchApp({ OIDE_CLAUDE_PATH: FAKE_CLAUDE, OIDE_E2E_TRUST: 'trust', OIDE_E2E_OPEN_PATHS: repo });
+  // Wide enough for Focus's inspector: on a server without a display the window starts at its minimum width.
+  const win = await ctx.app.browserWindow(ctx.page);
+  await win.evaluate((w) => w.setContentSize(1440, 900));
 });
 
 test.afterAll(async () => {

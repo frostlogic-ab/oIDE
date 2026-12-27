@@ -2,7 +2,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { CustomServer, OideBridge, Project } from '@oide/protocol';
+import { followBackSteps } from '../../lib/backStep';
 import { installFallbackBridge } from '../../lib/bridge';
+import { stubMedia } from '../../lib/mediaTestHelper';
 import { AddCustomDialog } from './AddCustomDialog';
 
 const projects: Project[] = [
@@ -42,7 +44,10 @@ beforeEach(() => {
   installFallbackBridge({ invoke, on: () => () => {}, platform: 'win32' } as unknown as OideBridge);
 });
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 describe('Add custom › From a URL', () => {
   it('probes the URL, labels tools from annotations, and saves edited risk labels and on/off', async () => {
@@ -230,5 +235,56 @@ describe('Add custom › Extension from folder', () => {
     render(<AddCustomDialog projects={projects} onSaved={vi.fn()} onClose={vi.fn()} initialTab="ext" />);
     fireEvent.click(screen.getByRole('button', { name: 'Choose a folder…' }));
     await waitFor(() => expect(invoke).toHaveBeenCalledWith('extensions.addFromFolder', { devMode: true }));
+  });
+});
+
+describe('Add custom › on a phone', () => {
+  const show = () => {
+    const onClose = vi.fn();
+    render(<AddCustomDialog projects={projects} onSaved={vi.fn()} onClose={onClose} />);
+    return { onClose, dialog: screen.getByRole('dialog', { name: 'Add a custom tool' }) };
+  };
+
+  it('puts no field into focus by itself, which would open the keyboard; with a mouse the URL has it', async () => {
+    stubMedia({ phone: true, touch: true });
+    const { dialog } = show();
+    await waitFor(() => expect(document.activeElement).toBe(dialog));
+    cleanup();
+    stubMedia({});
+    show();
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('MCP server URL')));
+  });
+
+  it('keeps header, tabs and footer in the visible window and gives the note its own line above the buttons', () => {
+    stubMedia({ phone: true, touch: true });
+    const { dialog } = show();
+    expect(dialog.parentElement!.className).toMatch(/top-\(--app-top\) h-\(--app-height\)/);
+    expect(dialog.className).toContain('phone:max-h-full');
+    const note = within(dialog).getByText(/^Custom tools aren't reviewed/);
+    expect(note.className).toContain('phone:basis-full');
+    expect(note.parentElement!.className).toMatch(/phone:shrink-0.*phone:flex-wrap/);
+    expect(note.compareDocumentPosition(within(dialog).getByRole('button', { name: 'Cancel' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("closes with the browser's Back", async () => {
+    stubMedia({ phone: true, touch: true });
+    followBackSteps();
+    const { onClose } = show();
+    await waitFor(() => expect(history.state).toMatchObject({ oideBackSteps: 1 }));
+    history.back();
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+  });
+
+  it('explains the risk labels, which a tap changes, behind an info button', async () => {
+    stubMedia({ phone: true, touch: true });
+    show();
+    fireEvent.change(screen.getByLabelText('MCP server URL'), { target: { value: 'https://mcp.example.com/mcp' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Connect' }));
+    const info = await screen.findByRole('button', { name: 'What the labels mean' });
+    fireEvent.click(info);
+    const tip = document.getElementById(info.getAttribute('aria-describedby')!)!;
+    expect(tip.hasAttribute('data-open')).toBe(true);
+    expect(tip.textContent).toBe("Read only: Runs without asking. Asks first: Always shows a permission prompt on the agent's tile.");
+    expect(screen.getByText(/Tap one to change it\./)).toBeTruthy();
   });
 });
