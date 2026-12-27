@@ -1,58 +1,48 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { floatToPcm16, type RealtimeVoiceEvent } from '@oide/protocol';
-import { pcmToSamples, RealtimeVoicePlayer, type PlayerAudio } from './realtimeVoice';
+import { pcmToSamples, RealtimeVoicePlayer, useRealtimeVoice } from './realtimeVoice';
+import { useVoiceOut, type OutputState } from './voiceOut';
 
 /** The cloud realtime voice, the window's side (wiki realtime-voice.md): play in order, stop on barge-in, toast on fallback. */
 
-function fakeAudio() {
-  const sources: Array<{ start: number; stopped: boolean; duration: number; onended: (() => void) | null }> = [];
-  const audio: PlayerAudio = {
+function fakeAudio(web: boolean) {
+  const sources: Array<{ start: number; stopped: boolean; ended(): void }> = [];
+  const outputs = new Set<(state: OutputState) => void>();
+  const audio = {
     currentTime: 1,
-    destination: {},
-    createBuffer: (_c, length, rate) => {
-      const data = new Float32Array(length);
-      return { getChannelData: () => data, duration: length / rate };
-    },
-    createBufferSource: () => {
-      const s = { start: -1, stopped: false, duration: 0, onended: null as (() => void) | null };
+    play: (samples: Float32Array, rate: number, at: number, onEnded: () => void) => {
+      const s = { start: at, stopped: false, ended: onEnded };
       sources.push(s);
-      return {
-        buffer: null as unknown,
-        connect: () => undefined,
-        start(when: number) {
-          s.start = when;
-          s.duration = (this.buffer as { duration: number }).duration;
-        },
-        stop: () => (s.stopped = true),
-        set onended(fn: (() => void) | null) {
-          s.onended = fn;
-        },
-        get onended() {
-          return s.onended;
-        },
-      };
+      return { duration: samples.length / rate, stop: () => void (s.stopped = true) };
     },
+    earcon: () => undefined,
+    ...(web ? { output: () => state, onOutput: (fn: (s: OutputState) => void) => (outputs.add(fn), () => outputs.delete(fn)) } : {}),
   };
-  return { audio, sources };
+  let state: OutputState = 'starting';
+  const setOutput = (next: OutputState) => {
+    state = next;
+    for (const fn of outputs) fn(next);
+  };
+  return { audio, sources, setOutput };
 }
 
 const b64 = (n: number) => btoa(String.fromCharCode(...floatToPcm16(new Float32Array(n).fill(0.25))));
 
-function setup() {
-  const { audio, sources } = fakeAudio();
+function setup(web = false) {
+  const { audio, sources, setOutput } = fakeAudio(web);
   let listener: ((e: RealtimeVoiceEvent) => void) | undefined;
   const toast = vi.fn();
   const speaking = vi.fn();
   const level = vi.fn<(level: number) => void>();
   const player = new RealtimeVoicePlayer({
     bridge: { on: ((event: string, cb: (e: RealtimeVoiceEvent) => void) => ((listener = event === 'realtime.event' ? cb : listener), () => (listener = undefined))) as never },
-    audio: () => audio,
+    audio,
     toast,
     speaking,
     level,
   });
   const off = player.connect();
-  return { emit: (e: RealtimeVoiceEvent) => listener!(e), audio: audio as { currentTime: number }, sources, toast, speaking, level, off };
+  return { emit: (e: RealtimeVoiceEvent) => listener!(e), audio, setOutput, player, sources, toast, speaking, level, off };
 }
 
 describe('RealtimeVoicePlayer', () => {
@@ -98,9 +88,9 @@ describe('RealtimeVoicePlayer', () => {
     const during = run(400);
     expect(during).toHaveLength(8);
     expect(during.every((l) => l > 0 && l <= 1)).toBe(true);
-    h.sources[0]!.onended!();
+    h.sources[0]!.ended();
     expect(vi.getTimerCount()).toBe(1);
-    h.sources[1]!.onended!();
+    h.sources[1]!.ended();
     expect(h.level).toHaveBeenLastCalledWith(0);
     expect(vi.getTimerCount()).toBe(0);
 
@@ -110,5 +100,46 @@ describe('RealtimeVoicePlayer', () => {
     expect(h.level).toHaveBeenLastCalledWith(0);
     expect(vi.getTimerCount()).toBe(0);
     expect(run(200)).toEqual([]);
+  });
+
+  describe('in a browser tab', () => {
+    const chunk = { kind: 'audio', pcm: b64(2400), rate: 24_000 } as const;
+    afterEach(() => useVoiceOut.setState({ blocked: false }));
+
+    it('keeps what comes while the sound starts, and plays it in order once it is on', () => {
+      const h = setup(true);
+      h.emit(chunk);
+      h.emit(chunk);
+      expect(h.sources).toEqual([]);
+      h.setOutput('ready');
+      expect(h.sources.map((s) => s.start.toFixed(2))).toEqual(['1.03', '1.13']);
+      expect(useVoiceOut.getState().blocked).toBe(false);
+    });
+
+    it('drops what the browser blocks and says so; after an input it plays again', () => {
+      const h = setup(true);
+      h.emit(chunk);
+      h.setOutput('blocked');
+      h.emit(chunk);
+      expect(h.sources).toEqual([]);
+      expect(useVoiceOut.getState().blocked).toBe(true);
+      h.setOutput('ready');
+      expect(h.sources).toEqual([]);
+      expect(useVoiceOut.getState().blocked).toBe(false);
+      h.emit(chunk);
+      expect(h.sources).toHaveLength(1);
+    });
+
+    it('falls silent when the connection to the server drops, and no longer counts as connected', () => {
+      const h = setup(true);
+      h.setOutput('ready');
+      h.emit({ kind: 'connection', provider: 'gemini-live', state: 'open' });
+      h.emit(chunk);
+      expect(useRealtimeVoice.getState().active).toBe(true);
+      h.player.disconnected();
+      expect(h.sources[0]!.stopped).toBe(true);
+      expect(h.speaking).toHaveBeenLastCalledWith(false);
+      expect(useRealtimeVoice.getState().active).toBe(false);
+    });
   });
 });

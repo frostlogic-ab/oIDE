@@ -442,15 +442,15 @@ describe('Settings › Orchestrator', () => {
     expect(useOrchestrator.getState().status?.state).toBe('off');
   });
 
-  it('web mode: Listening and Speaking with the models on the server, no cloud voice, and no word of this computer', async () => {
+  it('web mode: Listening and Speaking with the models on the server, and no word of this computer', async () => {
     web = true;
     useVoiceOut.setState({ available: true });
-    seed({ enabled: true, voiceMode: 'gemini-live' });
+    seed({ enabled: true });
     await open();
     await waitFor(() => expect(useVoiceSetup.getState().status?.available).toBe(true));
     const headings = screen.getAllByRole('heading').map((h) => h.textContent);
-    expect(headings).toEqual(expect.arrayContaining(['Listening', 'Speaking']));
-    expect(headings).not.toContain('Voice mode');
+    expect(headings).toEqual(expect.arrayContaining(['Voice mode', 'Listening', 'Speaking']));
+    expect(screen.getByRole('radio', { name: /On the server/, checked: true })).toBeTruthy();
     expect(screen.getByText(/It is turned into text there and is not stored\./)).toBeTruthy();
     expect(screen.getByText('Speech model on the server')).toBeTruthy();
     expect(screen.getByText('Voice model on the server')).toBeTruthy();
@@ -497,7 +497,7 @@ describe('Settings › Orchestrator', () => {
     for (const h of ['Voice mode', 'Listening']) expect(headings()).not.toContain(h);
     expect(screen.queryByRole('radiogroup', { name: 'Voice mode' })).toBeNull();
     expect(screen.queryByRole('switch', { name: 'Wake word' })).toBeNull();
-    // Speaking: the switch, the voice, and the server's model with its download; a cloud mode in the settings changes nothing.
+    // Speaking: the switch, the voice, and the server's model with its download. Without a voice session no cloud voice speaks, whatever the settings say.
     expect(headings()).toContain('Speaking');
     expect(screen.getByText(/The voice model is stored and runs on the server\. The server sends its audio to your browser/)).toBeTruthy();
     expect(screen.getByRole('switch', { name: 'Speak replies' })).toBeTruthy();
@@ -546,6 +546,58 @@ describe('Settings › Orchestrator', () => {
     // Back to local: saved at once.
     fireEvent.click(screen.getByRole('radio', { name: /On this computer/ }));
     await waitFor(() => expect(patches().at(-1)).toEqual({ voiceMode: 'local' }));
+  });
+
+  describe('the key of a cloud mode', () => {
+    const field = () => screen.getByLabelText('OpenAI Realtime API key');
+    const described = () => document.getElementById(field().getAttribute('aria-describedby')!)!.textContent;
+    const warning = () => screen.queryByText(/This page is not encrypted \(plain HTTP\)/);
+    const at = (url: string) => vi.stubGlobal('location', new URL(url));
+    async function pick() {
+      const r = await open();
+      fireEvent.click(screen.getByRole('radio', { name: /OpenAI Realtime/ }));
+      return r;
+    }
+    afterEach(() => vi.unstubAllGlobals());
+
+    it('on the desktop is kept in the system keychain', async () => {
+      at('http://my-server:8080/');
+      await pick();
+      expect(described()).toBe('Paste your own OpenAI API key. It is stored in your system keychain and sent only to OpenAI.');
+      expect(warning()).toBeNull();
+      cleanup();
+      keys = { 'openai-realtime': true, 'gemini-live': false };
+      useOrchestrator.setState({ status: null });
+      await pick();
+      expect(await screen.findByText('Stored in your system keychain. oIDE never shows it again.')).toBeTruthy();
+    });
+
+    it('in web mode is kept in an encrypted file on the server, for everyone who signs in; saving it there works', async () => {
+      web = true;
+      at('https://oide.example.com/');
+      await pick();
+      expect(described()).toMatch(/stored in an encrypted file in the server's profile.*sent only to OpenAI\. Everyone who can sign in to this oIDE server uses it\./);
+      expect(screen.queryByText(/keychain/)).toBeNull();
+      expect(warning()).toBeNull();
+      fireEvent.change(field(), { target: { value: 'sk-test-1234567890' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Save key' }));
+      await waitFor(() => expect(patches().at(-1)).toEqual({ voiceMode: 'openai-realtime' }));
+      expect(screen.getByText(/^Stored in an encrypted file in the server's profile/)).toBeTruthy();
+      expect(screen.queryByText(/keychain/)).toBeNull();
+    });
+
+    it('in web mode over plain HTTP comes with a warning, not on localhost', async () => {
+      web = true;
+      at('http://my-server:8080/');
+      await pick();
+      expect(warning()).toBeTruthy();
+      cleanup();
+      useOrchestrator.setState({ status: null });
+      at('http://localhost:8080/');
+      await pick();
+      expect(field()).toBeTruthy();
+      expect(warning()).toBeNull();
+    });
   });
 
   it('a cloud mode whose key is stored switches at once', async () => {

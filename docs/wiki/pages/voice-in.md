@@ -372,7 +372,8 @@ voice setup work as here, with these differences:
   (`VOICE_PRESS_LINES_WEB`).
 - **The shortcut** and its label follow the browser's OS (`keymap.mac`). There is no "from another app", and keys pressed inside a
   preview or an extension panel are not heard.
-- **No cloud voice**: the settings are read as `voiceMode: 'local'`, and Settings has no Voice mode.
+- **A cloud voice** is heard only in the tab that talked, and its connection closes with that tab
+  ([realtime voice](realtime-voice.md#in-web-mode)).
 
 ## Setting up voice
 

@@ -30,6 +30,32 @@ Related: [orchestrator](orchestrator.md), [voice in](voice-in.md), [Settings ›
   `ConfirmationService.hear` in main: a cancel word ("cancel", "stop", "wait", "no") cancels a running countdown in
   oIDE, before the model does anything with it. The model cannot answer a prompt.
 
+## Which window hears it
+
+`realtime.event` goes to one place only: the browser tab (web mode) or the desktop window that opened the voice session
+(`speaker`, a `BrowserTab`: `voice.open` takes it from the sender, `MainContext.activeTab` or `windowOf`). It stays that one
+after the session ended, for the answer.
+
+- **Another tab or window talks** while the connection is open: it takes the connection over (`speakTo`). The first gets
+  `audio-stop` and `connection` closed, and the rest of the answer meant for it is dropped (`muted`, until that response ends).
+- **That tab or window goes** (closed, reloaded in web mode, or its event stream dropped): the provider's connection closes at
+  once, also while it lingers, so an abandoned tab is not billed.
+- A request the model hands on (`orchestrator_send`) carries the tab's id, so a drive moves that tab.
+
+## In web mode
+
+The server holds the connection ([ADR 0059](../../adr/0059-an-orchestrator-agent-the-person-talks-to.md), amendment
+2026-12-27); the microphone comes to it as for local voice ([voice in](voice-in.md)). In the browser:
+
+- **Sound** goes through the page's one audio output (`sharedBrowserAudioOut` in `voiceOut.ts`, shared with spoken replies),
+  which the first click or key press turns on. What comes while it starts waits; what the browser blocks is dropped, and the page says
+  so (`useVoiceOut.blocked`, [voice out](voice-out.md)).
+- **When the event stream drops** the player falls silent and no longer counts as connected (`disconnected`): the server closed
+  the connection and could not say so.
+- **`speak-locally`** lines are said by the browser with a voice of the person's own system; a browser that has none
+  says nothing, and the toast still shows.
+- **The key** is the server's: [below](#the-key).
+
 ## Pieces
 
 | Piece | Where | What it does |
@@ -38,8 +64,8 @@ Related: [orchestrator](orchestrator.md), [voice in](voice-in.md), [Settings ›
 | Wire formats | `main/voice/realtime/providers.ts` | One adapter per provider: URL, auth, setup message (instructions, the one tool, voice, input transcription, server voice detection), audio in (OpenAI 24 kHz, resampled from 16 kHz; Gemini 16 kHz), end of input, tool output, text to say, and the provider's messages read as `ready`, `audio`, `input-transcript`, `interrupted`, `tool-call`, `response-started/done`, `refused`, `error`. |
 | Service | `main/voice/realtime/realtime-voice.ts` | `RealtimeVoiceService`: one connection at a time; `open` / `audio` / `close` for a voice session, `ask(text)` for the person's words after the wake word, `relay(text)` for the orchestrator's replies and `say` lines (true only when a ready connection took them, so local voice stays quiet), `closeAll()` (Esc twice, Stop, "stop"), `pause()` (notifications paused), `keyChanged(provider)`. The only reader of the key. |
 | Voice in | `main/voice/voice-in.ts` | A push or a tap with a cloud voice streams to the provider (not a tap with "When I press again": it is [transcribed here](voice-in.md#hands-free-dictation)); pauses and the no-speech timeouts are still found here (`EnergyVad`). The wake word is spotted on the device in every mode (below). On a fallback the session carries on with local speech-to-text, starting with the audio the provider never got. Quiet in that audio is not speech: when the person has not spoken yet, the session keeps listening for the request up to its usual no-speech limit. |
-| Window | `renderer/src/lib/voice/realtimeVoice.ts` | `RealtimeVoicePlayer`: plays `audio` chunks back to back (Web Audio), stops all of them on `audio-stop`, shows the fallback toast, says `speak-locally` lines with an on-device system voice (`speechSynthesis`, `localService` voices only; none: nothing is said), keeps `useRealtimeVoice.active` (connected or playing) and gives the orchestrator button its speaking look and the level its circle moves with (`speechLevel.ts`, shared with [voice out](voice-out.md); a `speak-locally` line gives no samples, so no level). Mounted by `VoicePillHost`. |
-| Wiring | `main/services/core.ts`, `main/voice/index.ts`, `main/handlers/orchestrator.ts` | The orchestrator's `reply` events go to `relay` first (sent on with `speak: false` when the cloud voice took them); voice out's `say` goes to `relay` in a cloud mode; `orchestrator.interrupt` (Esc twice, Stop) and a "stop" through `orchestrator.send` call `closeAll`; `orchestrator.setRealtimeKey` calls `keyChanged`. |
+| Window | `renderer/src/lib/voice/realtimeVoice.ts` | `RealtimeVoicePlayer`: plays `audio` chunks back to back (voice out's `AudioOut`), stops all of them on `audio-stop`, shows the fallback toast, says `speak-locally` lines with an on-device system voice (`speechSynthesis`, `localService` voices only; none: nothing is said), keeps `useRealtimeVoice.active` (connected or playing) and gives the orchestrator button its speaking look and the level its circle moves with (`speechLevel.ts`, shared with [voice out](voice-out.md); a `speak-locally` line gives no samples, so no level). Mounted by `VoicePillHost`. |
+| Wiring | `main/services/core.ts`, `main/voice/index.ts`, `main/windows.ts` (`windowsBySender`), `main/handlers/voice.ts`, `main/handlers/orchestrator.ts` | The orchestrator's `reply` events go to `relay` first (sent on with `speak: false` when the cloud voice took them); voice out's `say` goes to `relay` in a cloud mode; `orchestrator.interrupt` (Esc twice, Stop) and a "stop" through `orchestrator.send` call `closeAll`; `orchestrator.setRealtimeKey` calls `keyChanged`. |
 
 ## Connection lifetime
 
@@ -72,6 +98,10 @@ computer. If the provider is not available, those words go to the orchestrator d
   subprotocol forms) from every provider text it logs. Never in an agent's environment (built from an allow-list),
   never in telemetry. It is a separate key the person enters, never a CLI's credentials (hard rule 3;
   `test/no-credentials.test.ts` still runs).
+- **In web mode** there is no keychain: the secrets store encrypts it with the key file in the server's profile
+  (`server/cipher.ts`, [web mode](web-mode.md)), and everyone who can sign in to the server uses it. Settings says so instead of naming the
+  keychain. The page sends it to the server once, when it is saved; on plain HTTP to an address that is not localhost
+  (`overPlainHttp`, `lib/web/plainHttp.ts`) Settings warns above the field.
 
 ## Fallback to local voice
 
@@ -99,7 +129,10 @@ barge-in; while notifications are paused no audio, no local line and no relayed 
 a refused key (handshake 401 + probe, and Gemini's 1008 close), a missing key and an unreachable provider fall
 back, and through `VoiceInService` the audio is transcribed locally and sent; the key never appears in logs, events,
 telemetry or an allow-listed agent env. `renderer/src/lib/voice/realtimeVoice.test.ts` covers playback order, barge-in,
-the level while it plays and the toast.
+the level while it plays, the toast, and in a browser tab sound that starts late or is blocked and a dropped connection.
+`server/realtime-tabs.test.ts` runs the real web server with two tabs against the fake provider: audio from one tab is answered
+in that tab only (both providers), the connection closes with its tab (talking, and waiting for the answer), a press in
+another tab takes over, and a missing or refused key falls back in the tab that talked. `main/windows.test.ts` covers `windowsBySender`.
 
 ## Manual checklist (a real session with each provider)
 
@@ -130,6 +163,13 @@ added. Use a key billed to your own account.
     orchestrator through on-device speech-to-text.
 11. Save a wrong key and try again: the toast says the provider refused the key; local voice takes over.
 12. Turn the network off and try again: the toast says the provider could not be reached; local voice takes over.
+
+In web mode (no provider has been tried there with a real key yet), run 1, 3, 4, 6, 10 and 11 in a browser over HTTPS or on
+localhost, and then:
+
+13. With a second tab open on the server, talk in the first: only the first plays the answer.
+14. Close the tab while it answers: the server's connection to the provider closes at once.
+15. Over plain HTTP on the server's address, pick a cloud mode with no key stored: the warning shows above the key field.
 
 Model names to check on the provider's side before a release: `gpt-realtime` (OpenAI) and
 `gemini-live-2.5-flash-preview` (Gemini; `REALTIME_DEFAULT_MODELS` in `providers.ts`). The person can set another in

@@ -65,5 +65,5 @@ availability (`voiceAvailability`, `Services.voiceAvailable`).
 - **Autoplay.** Browsers block sound until the person clicks or presses a key in the page. The first input turns the output
   on. A line that comes before is dropped, not kept: a late reply out of context is worse than one to read in the panel. The
   page says that sound is blocked and how to turn it on, and the next line plays.
-- **Cloud voice.** Its connection belongs to voice in, so a cloud voice mode in the settings counts as local voice here.
+- **Cloud voice.** Not part of this change; it followed the same day (ADR 0059, amendment 2026-12-27).
 - **No telemetry**, as for the rest of web mode.

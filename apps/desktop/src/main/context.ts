@@ -39,6 +39,11 @@ export interface MainContext {
    * object per open event stream), or null when none is.
    */
   activeTab?(prefer?: string): BrowserTab | null;
+  /**
+   * Desktop only: the open window with this webContents id (`InvokeMeta.senderId`), one object per window, or null. For
+   * what only the window that asked may get (the cloud voice's sound).
+   */
+  windowOf?(senderId: number): BrowserTab | null;
   /** Push normalized agent events here; they leave as one `agents.batch` per ~16 ms. */
   agentEvents: FrameBatcher<AgentEvent>;
   /** Folders renderer paths may point into. Register projects/worktrees/artifact stores here. */

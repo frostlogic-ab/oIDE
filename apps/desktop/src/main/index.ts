@@ -28,7 +28,7 @@ import { openLink } from './security/open-link.js';
 import { hardenApp } from './security/hardening.js';
 import { AllowedRoots } from './security/roots.js';
 import { loadWindowState, MIN_HEIGHT, MIN_WIDTH, trackWindowState } from './window-state.js';
-import { cascadePosition, NEW_WINDOW_ARG, WindowRegistry } from './windows.js';
+import { cascadePosition, NEW_WINDOW_ARG, WindowRegistry, windowsBySender } from './windows.js';
 import { keepHiddenWindowsRendering, keepWindowHidden, windowsHidden } from './hidden-windows.js';
 import { APP_USER_MODEL_ID, DEV_APP_USER_MODEL_ID, appUserModelId, brandAppShortcuts, releaseForeignShortcuts, resolveAppIcon } from './app-icon.js';
 import { CrashReports, LogManager, openWithRecovery, parseLevel, readCrashReportsPref, Redactor, runShutdown, StartupTimer, watchRenderer, writeCrashReportsPref, type ReliabilityContext } from './reliability/index.js';
@@ -350,6 +350,7 @@ async function start(): Promise<void> {
     userDataDir,
     emit,
     emitActive,
+    windowOf: windowsBySender(windows, log),
     agentEvents,
     roots,
     getWindow: () => windows.active(),

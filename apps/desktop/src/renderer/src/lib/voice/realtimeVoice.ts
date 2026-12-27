@@ -1,6 +1,8 @@
 import { create } from 'zustand';
 import { realtimeFallbackMessage, type OideBridge, type RealtimeVoiceEvent } from '@oide/protocol';
+import { onWebConnectionChange } from '../web/bridge';
 import { SpeechLevelReporter } from './speechLevel';
+import { sharedBrowserAudioOut, useVoiceOut, webAudioOut, type AudioOut, type OutputState } from './voiceOut';
 
 /**
  * The cloud realtime voice, the window's side (ADR 0059 Decision 10, wiki realtime-voice.md): main holds the
@@ -9,6 +11,10 @@ import { SpeechLevelReporter } from './speechLevel';
  * back to local voice. No audio is kept. `speak-locally` lines (the fallback's line, a reply the cloud voice could not
  * say) are said with one of the system's on-device voices (`speechSynthesis`, `localService` voices only), until voice
  * out's Kokoro takes them over.
+ *
+ * Main sends all of it to one window only: the one (in web mode the browser tab) that holds the voice session. In web mode
+ * the sound goes through the page's one audio output (`sharedBrowserAudioOut`), which the person's first input turns on;
+ * what the browser blocks is dropped, not played later, and the page says so (`useVoiceOut.blocked`).
  */
 
 /** The cloud voice is connected (or opening) or still playing: Esc twice anywhere in the window stops it. */
@@ -31,25 +37,9 @@ function hushOnDevice(): void {
   (globalThis.speechSynthesis as SpeechSynthesis | undefined)?.cancel();
 }
 
-/** The parts of Web Audio the player uses (tests pass a fake). */
-export interface PlayerAudio {
-  readonly currentTime: number;
-  createBuffer(channels: number, length: number, rate: number): { getChannelData(channel: number): Float32Array; readonly duration: number };
-  createBufferSource(): {
-    buffer: unknown;
-    connect(dest: unknown): unknown;
-    start(when: number): void;
-    stop(): void;
-    onended: (() => void) | null;
-  };
-  readonly destination: unknown;
-  resume?(): Promise<void>;
-}
-
 export interface RealtimeVoiceDeps {
   bridge: Pick<OideBridge, 'on'>;
-  /** The audio output (lazily: an AudioContext is only made when the model first speaks). */
-  audio(): PlayerAudio;
+  audio: AudioOut;
   toast(message: string): void;
   /** Say a line with local voice (default: an on-device system voice). */
   say?(text: string): void;
@@ -75,21 +65,24 @@ export function pcmToSamples(b64: string): Float32Array {
 }
 
 export class RealtimeVoicePlayer {
-  private out: PlayerAudio | undefined;
   /** When the queued audio ends (the output's clock). */
   private at = 0;
-  private readonly playing = new Set<ReturnType<PlayerAudio['createBufferSource']>>();
+  private readonly playing = new Set<{ stop(): void }>();
+  /** Web mode: what came while the browser's output starts. */
+  private waiting: Array<Extract<RealtimeVoiceEvent, { kind: 'audio' }>> = [];
   private connected = false;
   private readonly level: SpeechLevelReporter;
 
   constructor(private readonly d: RealtimeVoiceDeps) {
-    this.level = new SpeechLevelReporter(() => this.out?.currentTime ?? 0, d.level?.bind(d));
+    this.level = new SpeechLevelReporter(() => d.audio.currentTime, d.level?.bind(d));
   }
 
   connect(): () => void {
     const off = this.d.bridge.on('realtime.event', (e) => this.onEvent(e));
+    const offOutput = this.d.audio.onOutput?.((state) => this.outputChanged(state));
     return () => {
       off();
+      offOutput?.();
       this.stop();
     };
   }
@@ -97,7 +90,7 @@ export class RealtimeVoicePlayer {
   onEvent(e: RealtimeVoiceEvent): void {
     switch (e.kind) {
       case 'audio':
-        return this.play(e.pcm, e.rate);
+        return this.sound(e);
       case 'audio-stop':
         this.d.hush?.();
         return this.stop();
@@ -115,61 +108,88 @@ export class RealtimeVoicePlayer {
     }
   }
 
+  /** Web mode: this tab's event stream dropped. The server closed the provider's connection and cannot say so here. */
+  disconnected(): void {
+    this.connected = false;
+    this.stop();
+  }
+
   private syncActive(): void {
     const active = this.connected || this.playing.size > 0;
     if (useRealtimeVoice.getState().active !== active) useRealtimeVoice.setState({ active });
   }
 
+  /** Played, kept while the browser's output starts, or dropped while the browser blocks it. */
+  private sound(e: Extract<RealtimeVoiceEvent, { kind: 'audio' }>): void {
+    const output = this.d.audio.output?.() ?? 'ready';
+    if (output === 'starting') this.waiting.push(e);
+    else if (output === 'blocked') useVoiceOut.setState({ blocked: true });
+    else this.play(e.pcm, e.rate);
+  }
+
+  private outputChanged(state: OutputState): void {
+    const waiting = this.waiting;
+    this.waiting = [];
+    if (state === 'ready') useVoiceOut.setState({ blocked: false });
+    // The browser suspended the output while it played: that sound would go on at some later time.
+    else if (this.playing.size) {
+      this.stop();
+      useVoiceOut.setState({ blocked: true });
+    }
+    for (const e of waiting) this.sound(e);
+  }
+
   private play(pcm: string, rate: number): void {
     const samples = pcmToSamples(pcm);
     if (!samples.length) return;
-    this.out ??= this.d.audio();
-    const out = this.out;
-    void out.resume?.().catch(() => undefined);
-    const buffer = out.createBuffer(1, samples.length, rate);
-    buffer.getChannelData(0).set(samples);
-    const src = out.createBufferSource();
-    src.buffer = buffer;
-    src.connect(out.destination);
     // Chunks play back to back; after a gap, start now (with a little headroom so the first chunk is not cut).
-    const start = Math.max(this.at, out.currentTime + 0.03);
-    src.start(start);
-    this.at = start + buffer.duration;
-    this.playing.add(src);
+    const start = Math.max(this.at, this.d.audio.currentTime + 0.03);
+    const entry = { stop: () => {} };
+    const { stop, duration } = this.d.audio.play(samples, rate, start, () => this.ended(entry));
+    entry.stop = stop;
+    this.at = start + duration;
+    this.playing.add(entry);
     if (this.playing.size === 1) this.d.speaking?.(true);
     this.level.add(samples, rate, start);
     this.syncActive();
-    src.onended = () => {
-      this.playing.delete(src);
-      if (!this.playing.size) {
-        this.level.stop();
-        this.d.speaking?.(false);
-      }
-      this.syncActive();
-    };
+  }
+
+  private ended(entry: { stop(): void }): void {
+    // Already stopped.
+    if (!this.playing.delete(entry)) return;
+    if (!this.playing.size) {
+      this.level.stop();
+      this.d.speaking?.(false);
+    }
+    this.syncActive();
   }
 
   /** Barge-in or Esc: everything queued stops now. */
   stop(): void {
-    for (const src of this.playing) {
-      src.onended = null;
-      try {
-        src.stop();
-      } catch {
-        /* not started yet */
-      }
-    }
-    const was = this.playing.size > 0;
+    const was = [...this.playing];
     this.playing.clear();
+    this.waiting = [];
     this.at = 0;
+    for (const p of was) p.stop();
     this.level.stop();
-    if (was) this.d.speaking?.(false);
+    if (was.length) this.d.speaking?.(false);
     this.syncActive();
   }
 }
 
-/** The window's player (the voice pill host mounts it with `connectRealtimeVoice`). */
-export function connectRealtimeVoice(d: Omit<RealtimeVoiceDeps, 'audio'> & Partial<Pick<RealtimeVoiceDeps, 'audio'>>): () => void {
-  const player = new RealtimeVoicePlayer({ audio: () => new AudioContext() as unknown as PlayerAudio, say: speakOnDevice, hush: hushOnDevice, ...d });
-  return player.connect();
+/** The window's player (the voice pill host mounts it). `web`: the window is a browser tab of the oIDE server. */
+export function connectRealtimeVoice({ web, ...d }: Omit<RealtimeVoiceDeps, 'audio'> & { web: boolean }): () => void {
+  const browser = web ? sharedBrowserAudioOut() : undefined;
+  const player = new RealtimeVoicePlayer({ audio: browser?.out ?? webAudioOut(), say: speakOnDevice, hush: hushOnDevice, ...d });
+  const off = player.connect();
+  // Chromium loads its voices on the first ask: a fallback's line would find none.
+  (globalThis.speechSynthesis as SpeechSynthesis | undefined)?.getVoices();
+  const offConnection = onWebConnectionChange((s) => {
+    if (s === 'interrupted' || s === 'offline') player.disconnected();
+  });
+  return () => {
+    offConnection();
+    off();
+    browser?.release();
+  };
 }
