@@ -61,6 +61,7 @@ import {
   type TelemetryEventName,
   type TelemetryEventProps,
 } from '@oide/protocol';
+import { confirmOwed } from '../security/confirm.js';
 import { cardFiles, foldPath, pickLeastOverlapping, type OverlapPick } from './card-files.js';
 import { DispatchWaits, dispatchWaitReason, waitedMost, type WaitingCard } from './dispatch-waits.js';
 import { AccountGovernor, accountKeyOf, codexUtilization } from './governor.js';
@@ -587,6 +588,27 @@ export class AutopilotService {
     };
   }
 
+  /** The board, its project and its queue column, when Autopilot can be switched on for it; throws why not. */
+  private async canSwitchOn(boardId: string) {
+    const meta = this.d.metaOf(boardId);
+    if (!meta || meta.kind !== 'board') throw new AutopilotError('Autopilot runs on kanban boards only.', 'invalid_input');
+    const project = meta.projectId ? this.d.project(meta.projectId) : undefined;
+    if (!meta.projectId || !project) throw new AutopilotError('Autopilot needs a board of an open project: agents work in that project.', 'invalid_input');
+    if (!project.trusted) throw new AutopilotError('Autopilot runs only on boards of trusted projects. Trust the project first.', 'forbidden');
+    const { board } = await this.d.readBoard(boardId);
+    const queue = resolveRoles(board).queue;
+    const queueColumn = board.columns.find((c) => c.id === queue);
+    if (!queueColumn) throw new AutopilotError('This board has no queue column: choose one in Board settings > Columns first.', 'invalid_input');
+    return { meta, projectId: meta.projectId, queueColumn };
+  }
+
+  /** `setEnabled` opens its question for this board (the first time it is switched on). Throws when it cannot be. */
+  async setEnabledAsks(boardId: string, enabled: boolean): Promise<boolean> {
+    if (!enabled || this.state.boards.includes(boardId) || this.state.confirmed.includes(boardId)) return false;
+    await this.canSwitchOn(boardId);
+    return true;
+  }
+
   /**
    * Switch a board on or off (the user's path only: IPC `autopilot.setEnabled`). On needs a board
    * of an open, trusted project with a queue column, and the person's yes the first time.
@@ -604,19 +626,11 @@ export class AutopilotService {
       return this.status(boardId, true);
     }
     if (was) return this.status(boardId, true);
-    const meta = this.d.metaOf(boardId);
-    if (!meta || meta.kind !== 'board') throw new AutopilotError('Autopilot runs on kanban boards only.', 'invalid_input');
-    const project = meta.projectId ? this.d.project(meta.projectId) : undefined;
-    if (!meta.projectId || !project) throw new AutopilotError('Autopilot needs a board of an open project: agents work in that project.', 'invalid_input');
-    if (!project.trusted) throw new AutopilotError('Autopilot runs only on boards of trusted projects. Trust the project first.', 'forbidden');
-    const { board } = await this.d.readBoard(boardId);
-    const queue = resolveRoles(board).queue;
-    const queueColumn = board.columns.find((c) => c.id === queue);
-    if (!queueColumn) throw new AutopilotError('This board has no queue column: choose one in Board settings > Columns first.', 'invalid_input');
-    if (!this.state.confirmed.includes(boardId)) {
+    const { meta, projectId, queueColumn } = await this.canSwitchOn(boardId);
+    if (!this.state.confirmed.includes(boardId) || confirmOwed()) {
       const s = this.d.settings();
       const pool = this.pool();
-      const { mode } = await this.startPlan(meta.projectId, pool.members[0]!);
+      const { mode } = await this.startPlan(projectId, pool.members[0]!);
       const members = pool.members.map((m) => ({ provider: m.provider, label: poolMemberLabel(s.accounts, m) }));
       const ok = await this.d.confirmEnable({
         boardTitle: meta.title,

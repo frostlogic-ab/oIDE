@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { AgentSummary, AutopilotRuns, Settings, type AutopilotBoardStatus, type AutopilotStatus, type OideBridge } from '@oide/protocol';
+import { PHONE_QUERY } from '@oide/ui';
 import { installFallbackBridge } from '../../lib/bridge';
 import { agents as fxAgents, settings as fxSettings } from '../../lib/mock/fixtures';
 import { connectAutopilot, useAutopilot } from '../../stores/autopilot';
@@ -19,6 +20,9 @@ function withReviewer(on: boolean) {
   useSettings.setState({ settings: Settings.parse(s) });
 }
 
+/** A phone's window: `usePhone` and `isPhone` say yes. */
+const onPhone = () => vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === PHONE_QUERY, addEventListener: () => {}, removeEventListener: () => {} }));
+
 const graph = () => screen.getByTestId('line-graph');
 const nodeButton = (title: string) => within(graph()).getByRole('button', { name: new RegExp(`^${title},`) });
 
@@ -30,6 +34,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   delete (window as { oide?: unknown }).oide;
   useAgents.setState({ byId: {}, order: [] });
   useAutopilot.setState({ loaded: false, paused: false, boards: {} });
@@ -359,5 +364,104 @@ describe('Autopilot screen, whether it is on and why it waits', () => {
     render(<AutopilotScreen />);
     expect((await screen.findByRole('alert')).textContent).toContain('Couldn’t read whether Autopilot is on: store is locked');
     expect(screen.queryByText(/Autopilot is off/)).toBeNull();
+  });
+});
+
+describe('Autopilot screen on a phone', () => {
+  // A sheet's entry in the browser's history goes a moment after it (lib/backStep.ts).
+  afterEach(async () => {
+    cleanup();
+    await new Promise((r) => setTimeout(r, 0));
+    await waitFor(() => expect(window.history.state?.oideBackSteps ?? 0).toBe(0));
+  });
+
+  const column = () => screen.getByTestId('line-column');
+  const stage = (title: string) => within(column()).getByRole('button', { name: new RegExp(`^${title}, run by`) });
+  const arrow = (id: string) => column().querySelector(`[data-edge="${id}"]`)!;
+  beforeEach(onPhone);
+
+  it('is one column of every stage in flow order, the arrows written on the stage they leave with their numbers', async () => {
+    mockRuns(() => RUNS);
+    render(<AutopilotScreen />);
+    await waitFor(() => expect(stage('Build').textContent).toContain('3 runs · median 40m'));
+    expect(screen.queryByTestId('line-graph')).toBeNull();
+    expect([...column().querySelectorAll('[data-node]')].map((b) => b.getAttribute('data-node'))).toEqual(['approved', 'dispatch', 'setup', 'build', 'checks', 'review', 'needs_you', 'verified', 'landing', 'shipped', 'closed']);
+    expect(stage('Review').getAttribute('aria-label')).toMatch(/, off$/);
+    expect(within(column()).getByRole('group', { name: 'Gate' }).querySelectorAll('[data-node]')).toHaveLength(2);
+    const lines = (title: string) => within(within(column()).getByRole('list', { name: `From ${title}` })).getAllByRole('listitem').map((li) => li.textContent);
+    expect(lines('Checks')).toEqual([
+      'Goes on to Verified',
+      'Sends back to Build, 2 times · at most 3 rounds',
+      'Hands over to Needs you, 1 time',
+      'Sends back to Build, 1 time · step not recorded',
+    ]);
+    expect(lines('Landing')).toEqual(['Sends back to Build · conflicts or a failed re-check', 'Ends in Closed · discarded or archived']);
+    // Between two blocks only the count shows; its name says the rest.
+    expect(within(column()).getByRole('button', { name: 'Goes on to Checks, 3 runs' }).textContent).toContain('3 runs');
+  });
+
+  it('a stage opens its sheet, Close shows the line, and the same stage opens it again', () => {
+    render(<AutopilotScreen />);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    fireEvent.click(stage('Checks'));
+    const sheet = screen.getByRole('dialog', { name: 'Checks' });
+    expect(within(sheet).getAllByRole('switch').length).toBeGreaterThan(0);
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Close' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    fireEvent.click(stage('Checks'));
+    expect(screen.getByRole('dialog', { name: 'Checks' })).toBeTruthy();
+  });
+
+  it('a send-back line opens the arrow’s details; another arrow’s number lists the runs that took it', async () => {
+    mockRuns(() => RUNS);
+    render(<AutopilotScreen />);
+    await waitFor(() => expect(arrow('checks-build').textContent).toContain('2 times'));
+    fireEvent.click(arrow('checks-build'));
+    expect(useRouter.getState().route.params).toEqual({ edge: 'checks-build' });
+    const sheet = screen.getByRole('dialog', { name: 'Checks sends back to Build' });
+    expect(within(sheet).getByRole('combobox', { name: 'Send back at most' })).toBeTruthy();
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Close' }));
+    fireEvent.click(arrow('checks-needs_you'));
+    expect(useRouter.getState().route.params).toMatchObject({ tab: 'runs', took: 'checks-needs_you' });
+    expect(screen.getByRole('dialog', { name: 'Runs' })).toBeTruthy();
+    // An arrow nothing took is text.
+    expect(arrow('landing-closed').tagName).toBe('DIV');
+  });
+
+  it('counts the agents on their stage; its sheet lists them by title and status, and one opens in Focus', () => {
+    const running = liveAgent('a-run', 'Tokens per card', 'running');
+    const asking = liveAgent('a-ask', 'Invoice rounding', 'needs-permission');
+    useAgents.setState({ byId: { [running.id]: running, [asking.id]: asking }, order: [running.id, asking.id] });
+    render(<AutopilotScreen />);
+    expect(stage('Build').getAttribute('aria-label')).toMatch(/, 2 agents here$/);
+    fireEvent.click(stage('Build'));
+    const agents = within(within(screen.getByRole('dialog', { name: 'Build' })).getByRole('list', { name: 'Agents in Build' })).getAllByRole('button');
+    expect(agents.map((b) => b.textContent)).toEqual(['Tokens per cardRunning', 'Invoice roundingNeeds permission']);
+    fireEvent.click(agents[1]!);
+    expect(useRouter.getState().route).toEqual({ screen: 'focus', params: { agentId: 'a-ask' } });
+  });
+
+  it('a stage in the route opens its sheet (Back from Settings, the orchestrator); another range does not', () => {
+    useRouter.setState({ route: { screen: 'autopilot', params: { node: 'build' } } });
+    render(<AutopilotScreen />);
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Build' })).getByRole('button', { name: 'Close' }));
+    fireEvent.click(screen.getByRole('radio', { name: '30 days' }));
+    expect(useRouter.getState().route.params).toEqual({ node: 'build', range: '30d' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    act(() => useRouter.getState().navigate('autopilot', { node: 'landing' }));
+    expect(screen.getByRole('dialog', { name: 'Landing' })).toBeTruthy();
+  });
+
+  it('says why it waits under the board’s line, once', async () => {
+    const status: AutopilotStatus = {
+      paused: false,
+      boards: [{ boardId: 'b1', title: 'Backlog', projectId: 'oide', queueName: 'Ready', enabled: true, holding: 'usage_ceiling', usage: 0.84, next: 'c1', nextTitle: 'Tokens per card', eligible: 1, waiting: 0, unapproved: 0, running: 0, startsToday: 0 }],
+    };
+    const invoke = vi.fn(async (command: string) => (command === 'autopilot.runs' ? EMPTY_RUNS : command === 'autopilot.status' ? status : command === 'artifacts.list' ? [] : null));
+    installFallbackBridge({ invoke: invoke as unknown as OideBridge['invoke'], on: () => () => {}, platform: 'win32' });
+    render(<AutopilotScreen />);
+    expect((await screen.findByTestId('autopilot-board-reason')).textContent).toContain('Plan usage 84%, ceiling 80%.');
+    await screen.findByText('No Autopilot runs in the last 7 days');
+    expect(screen.queryByRole('list', { name: 'Why nothing has started' })).toBeNull();
   });
 });

@@ -68,7 +68,7 @@ export function AutopilotPoolPicker({ settings, info, labelledBy }: { settings: 
         {candidates.map((c) => {
           const isLast = checked.length === 1 && checked[0] === c.key;
           return (
-            <label key={c.key} className={cn('flex gap-2 items-start', isLast ? 'cursor-not-allowed' : 'cursor-pointer')}>
+            <label key={c.key} className={cn('flex gap-2 items-start touch:min-h-11 touch:py-1.5 box-border', isLast ? 'cursor-not-allowed' : 'cursor-pointer')}>
               <input
                 type="checkbox"
                 className="accent-accent mt-[3px]"
@@ -95,7 +95,7 @@ export function AutopilotPoolPicker({ settings, info, labelledBy }: { settings: 
         {AUTOPILOT_PICKS.map((p) => {
           const off = p !== 'spawn_default' && checked.length < 2;
           return (
-            <label key={p} className={cn('flex gap-2 items-start', off ? 'cursor-not-allowed opacity-60' : 'cursor-pointer')}>
+            <label key={p} className={cn('flex gap-2 items-start touch:min-h-11 touch:py-1.5 box-border', off ? 'cursor-not-allowed opacity-60' : 'cursor-pointer')}>
               <input type="radio" name={`${base}-pick`} className="accent-accent mt-[3px]" value={p} checked={pick === p} disabled={off} aria-describedby={`${base}-${p}`} onChange={() => choose(p)} />
               <span className="flex flex-col min-w-0">
                 <span className="text-[13px] text-ink">{PICK_LABELS[p]}</span>

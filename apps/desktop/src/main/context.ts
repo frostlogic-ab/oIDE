@@ -1,5 +1,5 @@
 import type { BrowserWindow } from 'electron';
-import type { AgentEvent, IpcResult, WindowOpenTrigger } from '@oide/protocol';
+import type { AgentEvent, CommandName, IpcResult, WindowOpenTrigger } from '@oide/protocol';
 import type { Emit, FrameBatcher } from './ipc/emit.js';
 import type { Logger } from './ipc/router.js';
 import type { ReliabilityContext, StartupTimer } from './reliability/index.js';
@@ -74,4 +74,9 @@ export interface MainContext {
    * router is built: the orchestrator's `oide_invoke` (ADR 0059). Absent in tests and before then.
    */
   invoke?(request: { command: string; input?: unknown }): Promise<IpcResult<unknown>>;
+  /**
+   * True when this command with this (parsed) input is certain to ask the person in its own native dialog before it
+   * changes anything (main/ipc/own-dialog.ts), set with the handlers. Absent in tests and before then.
+   */
+  opensOwnDialog?(command: CommandName, input: unknown): Promise<boolean>;
 }

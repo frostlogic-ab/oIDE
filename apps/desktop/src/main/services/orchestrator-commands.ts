@@ -30,6 +30,7 @@ import {
 // The source of the command registry, bundled as text: each command's JSDoc is its description for `oide_commands`.
 import IPC_SOURCE from '../../../../../packages/protocol/src/ipc.ts?raw';
 import { IpcError } from '../ipc/router.js';
+import { watchConfirms } from '../security/confirm.js';
 import type { ConfirmResult } from './orchestrator-approvals.js';
 import { PICKER_WINDOW_TAKEN_REFUSAL, type OrchestratorDriveService } from './orchestrator-drive.js';
 
@@ -42,6 +43,8 @@ import { PICKER_WINDOW_TAKEN_REFUSAL, type OrchestratorDriveService } from './or
  *   same handler, the same output or error, and the events it raises reach the window as usual. Bad input is
  *   answered by the router itself (the window's exact message) before any countdown. A command in `CONFIRM_COMMANDS`
  *   (for its input) runs only after the approval countdown, whose line names what it changes (`nameOf`); one in `ORCHESTRATOR_LEFT_OUT` is refused with its reason.
+ *   When the command is certain to ask in its own native dialog (`opensOwnDialog`), that is the one question and no
+ *   countdown runs. A no in any dialog the command opened comes back refused, with `DIALOG_DECLINED`.
  *   An `artifacts.boardApply` batch that would approve a card (ADR 0037: into the queue column, or an approved card
  *   changed there) also waits for the countdown, checked on the board as it is now (`boardApplyApproval`).
  * - In a turn the person's words did not start, that batch and `artifacts.boardApprove` are refused, before any
@@ -61,6 +64,15 @@ export interface OrchestratorCommandsDeps {
   dispatch(request: { command: string; input?: unknown }): Promise<IpcResult<unknown>>;
   /** The approval countdown (`ConfirmationService.confirm` for a command). */
   confirm(label: string, signal?: AbortSignal): Promise<ConfirmResult>;
+  /**
+   * True when the command is certain to ask the person in its own native dialog now, and someone can see it
+   * (`main/ipc/own-dialog.ts`): that dialog is then the only question. Unset: every risky command counts down.
+   */
+  opensOwnDialog?(command: CommandName, input: unknown): Promise<boolean>;
+  /** Such a dialog is about to open instead of a countdown: `label` is the line the countdown would have had. */
+  asksInDialog?(label: string): void;
+  /** A command's native dialog opened and waits for the person; the function it returns is told their answer. */
+  dialogOpened?(): (ok: boolean) => void;
   /** The title of the agent, artifact or project a command is about, for the countdown's line. May throw for an unknown id. */
   nameOf?: ConfirmNameOf;
   /** Bypass all permissions is on: `oide_commands` marks no command with a countdown, as none runs. */
@@ -95,6 +107,9 @@ export const COUNTDOWN_REFUSALS = {
   'denied-no-ui': { code: 'denied-no-ui', message: 'It did not run: no oIDE window was open to show the countdown, and no voice session could say it. Say so.' },
   aborted: { code: 'aborted', message: 'The call was cancelled before it ran.' },
 } as const;
+
+/** Added to the command's own error when the person said no in its native dialog. */
+export const DIALOG_DECLINED = "The person did not say yes in oIDE's dialog, so it did not run. Do not try again; ask them what they want.";
 
 /** What the orchestrator is told when a turn the person did not start would approve work. */
 export const NOT_ASKED_INVOKE_REFUSAL = {
@@ -135,6 +150,12 @@ function handedOffBy(command: CommandName, input: unknown, output: unknown): str
     default:
       return [];
   }
+}
+
+/** Commands that answer a no in their dialog as a success (the window just stays as it is): true for that answer. */
+function saysDeclined(command: CommandName, output: unknown): boolean {
+  if (command === 'agents.deletePermanently') return !(output as CommandOutput<'agents.deletePermanently'>).deleted;
+  return command === 'shell.openLink' && !(output as CommandOutput<'shell.openLink'>).opened;
 }
 
 function isCommand(name: string): name is CommandName {
@@ -196,17 +217,43 @@ export class OrchestratorCommandsService implements OrchestratorCommandsBackend 
     // The board may have changed while the drive rested.
     if (approves && !fromPerson) return this.notAsked(command);
     const label = picker ?? approves ?? confirmationFor(command, parsed.data, this.nameOf);
-    if (label) {
+    // Asked last, right before it runs: what the dialog depends on may have changed while the drive rested.
+    const ownDialog = label !== undefined && !picker && !approves && (await this.d.opensOwnDialog?.(command, parsed.data)) === true;
+    if (label && ownDialog) {
+      if (signal?.aborted) return this.done(command, { ok: false, error: { ...COUNTDOWN_REFUSALS.aborted } });
+      this.d.asksInDialog?.(label);
+    } else if (label) {
       const result = await this.d.confirm(label, signal);
       if (result !== 'allowed') return this.done(command, { ok: false, error: { ...COUNTDOWN_REFUSALS[result] } });
       // The person went on working in the window while the countdown ran: no picker over that.
       if (taken()) return this.done(command, { ok: false, error: { ...PICKER_WINDOW_TAKEN_REFUSAL } });
     }
-    const result = await this.d.dispatch({ command, input: input.input });
+    const result = await this.run(command, input.input, ownDialog);
     if (result.ok) for (const id of handedOffBy(command, parsed.data, result.value)) this.d.handedOff?.(id);
     if (result.ok && plan) await this.d.drive?.after(mode, driveHighlightAfter(plan, command, result.value));
     const answer: IpcResult<unknown> = result.ok ? { ok: true, value: await this.answer(command, input, parsed.data, result.value) } : result;
     return this.done(command, answer, this.d.drive ? mode : undefined, input.full === true && hasShortAnswer(command));
+  }
+
+  /** Runs it through the router, and reports a no in a native dialog it opened as refused. `owed`: no countdown ran, so it must ask. */
+  private async run(command: CommandName, input: unknown, owed: boolean): Promise<IpcResult<unknown>> {
+    let declined = false;
+    let over = false;
+    const watch = () => {
+      // Work the command left running in the background asks for itself.
+      if (over) return () => undefined;
+      const answered = this.d.dialogOpened?.();
+      return (ok: boolean) => {
+        if (!ok) declined = true;
+        answered?.(ok);
+      };
+    };
+    const r = await watchConfirms(watch, () => this.d.dispatch({ command, input }), owed);
+    over = true;
+    if (!declined) return r;
+    // A no to a later question (the checks, after Merge into main was saved) leaves a success: its output says so.
+    if (!r.ok) return { ok: false, error: { ...r.error, message: `${r.error.message} ${DIALOG_DECLINED}` } };
+    return saysDeclined(command, r.value) ? { ok: false, error: { code: 'forbidden', message: DIALOG_DECLINED } } : r;
   }
 
   /** What the orchestrator reads of a command's output: one part of the settings, the short answer, or all of it. */

@@ -27,8 +27,8 @@ vi.mock('../../lib/web/bridge', async (importOriginal) => ({
   },
 }));
 
-const { OrchestratorPanel, WAITING_MARK } = await import('./OrchestratorPanel');
-const { useOrchestrator } = await import('../../stores/orchestrator');
+const { DIALOG_WAITS, OrchestratorPanel, WAITING_MARK } = await import('./OrchestratorPanel');
+const { orchestratorLook, useOrchestrator } = await import('../../stores/orchestrator');
 const { useAgents } = await import('../../stores/agents');
 const { useRouter } = await import('../../stores/router');
 const { useSettings } = await import('../../stores/settings');
@@ -80,6 +80,25 @@ describe('OrchestratorPanel: words that wait for the running turn', () => {
     });
     expect(transcript().queryByText(WAITING_MARK)).toBeNull();
     expect(transcript().getAllByText('Also research how other editors sync.')).toHaveLength(1);
+  });
+});
+
+describe('OrchestratorPanel: a native dialog waits', () => {
+  it('says so in place of Working, also once the turn was stopped, until the dialog is answered', () => {
+    render(<OrchestratorPanel variant="sidebar" />);
+    expect(transcript().getByText('Working…')).toBeTruthy();
+    expect(DIALOG_WAITS).toBe('Waiting for your answer in the dialog');
+    for (const state of ['working', 'idle'] as const) {
+      act(() => useOrchestrator.getState().setStatus(status({ state, dialog: true })));
+      expect(transcript().getByText(DIALOG_WAITS)).toBeTruthy();
+      expect(transcript().queryByText('Working…')).toBeNull();
+      // Said to screen readers in the header, and the top bar button shows its amber badge.
+      expect(screen.getByText('Waits for you').getAttribute('aria-live')).toBe('polite');
+      expect(orchestratorLook(useOrchestrator.getState())).toBe('confirm');
+    }
+    act(() => useOrchestrator.getState().setStatus(status()));
+    expect(transcript().queryByText(DIALOG_WAITS)).toBeNull();
+    expect(transcript().getByText('Working…')).toBeTruthy();
   });
 });
 

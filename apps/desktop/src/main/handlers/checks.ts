@@ -1,7 +1,7 @@
 import type { ProjectCheck } from '@oide/protocol';
 import type { MainContext } from '../context.js';
 import { IpcError, type IpcRouter } from '../ipc/router.js';
-import { confirmNative, safeDialogText } from '../security/confirm.js';
+import { confirmNative, confirmOwed, safeDialogText } from '../security/confirm.js';
 import { checksHash } from '../services/checks.js';
 import type { Services } from '../services/index.js';
 
@@ -59,6 +59,21 @@ export async function askToAcceptChecks(s: Services, ctx: MainContext, project: 
   checksInForce(s, ctx, project.id);
 }
 
+/** `checks.accept` opens its dialog for this call: the list is the one that was shown, and there is something to accept. */
+export async function acceptAsks(s: Services, { projectId, hash }: { projectId: string; hash: string }): Promise<boolean> {
+  s.projects.require(projectId);
+  const cur = await s.checks.forProject(projectId);
+  return cur.trusted && cur.hash === hash && cur.checks.length > 0;
+}
+
+/** Unchanged from what is accepted (or emptied): nothing new will run, so `checks.save` asks nothing. */
+const saveRunsNew = (s: Services, projectId: string, checks: readonly ProjectCheck[]) => checks.length > 0 && checksHash(checks) !== s.checks.acceptedHash(projectId);
+
+/** `checks.save` opens its dialog for this call. */
+export function saveAsks(s: Services, { projectId, checks }: { projectId: string; checks: readonly ProjectCheck[] }): boolean {
+  return s.projects.require(projectId).trusted && saveRunsNew(s, projectId, checks);
+}
+
 /** checks.* (measured checks, wiki verification.md). */
 export function registerChecksHandlers(router: IpcRouter, s: Services, ctx: MainContext): void {
   const c = s.checks;
@@ -75,8 +90,7 @@ export function registerChecksHandlers(router: IpcRouter, s: Services, ctx: Main
   router.register('checks.save', async ({ projectId, checks }) => {
     const p = s.projects.require(projectId);
     if (!p.trusted) throw new IpcError('Checks run only in trusted projects. Trust the project first.', 'forbidden');
-    // Unchanged from what is accepted (or emptied): nothing new will run, so no question.
-    if (checks.length && checksHash(checks) !== c.acceptedHash(projectId)) await confirmChecks(ctx, p.name, checks);
+    if (saveRunsNew(s, projectId, checks) || confirmOwed()) await confirmChecks(ctx, p.name, checks);
     const r = await c.save(projectId, checks);
     checksInForce(s, ctx, projectId);
     return r;

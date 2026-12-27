@@ -17,7 +17,7 @@ The Autopilot screen (in the rail, after Source control) draws the line an appro
 
 Its heading says whether Autopilot is on: each such board's state (what starts next, or why it waits), Resume while paused, or the boards to open when off.
 
-Over a range (7 days, 30 days, a year) it shows past runs: how many reached each stage and their median time, the bottleneck (most time) shaded, and how often each loop was taken ("Sent back · 7"). The Runs tab lists runs and traces one through the line. Live agents are markers on their stage. The Changes tab lists setting changes and compares runs before and after one. Each stage's inspector edits Settings' own rows in place.
+Over a range (7 days, 30 days, a year) it shows past runs: how many reached each stage and their median time, the bottleneck (most time) shaded, and how often each loop was taken ("Sent back · 7"). The Runs tab lists runs and traces one through the line. Live agents are markers on their stage. The Changes tab lists setting changes and compares runs before and after one. Each stage's inspector edits Settings' own rows in place. On a phone the line is one column; a tap on a stage opens its inspector, **Runs and changes** the two lists.
 
 Best for: finding the bottleneck ("Autopilot feels slow", "cards keep bouncing"), changing how agents operate and checking whether it helped.
 

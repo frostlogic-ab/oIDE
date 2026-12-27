@@ -107,8 +107,8 @@ export async function expectFieldText(scope: Page | Locator): Promise<void> {
 export async function expectFingerSize(control: Locator): Promise<void> {
   await control.scrollIntoViewIfNeeded();
   const height = await control.evaluate((el) => {
-    // A checkbox is pressed through its label.
-    const target = el instanceof HTMLInputElement && el.type === 'checkbox' ? (el.labels?.[0] ?? el) : el;
+    // A checkbox or a radio button is pressed through its label.
+    const target = el instanceof HTMLInputElement && ['checkbox', 'radio'].includes(el.type) ? (el.labels?.[0] ?? el) : el;
     const r = target.getBoundingClientRect();
     if (r.height >= 44) return r.height;
     const hits = (y: number) => target.contains(document.elementFromPoint(r.left + r.width / 2, y));

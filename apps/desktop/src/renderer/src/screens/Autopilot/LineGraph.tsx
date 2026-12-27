@@ -17,6 +17,35 @@ export function nodeLabel(n: LineGraphNode, stat?: string, changed?: boolean): s
   return [n.title, `run by ${n.runBy}`, ...n.chips, ...(n.off ? ['off'] : []), ...(stat ? [stat] : []), ...(changed ? ['shaped by the compared change'] : [])].join(', ');
 }
 
+/** Whose turn it is on a stage, how it did and what shapes it: a block's text, on the drawing and in the phone's column (`wrap`: nothing is cut). */
+export function StageText({ node: n, stat, selected, markersWidth, wrap = false }: { node: LineGraphNode; stat?: string | undefined; selected: boolean; markersWidth?: number | undefined; wrap?: boolean }) {
+  const cut = wrap ? undefined : 'truncate';
+  return (
+    <>
+      <span className="flex items-center gap-2 min-w-0" style={markersWidth ? { paddingRight: markersWidth } : undefined}>
+        <Icon name={LINE_ICONS[n.id]} size={15} className={n.off ? 'text-ink-4' : selected ? 'text-accent' : 'text-ink-3'} />
+        <span className={cn('font-semibold text-[13px]', cut, n.off ? 'text-ink-3' : 'text-ink')}>{n.title}</span>
+        {n.off && <span className="ml-auto shrink-0 text-[10.5px] font-semibold tracking-[0.06em] uppercase text-ink-3">Off</span>}
+      </span>
+      <span className={cn('text-[12px] text-ink-3', cut)}>{n.runBy}</span>
+      {stat && (
+        <span data-stat={n.id} className="text-[12px] text-ink-2 tabular-nums leading-normal">
+          {stat}
+        </span>
+      )}
+      {n.chips.length > 0 && (
+        <span className="flex flex-wrap gap-1 mt-0.5">
+          {n.chips.map((c) => (
+            <span key={c} className={cn('px-1.5 py-px rounded-[6px] text-[11px]', wrap ? 'min-w-0' : 'whitespace-nowrap', n.off ? 'border border-line-2 text-ink-3' : 'bg-selected text-ink-2')}>
+              {c}
+            </span>
+          ))}
+        </span>
+      )}
+    </>
+  );
+}
+
 /**
  * The line drawn top to bottom: one `<button>` per stage, in flow order, laid out by CSS grid (the gate's stages in a
  * group box), and one SVG overlay with the edges, routed from the buttons' measured boxes (ResizeObserver). Arrow keys
@@ -146,26 +175,7 @@ export function LineGraph({
             isSelected ? 'border-accent bg-selected' : traced ? 'border-accent' : n.off ? 'border-line-3 hover:border-line-hover' : 'border-line-2 hover:border-line-3',
           )}
         >
-          <span className="flex items-center gap-2 min-w-0" style={markers.length ? { paddingRight: (shown.length + (more ? 1.6 : 0)) * 16 } : undefined}>
-            <Icon name={LINE_ICONS[id]} size={15} className={n.off ? 'text-ink-4' : isSelected ? 'text-accent' : 'text-ink-3'} />
-            <span className={cn('font-semibold text-[13px] truncate', n.off ? 'text-ink-3' : 'text-ink')}>{n.title}</span>
-            {n.off && <span className="ml-auto shrink-0 text-[10.5px] font-semibold tracking-[0.06em] uppercase text-ink-3">Off</span>}
-          </span>
-          <span className="text-[12px] text-ink-3 truncate">{n.runBy}</span>
-          {stat && (
-            <span data-stat={id} className="text-[12px] text-ink-2 tabular-nums leading-normal">
-              {stat}
-            </span>
-          )}
-        {n.chips.length > 0 && (
-          <span className="flex flex-wrap gap-1 mt-0.5">
-            {n.chips.map((c) => (
-              <span key={c} className={cn('px-1.5 py-px rounded-[6px] text-[11px] whitespace-nowrap', n.off ? 'border border-line-2 text-ink-3' : 'bg-selected text-ink-2')}>
-                {c}
-              </span>
-            ))}
-          </span>
-        )}
+          <StageText node={n} stat={stat} selected={isSelected} markersWidth={markers.length ? (shown.length + (more ? 1.6 : 0)) * 16 : undefined} />
         </button>
         {markers.length > 0 && (
           <ul aria-label={`Agents in ${n.title}`} data-markers={id} className="absolute top-2 right-2 m-0 p-0 list-none flex items-center gap-0">

@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { AgentSummary, AutopilotRuns, LINE_NODES, Settings, type LineNode, type OideBridge } from '@oide/protocol';
+import { PHONE_QUERY } from '@oide/ui';
 import { installFallbackBridge } from '../../lib/bridge';
 import { agents as fxAgents, settings as fxSettings } from '../../lib/mock/fixtures';
 import { useAgents } from '../../stores/agents';
@@ -112,6 +113,9 @@ const RUNS = AutopilotRuns.parse({
 let invoke: ReturnType<typeof vi.fn>;
 const tracked = () => invoke.mock.calls.filter((c) => c[0] === 'telemetry.track').map((c) => c[1]);
 
+/** A phone's window: `usePhone` and `isPhone` say yes. */
+const onPhone = () => vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === PHONE_QUERY, addEventListener: () => {}, removeEventListener: () => {} }));
+
 const graph = () => screen.getByTestId('line-graph');
 const nodeButton = (title: string) => within(graph()).getByRole('button', { name: new RegExp(`^${title},`) });
 const inspector = () => screen.getByRole('complementary', { name: 'Inspector' });
@@ -149,6 +153,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   HTMLElement.prototype.getBoundingClientRect = rect;
   delete (window as { oide?: unknown }).oide;
   useAgents.setState({ byId: {}, order: [] });
@@ -327,5 +332,54 @@ describe('Autopilot screen › Runs', () => {
     act(() => useRouter.getState().goBack());
     fireEvent.click(within(within(inspector()).getByRole('region', { name: 'Run' })).getByRole('button', { name: 'Open card' }));
     expect(useRouter.getState().route).toEqual({ screen: 'artifacts', params: { artifactId: 'b1', open: true, cardId: 'c1' } });
+  });
+});
+
+describe('Autopilot screen › Runs on a phone', () => {
+  // A sheet's entry in the browser's history goes a moment after it (lib/backStep.ts).
+  afterEach(async () => {
+    cleanup();
+    await new Promise((r) => setTimeout(r, 0));
+    await waitFor(() => expect(window.history.state?.oideBackSteps ?? 0).toBe(0));
+  });
+
+  const sheet = () => screen.getByRole('dialog', { name: 'Runs' });
+  const line = () => screen.getByTestId('line-column');
+
+  it('opens without a stage, and shows the chosen run on the line until all runs are asked for again', async () => {
+    onPhone();
+    useRouter.setState({ route: { screen: 'autopilot', params: { by: 'any' } } });
+    render(<AutopilotScreen />);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Runs and changes' }));
+    fireEvent.click(await within(sheet()).findByRole('option', { name: /^Fix login/ }));
+    expect(within(sheet()).getByRole('list', { name: 'Timeline' }).textContent).toContain('sent back');
+    fireEvent.click(within(sheet()).getByRole('button', { name: 'Show on the line' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    const back = line().querySelector('[data-edge="checks-build"]')!;
+    expect(back.textContent).toBe('Sends back to Build, 2 times by this run');
+    expect(line().querySelector('[data-edge="review-build"]')!.textContent).toBe('Sends back to Build');
+    expect(line().querySelector('[data-node="needs_you"]')!.getAttribute('data-traced')).toBe('false');
+
+    fireEvent.click(within(screen.getByRole('region', { name: 'Run on the line' })).getByRole('button', { name: 'Show all runs' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(line().querySelector('[data-edge="checks-build"]')!.textContent).toContain('3 times');
+  });
+
+  it('filters by the arrow tapped, and a tap removes the filter', async () => {
+    onPhone();
+    useRouter.setState({ route: { screen: 'autopilot', params: { by: 'any' } } });
+    render(<AutopilotScreen />);
+    fireEvent.click(await waitFor(() => within(line()).getByRole('button', { name: /^Hands over to Needs you, 1 time/ })));
+    expect(within(sheet()).getAllByRole('option')).toHaveLength(1);
+    fireEvent.click(within(sheet()).getByRole('button', { name: /^Remove the filter/ }));
+    expect(within(sheet()).getAllByRole('option')).toHaveLength(3);
+  });
+
+  it('has no Show on the line beside the drawing', async () => {
+    render(<AutopilotScreen />);
+    await selectRun('Fix login');
+    expect(within(inspector()).queryByRole('button', { name: 'Show on the line' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Runs and changes' })).toBeNull();
   });
 });
