@@ -190,7 +190,7 @@ export interface Services {
   confirmations: ConfirmationService;
   /** Drive or background: the orchestrator's drive and the person's Pause, Go on and Stop. */
   drive: OrchestratorDriveService;
-  /** Which parts of voice run here: web mode has no cloud realtime voice. */
+  /** Which parts of voice run here. */
   voiceAvailable: VoiceAvailability;
   /** Voice in (ADR 0060): on-device speech-to-text in front of the orchestrator. */
   voice: VoiceInSetup;
@@ -1725,12 +1725,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   const voiceSetupLate: { current?: VoiceSetupService } = {};
   // Voice out (ADR 0061): the orchestrator's `say` lines and turn replies, spoken with Kokoro in the voice helper; the
   // audio goes to the window the person used last.
-  const voiceAvailable = voiceAvailability(platform.web === true);
-  // Where the cloud realtime voice does not run, a cloud mode in the settings must not silence replies or refuse to listen.
-  const voiceSettings = () => {
-    const o = settings.get().orchestrator;
-    return voiceAvailable.cloud ? o : { ...o, voiceMode: 'local' as const };
-  };
+  const voiceAvailable = voiceAvailability();
+  const voiceSettings = () => settings.get().orchestrator;
   const voiceOut = createVoiceOut({
     userDataDir: ctx.userDataDir,
     settings: voiceSettings,
@@ -1824,7 +1820,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     secrets,
     orchestratorBusy: () => orchestrator.busy(),
     paused,
-    emitRealtime: (e) => ctx.emit('realtime.event', e),
+    // Its sound goes to the window or tab that holds the voice session (`voice.open`); never to more than one.
+    emitRealtime: (e) => (ctx.emitActive ?? ctx.emit)('realtime.event', e),
     trackMode: (mode) => void ctx.telemetry?.service.track('orchestrator_voice_mode', { mode }),
     trackFallback: (props) => void ctx.telemetry?.service.track('orchestrator_realtime_fallback', props),
   });

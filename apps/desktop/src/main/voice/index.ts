@@ -80,6 +80,7 @@ export interface VoiceInSetupDeps {
   orchestratorBusy(): boolean;
   /** Notifications are paused (Do not disturb): the cloud voice says nothing aloud. */
   paused?(): boolean;
+  /** `realtime.event` when no window or tab holds the voice session (it gets them itself otherwise). */
   emitRealtime(e: RealtimeVoiceEvent): void;
   trackMode?(mode: OrchestratorVoiceMode): void;
   trackFallback?(props: { provider: OrchestratorRealtimeProvider; reason: RealtimeFallbackReason }): void;
@@ -175,15 +176,13 @@ export interface VoiceAvailability {
   out: boolean;
   /** The microphone and speech-to-text (voice in). */
   in: boolean;
-  /** The cloud realtime voice. Where it does not run, a cloud voice mode in the settings counts as local voice. */
-  cloud: boolean;
   /** The one offer that downloads both models (voice setup): only where both parts run. */
   setup: boolean;
 }
 
-/** Web mode listens and speaks with the server's own models; the cloud realtime voice is desktop only for now. */
-export function voiceAvailability(web: boolean): VoiceAvailability {
-  return { out: true, in: true, cloud: !web, setup: true };
+/** Every part runs on the desktop and on the web server alike. */
+export function voiceAvailability(): VoiceAvailability {
+  return { out: true, in: true, setup: true };
 }
 
 export interface VoiceOutSetupDeps {

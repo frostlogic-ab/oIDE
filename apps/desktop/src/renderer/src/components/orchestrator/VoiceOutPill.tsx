@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import { Button } from '@oide/ui';
 import { formatModelSize } from '@oide/protocol';
 import { oide } from '../../lib/bridge';
-import { browserAudioOut, connectVoiceOut, useVoiceOut, voiceOut, webAudioOut, type VoiceOutView } from '../../lib/voice/voiceOut';
+import { connectVoiceOut, sharedBrowserAudioOut, useVoiceOut, voiceOut, webAudioOut, type VoiceOutView } from '../../lib/voice/voiceOut';
 import { isWebMode, onWebConnectionChange } from '../../lib/web/bridge';
 import { useRealtimeVoice } from '../../lib/voice/realtimeVoice';
 import { orchestratorBusy, useOrchestrator } from '../../stores/orchestrator';
@@ -133,10 +133,10 @@ export function VoiceOutHost() {
   const setup = useVoiceSetup((s) => !!s.status?.download);
 
   useEffect(() => {
-    const browser = isWebMode() ? browserAudioOut() : undefined;
+    const browser = isWebMode() ? sharedBrowserAudioOut() : undefined;
     const disconnect = connectVoiceOut({
       bridge: oide,
-      audio: browser ?? webAudioOut(),
+      audio: browser?.out ?? webAudioOut(),
       // Esc twice counts while a turn runs, and while the cloud realtime voice is connected (wiki realtime-voice.md).
       busy: () => orchestratorBusy(useOrchestrator.getState().status) || useRealtimeVoice.getState().active,
       // The orchestrator button's speaking look (listening wins: the person is talking).
@@ -159,7 +159,7 @@ export function VoiceOutHost() {
     return () => {
       offConnection();
       disconnect();
-      browser?.dispose();
+      browser?.release();
     };
   }, []);
 

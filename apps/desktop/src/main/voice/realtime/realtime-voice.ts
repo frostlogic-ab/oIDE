@@ -12,6 +12,7 @@ import {
   type VoiceEvent,
 } from '@oide/protocol';
 import { secretKeys, type SecretStore } from '@oide/store';
+import type { BrowserTab } from '../../context.js';
 import { adapterFor, REALTIME_DEFAULT_MODELS, REALTIME_ENDPOINTS, type ProviderEvent, type RealtimeAdapter, type RealtimeEndpoint } from './providers.js';
 
 /**
@@ -29,6 +30,8 @@ import { adapterFor, REALTIME_DEFAULT_MODELS, REALTIME_ENDPOINTS, type ProviderE
  * - A missing or refused key, or a provider it cannot reach, falls back to local voice (`fallback`): a toast, a
  *   spoken line (`speak-locally`), telemetry with the reason, and the session's audio so far is handed back to local
  *   speech-to-text. A reply it took but could not say before the connection closed is said with local voice too.
+ * - One window or browser tab hears it (`speaker`): the one that holds the voice session, or held the last one. When it
+ *   closes or drops, the connection closes too: nobody would hear the answer, and it is billed.
  * - While notifications are paused (`paused`, Do not disturb) the person can still talk to it, but nothing is said: the
  *   window gets no `audio` and no `speak-locally`, and the model gets no replies to say. `pause()` when one starts.
  *
@@ -69,13 +72,13 @@ export interface RealtimeVoiceDeps {
   settings(): OrchestratorSettings;
   /** The secret store: the realtime voice key is read here only (`voice:<provider>`). */
   secrets: Pick<SecretStore, 'get' | 'has'>;
-  /** `orchestrator.send(text, 'voice')`. */
-  send(text: string): Promise<void>;
+  /** `orchestrator.send(text, 'voice', tab)`; `tab`: the id of the browser tab the person spoke in (web mode). */
+  send(text: string, tab?: string): Promise<void>;
   /** Notifications are paused (Do not disturb): nothing is said aloud. */
   paused?(): boolean;
   /** True while the orchestrator works on a turn (the connection stays open to say its answer). */
   orchestratorBusy(): boolean;
-  /** `realtime.event` to the window. */
+  /** `realtime.event` when the session came with no `speaker`. */
   emit(e: RealtimeVoiceEvent): void;
   /** `voice.event` to the window (the provider's input transcript, shown in the listening pill). */
   voiceEvent(e: VoiceEvent): void;
@@ -115,6 +118,8 @@ class Connection {
   responding = false;
   /** A response is due once the current one ends (OpenAI refuses two at once). */
   respondDue = false;
+  /** The response under way was meant for another window or tab: its sound is dropped. */
+  muted = false;
   /** When the person last stopped talking (linger), and when anything last happened. */
   detachedAt = 0;
   lastActivity = 0;
@@ -133,6 +138,9 @@ export class RealtimeVoiceService {
   /** Providers that fell back: sessions go to local voice until `until` (or the key changes). */
   private readonly down = new Map<OrchestratorRealtimeProvider, { reason: RealtimeFallbackReason; until: number }>();
   private keyWords: string[] = [];
+  /** The window or tab that hears the voice. Kept after the connection closed (its last words may still play). */
+  private speaker: BrowserTab | undefined;
+  private leaveSpeaker: (() => void) | undefined;
 
   constructor(private readonly d: RealtimeVoiceDeps) {}
 
@@ -146,8 +154,9 @@ export class RealtimeVoiceService {
     return mode;
   }
 
-  /** Open (or reuse) the connection for a voice session; `initial` is audio heard before it. */
-  open(sessionId: string, link: RealtimeLink, initial: Float32Array[] = []): void {
+  /** Open (or reuse) the connection for a voice session; `initial` is audio heard before it, `speaker` hears the answer. */
+  open(sessionId: string, link: RealtimeLink, initial: Float32Array[] = [], speaker?: BrowserTab): void {
+    this.speakTo(speaker);
     const got = this.acquire();
     if (typeof got === 'string') return link.fallback(initial, got);
     const c = got;
@@ -199,9 +208,10 @@ export class RealtimeVoiceService {
    * words after the wake word go to the model, as text. `fallback` runs when the provider is not available (the words
    * then go to the orchestrator directly).
    */
-  ask(text: string, fallback: () => void): void {
+  ask(text: string, fallback: () => void, speaker?: BrowserTab): void {
     const t = text.trim();
     if (!t) return;
+    this.speakTo(speaker);
     const got = this.acquire();
     if (typeof got === 'string') return fallback();
     got.lastActivity = this.now();
@@ -237,7 +247,7 @@ export class RealtimeVoiceService {
    */
   pause(): void {
     if (this.conn) this.conn.pending = this.conn.pending.filter((p) => p.from === 'person');
-    this.d.emit({ kind: 'audio-stop' });
+    this.emit({ kind: 'audio-stop' });
   }
 
   /** Esc twice, the orchestrator stopped: close the connection now and stop the voice. */
@@ -258,13 +268,38 @@ export class RealtimeVoiceService {
 
   dispose(): void {
     this.closeAll();
+    this.leaveSpeaker?.();
   }
 
   // ------------------------------------------------------------------ internals
 
+  private emit(e: RealtimeVoiceEvent): void {
+    if (this.speaker) this.speaker.emit('realtime.event', e);
+    else this.d.emit(e);
+  }
+
+  /**
+   * The person talks in this window or tab now: it alone hears the voice. The one before falls silent, and the rest of an
+   * answer meant for it is dropped.
+   */
+  private speakTo(speaker: BrowserTab | undefined): void {
+    if (speaker === this.speaker) return;
+    const c = this.conn;
+    if (this.speaker) {
+      this.emit({ kind: 'audio-stop' });
+      if (c) this.emit({ kind: 'connection', provider: c.provider, state: 'closed' });
+    }
+    this.leaveSpeaker?.();
+    this.speaker = speaker;
+    this.leaveSpeaker = speaker?.onGone(() => this.closeAll());
+    if (!c) return;
+    c.muted = c.responding;
+    this.emit({ kind: 'connection', provider: c.provider, state: c.state === 'ready' ? 'open' : 'connecting' });
+  }
+
   /** Something the window says aloud: dropped while notifications are paused. */
   private aloud(e: Extract<RealtimeVoiceEvent, { kind: 'audio' | 'speak-locally' }>): void {
-    if (!this.d.paused?.()) this.d.emit(e);
+    if (!this.d.paused?.()) this.emit(e);
   }
 
   /** The connection for the chosen provider: the open one, or a new one; a fallback reason when there can be none. */
@@ -335,7 +370,7 @@ export class RealtimeVoiceService {
     ws.binaryType = 'arraybuffer';
     const c = new Connection(provider, config, adapter, ws);
     this.conn = c;
-    this.d.emit({ kind: 'connection', provider, state: 'connecting' });
+    this.emit({ kind: 'connection', provider, state: 'connecting' });
     c.readyTimer = setTimeout(() => {
       if (c.state === 'connecting') void this.failConnection(c, 'unreachable');
     }, READY_TIMEOUT_MS);
@@ -360,7 +395,7 @@ export class RealtimeVoiceService {
         if (c.state !== 'connecting') return;
         c.state = 'ready';
         if (c.readyTimer) clearTimeout(c.readyTimer);
-        this.d.emit({ kind: 'connection', provider: c.provider, state: 'open' });
+        this.emit({ kind: 'connection', provider: c.provider, state: 'open' });
         const s = c.session;
         if (s) {
           for (const chunk of s.buffered.splice(0)) this.sendAll(c, c.adapter.audio(chunk));
@@ -372,11 +407,12 @@ export class RealtimeVoiceService {
       }
       case 'audio':
         c.lastActivity = this.now();
+        if (c.muted) return;
         for (const pcm of splitBase64(e.pcm, REALTIME_AUDIO_CHUNK_MAX)) this.aloud({ kind: 'audio', pcm, rate: e.rate });
         return;
       case 'interrupted':
         // Barge-in: the provider heard the person over its voice and stopped; the window stops playing.
-        this.d.emit({ kind: 'audio-stop' });
+        this.emit({ kind: 'audio-stop' });
         return;
       case 'input-transcript': {
         const text = e.text.trim();
@@ -391,9 +427,11 @@ export class RealtimeVoiceService {
         return this.onToolCall(c, e);
       case 'response-started':
         c.responding = true;
+        c.muted = false;
         return;
       case 'response-done':
         c.responding = false;
+        c.muted = false;
         c.lastActivity = this.now();
         if (c.pending.length) this.flushPending(c);
         else if (c.respondDue) {
@@ -421,7 +459,9 @@ export class RealtimeVoiceService {
     else if (!text) output = JSON.stringify({ ok: false, error: 'The text is empty.' });
     else {
       // Not awaited: the orchestrator may need a few seconds to start; its reply comes back through `relay`.
-      void this.d.send(text.slice(0, 20_000)).catch((err: unknown) => {
+      const words = text.slice(0, 20_000);
+      const tab = this.speaker?.id;
+      void (tab ? this.d.send(words, tab) : this.d.send(words)).catch((err: unknown) => {
         this.d.log?.('realtime voice: orchestrator_send failed', (err as Error)?.message);
         const line = `The orchestrator could not take that request: ${String((err as Error)?.message ?? err).slice(0, 300)}`;
         if (!this.relay(line)) this.aloud({ kind: 'speak-locally', text: line });
@@ -526,7 +566,7 @@ export class RealtimeVoiceService {
   private fallBack(provider: OrchestratorRealtimeProvider, reason: RealtimeFallbackReason, speak: boolean): void {
     const forever = reason === 'missing-key' || reason === 'refused';
     this.down.set(provider, { reason, until: forever ? Number.POSITIVE_INFINITY : this.now() + RETRY_AFTER_MS });
-    this.d.emit({ kind: 'fallback', provider, reason });
+    this.emit({ kind: 'fallback', provider, reason });
     this.d.track?.({ provider, reason });
     this.d.log?.('realtime voice: falling back to local voice', reason);
     if (speak) this.aloud({ kind: 'speak-locally', text: realtimeFallbackMessage(provider, reason).spoken });
@@ -549,8 +589,8 @@ export class RealtimeVoiceService {
       /* already closed */
     }
     if (this.conn === c) this.conn = undefined;
-    if (stopVoice) this.d.emit({ kind: 'audio-stop' });
-    this.d.emit({ kind: 'connection', provider: c.provider, state: 'closed' });
+    if (stopVoice) this.emit({ kind: 'audio-stop' });
+    this.emit({ kind: 'connection', provider: c.provider, state: 'closed' });
   }
 
   private sendAll(c: Connection, msgs: unknown[]): void {

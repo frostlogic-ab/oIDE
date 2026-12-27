@@ -61,7 +61,7 @@ beforeEach(async () => {
       emit('voice.event', e);
     },
   });
-  registerVoiceHandlers(router, { voiceAvailable: voiceAvailability(true), voice: { service } } as unknown as Services, ctx);
+  registerVoiceHandlers(router, { voiceAvailable: voiceAvailability(), voice: { service } } as unknown as Services, ctx);
   await new Promise<void>((ok) => web.server.listen(0, '127.0.0.1', ok));
   base = `http://127.0.0.1:${(web.server.address() as AddressInfo).port}`;
 });

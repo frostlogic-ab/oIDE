@@ -77,7 +77,7 @@ describe('voice.pressed', () => {
   function router(web: boolean) {
     const t = setup();
     const r = new IpcRouter({ validateOutput: true });
-    registerVoiceHandlers(r, { voiceAvailable: voiceAvailability(web), voicePresses: t.presses } as unknown as Services, {} as MainContext);
+    registerVoiceHandlers(r, { voiceAvailable: voiceAvailability(), voicePresses: t.presses } as unknown as Services, {} as MainContext);
     return { ...t, send: (input: unknown) => r.dispatch({ command: 'voice.pressed', input }, 'test' as never) };
   }
 
