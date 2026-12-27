@@ -718,7 +718,7 @@ in order, each with its state and the one action that fixes it:
 | Human paths | always: built-ins, global and project counts (`settings.humanPaths`) | Edit… (Settings › Permissions, the board's project picked) |
 | Landing | the project's How work lands (`landingModeOf`): Manual is `off` ("Manual: you open pull requests or merge by hand"); Pull request needs the gate not all off and `git.prAvailable` (gh and a remote); Merge into main needs the gate and declared checks, and says whether it pushes | Choose… (Settings › Projects › How work lands, on the project) / Declare checks… |
 | Merge | Merge into main: ready ("oIDE merges itself, no pull request to merge"). Else `agents.landing.autoMerge[project].on`, How work lands on Pull request, `git.autoMergeGuard` reports every base protected (or the person allowed merging without required checks) | Turn on… / Choose Pull request… (Settings › Projects › How work lands) |
-| Accounts | which CLIs and Claude Code accounts Autopilot starts on (`accountsStation`, from the settings, `useAccounts` usage and which of Codex and Antigravity main found). One sign-in only (the default Claude Code account, no Codex or Antigravity found): "Claude Code · Default: the only sign-in", no action. Several, on Spawn's default: "Spawn's default: Work (Claude Code). 3 sign-ins available". A pool: "Round robin over Work, Personal (Claude Code) and Codex" (or Least usage), a second line with each member's tightest usage % when known (and how many chosen sign-ins were skipped). `missing` when every member is signed out, or when the pool fell back to Spawn's default because its accounts were removed (Settings › Claude Code › Accounts) or its CLIs are no longer found; the line says which | Choose… opens the picker **inline** on the station (the one station that does not send the person elsewhere), with Edit in Settings |
+| Accounts | at least one sign-in Autopilot may use can start an agent (`accountsStation`, from the settings, the accounts' usage and each agent CLI's detection, Claude Code's included; [the states](#accounts-can-a-sign-in-start-an-agent)). One sign-in only: "Claude Code · Default: the only sign-in", no action. Several, on Spawn's default: "Spawn's default: Work (Claude Code). 3 sign-ins available". A pool: "Round robin over Work, Personal (Claude Code) and Codex" (or Least usage), a second line with each member's tightest usage % when known, the members that are not usable, and how many chosen accounts were removed. Also `missing` when the pool fell back to Spawn's default because its accounts were removed (Settings › Claude Code › Accounts) or its CLIs are no longer found; the line says which | Sign in (the CLI's own sign-in terminal) / Install… (that CLI's settings). Choose…, alone or beside them when there is more than one sign-in, opens the picker **inline** on the station (the one station that does not send the person elsewhere), with Edit in Settings |
 | Main CI | `git.mainCi`: watched (trusted, background fetch on, online, gh signed in) and green, or no run seen yet; `missing` when not watched (says why) or red (names the workflows; a second line says whether auto-merge waits); `off` without a git remote or with the background fetch off | Open the card (the main-is-failing card, when it is on this board) |
 | Limits | always: ceiling, starts per day, review limit | Edit… (Settings › Agents › Autopilot) |
 
@@ -728,7 +728,8 @@ builds a venv for one service most agents never touch ([agent-supervisor › Set
 
 States: `ready`, `off` (an optional station the person left off: the reviewer, Landing, Merge; "Off: you
 merge by hand", counted as ready, never an error), `missing`, `waiting` (after an earlier station: an
-untrusted project's checks, cards without a queue) and `loading`. `readyCount` gives the header's
+untrusted project's checks, cards without a queue), `loading`, and `unknown` ("Not known yet": a sign-in no
+agent has used; not ready, but no fault, so it does not open the panel at the switch). `readyCount` gives the header's
 **"Ready: 9 of 11"** link (`AutopilotBar`, boards of a project, Autopilot on or off). A new trusted
 project with a default board misses only its checks (and queued cards without criteria).
 
@@ -744,8 +745,31 @@ first-time dialog, whatever the answer; that dialog's text points at "Ready"); C
 (footer, "Autopilot readiness…"); the board's More actions menu. Open or closed is per screen
 (`useReadinessPanel`, a renderer store), so a trip to Settings keeps it.
 
+### Accounts: can a sign-in start an agent
+
+Each sign-in has a state (`PoolCandidate.state`, from `PoolInfo`: `usePoolInfo` in the window, `poolInfo` in
+`orchestrator-guide.ts` for `project_status`):
+
+| State | When |
+| --- | --- |
+| `usable` | its CLI was found and it is known to be signed in |
+| `signed_out` | an agent on it hit an auth error, or `codex login status` says so |
+| `cli_missing` | its CLI was not found (every Claude Code account shares `claude`) |
+| `checking` | not known, while a detection of its CLI runs |
+| `unknown` | not known, and nothing is checking: a Claude Code sign-in is learned only when an agent runs |
+
+The station is **ready** when one of the sign-ins that count is usable; the others are named on the second line
+("Signed out: Personal (Claude Code)"). With none usable it is `loading` ("Checking the sign-in of …") or `unknown`
+("The sign-in of … is not known until the first agent starts.") while one may still be, else **missing** with the
+reason, and Sign in (first) or Install… as the action. Sign in goes through `accounts.openSignIn` for a Claude Code account,
+the default one too, so it clears the old "signed out" ([the governor](#the-governor-hard-rule-6)).
+
+Which count: the pool's members, a chosen CLI that is not found included. On Spawn's default, the member Autopilot would
+start on (`spawnDefaultMember`): main passes over a Codex that is signed out or not found, and an Antigravity that is not
+found, for Claude Code, so the station judges Claude Code and names the CLI that was passed over.
+
 **The Accounts picker** (`components/AutopilotPoolPicker.tsx`, also in Settings › Agents › Autopilot): a checkbox
-per Claude Code account (label, then "Claude Code · 42% used" or "signed out"), Codex and Antigravity (only those
+per Claude Code account (label, then "Claude Code · 42% used", "signed out" or "CLI not found"), Codex and Antigravity (only those
 found), and a radio group How Autopilot picks: Spawn's default, Round robin, Least usage. With fewer than two
 checked the last two are disabled (unchecking down to one goes back to Spawn's default), and the last
 checked member is disabled ("At least one stays checked."). It shows the saved strategy as it is, like the
@@ -1098,7 +1122,7 @@ pool, round robin and its wrap-around, least usage and its tie-breaks, the pool'
 accounts (A then B, `accountId` absent for `default`), alternating with the pace, the cursor
 after a restart, least usage, a rate-limited and a signed-out member skipped, the whole pool holding (reason in
 the picker's order), a Codex member, Max running 5 shared by two Claude Code accounts (round robin and least usage) and by a Claude Code + Codex pool (the 6th start holds with `no_slot`), `nextAccount`, the switch-on dialog; `Board.test.tsx` the lines.
-The Accounts station's states in `readiness.test.ts`; the inline picker in `Board.test.tsx` (two accounts and
+The Accounts station's states in `readiness.test.ts` (each member state, and the count); in `Board.test.tsx` Sign in, Install… and the inline picker (two accounts and
 Least usage save the pool, the last member can't be unchecked, a removed account reads Missing and Use Spawn's
 default clears it) and in `Settings.test.tsx` (the same picker, a change from elsewhere showing at once, a pool
 reduced to one showing its saved strategy); `pool_saved` in `telemetry/observers/settings.test.ts`.

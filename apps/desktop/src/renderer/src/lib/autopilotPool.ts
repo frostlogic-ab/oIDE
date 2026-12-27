@@ -6,10 +6,11 @@
  * which reads the stores main pushes to, stay here. The readiness panel's Accounts station and Settings › Agents ›
  * Autopilot both read it.
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { DEFAULT_ACCOUNT, poolMemberKey, spawnDefaultMember, type PoolCandidate, type PoolCliFound, type PoolInfo, type PoolMember, type Settings } from '@oide/protocol';
 import { useAccounts } from '../stores/accounts';
 import { useAgy } from '../stores/agy';
+import { useCli } from '../stores/cli';
 import { useCodex } from '../stores/codex';
 
 export { PICK_LABELS, candidateName, describeMembers, listing, pct, poolCandidates, poolFound, type PoolCandidate, type PoolInfo } from '@oide/protocol';
@@ -32,15 +33,22 @@ export function poolFor(candidates: readonly PoolCandidate[], keys: readonly str
   return candidates.filter((c) => set.has(c.key)).map((c) => (c.member.provider === 'claude' ? { provider: 'claude', account: c.member.account ?? DEFAULT_ACCOUNT } : { provider: c.member.provider }));
 }
 
-/** The pool's inputs from the stores, kept current (usage, CLI detection) and re-timed each minute for stale windows. */
+/** The pool's inputs from the stores, kept current (usage, CLI detection) and re-timed each minute for stale windows. The same object until one changes. */
 export function usePoolInfo(): PoolInfo {
   const usage = useAccounts((s) => s.usage);
+  const claude = useCli((s) => (s.detected ? s.info : undefined));
   const codex = useCodex((s) => (s.detected ? s.info : undefined));
   const antigravity = useAgy((s) => (s.detected ? s.info : undefined));
+  const claudeChecking = useCli((s) => s.checking);
+  const codexChecking = useCodex((s) => s.checking);
+  const agyChecking = useAgy((s) => s.checking);
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 60_000);
     return () => clearInterval(t);
   }, []);
-  return { usage, codex, antigravity, now };
+  return useMemo(
+    () => ({ usage, claude, codex, antigravity, checking: { claude: claudeChecking, codex: codexChecking, antigravity: agyChecking }, now }),
+    [usage, claude, codex, antigravity, claudeChecking, codexChecking, agyChecking, now],
+  );
 }

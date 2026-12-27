@@ -155,6 +155,7 @@ and one action that fixes it:
 | Human paths | always: counts the built-in, global and project paths that need a person | Edit… |
 | Landing | pull requests open once work is Verified, with `gh` and a git remote | Turn on… |
 | Merge | GitHub auto-merge is on and the base branch is protected | Turn on… |
+| Accounts | an account Autopilot may use is signed in and its CLI is installed | Sign in / Install… / Choose… |
 | Limits | always: the plan usage ceiling, starts per day and review limit | Edit… |
 
 Landing, Merge and the reviewer are optional: off, they read "off: you merge by hand" and still count as
