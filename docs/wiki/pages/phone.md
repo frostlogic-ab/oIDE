@@ -92,7 +92,7 @@ it always was. Hide `<main>` with `visibility: hidden`, not `hidden`: it keeps i
 (`lib/backStep.ts`) gives whatever is open an entry of its own in the browser's history: Back, or Android's back gesture, calls
 `close`, and closing it another way takes the entry away. A sheet has it already. Use it for other things that cover a phone's
 screen ([a section of Settings](screen-settings.md#on-a-phone), an open card), and never call `history.pushState` yourself. A `Dialog` is no back step: Back
-closes the sheet under it.
+closes the sheet under it. [Spawn](screen-spawn.md#on-a-phone) is one, because it covers the whole phone and holds typed text.
 
 Focus is the exception: its agent list and Inspector have their own overlays ([screen-focus](screen-focus.md)).
 
@@ -140,5 +140,6 @@ need their own `--output`.
 `phone-sheets.spec.ts` covers sheets and Back on the Marketplace's details, and that panel at 1280px.
 `phone-source-control.spec.ts` covers [Source control](screen-source-control.md#on-a-phone), `phone-review.spec.ts`
 [Review](screen-review.md#on-a-phone).
+`phone-spawn.spec.ts` covers [Spawn and Save as schedule](screen-spawn.md#on-a-phone).
 `phone-artifacts.spec.ts` covers the Artifacts grid ([screen-artifacts](screen-artifacts.md#on-a-phone)).
 `phone-settings.spec.ts` covers [Settings](screen-settings.md#on-a-phone).
