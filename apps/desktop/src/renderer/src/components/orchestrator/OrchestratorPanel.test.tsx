@@ -54,7 +54,7 @@ beforeEach(() => {
   invoke.mockClear();
   stored = [];
   useAgents.setState({ byId: {}, order: [], events: { o1: [said(1, 'Write a feature card for offline sync.')] } });
-  useOrchestrator.setState({ status: status(), plans: null, draft: '', sendingDraft: false });
+  useOrchestrator.setState({ status: status(), plans: null, draft: '', sendingDraft: false, returned: [], nextPresentation: null });
 });
 afterEach(() => cleanup());
 
@@ -151,6 +151,66 @@ describe('OrchestratorPanel: the draft', () => {
     await main.ok();
     expect(sends()).toEqual(['Tidy the board']);
     expect(box().value).toBe(' and then');
+  });
+
+  describe('messages that waited when the person pressed Stop', () => {
+    /** Main's answer to a stop: `returned`, with the messages it held. */
+    const returned = (...texts: string[]) => act(() => useOrchestrator.getState().apply({ kind: 'returned', texts }));
+    const interrupts = () => invoke.mock.calls.filter(([c]) => c === 'orchestrator.interrupt').map(([, input]) => input);
+
+    it('one comes back to the box, and only Send sends it', async () => {
+      render(<OrchestratorPanel variant="sidebar" />);
+      const stop = screen.getByRole('button', { name: 'Stop' });
+      expect(stop.title).toContain('Messages still waiting come back to the text box');
+      await act(async () => stop.click());
+      expect(interrupts()).toEqual([{ by: 'button' }]);
+      returned('No, the other board');
+      expect(box().value).toBe('No, the other board');
+      expect(sends()).toEqual([]);
+      await act(async () => void enter());
+      expect(sends()).toEqual(['No, the other board']);
+      expect(box().value).toBe('');
+    });
+
+    it('two and a draft, after Esc twice: all three, in order', async () => {
+      render(<OrchestratorPanel variant="sidebar" />);
+      type('And tell me when');
+      fireEvent.keyDown(box(), { key: 'Escape' });
+      await act(async () => void fireEvent.keyDown(box(), { key: 'Escape' }));
+      expect(interrupts()).toEqual([{ by: 'esc' }]);
+      returned('No, the other board', 'Then open it');
+      expect(box().value).toBe('No, the other board\n\nThen open it\n\nAnd tell me when');
+      expect(sends()).toEqual([]);
+    });
+
+    it('stopped by voice with the panel closed: they are there when it opens', () => {
+      returned('No, the other board');
+      render(<OrchestratorPanel variant="popover" />);
+      expect(box().value).toBe('No, the other board');
+      expect(sends()).toEqual([]);
+    });
+
+    it('stopped while a message is on its way: neither it nor what was typed after it is lost or doubled', async () => {
+      render(<OrchestratorPanel variant="sidebar" />);
+      type('No, the other board');
+      const main = holdSend();
+      enter();
+      type('No, the other board and then');
+      returned('First this', 'No, the other board');
+      await main.ok();
+      expect(box().value).toBe('First this\n\nNo, the other board\n\n and then');
+    });
+
+    it('Show me / In the background comes back as the choice, not as text', async () => {
+      useOrchestrator.setState({ nextPresentation: 'background' });
+      render(<OrchestratorPanel variant="sidebar" />);
+      type('Tidy the board');
+      await act(async () => void enter());
+      expect(sends()).toEqual(['Tidy the board\n\n(in the background)']);
+      returned(...sends());
+      expect(box().value).toBe('Tidy the board');
+      expect(useOrchestrator.getState().nextPresentation).toBe('background');
+    });
   });
 });
 

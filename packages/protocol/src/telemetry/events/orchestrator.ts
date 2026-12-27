@@ -24,6 +24,12 @@ export const ORCHESTRATOR_EVENTS = {
       'Do people run oIDE by talking to the orchestrator, on which CLI, with local or cloud realtime voice, and do they let it drive the window or work in the background by default, and do they let it skip its approvals (Bypass all permissions)? Never the model, the transcript or the key.',
     props: z.object({ provider: AgentProvider, voice_mode: OrchestratorVoiceMode, presentation: OrchestratorPresentation, bypass_approvals: z.boolean().optional() }),
   }),
+  orchestrator_words_returned: def({
+    from: 'main',
+    question:
+      'How often do people stop the orchestrator while messages of theirs still wait, so that oIDE gives them back to the text box, and how many at once? One per stop that gave words back. Never the messages.',
+    props: z.object({ count: CountBucket }),
+  }),
   orchestrator_turned_on: def({
     from: 'main',
     question:

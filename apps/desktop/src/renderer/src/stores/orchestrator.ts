@@ -25,6 +25,18 @@ export type OrchestratorPanelMode = 'closed' | 'open' | 'pinned';
 /** States in which a turn is under way: Stop interrupts it. */
 const BUSY: ReadonlySet<OrchestratorStatus['state']> = new Set(['starting', 'working', 'needs-you']);
 
+/** What the request ends with when Show me / In the background differs from the default: the contract honours it for one request. */
+const PRESENTATION_PHRASE: Record<OrchestratorPresentation, string> = { background: 'in the background', drive: 'show me' };
+
+/** The person's own words of a sent request, and the choice `send` added to them. */
+function asTyped(text: string): { words: string; presentation: OrchestratorPresentation | null } {
+  for (const p of ['background', 'drive'] as const) {
+    const end = `\n\n(${PRESENTATION_PHRASE[p]})`;
+    if (text.endsWith(end)) return { words: text.slice(0, -end.length), presentation: p };
+  }
+  return { words: text, presentation: null };
+}
+
 const PIN_KEY = 'oide.orchestrator.pinned';
 
 function readPinned(): boolean {
@@ -66,6 +78,8 @@ interface OrchestratorState {
   draft: string;
   /** The draft is on its way to main: a panel opened again meanwhile must not send it twice. */
   sendingDraft: boolean;
+  /** Words a stop gave back while the draft is on its way: they go in front of what is left of it. */
+  returned: string[];
   /** Its kept plans and the active one (the panel's stepper; wiki orchestrator.md › Plans). Null until loaded. */
   plans: OrchestratorPlans | null;
   loadPlans(): Promise<void>;
@@ -93,6 +107,8 @@ interface OrchestratorState {
   setDraft(draft: string): void;
   /** Send the draft. Only words that were sent leave it: a failed send keeps it, and so does what was typed meanwhile. */
   sendDraft(): Promise<void>;
+  /** Words that waited when the person stopped it (main's `returned`): in the box before what is typed there. Sends nothing. */
+  takeBack(texts: string[]): void;
   /** Start again, after it stopped (`OrchestratorStopNotice`). */
   startAgain(): Promise<void>;
   /** Stop speaking and interrupt the running turn: its Stop button (`button`) or Esc twice (`esc`). */
@@ -111,6 +127,7 @@ export const useOrchestrator = create<OrchestratorState>()((set, get) => ({
   nextPresentation: null,
   draft: '',
   sendingDraft: false,
+  returned: [],
   plans: null,
   loadPlans: async () => {
     try {
@@ -154,6 +171,9 @@ export const useOrchestrator = create<OrchestratorState>()((set, get) => ({
         return;
       case 'turned-on':
         set({ turnedOn: true });
+        return;
+      case 'returned':
+        get().takeBack(e.texts);
         return;
       case 'open-panel':
         get().openPanel();
@@ -215,8 +235,7 @@ export const useOrchestrator = create<OrchestratorState>()((set, get) => ({
     if (!words) return false;
     const status = get().status;
     const next = get().nextPresentation;
-    // The contract honours "show me" / "in the background" for one request (orchestratorContract).
-    const phrase = next && next !== status?.presentation ? (next === 'background' ? 'in the background' : 'show me') : null;
+    const phrase = next && next !== status?.presentation ? PRESENTATION_PHRASE[next] : null;
     set({ turnedOn: false });
     try {
       await oide.invoke('orchestrator.send', { text: phrase ? `${words}\n\n(${phrase})` : words, source: 'text' });
@@ -234,8 +253,21 @@ export const useOrchestrator = create<OrchestratorState>()((set, get) => ({
     if (get().sendingDraft || !sent.trim()) return;
     set({ sendingDraft: true });
     const ok = await get().send(sent);
-    const now = get().draft;
-    set({ sendingDraft: false, ...(ok && now.startsWith(sent) ? { draft: now.slice(sent.length) } : {}) });
+    const { draft: now, returned } = get();
+    set({ sendingDraft: false, returned: [], ...(ok && now.startsWith(sent) ? { draft: now.slice(sent.length) } : {}) });
+    if (returned.length) get().takeBack(returned);
+  },
+  takeBack: (texts) => {
+    if (get().sendingDraft) {
+      set({ returned: [...texts, ...get().returned] });
+      return;
+    }
+    const typed = texts.map(asTyped);
+    const { draft, nextPresentation } = get();
+    set({
+      draft: [...typed.map((t) => t.words), ...(draft.trim() ? [draft] : [])].join('\n\n'),
+      nextPresentation: nextPresentation ?? typed.findLast((t) => t.presentation)?.presentation ?? null,
+    });
   },
   startAgain: async () => {
     trackOrchestratorPanel('start-again');
