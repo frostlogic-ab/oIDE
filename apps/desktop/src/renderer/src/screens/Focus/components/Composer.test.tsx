@@ -3,6 +3,8 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ArtifactMeta, type OideBridge } from '@oide/protocol';
 import { installFallbackBridge } from '../../../lib/bridge';
+import { stubMedia } from '../../../lib/mediaTestHelper';
+import { setDraft } from '../composerDrafts';
 import { Composer } from './Composer';
 
 function renderOn(platform: string) {
@@ -10,7 +12,11 @@ function renderOn(platform: string) {
   render(<Composer agentId="a1" projectId="p1" placeholder="Steer this agent" commands={[]} onCompact={() => {}} />);
 }
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  setDraft('a1', '');
+});
 
 describe('Composer Send button title', () => {
   it('names ⌘ Enter on macOS', () => {
@@ -100,5 +106,54 @@ describe('Composer layout', () => {
     const row = textarea.parentElement as HTMLElement;
     expect(row.className).not.toContain('flex-col');
     expect(names(row)).toEqual(['Attach file', 'Sketch', 'Attach artifact', 'Send']);
+  });
+
+  it('Focus on a phone: the text has its own full-width row, the tools a row beneath it', () => {
+    stubMedia({ phone: true, touch: true });
+    const textarea = renderComposer(false);
+    const tools = screen.getByRole('group', { name: 'Message tools' });
+    expect(tools.contains(textarea)).toBe(false);
+    expect(textarea.className).toContain('w-full');
+    expect(textarea.compareDocumentPosition(tools) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(names(tools)).toEqual(['Attach file', 'Sketch', 'Attach artifact', 'Send']);
+  });
+});
+
+describe('Composer: Enter', () => {
+  function setup() {
+    const invoke = vi.fn(async (..._a: unknown[]) => ({ ok: true }));
+    installFallbackBridge({ invoke, on: () => () => {}, platform: 'linux' } as unknown as OideBridge);
+    render(<Composer agentId="a1" projectId="p1" placeholder="Steer this agent" commands={[]} onCompact={() => {}} />);
+    const box = screen.getByLabelText('Message this agent');
+    fireEvent.change(box, { target: { value: 'Hello' } });
+    /** Whether the browser may still do what the key does itself: add the line. */
+    const press = (init: object = {}) => fireEvent.keyDown(box, { key: 'Enter', ...init });
+    const sends = () => invoke.mock.calls.filter((c) => c[0] === 'agents.send').length;
+    return { press, sends };
+  }
+
+  it('sends with a mouse and keyboard, in a narrow window too; Shift+Enter adds a line', async () => {
+    stubMedia({ phone: true });
+    const { press, sends } = setup();
+    expect(press({ shiftKey: true })).toBe(true);
+    expect(sends()).toBe(0);
+    expect(press()).toBe(false);
+    await waitFor(() => expect(sends()).toBe(1));
+  });
+
+  it('adds a line on touch and sends nothing; Send sends', async () => {
+    stubMedia({ phone: true, touch: true });
+    const { press, sends } = setup();
+    expect(press()).toBe(true);
+    expect(sends()).toBe(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(sends()).toBe(1));
+  });
+
+  it('Ctrl+Enter on a keyboard connected to a phone sends', async () => {
+    stubMedia({ phone: true, touch: true });
+    const { press, sends } = setup();
+    expect(press({ ctrlKey: true })).toBe(false);
+    await waitFor(() => expect(sends()).toBe(1));
   });
 });

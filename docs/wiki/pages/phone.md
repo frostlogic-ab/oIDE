@@ -45,8 +45,11 @@ may change: with a mouse at 1280px every size stays as it is on the canvas.
 it sets both variables, which size the app's root, and brings the focused field into view when the room shrinks. It ignores
 two-finger zoom, and does nothing without touch. Do not listen to `visualViewport` anywhere else.
 
+**Popups that stand on a field** (the `/` menu, the artifact picker) take `useRoomAbove` (`renderer/src/lib/roomAbove.ts`):
+the height left above them, so their list scrolls instead of leaving the window.
+
 **Dialogs.** `Dialog` fits the visible window: title and footer always show, the body scrolls. On `phone:` it takes the full
-width, 8px from the edges, whatever its `width` or its minimum size (Sketch has one). Put the actions in `footer`, not at the end of the body.
+width, 8px from the edges, whatever its `width` or its minimum size. Sketch covers the whole visible window. Put the actions in `footer`, not at the end of the body.
 
 ## Side panels are sheets
 

@@ -1862,7 +1862,7 @@ it is off when Attach is, and at 10 attachments (the reason is its tooltip). The
 screen should look like: boxes, arrows, a few labels, sent as an image like a pasted screenshot.
 
 - **The canvas** (`components/SketchDialog.tsx`, a lazy chunk; Excalidraw itself stays in its own lazy chunk,
-  shared with the whiteboard editor): a modal about 90% of the window (at least 640 x 480) with the embedded
+  shared with the whiteboard editor): a modal about 90% of the window (at least 640 x 480; on a phone the whole visible window) with the embedded
   Excalidraw as in the whiteboard editor (dark theme on the oIDE tokens from `excalidraw-theme.css`, bundled
   fonts through `excalidraw-env.ts`, `keepKeysInEditor` so app shortcuts do not fire; no AI, embeds, file
   open/save, image export, and the library trigger hidden). Footer: **Attach sketch** (primary,

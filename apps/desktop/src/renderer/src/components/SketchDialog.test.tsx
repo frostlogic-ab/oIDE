@@ -10,6 +10,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { useEffect, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ATTACHMENT_LIMITS, type MessageAttachment } from '@oide/protocol';
+import { stubMedia } from '../lib/mediaTestHelper';
 
 vi.mock('../lib/bridge', () => ({
   oide: { invoke: vi.fn() },
@@ -349,5 +350,25 @@ describe('Sketch button', () => {
     expect(button).toHaveProperty('disabled', true);
     expect(button.getAttribute('title')).toBe(`At most ${ATTACHMENT_LIMITS.count} attachments per message: remove one to add a sketch.`);
     expect(button.parentElement?.getAttribute('title')).toBe(button.getAttribute('title'));
+  });
+});
+
+describe('Sketch on a phone', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('covers the window, without the key hint, and can be attached and closed by tapping', async () => {
+    stubMedia({ phone: true, touch: true });
+    render(<Harness />);
+    let dialog = await openSketch();
+    // The real size is measured in e2e/phone-focus.spec.ts.
+    for (const c of ['phone:fixed', 'phone:top-(--app-top)', 'phone:h-(--app-height)']) expect(dialog.className).toContain(c);
+    expect(within(dialog).getByRole('button', { name: /^Attach sketch/ }).textContent).toBe('Attach sketch');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    dialog = await openSketch();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Draw a rectangle' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Attach sketch' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(images()).toHaveLength(1);
   });
 });
