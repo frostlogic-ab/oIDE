@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import { AGENT_PROVIDER_LABELS, providerOf, type AgentEvent, type AgentSummary, type ArtifactMeta, type ArtifactUse, type AutopilotMark, type BackgroundCommandInfo, type FileDiff } from '@oide/protocol';
+import { AGENT_PROVIDER_LABELS, providerOf, type AgentEvent, type AgentSummary, type ArtifactMeta, type ArtifactUse, type BackgroundCommandInfo, type FileDiff } from '@oide/protocol';
 import { Button, ContextMeter, EmptyState, Icon, Kbd, Spinner, Tabs, cn, contextFraction, contextPercent, modelFamily, subagentStatusMeta, tabPanelProps } from '@oide/ui';
 import { invokeOr, ipcErrorMessage, oide } from '../../../lib/bridge';
 import { formatDuration, formatTokens } from '../../../lib/format';
@@ -19,6 +19,7 @@ import { ClosePanelButton, PANEL_ID } from './SidePanels';
 import { ResizableAside } from '../../../components/ResizableAside';
 import { PANELS } from '../../../lib/panels';
 import { OnceTip } from '../../../components/OnceTip';
+import { BoardLink } from '../../../components/CardLink';
 
 import { TerminalTabs } from '../../../components/terminal/TerminalTabs';
 
@@ -270,35 +271,6 @@ function DetailRow({ label, children }: { label: string; children: ReactNode }) 
       <dt className="shrink-0 text-ink-3">{label}</dt>
       <dd className="m-0 min-w-0 text-right break-words text-ink">{children}</dd>
     </div>
-  );
-}
-
-/** The board by its title; opens the card the agent was started for. */
-function BoardLink({ mark }: { mark: AutopilotMark }) {
-  const { boardId, cardId, cardTitle } = mark;
-  /** Null: the board is gone. Undefined: not known (yet), and the link still opens the card. */
-  const [title, setTitle] = useState<string | null>();
-  useEffect(() => {
-    let cancelled = false;
-    setTitle(undefined);
-    invokeOr('artifacts.list', { kind: 'board' }, null).then(
-      (boards) => !cancelled && boards && setTitle(boards.find((b) => b.id === boardId)?.title ?? null),
-      () => {},
-    );
-    return () => {
-      cancelled = true;
-    };
-  }, [boardId]);
-  if (title === null) return <>Deleted</>;
-  return (
-    <button
-      type="button"
-      onClick={() => navigate('artifacts', { artifactId: boardId, open: true, cardId })}
-      title={cardTitle ? `Open the card "${cardTitle}"` : 'Open the card'}
-      className="p-0 border-0 bg-transparent font-[inherit] text-right break-words text-link hover:text-link-hover hover:underline underline-offset-2"
-    >
-      {title ?? 'Open the card'}
-    </button>
   );
 }
 

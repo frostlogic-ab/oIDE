@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { AgentSummary, AgentVerification, NeedsPerson, ReviewComment } from '@oide/protocol';
+import type { AgentSummary, AgentVerification, NeedsPerson, ReviewCard, ReviewComment } from '@oide/protocol';
 import { setupMockApp } from '../SourceControl/testing';
 import { useAgents } from '../../stores/agents';
 import { useRouter } from '../../stores/router';
@@ -370,6 +370,108 @@ describe('SummaryPanel verification (ADR 0036)', () => {
     expect(b.getByText('First pass')).toBeTruthy();
     const steps = within(b.getByRole('list', { name: 'Verification steps' })).getAllByRole('listitem').map((li) => li.textContent);
     expect(steps).toEqual(['ChecksRunning', 'ReviewWaiting']);
+  });
+});
+
+describe('SummaryPanel: the card', () => {
+  const CARD: ReviewCard = { status: 'available', boardId: 'b-1', cardId: 'c-1', title: 'Retry webhooks', criteria: ['Retries stop after 5', 'A <b>test</b> covers it'] };
+  const verdict = {
+    result: 'fail' as const,
+    summary: 'No test.',
+    findings: 1,
+    severities: { blocker: 0, major: 1, minor: 0 },
+    reviewerId: 'a-rev',
+    provider: 'claude' as const,
+    fingerprint: 'fp',
+    trigger: 'manual' as const,
+    at: 1,
+    criteria: [
+      { text: 'Retries stop after 5', met: true },
+      { text: 'A test covers it', met: false, note: 'None found.' },
+    ],
+  };
+  /** Review of a-webhook with `patch`, whose card main answers with `card()` (it may throw). */
+  async function open(card: () => ReviewCard | null, patch: Partial<AgentSummary> = {}) {
+    const mock = await setupMockApp();
+    mock.invoke.mockImplementation(async (command, input) => {
+      if (command === 'review.card') return card();
+      if (command === 'review.reviewerState') return { canStart: true };
+      return mock.real(command, input as never);
+    });
+    const agent = { ...useAgents.getState().byId['a-webhook']!, ...patch };
+    const view = render(<SummaryPanel agent={agent} comments={[]} onSendFeedback={async () => {}} onJump={() => {}} />);
+    await act(async () => {});
+    return { ...view, mock };
+  }
+  const block = () => screen.getByRole('region', { name: 'The card' });
+
+  it('shows the title as a link that opens the card on its board', async () => {
+    await open(() => CARD);
+    fireEvent.click(within(block()).getByRole('button', { name: 'Retry webhooks' }));
+    expect(useRouter.getState().route).toEqual({ screen: 'artifacts', params: { artifactId: 'b-1', open: true, cardId: 'c-1' } });
+  });
+
+  it('without a verdict, lists the criteria as plain text, not as met or unmet', async () => {
+    await open(() => CARD);
+    const list = within(block()).getByRole('group', { name: 'Acceptance criteria' });
+    expect(within(list).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Retries stop after 5', 'A <b>test</b> covers it']);
+    expect(list.querySelector('svg')).toBeNull();
+    expect(screen.queryByText(/criteria met|^Met: |^Not met: /)).toBeNull();
+  });
+
+  it('a verdict that judged no criteria leaves them plain', async () => {
+    await open(() => CARD, { reviewVerdict: { ...verdict, criteria: undefined } });
+    expect(within(block()).getByRole('group', { name: 'Acceptance criteria' })).toBeTruthy();
+  });
+
+  it('with a verdict, shows each result once, in the block and not under the verdict', async () => {
+    await open(() => CARD, { reviewVerdict: verdict });
+    const list = screen.getByRole('group', { name: '1 of 2 criteria met' });
+    expect(block().contains(list)).toBe(true);
+    expect(list.textContent).toContain('Not met: A test covers it');
+    expect(screen.getAllByText('Retries stop after 5')).toHaveLength(1);
+    expect(screen.getByTestId('review-verdict').textContent).not.toContain('Retries stop after 5');
+    expect(screen.queryByRole('group', { name: 'Acceptance criteria' })).toBeNull();
+  });
+
+  it('says once that the card changed', async () => {
+    const cardChange = { boardId: 'b-1', cardId: 'c-1', cardTitle: 'Retry webhooks', parts: ['criteria' as const], canSend: true };
+    await open(() => CARD, { reviewVerdict: { ...verdict, criteriaChanged: true }, cardChange });
+    expect(screen.getAllByText(/changed since this agent started/)).toHaveLength(1);
+    expect(screen.getByRole('note', { name: 'Card changed' })).toBeTruthy();
+  });
+
+  it('work without a card has no block', async () => {
+    await open(() => null);
+    expect(screen.queryByRole('region', { name: 'The card' })).toBeNull();
+  });
+
+  it('a deleted card shows its last known title without a link, and keeps the results', async () => {
+    await open(() => ({ status: 'deleted', boardId: 'b-1', title: 'Retry webhooks' }), { autopilot: { boardId: 'b-1', cardId: 'c-1', cardTitle: 'Older title' }, reviewVerdict: verdict });
+    expect(within(block()).getByText('Retry webhooks')).toBeTruthy();
+    expect(within(block()).getByText('This card was deleted.')).toBeTruthy();
+    expect(within(block()).queryByRole('button')).toBeNull();
+    expect(screen.getAllByRole('group', { name: '1 of 2 criteria met' })).toHaveLength(1);
+  });
+
+  it('a card that cannot be read still opens, and says its criteria are missing', async () => {
+    await open(
+      () => {
+        throw new Error('offline');
+      },
+      { autopilot: { boardId: 'b-1', cardId: 'c-1', cardTitle: 'Retry webhooks' } },
+    );
+    expect(within(block()).getByRole('button', { name: 'Retry webhooks' })).toBeTruthy();
+    expect(within(block()).getByText("Couldn't read the card's acceptance criteria.")).toBeTruthy();
+  });
+
+  it('follows the board: a card deleted while Review is open loses its link', async () => {
+    let card: ReviewCard = CARD;
+    const { mock } = await open(() => card);
+    expect(within(block()).getByRole('button', { name: 'Retry webhooks' })).toBeTruthy();
+    card = { status: 'deleted', boardId: 'b-1', title: 'Retry webhooks' };
+    act(() => mock.bridge.emit('artifacts.changed', { id: 'b-1', change: 'saved' }));
+    await waitFor(() => expect(within(block()).queryByRole('button')).toBeNull());
   });
 });
 
