@@ -286,7 +286,7 @@ export class VoiceInController {
     const want = normalizeCombo(o.pushToTalk, this.d.isMac);
     const key = want.split('+').pop();
     if (e.type === 'keydown') {
-      if (keyCombo(e) !== want) return false;
+      if (!isPushToTalk(e, o.pushToTalk, this.d.isMac)) return false;
       if (!e.repeat) this.push(true);
       return true;
     }
@@ -842,6 +842,21 @@ function keyCombo(e: VoiceKeyEvent): string {
     shiftKey: e.shiftKey,
     metaKey: e.metaKey,
   });
+}
+
+/** Whether a key press is the push-to-talk shortcut (Settings `orchestrator.pushToTalk`). */
+export function isPushToTalk(e: VoiceKeyEvent, pushToTalk: string, isMac: boolean): boolean {
+  return keyCombo(e) === normalizeCombo(pushToTalk, isMac);
+}
+
+/**
+ * Whether a key press belongs to holding push-to-talk: the shortcut, or its key repeating on its own once a modifier
+ * was let go first (Space, just after Ctrl of Ctrl+Space).
+ */
+export function isPushToTalkHold(e: VoiceKeyEvent, pushToTalk: string, isMac: boolean): boolean {
+  if (isPushToTalk(e, pushToTalk, isMac)) return true;
+  const bare = keyCombo({ type: e.type, key: e.key, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false });
+  return !!e.repeat && bare === normalizeCombo(pushToTalk, isMac).split('+').pop();
 }
 
 /** Main refused it because the speech model is not on this computer. */

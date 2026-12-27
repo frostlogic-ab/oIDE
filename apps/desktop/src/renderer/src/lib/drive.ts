@@ -8,7 +8,7 @@ import { settingsAnchorId } from '../stores/router';
  * scroll takes the window (the request goes on in the background); Esc twice stops the drive.
  */
 
-/** Inside these the person talks to or answers the orchestrator: no take-over (its button, panel, countdown pill, banner). */
+/** Inside these the person talks to or answers the orchestrator: no take-over (its button, panel, countdown pill, voice pills, banner). */
 export const ORCHESTRATOR_UI = '[data-orchestrator-ui]';
 
 /** Web mode's folder, file and confirmation dialogs: native windows on the desktop, so input there is no take-over either. */
@@ -16,6 +16,9 @@ export const SERVER_DIALOG = '[data-server-dialog]';
 
 /** Two Esc presses within this long stop the drive (the panel's Esc twice uses the same window). */
 export const ESC_TWICE_MS = 800;
+
+/** Pressed alone these do nothing yet: a shortcut, push-to-talk's too, starts with one. */
+const MODIFIER_KEYS = new Set(['Control', 'Shift', 'Alt', 'Meta', 'AltGraph']);
 
 /** How long the window looks for the element to pulse (a screen may draw it after a load). */
 const FIND_MS = 1500;
@@ -85,6 +88,8 @@ export interface DriveInputHandlers {
   pause(): void;
   /** Esc twice. */
   stop(): void;
+  /** Whether a key press is push-to-talk's: talking to the orchestrator is no take-over. */
+  talks?(e: KeyboardEvent): boolean;
   now?(): number;
   /** Whether an event is the person's own (default: `isTrusted`; tests stand in for it). */
   trusted?(e: Event): boolean;
@@ -92,7 +97,8 @@ export interface DriveInputHandlers {
 
 /**
  * Watch the window for the person's own input while it drives. Only trusted events count (the router's own moves and
- * the highlight make none), and none inside the orchestrator's own UI. Returns the function that stops watching.
+ * the highlight make none), and none inside the orchestrator's own UI, nor a modifier key alone or push-to-talk. Returns
+ * the function that stops watching.
  */
 export function watchPersonInput(target: Window, h: DriveInputHandlers): () => void {
   const now = h.now ?? Date.now;
@@ -118,7 +124,7 @@ export function watchPersonInput(target: Window, h: DriveInputHandlers): () => v
       h.pause();
       return;
     }
-    if (ours(e)) return;
+    if (ours(e) || MODIFIER_KEYS.has(e.key) || h.talks?.(e)) return;
     h.pause();
   };
   // The document's capture phase: before any screen handles it, after the countdown pill's own Esc (on the window).

@@ -605,8 +605,12 @@ results arrive as transcript lines and spoken one-liners.
   me again · Stop" (`paused`). The button's look is **driving**, then **thinking**, as in the background.
 - **The person's input wins.** While the banner shows, `watchPersonInput` listens on the document (capture) for the
   person's own (trusted) pointer down, wheel or key press outside the orchestrator's UI (`[data-orchestrator-ui]`: its
-  button, panel, countdown pill, banner) and sends `orchestrator.drive { action: 'pause' }`. The window is theirs from then
+  button, panel, countdown pill, voice pills, banner) and sends `orchestrator.drive { action: 'pause' }`. The window is theirs from then
   on (`personHasWindow`), and **the request goes on in the background**:
+  - **Talking to it is no take-over**: a modifier key alone (Ctrl, Shift, Alt, Meta, AltGr) and the push-to-talk shortcut
+    from Settings (`isPushToTalkHold` in `lib/voice/voiceIn.ts`, the same match as the voice controller's `onKey`, plus the
+    key repeating after its modifier was let go first) do not count, nor does a click on the pill that listens or speaks
+    (`VoicePill`, `VoiceOutPill`). Any other key, Esc included, does.
   - `modeFor` answers `background` whatever the call, the request or the settings say. A command that waited for the
     window runs too, without its pulse. Countdowns and native confirmations still ask.
   - The window stops at once: a pulse under way ends, and a `ui.open` already on its way is dropped (`lib/uiOpen.ts`).

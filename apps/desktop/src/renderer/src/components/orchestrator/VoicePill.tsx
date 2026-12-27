@@ -88,7 +88,7 @@ export function VoicePill({ view, shortcut, onDownload, onCancelDownload, onDism
   if (model?.download && view.waiting && !press) {
     const pct = model.download.total ? Math.floor((model.download.received / model.download.total) * 100) : 0;
     return (
-      <div role="status" aria-live="polite" aria-label="Voice" className={`${SHELL} border-accent`}>
+      <div role="status" aria-live="polite" aria-label="Voice" data-orchestrator-ui="" className={`${SHELL} border-accent`}>
         <MicIcon className="text-accent" />
         <span className="min-w-0">Heard you. It goes to the orchestrator as soon as the speech model is ready ({pct}%), no need to say it again.</span>
       </div>
@@ -97,7 +97,7 @@ export function VoicePill({ view, shortcut, onDownload, onCancelDownload, onDism
   if (model?.download && !setup && !press) {
     const pct = model.download.total ? Math.floor((model.download.received / model.download.total) * 100) : 0;
     return (
-      <div role="status" aria-label="Speech model download" className={`${SHELL} border-line-2`}>
+      <div role="status" aria-label="Speech model download" data-orchestrator-ui="" className={`${SHELL} border-line-2`}>
         <MicIcon className="text-ink-3" />
         <span className="min-w-0 truncate">
           Downloading the speech model ({model.label}, {formatModelSize(model.bytes)}): {pct}%
@@ -113,7 +113,7 @@ export function VoicePill({ view, shortcut, onDownload, onCancelDownload, onDism
   }
   if (view.needsModel && model) {
     return (
-      <div role="dialog" aria-label="Download the speech model" className={`${SHELL} border-line-2`}>
+      <div role="dialog" aria-label="Download the speech model" data-orchestrator-ui="" className={`${SHELL} border-line-2`}>
         <MicIcon className="text-ink-3" />
         <span className="min-w-0">
           Voice needs the {web ? 'speech model' : 'on-device speech model'} {model.label} ({formatModelSize(model.bytes)}, downloaded once from Hugging Face{web && ' to your oIDE server'}).{' '}
@@ -132,7 +132,7 @@ export function VoicePill({ view, shortcut, onDownload, onCancelDownload, onDism
   }
   if (view.error) {
     return (
-      <div role="alert" className={`${SHELL} border-bad-line`}>
+      <div role="alert" data-orchestrator-ui="" className={`${SHELL} border-bad-line`}>
         <MicIcon className="text-bad" />
         <span className="min-w-0">{view.error}</span>
         <Button variant="secondary" onClick={onDismissError}>
@@ -143,7 +143,7 @@ export function VoicePill({ view, shortcut, onDownload, onCancelDownload, onDism
   }
   if (view.opening) {
     return (
-      <div role="status" aria-live="polite" aria-label="Voice" className={`${SHELL} border-line-2`}>
+      <div role="status" aria-live="polite" aria-label="Voice" data-orchestrator-ui="" className={`${SHELL} border-line-2`}>
         <MicIcon className="text-ink-3" />
         <span className="min-w-0 truncate text-ink-3">Opening the microphone…</span>
         <span className="shrink-0 text-[11.5px] text-ink-4">Esc cancels · {shortcut}</span>
@@ -153,7 +153,7 @@ export function VoicePill({ view, shortcut, onDownload, onCancelDownload, onDism
   if (view.state === 'listening' || view.state === 'transcribing') {
     const text = lastWords(view.partial) || (view.state === 'transcribing' ? 'Working it out…' : 'Listening…');
     return (
-      <div role="status" aria-live="polite" aria-label="Voice" className={`${SHELL} border-accent`}>
+      <div role="status" aria-live="polite" aria-label="Voice" data-orchestrator-ui="" className={`${SHELL} border-accent`}>
         <span className="relative flex shrink-0 items-center justify-center text-accent">
           <MicIcon />
         </span>
@@ -178,7 +178,7 @@ export function VoicePill({ view, shortcut, onDownload, onCancelDownload, onDism
   }
   if (view.state === 'spotting') {
     return (
-      <div role="status" aria-label="Voice" className={`${SHELL} border-line-2 py-1 text-[12px] text-ink-3`}>
+      <div role="status" aria-label="Voice" data-orchestrator-ui="" className={`${SHELL} border-line-2 py-1 text-[12px] text-ink-3`}>
         <MicIcon className="text-ok" />
         <span className="min-w-0">
           <MicNotice text={view.micNotice} />
@@ -191,7 +191,7 @@ export function VoicePill({ view, shortcut, onDownload, onCancelDownload, onDism
   // A short press can be over before the line was read.
   if (view.micNotice || view.notices.length) {
     return (
-      <div role="status" aria-label="Voice" className={`${SHELL} border-line-2`}>
+      <div role="status" aria-label="Voice" data-orchestrator-ui="" className={`${SHELL} border-line-2`}>
         <MicIcon className="text-ink-3" />
         <span className="min-w-0">
           <MicNotice text={view.micNotice} />
@@ -325,7 +325,7 @@ export function VoicePillHost() {
   if (!orchestrator?.enabled && view.error !== VOICE_PRESS_LINES.off && view.error !== VOICE_PRESS_LINES.failed) return null;
   if (view.last && !view.opening && view.state !== 'listening' && view.state !== 'transcribing' && !view.needsModel && !view.waiting && !view.error) {
     return (
-      <div role="status" aria-live="polite" aria-label="Voice" className={`${SHELL} border-line-2`}>
+      <div role="status" aria-live="polite" aria-label="Voice" data-orchestrator-ui="" className={`${SHELL} border-line-2`}>
         <MicIcon className="text-ink-3" />
         <span className="min-w-0">
           <MicNotice text={view.micNotice} />
