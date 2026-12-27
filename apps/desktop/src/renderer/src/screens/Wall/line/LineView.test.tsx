@@ -76,7 +76,7 @@ afterEach(() => {
 });
 
 describe('The line: columns', () => {
-  const HEADING: Record<Exclude<LineStep, 'landed'>, string> = { queued: 'Queued', working: 'Working', checking: 'Checking', ready: 'Ready to merge' };
+  const HEADING: Record<Exclude<LineStep, 'landed'>, string> = { queued: 'Queued', working: 'Working', checking: 'Checking', ready: 'Finished' };
 
   it('the mock wall has about 30 agents with every mark', () => {
     expect(sample.length).toBeGreaterThanOrEqual(28);
@@ -151,7 +151,7 @@ describe('The line: bar', () => {
     fireEvent.click(screen.getByRole('menuitemradio', { name: 'billing-api' }));
     await waitFor(() => expect(invoke).toHaveBeenCalledWith('scope.set', { scope: 'billing-api' }));
     const mine = sample.filter((a) => a.projectId === 'billing-api');
-    const shown = ['Queued', 'Working', 'Checking', 'Ready to merge'].flatMap(titles);
+    const shown = ['Queued', 'Working', 'Checking', 'Finished'].flatMap(titles);
     expect(new Set(shown)).toEqual(new Set(mine.map((a) => a.title)));
     fireEvent.click(screen.getByRole('button', { name: 'Project: billing-api' }));
     fireEvent.click(screen.getByRole('menuitemradio', { name: 'All projects' }));
@@ -169,7 +169,7 @@ describe('The line: bar', () => {
 describe('The line: Projects sidebar', () => {
   const sidebar = () => within(screen.getByRole('complementary', { name: 'Projects' }));
   const project = (name: string) => within(sidebar().getByRole('group', { name })).getByTitle(`Show only ${name}`);
-  const shown = () => ['Queued', 'Working', 'Checking', 'Ready to merge'].flatMap(titles);
+  const shown = () => ['Queued', 'Working', 'Checking', 'Finished'].flatMap(titles);
   const pressed = (el: HTMLElement) => el.getAttribute('aria-pressed') === 'true';
 
   it('+ opens the New project dialog, and the added project appears without leaving the line', () => {
@@ -306,7 +306,7 @@ describe('The line: what landed and how long steps take', () => {
   it('says how long each step usually takes, and "now" when finished work waits longer', async () => {
     past.runs = waiting(19);
     await renderLine();
-    expect(['Working', 'Checking', 'Ready to merge'].map(help)).toEqual(['Usually 48m each', 'Usually 7m each', 'Usually 6m, now 19m']);
+    expect(['Working', 'Checking', 'Finished'].map(help)).toEqual(['Usually 48m each', 'Usually 7m each', 'Usually 6m, now 19m']);
     expect(sentence()).toBe('Slowest step: merging. Finished work has waited up to 19m for you.');
     // A search does not change what waits.
     search('zzz');
@@ -316,7 +316,7 @@ describe('The line: what landed and how long steps take', () => {
   it('names no slowest step while the wait is a usual one', async () => {
     past.runs = waiting(4);
     await renderLine();
-    expect(help('Ready to merge')).toBe('Usually 6m');
+    expect(help('Finished')).toBe('Usually 6m');
     expect(sentence()).toBe('Finished work has waited up to 4m for you.');
   });
 
@@ -324,7 +324,7 @@ describe('The line: what landed and how long steps take', () => {
     seed(sample.filter((a) => lineMarkOf(a)?.step !== 'ready'));
     past.runs = waiting(19);
     await renderLine();
-    expect(help('Ready to merge')).toBe('Usually 6m');
+    expect(help('Finished')).toBe('Usually 6m');
     expect(sentence()).toBe('Nothing finished is waiting for you.');
   });
 
@@ -334,7 +334,7 @@ describe('The line: what landed and how long steps take', () => {
   ])('%s: the line works, with no "Usually" and no waiting time', async (_, answer) => {
     past = answer;
     await renderLine();
-    expect(['Queued', 'Working', 'Checking', 'Ready to merge'].map(help)).toEqual(['Waits for a free slot', 'What needs you comes first', 'In checks or review', 'Not merged yet']);
+    expect(['Queued', 'Working', 'Checking', 'Finished'].map(help)).toEqual(['Waits for a free slot', 'What needs you comes first', 'In checks or review', 'Not merged yet']);
     expect(screen.queryByText(/Usually/)).toBeNull();
     expect(sentence()).toBeUndefined();
     expect(titles('Queued')).toHaveLength(4);
@@ -369,7 +369,7 @@ describe('The line: work oIDE lands on its own', () => {
     await show(mode, VERIFIED);
     expect(cards()).toEqual(['Nothing waits for you. The line runs on its own.']);
     expect(sentence()).toBe('Nothing finished is waiting for you.');
-    expect(titles('Ready to merge')).toEqual([VERIFIED]);
+    expect(titles('Finished')).toEqual([VERIFIED]);
     expect(row(VERIFIED).getAttribute('aria-label')).toBe(`${VERIFIED}: Verified, lands on its own`);
     act(() => row(VERIFIED).focus());
     expect(tip(row(VERIFIED)).textContent).toContain('Verified, lands on its own');
@@ -384,10 +384,10 @@ describe('The line: work oIDE lands on its own', () => {
 
   it('pull_request: a pull request that is stuck, or was never opened, waits for you', async () => {
     await show('pull_request', VERIFIED);
-    const waits = () => {
+    const waits = (text = 'Verified') => {
       expect(cards()).toEqual([`1 is ready for review${VERIFIED}.Review`]);
       expect(sentence()).toContain('up to 19m for you.');
-      expect(row(VERIFIED).getAttribute('aria-label')).toBe(`${VERIFIED}: Verified`);
+      expect(row(VERIFIED).getAttribute('aria-label')).toBe(`${VERIFIED}: ${text}`);
     };
     const lands = () => {
       expect(cards()).toEqual(['Nothing waits for you. The line runs on its own.']);
@@ -395,9 +395,9 @@ describe('The line: work oIDE lands on its own', () => {
     };
     lands();
     update(VERIFIED, { pr: { ...OPEN, checks: { state: 'failure', total: 1, completed: 1, failed: 1 } } });
-    waits();
+    waits('CI fails');
     update(VERIFIED, { pr: { ...OPEN, mergeable: 'conflicting' } });
-    waits();
+    waits('Conflicts with its base');
     // Verified long ago, as after a switch from Manual or when opening it failed.
     update(VERIFIED, { pr: undefined });
     waits();
@@ -486,6 +486,26 @@ describe('The line: rows', () => {
     const order = titles(name);
     expect(order.indexOf('Gated') < order.indexOf(name === 'Working' ? 'Apple Pay button' : 'Keep drafts on restart')).toBe(name === 'Working' || waits);
     if (name === 'Working') expect(order.indexOf('Gated') < order.indexOf('Pause landing on red main')).toBe(waits);
+  });
+
+  it.each([
+    ['Round prices in the cart', 'ci', 'CI fails', /^1 CI fails$/],
+    ['Rename the sync service', 'conflicts', 'Conflicts with main', /^1 has conflicts$/],
+    ['Cache the search index', 'fixing', 'Fixing CI', /^1 being fixed$/],
+    ['Protect the release folder', 'person', 'Needs a person', /^1 needs your review$/],
+    ['Fix 38 broken links', 'unverified', 'Ready for review, not checked', /^1 not checked$/],
+    ['Local-only status fix', 'ready', 'Verified', undefined],
+  ] as const)('Finished: %s has the mark %s and says "%s", also in its tooltip', (title, mark, text, chip) => {
+    render(<WallScreen />);
+    expect(titles('Finished')).toContain(title);
+    const r = row(title);
+    expect(r.querySelector('[data-mark]')?.getAttribute('data-mark')).toBe(mark);
+    expect(r.getAttribute('aria-label')).toBe(`${title}: ${text}`);
+    act(() => r.focus());
+    expect(tip(r).textContent).toContain(text);
+    const river = within(screen.getByTestId('river'));
+    if (chip) expect(river.getByRole('button', { name: chip }).dataset.chip).toBe(mark);
+    else expect(document.querySelector('[data-chip=ready]')).toBeNull();
   });
 
   it("a right-click opens the tile's menu", () => {

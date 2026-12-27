@@ -5,6 +5,7 @@
  */
 import { isOverBudget, needsPerson, waitsAfterAutoBlock, type AgentStatus, type AgentSummary, type AgentVerification } from '@oide/protocol';
 import { agentStatusMeta } from '@oide/ui';
+import { ciDidNotRun } from '../components/PrLink';
 import { checksMissingLabel, verificationBadge } from '../screens/Review/verification';
 import { tileStatusLabel } from '../screens/Wall/logic';
 import { isNeedsYou, onWall, waitsForChecksAccept } from '../stores/agents';
@@ -13,7 +14,7 @@ import { isNeedsYou, onWall, waitsForChecksAccept } from '../stores/agents';
 export const LINE_STEPS = ['queued', 'working', 'checking', 'ready', 'landed'] as const;
 export type LineStep = (typeof LINE_STEPS)[number];
 
-export const LINE_MARKS = ['queued', 'permission', 'question', 'stopped', 'limit', 'failed', 'failing', 'ended', 'running', 'unchecked', 'checks', 'review', 'ready', 'landed'] as const;
+export const LINE_MARKS = ['queued', 'permission', 'question', 'stopped', 'limit', 'failed', 'failing', 'ended', 'running', 'unchecked', 'checks', 'review', 'ci', 'conflicts', 'fixing', 'person', 'unverified', 'ready', 'landed'] as const;
 export type LineMark = (typeof LINE_MARKS)[number];
 
 /** An agent's place on the line. `text` is its status in a few words, for the tooltip and the accessible name. */
@@ -39,9 +40,16 @@ const STEP_OF: Record<LineMark, LineStep> = {
   unchecked: 'checking',
   checks: 'checking',
   review: 'checking',
+  ci: 'ready',
+  conflicts: 'ready',
+  fixing: 'ready',
+  person: 'ready',
+  unverified: 'ready',
   ready: 'ready',
   landed: 'landed',
 };
+
+export const marksOf = (step: LineStep): LineMark[] => LINE_MARKS.filter((mark) => STEP_OF[mark] === step);
 
 /** Work at rest: only then does the verification gate say where it is (`settled` in stores/agents.ts). */
 type SettledStatus = 'ready-for-review' | 'done';
@@ -75,7 +83,7 @@ const GATE_MARK: Record<AgentVerification['state'], LineMark> = {
   'checks-missing': 'unchecked',
   reviewing: 'review',
   verified: 'ready',
-  'needs-person': 'ready',
+  'needs-person': 'person',
 };
 
 const place = (mark: LineMark, text: string): LinePlace => ({ step: STEP_OF[mark], mark, text });
@@ -108,17 +116,48 @@ export function placeOf(a: AgentSummary): LinePlace {
   return place(mark, tileStatusLabel(a, agentStatusMeta(a.status).label));
 }
 
-/** Submitted work: the gate decides. Without a gate result it is ready to read, and the text claims nothing more. */
+/** Whether CI fails on the agent's open pull request, as its tile shows it: from the first failed check on. */
+export function ciFails({ pr }: Pick<AgentSummary, 'pr'>): boolean {
+  return (pr?.state === 'open' || pr?.state === 'draft') && !!pr.checks && (pr.checks.state === 'failure' || pr.checks.failed > 0);
+}
+
+/** What finished work conflicts with, in the words of the tile's badges. */
+function conflictText({ mergeConflict, baseConflict, pr, prFixHeld }: AgentSummary): string | undefined {
+  if (mergeConflict) return 'Resolving merge conflicts';
+  if (baseConflict) return `Conflicts with ${baseConflict.target.replace(/^origin\//, '')}`;
+  const open = pr?.state === 'open' || pr?.state === 'draft';
+  return open && (pr.mergeable === 'conflicting' || prFixHeld) ? `Conflicts with ${pr.baseBranch ?? prFixHeld?.base ?? 'its base'}` : undefined;
+}
+
+/** What keeps finished work from merging, whatever the gate said about it; undefined when nothing does. The text names all of it. */
+function blockedPlace(a: AgentSummary): LinePlace | undefined {
+  const conflicts = conflictText(a);
+  const ci = ciFails(a) ? (ciDidNotRun(a.pr!.checks!) ? 'CI did not run' : 'CI fails') : undefined;
+  const fix = a.prFix && (a.prFix.kind === 'ci' ? 'fixing CI' : 'fixing PR conflicts');
+  const text = [conflicts, ci, fix].filter(Boolean).join(', ');
+  if (!text) return undefined;
+  // A fix of the pull request does nothing about conflicts in the branch itself.
+  const mark = fix && !a.mergeConflict && !a.baseConflict ? 'fixing' : conflicts ? 'conflicts' : 'ci';
+  return place(mark, text[0]!.toUpperCase() + text.slice(1));
+}
+
+/** Submitted work: the gate decides, then what blocks its merge. Only Verified work that nothing blocks is `ready`. */
 function settledPlace(a: AgentSummary): LinePlace {
   const v = a.verification;
   if (waitsForChecksAccept(a)) return place('unchecked', checksMissingLabel('not-accepted', a.checksRun?.firstAccept));
-  const mark = v ? GATE_MARK[v.state] : 'ready';
+  const mark = v ? GATE_MARK[v.state] : 'unverified';
   if (v && (mark === 'failed' || mark === 'unchecked')) return { ...place(mark, verificationBadge(v).label), why: v.reason?.trim() || undefined };
-  if (v && mark !== 'ready') return place(mark, verificationBadge(v).label);
+  if (v && STEP_OF[mark] !== 'ready') return place(mark, verificationBadge(v).label);
   // Not the badge's "Checked, needs a person": the gate also ends here when its checks were skipped.
-  if (needsPerson(a) || v?.state === 'needs-person') return place('ready', 'Needs a person');
-  if (waitsAfterAutoBlock(a)) return place('ready', AUTO_BLOCKED);
-  return place('ready', v ? verificationBadge(v).label : 'Ready for review');
+  const person = needsPerson(a) || v?.state === 'needs-person';
+  const blocked = blockedPlace(a);
+  if (blocked) return person ? { ...blocked, text: `${blocked.text}, needs a person` } : blocked;
+  if (person) return place('person', 'Needs a person');
+  if (waitsAfterAutoBlock(a)) return place('person', AUTO_BLOCKED);
+  if (v) return place(mark, verificationBadge(v).label);
+  // Checks or a review the person asked for: not Verified, but "not checked" would be wrong.
+  const looked = a.reviewVerdict || a.checksRun?.checks.some((c) => c.status === 'passed' || c.status === 'failed');
+  return looked ? place('person', 'Ready for review') : place('unverified', 'Ready for review, not checked');
 }
 
 export function lineStepOf(a: AgentSummary): LineStep | undefined {
@@ -155,9 +194,16 @@ const PARTS: Partial<Record<LineStep, readonly LinePart[]>> = {
     { mark: 'checks', label: () => 'in checks', short: () => 'checks' },
     { mark: 'review', label: () => 'in review', short: () => 'review' },
   ],
+  ready: [
+    { mark: 'ci', label: () => 'CI fails', short: () => 'CI fails' },
+    { mark: 'conflicts', label: (n) => (n === 1 ? 'has conflicts' : 'have conflicts'), short: () => 'conflicts' },
+    { mark: 'fixing', label: () => 'being fixed', short: () => 'fixing' },
+    { mark: 'person', label: (n) => (n === 1 ? 'needs your review' : 'need your review'), short: () => 'to review' },
+    { mark: 'unverified', label: () => 'not checked', short: () => 'not checked' },
+  ],
 };
 
-/** The status chips of a step, in the design's order. Steps with one kind of agent have none. */
+/** The status chips of a step, in the design's order. Queued and Landed have none; in Finished, work that is `ready` has none. */
 export function lineParts(step: LineStep): readonly LinePart[] {
   return PARTS[step] ?? [];
 }
@@ -165,7 +211,7 @@ export function lineParts(step: LineStep): readonly LinePart[] {
 /** What waits for the person comes first in its step, and turns that ended before work that goes on; marks that are not here go by age alone. */
 const STEP_ORDER: readonly LineMark[] = ['permission', 'question', 'stopped', 'limit', 'failed', 'unchecked', 'failing', 'ended', 'running'];
 /** Focus's Needs you: as in the steps, then submitted work that waits for the person. */
-const NEEDS_ORDER: readonly LineMark[] = [...STEP_ORDER, 'checks', 'ready'];
+const NEEDS_ORDER: readonly LineMark[] = [...STEP_ORDER, 'checks'];
 
 const rankIn = (order: readonly LineMark[], mark: LineMark): number => (order.includes(mark) ? order.indexOf(mark) : order.length);
 

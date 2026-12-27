@@ -3,7 +3,7 @@ import { useShallow } from 'zustand/react/shallow';
 import type { Scope } from '@oide/protocol';
 import { cn } from '@oide/ui';
 import { StatusMark } from '../../../components/StatusMark';
-import { LINE_MARKS, LINE_STEPS, lineMarkOf, lineParts, type LineMark, type LinePart, type LineStep } from '../../../lib/line';
+import { LINE_MARKS, LINE_STEPS, lineMarkOf, lineParts, marksOf, type LineMark, type LinePart, type LineStep } from '../../../lib/line';
 import { trackLineChipPinned } from '../../../lib/telemetry';
 import { useAgents } from '../../../stores/agents';
 import { useProjects } from '../../../stores/projects';
@@ -60,7 +60,7 @@ export function River({ scope, query }: { scope: Scope; query: string }) {
     queued: live.queued,
     working: of(lineParts('working').map((p) => p.mark)),
     checking: of(lineParts('checking').map((p) => p.mark)),
-    ready: live.ready,
+    ready: of(marksOf('ready')),
     landed,
   };
   const working = steps.working ?? 0;
@@ -132,8 +132,8 @@ function StepNumbers({ step, count, live }: { step: LineStep; count: number | un
   const working = step === 'working';
   const parts = lineParts(step).filter((p) => live[p.mark] > 0);
   const room = roomFor(live);
-  // Checking is too narrow for three chips in a row: with one that needs the person its number moves up, as Working's, and they wrap.
-  const wraps = !working && live.unchecked > 0;
+  // Checking and Finished are too narrow for three chips in a row: with one that needs the person their number moves up, as Working's, and they wrap.
+  const wraps = step === 'ready' || (step === 'checking' && live.unchecked > 0);
   return (
     <div className={cn('@container relative min-w-0 basis-0 flex flex-col items-center', working ? 'grow-3' : 'grow', (working || (wraps && parts.length > 0)) ? 'pt-3.5 gap-[7px] @max-[705px]/wall:pt-3 @max-[705px]/wall:gap-1' : 'justify-center')}>
       {/* The picture's name has the counts, in words. */}
@@ -143,7 +143,7 @@ function StepNumbers({ step, count, live }: { step: LineStep; count: number | un
       {parts.length > 0 && (
         <div role="group" aria-label={`${COLUMNS[step].title}, by status`} className={cn('flex gap-[5px] @max-[705px]/wall:gap-[3px]', working && room.gap, !working && (wraps ? 'flex-wrap justify-center gap-y-0.5' : 'absolute bottom-3 @max-[705px]/wall:hidden'))}>
           {parts.map((part) => (
-            <Chip key={part.mark} part={part} count={live[part.mark]} step={step} room={room} />
+            <Chip key={part.mark} part={part} count={live[part.mark]} step={step} room={room} among={parts.length} />
           ))}
         </div>
       )}
@@ -156,13 +156,15 @@ function StepNumbers({ step, count, live }: { step: LineStep; count: number | un
  * for every chip of the step with a two-digit count. Narrow, a chip is its mark and number: Checking's have no mark, but for
  * the one that needs the person, so they go, and Running's, then Turn ended's, give way when they would not all fit. Beside
  * the Projects sidebar in a zoomed window the others close up, so they do not reach the counts of the steps next to Working;
- * with a plan limit or failed work Failing's gives way there too, and with both the plan limit's.
+ * with a plan limit or failed work Failing's gives way there too, and with both the plan limit's. Finished's all have a mark;
+ * of more than two only mark and number show, and of all five Being fixed gives way when narrow, so they stay on the river.
  */
-function Chip({ part, count, step, room }: { part: LinePart; count: number; step: LineStep; room: (typeof ROOM)['five'] }) {
+function Chip({ part, count, step, room, among }: { part: LinePart; count: number; step: LineStep; room: (typeof ROOM)['five']; among: number }) {
   const { mark } = part;
   const pinned = useWall((s) => s.pinned === mark);
   const working = step === 'working';
-  const marked = working || mark === 'unchecked';
+  const marked = working || step === 'ready' || mark === 'unchecked';
+  const terse = step === 'ready' && among > 2;
   const name = `${count} ${part.label(count)}`;
   const { point, unpoint, pin } = useWall.getState();
   // A chip that goes away under the pointer gets no leave event.
@@ -186,6 +188,9 @@ function Chip({ part, count, step, room }: { part: LinePart; count: number; step
         'h-[22px] inline-flex items-center gap-[5px] border rounded-full text-[11px] text-ink-2 whitespace-nowrap hover:border-line-hover hover:bg-ground hover:text-ink',
         working ? `px-2 @max-[705px]/wall:h-5 @max-[705px]/wall:px-[5px] @max-[705px]/wall:gap-[3px] ${room.chip}` : 'px-[5px]',
         !working && (marked ? '@max-[705px]/wall:h-5 @max-[705px]/wall:gap-[3px] @max-[60px]:px-px' : '@max-[705px]/wall:hidden'),
+        // Two side by side, or they would reach past the river.
+        step === 'ready' && '@max-[90px]:px-px @max-[90px]:gap-px',
+        mark === 'fixing' && among > 4 && '@max-[705px]/wall:hidden',
         mark === 'running' && room.running,
         mark === 'ended' && room.ended,
         mark === 'failing' && room.failing,
@@ -195,8 +200,12 @@ function Chip({ part, count, step, room }: { part: LinePart; count: number; step
     >
       {marked && <StatusMark mark={mark} />}
       <b className="font-semibold text-ink tabular-nums">{count}</b>
-      <span className={working ? room.label : '@max-[180px]:hidden @max-[705px]/wall:hidden'}>{part.label(count)}</span>
-      <span className={working ? `hidden ${room.short}` : 'hidden @min-[705px]/wall:@max-[180px]:inline'}>{part.short(count)}</span>
+      {!terse && (
+        <>
+          <span className={working ? room.label : '@max-[180px]:hidden @max-[705px]/wall:hidden'}>{part.label(count)}</span>
+          <span className={working ? `hidden ${room.short}` : 'hidden @min-[705px]/wall:@max-[180px]:inline'}>{part.short(count)}</span>
+        </>
+      )}
     </button>
   );
 }

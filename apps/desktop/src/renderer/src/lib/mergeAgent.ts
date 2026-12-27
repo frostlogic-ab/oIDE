@@ -14,7 +14,7 @@ import { fileList } from '../stores/mergePrediction';
 import { useSettings } from '../stores/settings';
 import { toast, type ToastLevel } from '../stores/ui';
 import { ipcErrorMessage, oide } from './bridge';
-import { lineMarkOf } from './line';
+import { ciFails, lineStepOf } from './line';
 
 type AutoStash = NonNullable<CommandOutput<'git.mergeLocal'>['autoStash']>;
 
@@ -82,12 +82,14 @@ export type LineMergeBlock = keyof typeof BLOCKED;
 /** The part of `lineMergeBlock` that needs no git: what the summary and the settings say. */
 export function summaryBlock(agent: AgentSummary, { landing, openPr }: LineMergeFacts): LineMergeBlock | undefined {
   if (needsPerson(agent) || agent.verification?.state === 'needs-person' || isNeedsYou(agent)) return 'needs-person';
-  if (lineMarkOf(agent)?.mark !== 'ready' || agent.verification?.state !== 'verified') return 'not-verified';
+  if (lineStepOf(agent) !== 'ready' || agent.verification?.state !== 'verified') return 'not-verified';
   if (worksInProjectFolder(agent) || !agent.branch) return 'project-folder';
   if (agent.pushedTo) return 'pushed-elsewhere';
   if (openPr || agent.pr?.state === 'open' || agent.pr?.state === 'draft') return 'open-pr';
   // Its pull requests or its merge queue land the work: a merge here would race them.
   if (landing !== 'manual') return 'lands-another-way';
+  // Its row says so: the line never offers to merge it, also before git has predicted the merge.
+  if (agent.mergeConflict || agent.baseConflict) return 'conflicts';
   return undefined;
 }
 
@@ -127,14 +129,15 @@ export function landsItself(agent: AgentSummary, { landing, trusted, queue, ...p
 }
 
 /** Its pull request is about to be opened, or is open and nothing on the forge or in the worktree holds it up. */
-function landsByPr({ pr, prFix }: AgentSummary, { prAvailable, prOverdue, unpushed }: Pick<OwnLandingFacts, 'prAvailable' | 'prOverdue' | 'unpushed'>): boolean {
+function landsByPr(agent: AgentSummary, { prAvailable, prOverdue, unpushed }: Pick<OwnLandingFacts, 'prAvailable' | 'prOverdue' | 'unpushed'>): boolean {
+  const { pr, prFix } = agent;
   if (prAvailable === false) return false;
   if (!pr) return !prOverdue;
   // One a person closed is not opened again, and only a person makes a draft ready.
   if (pr.state !== 'open') return false;
   // Fixed by the agent; oIDE pushes it.
   if (prFix) return true;
-  return pr.checks?.state !== 'failure' && pr.mergeable !== 'conflicting' && !(unpushed && prOverdue);
+  return !ciFails(agent) && pr.mergeable !== 'conflicting' && !(unpushed && prOverdue);
 }
 
 export function lineMergeBlock(agent: AgentSummary, facts: LineMergeFacts): LineMergeBlock | undefined {
@@ -186,7 +189,7 @@ async function blockedNow(agentId: string, target: string): Promise<{ why: strin
     const facts = agent && storedFacts(agent);
     if (!facts) return 'It is not there any more';
     const blocked = block(agent, { ...facts, ...git });
-    return blocked === 'conflicts' ? `It would conflict in ${fileList(git.prediction!.files)}` : blocked && BLOCKED[blocked];
+    return blocked === 'conflicts' && git.prediction?.files.length ? `It would conflict in ${fileList(git.prediction.files)}` : blocked && BLOCKED[blocked];
   };
   const early = check({}, summaryBlock);
   if (early) return { why: early, failed: false };

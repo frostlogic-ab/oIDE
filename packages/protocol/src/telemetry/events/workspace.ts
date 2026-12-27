@@ -73,7 +73,7 @@ export const WORKSPACE_EVENTS = {
   wall_line_chip_pinned: def({
     from: 'renderer',
     question: 'Do people pin a status chip on the river of the Line to see which agents it counts, and which status do they look for?',
-    props: z.object({ chip: z.enum(['running', 'failing', 'failed', 'permission', 'question', 'stopped', 'limit', 'ended', 'unchecked', 'checks', 'review']) }),
+    props: z.object({ chip: z.enum(['running', 'failing', 'failed', 'permission', 'question', 'stopped', 'limit', 'ended', 'unchecked', 'checks', 'review', 'ci', 'conflicts', 'fixing', 'person', 'unverified']) }),
   }),
   wall_line_answered: def({
     from: 'renderer',
