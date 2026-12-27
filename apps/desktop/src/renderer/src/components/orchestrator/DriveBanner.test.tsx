@@ -61,6 +61,26 @@ describe('drive mode in the window', () => {
     expect(invoke).toHaveBeenCalledTimes(1);
   });
 
+  it("web mode's folder and file dialogs do not pause it, as a native picker does not, Esc in them included", () => {
+    render(
+      <div>
+        <div data-server-dialog="">
+          <button type="button">Select this folder</button>
+        </div>
+        <DriveBanner trusted={trusted} />
+      </div>,
+    );
+    drive('driving');
+    const pick = screen.getByRole('button', { name: 'Select this folder' });
+    fireEvent.pointerDown(pick);
+    fireEvent.wheel(pick);
+    fireEvent.keyDown(pick, { key: 'Enter' });
+    fireEvent.keyDown(pick, { key: 'Escape' });
+    fireEvent.keyDown(pick, { key: 'Escape' });
+    expect(invoke).not.toHaveBeenCalled();
+    expect(useOrchestrator.getState().drive).toBe('driving');
+  });
+
   it('a scroll or a key press pauses too', () => {
     mount();
     drive('driving');

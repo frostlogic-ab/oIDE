@@ -143,15 +143,15 @@ describe('createWebBridge', () => {
   });
 
   describe('invoke', () => {
-    it('posts JSON with the token header and returns the value', async () => {
-      const { bridge, fetchMock } = setup(async () => jsonResponse({ ok: true, value: { version: '1', platform: 'linux', userData: '/d' } }));
+    it('posts JSON with the token and tab headers and returns the value', async () => {
+      const { bridge, fetchMock, es } = setup(async () => jsonResponse({ ok: true, value: { version: '1', platform: 'linux', userData: '/d' } }));
       const value = await bridge.invoke('app.info', undefined);
       expect(value).toEqual({ version: '1', platform: 'linux', userData: '/d' });
       expect(fetchMock).toHaveBeenCalledTimes(1);
       const [url, init] = fetchMock.mock.calls[0]!;
       expect(url).toBe('/_oide/invoke');
       expect(init.method).toBe('POST');
-      expect(init.headers).toMatchObject({ 'content-type': 'application/json', 'x-oide-token': marker.token });
+      expect(init.headers).toMatchObject({ 'content-type': 'application/json', 'x-oide-token': marker.token, 'x-oide-tab': tabOf(es) });
       expect(JSON.parse(init.body as string)).toEqual({ command: 'app.info' });
     });
 

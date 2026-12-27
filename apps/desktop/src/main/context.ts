@@ -7,6 +7,15 @@ import type { AllowedRoots } from './security/roots.js';
 import type { TelemetryObservers } from './telemetry/observers.js';
 import type { TelemetryService } from './telemetry/service.js';
 
+/** One connected browser tab (`MainContext.activeTab`): events for it alone, whatever tab is used meanwhile. */
+export interface BrowserTab {
+  /** Its tab id (`InvokeMeta.tab` of its commands); undefined when the page sent none. */
+  readonly id: string | undefined;
+  emit: Emit;
+  /** Runs `fn` once when the tab disconnects. Returns the function that takes it back. */
+  onGone(fn: () => void): () => void;
+}
+
 /**
  * Everything a service or handler may need from the shell. Created once in src/main/index.ts and
  * passed to `createServices(ctx)` and `registerAllHandlers(router, services, ctx)`.
@@ -25,6 +34,8 @@ export interface MainContext {
    * browser tab used last; false when none is. Absent in plain-Node tests.
    */
   emitActive?: Emit;
+  /** Web server only: the connected browser tab used last (one object per open event stream), or null when none is. */
+  activeTab?(): BrowserTab | null;
   /** Push normalized agent events here; they leave as one `agents.batch` per ~16 ms. */
   agentEvents: FrameBatcher<AgentEvent>;
   /** Folders renderer paths may point into. Register projects/worktrees/artifact stores here. */

@@ -61,10 +61,11 @@ export function registerOrchestratorHandlers(router: IpcRouter, s: Services, _ct
     return { ok: true as const };
   });
   // Drive mode: the person's own input pauses it (the window sends it), Go on resumes, Stop or Esc twice ends it.
-  router.register('orchestrator.drive', async ({ action }) => {
-    if (action === 'pause') s.drive.pause();
-    else if (action === 'resume') s.drive.resume();
-    else await s.drive.stop();
+  // In web mode only the driven tab's count.
+  router.register('orchestrator.drive', async ({ action }, { tab }) => {
+    if (action === 'pause') s.drive.pause(tab);
+    else if (action === 'resume') s.drive.resume(tab);
+    else await s.drive.stop(tab);
     return { ok: true as const };
   });
   // Settings › Orchestrator › Voice mode: the key is written only to the secrets store and never logged or returned.

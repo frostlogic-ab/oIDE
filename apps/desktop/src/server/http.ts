@@ -5,7 +5,8 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { extname, isAbsolute, relative, resolve } from 'node:path';
 import { IPC_EVENT_CHANNEL, type WebDialogRequest } from '@oide/protocol';
 import type { ArtifactStore } from '@oide/store';
-import type { EventTarget } from '../main/ipc/emit.js';
+import type { BrowserTab } from '../main/context.js';
+import { createEmitter, type EventTarget } from '../main/ipc/emit.js';
 import type { IpcRouter, Logger } from '../main/ipc/router.js';
 import { buildCsp } from '../main/security/csp.js';
 import { artifactIdOfUrl, NET_PATH, NET_SOURCE, PICKER_PATH, PICKER_SOURCE, REACT_RUNTIME_PATH, resolveArtifactRequest, type PreviewDrafts } from '../main/services/artifact-preview.js';
@@ -16,7 +17,7 @@ import { EXTENSION_SCHEME, resolveExtensionUrl, type ExtensionUiLookup } from '.
  * The web gateway (ADR 0025). One HTTP listener serves:
  *
  *   GET  /                          the React app (out/renderer) with a per-run session token
- *   POST /_oide/invoke              one `window.oide.invoke` call → IpcRouter.dispatch (same Zod contract)
+ *   POST /_oide/invoke              one `window.oide.invoke` call → IpcRouter.dispatch (same Zod contract), from the tab in `x-oide-tab`
  *   GET  /_oide/events?token=…&tab=…   Server-Sent Events: every main → renderer event, for the tab with that id
  *   POST /_oide/tab                 the tab in the `x-oide-tab` header got focus or the person's input
  *   GET  /_frame/<key>/artifact/<id>/…   what `oide-artifact://<id>/…` serves in the desktop app
@@ -65,6 +66,8 @@ export interface WebServer {
   targets(): EventTarget[];
   /** The connected tab the person used last, or null when none is connected. */
   activeTarget(): EventTarget | null;
+  /** That tab, to keep sending to it alone until it disconnects (MainContext.activeTab): one object per open stream. */
+  activeTab(): BrowserTab | null;
   clientCount(): number;
   token: string;
   /** Close every event stream (shutdown). */
@@ -237,6 +240,8 @@ export function createWebServer(o: WebServerOptions): WebServer {
   /** Tab id → when it was last used (a counter), least recently used first. Kept while a tab is away. */
   const tabUses = new Map<string, number>();
   let useCount = 0;
+  /** What `activeTab` gave out per open stream, and who is told when it closes. */
+  const tabs = new Map<ServerResponse, { tab: BrowserTab; told: Set<() => void> }>();
   let indexHtml: Promise<string> | null = null;
   const loadIndex = () => (indexHtml ??= readFile(resolve(o.rendererDir, 'index.html'), 'utf8').then((h) => webIndexHtml(h, token, o.platform, { designExport: !!o.designExport })));
 
@@ -278,6 +283,34 @@ export function createWebServer(o: WebServerOptions): WebServer {
     return best;
   };
 
+  /** A stream is over: it is no window any more, and whoever kept its tab is told. */
+  const leave = (res: ServerResponse) => {
+    if (!clients.delete(res)) return;
+    const told = tabs.get(res)?.told;
+    tabs.delete(res);
+    for (const fn of told ?? []) fn();
+  };
+
+  const activeTab = (): BrowserTab | null => {
+    const res = activeClient();
+    if (!res) return null;
+    const known = tabs.get(res);
+    if (known) return known.tab;
+    const to = target(res);
+    const told = new Set<() => void>();
+    const tab: BrowserTab = {
+      id: clients.get(res),
+      emit: createEmitter(() => [to], o.log),
+      onGone: (fn) => {
+        const once = () => fn();
+        told.add(once);
+        return () => void told.delete(once);
+      },
+    };
+    tabs.set(res, { tab, told });
+    return tab;
+  };
+
   const onTabUsed = (req: IncomingMessage, res: ServerResponse) => {
     if (req.method !== 'POST') return send(res, 405, 'Method not allowed', { allow: 'POST' });
     if (!sameToken(req.headers['x-oide-token'], token) || !isSameOrigin(req)) return send(res, 403, 'Forbidden');
@@ -301,9 +334,18 @@ export function createWebServer(o: WebServerOptions): WebServer {
     res.socket?.setNoDelay(true);
     res.socket?.setTimeout(0);
     res.write('retry: 2000\n\n');
+    const id = tabId(url.searchParams.get('tab'));
+    // The tab is back before its old stream was seen to close (a lost network): that one is over.
+    if (id) {
+      for (const [old, oldId] of [...clients]) {
+        if (oldId !== id) continue;
+        leave(old);
+        old.destroy();
+      }
+    }
     // The ids of the dialogs still open: a tab drops any it shows that closed while it was away.
     writeEvent(res, { instance, dialogs: o.openDialogs().map((d) => d.id) }, 'hello');
-    clients.set(res, tabId(url.searchParams.get('tab')));
+    clients.set(res, id);
     for (const d of o.openDialogs()) writeEvent(res, { event: 'web.dialog', payload: d });
     const beat = setInterval(() => {
       if (!res.destroyed) res.write(': ping\n\n');
@@ -311,7 +353,7 @@ export function createWebServer(o: WebServerOptions): WebServer {
     beat.unref?.();
     const done = () => {
       clearInterval(beat);
-      clients.delete(res);
+      leave(res);
     };
     req.on('close', done);
     res.on('close', done);
@@ -328,7 +370,8 @@ export function createWebServer(o: WebServerOptions): WebServer {
       const status = (err as { status?: number }).status ?? 400;
       return json(res, status, { ok: false, error: { message: status === 413 ? 'Request too large' : 'Malformed request', code: 'bad_request' } });
     }
-    const result = await o.router.dispatch(request, { senderId: 1, frameUrl: 'oide-web:' });
+    const tab = tabId(req.headers['x-oide-tab']);
+    const result = await o.router.dispatch(request, { senderId: 1, frameUrl: 'oide-web:', ...(tab ? { tab } : {}) });
     const command = request && typeof request === 'object' ? (request as { command?: unknown }).command : undefined;
     json(res, 200, result.ok ? { ok: true, value: webOutput(command, result.value, frameKey) } : result);
   };
@@ -414,6 +457,7 @@ export function createWebServer(o: WebServerOptions): WebServer {
       const res = activeClient();
       return res && target(res);
     },
+    activeTab,
     clientCount: () => clients.size,
     closeClients: () => {
       for (const c of clients.keys()) c.end();
