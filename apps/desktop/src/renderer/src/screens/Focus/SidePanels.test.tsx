@@ -165,13 +165,18 @@ describe('Focus: the Inspector over the session', () => {
     vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} }));
     try {
       render(<FocusScreen />);
-      fireEvent.click(inspectorButton());
+      const more = screen.getByRole('button', { name: 'More actions' });
+      fireEvent.click(more);
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Inspector' }));
       const panel = screen.getByRole('complementary', { name: 'Inspector' });
       expect(panel.style.width).not.toBe('');
       expect(within(panel).getAllByRole('tab')[0]!.closest('.contents')).toBeNull();
       expect(screen.queryByRole('dialog')).toBeNull();
       await new Promise((r) => setTimeout(r, 20));
       expect(window.history.state).toBeNull();
+      // Its own button is in More on a phone: the focus goes back there.
+      fireEvent.click(screen.getByRole('button', { name: 'Close the inspector' }));
+      expect(document.activeElement).toBe(more);
     } finally {
       vi.unstubAllGlobals();
     }

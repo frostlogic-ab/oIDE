@@ -90,6 +90,8 @@ export const LineRow = memo(function LineRow({ agent, surface, onOpen, onFocus, 
           className={cn(
             'w-full h-[26px] px-1.5 grid grid-cols-[16px_minmax(0,1fr)_auto] items-center gap-2 border-0 rounded-sm text-left text-[12px] outline-none focus-visible:ring-2 ring-inset ring-accent',
             ROW_LIGHT,
+            // The line packs its rows into columns; Focus's list has the room for a finger.
+            surface === 'focus_agent_list' && 'touch:h-11',
             current || highlighted || menu.open || light === 'lit' ? 'bg-selected' : 'bg-transparent hover:bg-raised',
             current || highlighted || light === 'lit' || BRIGHT.has(place.mark) ? 'text-ink' : place.mark === 'landed' ? 'text-ink-3' : 'text-ink-2 hover:text-ink',
             // Inside the row: its column scrolls, which would cut an outer ring off.

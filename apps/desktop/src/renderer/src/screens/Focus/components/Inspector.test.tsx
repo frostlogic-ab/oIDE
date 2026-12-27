@@ -182,4 +182,14 @@ describe('Inspector › Details', () => {
     expect(within(section('Changes')).queryByRole('button')).toBeNull();
     expect(section('Changes').textContent).not.toContain('+0');
   });
+
+  it('fills a phone, with buttons and file rows for a finger', async () => {
+    files = [{ path: 'src/retry.ts', status: 'modified', additions: 2, deletions: 1 }];
+    await open({ diff: { files: 1, additions: 2, deletions: 1 } });
+    expect(screen.getByRole('complementary', { name: 'Inspector' }).className).toContain('phone:w-full!');
+    const all = await screen.findByRole('button', { name: 'Open Changes' });
+    expect(all.className).toContain('touch:h-11');
+    fireEvent.click(all);
+    expect((await screen.findByTitle('Open src/retry.ts in Review')).className).toContain('touch:min-h-11');
+  });
 });

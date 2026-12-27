@@ -39,5 +39,5 @@ function onLinkClick(e: MouseEvent<HTMLDivElement>) {
 }
 
 export const Markdown = memo(function Markdown({ text, className }: { text: string; className?: string }) {
-  return <div className={`oide-md ${className ?? ''}`} onClick={onLinkClick} dangerouslySetInnerHTML={{ __html: renderMarkdown(text) }} />;
+  return <div className={`oide-md oide-md-chat ${className ?? ''}`} onClick={onLinkClick} dangerouslySetInnerHTML={{ __html: renderMarkdown(text) }} />;
 });
