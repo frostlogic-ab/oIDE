@@ -1,6 +1,7 @@
 import { memo, useLayoutEffect, useRef, type ReactNode } from 'react';
 import type { AgentSummary } from '@oide/protocol';
 import { Icon, Tooltip, cn, useContextMenu } from '@oide/ui';
+import { useAgentLandsItself } from '../lib/useLandsItself';
 import { agentMenuItems, agentMenuLabel, type AgentMenuSurface } from '../lib/agentMenu';
 import { placeOf, type LineMark, type LinePlace } from '../lib/line';
 import { limitReset, statusTime } from '../lib/lineStatus';
@@ -47,7 +48,8 @@ export interface LineRowProps {
  * right-click, or the Menu key / Shift+F10, opens the agent's menu.
  */
 export const LineRow = memo(function LineRow({ agent, surface, onOpen, onFocus, id, current, focused, highlighted, light, subagents = 0, tipHint, children }: LineRowProps) {
-  const place = placeOf(agent);
+  const at = placeOf(agent);
+  const place = useAgentLandsItself(agent) ? { ...at, text: `${at.text}, lands on its own` } : at;
   const ref = useRef<HTMLButtonElement>(null);
   const menu = useContextMenu({ onOpen: (via) => trackContextMenuOpened(surface, via) });
   const { archive, dialog } = useArchiveAgent(agent);
