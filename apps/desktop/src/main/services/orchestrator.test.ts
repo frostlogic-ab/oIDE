@@ -507,6 +507,26 @@ describe('OrchestratorService: why it stopped, and starting it again', { timeout
     await h.idle();
   });
 
+  it('stopped meanwhile, a restart that went through all the same is ended', async () => {
+    const h = await harness();
+    await h.svc.send('[fake-scenario:auth] Open the board.', 'text');
+    const { id } = h.orchestrators()[0]!;
+    await h.statusOf(id, 'error');
+    // The ended turn's last events can hide `stopped` from the supervisor: it starts the CLI again.
+    let go!: () => void;
+    const stopped = new Promise<void>((r) => (go = r));
+    vi.spyOn(h.sup, 'restartErrored').mockImplementationOnce(async (agentId) => {
+      await stopped;
+      await h.sup.resume(agentId);
+    });
+    const starting = h.svc.start({ byPerson: true });
+    await h.svc.stop();
+    go();
+    await starting;
+    expect(h.svc.status().state).toBe('off');
+    expect(h.sup.get(id)!.status).toBe('stopped');
+  });
+
   it('a CLI that keeps crashing is an error with its reason, and Start again starts it', async () => {
     const h = await harness();
     await h.svc.start();

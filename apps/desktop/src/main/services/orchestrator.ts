@@ -604,8 +604,11 @@ export class OrchestratorService {
           if (a.status === 'error' && this.d.supervisor.restartErrored) {
             this.reviving = true;
             await this.d.supervisor.restartErrored(a.id);
-            // Stopped by the person meanwhile.
-            if (!this.on) return;
+            // Stopped by the person meanwhile: it stays down, also when the last events of its turn hid that from the supervisor.
+            if (!this.on) {
+              await this.d.supervisor.stop(a.id);
+              return;
+            }
           } else await this.d.supervisor.resume(a.id);
         } catch (err) {
           // Its session cannot come back (its folder is gone): a new one takes over.
