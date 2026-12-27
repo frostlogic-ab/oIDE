@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AgentSummary, LineRun, OideBridge, PermissionRequest } from '@oide/protocol';
+import type { AgentSummary, LandingMode, LineRun, LocalLandingStatus, OideBridge, PermissionRequest } from '@oide/protocol';
 import { installFallbackBridge } from '../../../lib/bridge';
 import { keymap } from '../../../lib/keymap';
 import { LINE_MARKS, lineMarkOf, lineOrder, placeOf, type LineStep } from '../../../lib/line';
@@ -9,6 +9,7 @@ import { projects, settings } from '../../../lib/mock/fixtures';
 import { lineAgents, lineLanded, lineRuns } from '../../../lib/mock/wall';
 import { trackContextMenuOpened, trackWallView } from '../../../lib/telemetry';
 import { isNeedsYou, useAgents } from '../../../stores/agents';
+import { useLanding } from '../../../stores/landing';
 import { useNewProject } from '../../../stores/newProject';
 import { useProjects } from '../../../stores/projects';
 import { useRouter } from '../../../stores/router';
@@ -63,6 +64,7 @@ beforeEach(() => {
   seed();
   useProjects.setState({ list: projects, loaded: true });
   useSettings.setState({ settings });
+  useLanding.setState({ status: { paused: false, projects: [] } });
   useScope.setState({ scope: 'all' });
   useWall.setState({ view: 'line', lastLive: 'line', filter: 'all', query: '', searchFocusPending: false, focusedId: null, highlighted: {}, pointed: null, pinned: null, compactFor: null });
   useRouter.setState({ route: { screen: 'wall', params: {} }, back: [], forward: [] });
@@ -338,6 +340,63 @@ describe('The line: what landed and how long steps take', () => {
     expect(titles('Queued')).toHaveLength(4);
     // Without an answer the column cannot claim that nothing landed.
     expect(count('Landed today')).toBe(answer.landed ? '0' : '');
+  });
+});
+
+describe('The line: work oIDE lands on its own', () => {
+  const MIN = 60_000;
+  const VERIFIED = 'Local-only status fix';
+  const PERSON = 'Protect the release folder';
+  const ids = (...names: string[]) => names.map((t) => sample.find((a) => a.title === t)!.id);
+  const landing = (mode: LandingMode) => useSettings.setState({ settings: { ...settings, agents: { ...settings.agents, landing: { ...settings.agents.landing, mode: { oide: mode } } } } });
+  const queue = (project: Partial<LocalLandingStatus['projects'][number]>) =>
+    act(() => useLanding.setState({ status: { paused: false, projects: [{ projectId: 'oide', push: true, queued: ids(VERIFIED), ...project }] } }));
+  const cards = () => within(screen.getByTestId('answer-strip')).getAllByRole('listitem').map((c) => c.textContent);
+  const sentence = () => screen.queryByTestId('line-sentence')?.textContent;
+  /** Only finished work, all of one project: Verified waits for 19 minutes, what needs a person for 5. */
+  const show = async (mode: LandingMode, ...names: string[]) => {
+    landing(mode);
+    seed(sample.filter((a) => names.includes(a.title)).map((a) => ({ ...a, projectId: 'oide' })));
+    past.runs = names.map((t) => ({ ...lineRuns()[0]!, agentId: ids(t)[0]!, outcome: 'open', steps: [{ node: 'landing', kind: 'flow', at: Date.now() - (t === VERIFIED ? 19 : 5) * MIN }] }));
+    render(<WallScreen />);
+    await act(async () => {});
+  };
+
+  it.each(['merge_main', 'pull_request'] as const)('%s: Verified work waits for nobody, and its row says so', async (mode) => {
+    await show(mode, VERIFIED);
+    expect(cards()).toEqual(['Nothing waits for you. The line runs on its own.']);
+    expect(sentence()).toBe('Nothing finished is waiting for you.');
+    expect(titles('Ready to merge')).toEqual([VERIFIED]);
+    expect(row(VERIFIED).getAttribute('aria-label')).toBe(`${VERIFIED}: Verified, lands on its own`);
+    act(() => row(VERIFIED).focus());
+    expect(tip(row(VERIFIED)).textContent).toContain('Verified, lands on its own');
+  });
+
+  it.each(['merge_main', 'pull_request'] as const)('%s: work that needs a person still waits for you', async (mode) => {
+    await show(mode, VERIFIED, PERSON);
+    expect(cards()).toEqual([`1 is ready for review${PERSON}.Review`]);
+    expect(sentence()).toContain('up to 5m for you.');
+    expect(row(PERSON).getAttribute('aria-label')).toBe(`${PERSON}: Needs a person`);
+  });
+
+  it('manual: all of it waits for you', async () => {
+    await show('manual', VERIFIED, PERSON);
+    expect(cards()).toEqual([`2 are ready for review${VERIFIED} and ${PERSON}.Review`]);
+    expect(sentence()).toContain('up to 19m for you.');
+    expect(row(VERIFIED).getAttribute('aria-label')).toBe(`${VERIFIED}: Verified`);
+  });
+
+  it('merge_main: what the queue holds, or passed over, waits for you until it goes on', async () => {
+    await show('merge_main', VERIFIED);
+    for (const stuck of [{ holding: 'push_refused' as const }, { queued: [] }]) {
+      queue(stuck);
+      expect(cards()).toEqual([`1 is ready for review${VERIFIED}.Review`]);
+      expect(sentence()).toContain('up to 19m for you.');
+      expect(row(VERIFIED).getAttribute('aria-label')).toBe(`${VERIFIED}: Verified`);
+      queue({});
+      expect(cards()).toEqual(['Nothing waits for you. The line runs on its own.']);
+      expect(row(VERIFIED).getAttribute('aria-label')).toBe(`${VERIFIED}: Verified, lands on its own`);
+    }
   });
 });
 

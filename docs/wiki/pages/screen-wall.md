@@ -272,7 +272,7 @@ then requests, questions, errors, and last finished work for Review.
 | "2 have a question" | The question mark, and prompts `allowedFromTile` refuses: questions, plans, starting an agent. With a plan or a start among them: "2 wait for your answer" | Answer: the first one in Focus |
 | "1 stopped with an error" | Status `error` without `resumeBlocked`; not the ones paused or stopped by hand | Resume, for each of them |
 | "3 branches are ready" | Finished work of one project that can merge from here ([below](#merging-from-the-line)) | Merge, Merge all 3: a confirm first |
-| "2 are ready for review" | All other finished work, of every project | Review: opens the first one |
+| "2 are ready for review" | All other finished work that waits for the person ([not what oIDE lands](#work-oide-lands-on-its-own)), of every project | Review: opens the first one |
 
 - **The same input** (`requestKey`) is every field with its exact value. Left out is only what does not change what runs:
   the agent's own description of a shell command (`description`, agy's `toolSummary`), and a `cwd` that is the agent's own
@@ -323,6 +323,22 @@ then requests, questions, errors, and last finished work for Review.
 - **One toast at the end**: how many merged, which did not and why, the auto-stash note, and **Push** when the checkout has an upstream.
   No Undo: `landing.revert` only knows merges the merge queue made.
 
+#### Work oIDE lands on its own
+
+In a project whose How work lands is Pull request or Merge into main, Verified work needs nothing from the person.
+`landsItself` (`lib/mergeAgent.ts`, pure; `lib/useLandsItself.ts` feeds it from the stores) tells it apart from work that waits.
+
+- Its row stays in Ready to merge and is counted there. Its tooltip and accessible name say "Verified, lands on its own", also in
+  [Focus's agent list](screen-focus.md#the-agent-list).
+- It is on no card, not in "N agents wait for you in another way", and not in the time finished work has waited for you.
+- What still waits for the person in such a project: work that is not Verified or needs a person; in the project folder, or pushed
+  to another branch; with conflicts, or a pull request that a person closed; and any work in a project that is not trusted.
+- Merge into main: also all work while the queue holds (Pause too), and work the queue is not going to land now
+  (`landing.changed` lists it neither as current, in the batch nor as queued). A landing that failed is tried again after 15
+  minutes; until then the work counts as waiting. Before main has told the queue's state, the setting alone decides.
+- Pull request: also all work when no pull request can be opened (`git.prAvailable`: no `gh`, or no remote). Without the forge's
+  auto-merge oIDE opens the pull request and a person merges it on the forge; the Line does not count that as waiting.
+
 ### What landed and how long steps take
 
 `line/useLineHistory.ts` reads two things in the project scope, `line/lineTimes.ts` (pure) makes the numbers. What is not
@@ -334,8 +350,8 @@ known is not shown: a read that fails takes only its own numbers away.
 | "4 an hour" | Landings since the first one today, over the time since then. Needs three landings and an hour; the search does not change it |
 | "Usually 48m each" | `autopilot.runs` with `range: '7d'`, `startedBy: 'any'`: per run the time in the column's stages (`steps[].ms`, all visits added up), then the median. At most the newest 200 runs. A run still in the column does not count for it. Without runs the step's own help line stays |
 | "Usually 6m, now 19m" | The same, and the oldest wait when it is longer |
-| How long finished work waits | `steps[].at` of the last step of the agent's open run, for agents in Ready to merge. No run, or one read before the agent finished: no time |
-| The sentence in the bar | `lineSentence`: "Slowest step: merging. Finished work has waited up to 19m for you." The first part only when that is longer than usual. "Nothing finished is waiting for you." with none in Ready to merge. No sentence when work waits but no run says since when. Scope only, never the search |
+| How long finished work waits | `steps[].at` of the last step of the agent's open run, for agents in Ready to merge that wait for the person. No run, or one read before the agent finished: no time |
+| The sentence in the bar | `lineSentence`: "Slowest step: merging. Finished work has waited up to 19m for you." The first part only when that is longer than usual. "Nothing finished is waiting for you." when none in Ready to merge waits for the person. No sentence when work waits but no run says since when. Scope only, never the search |
 
 - Stages per column: Working is `setup` and `build`; Checking `checks` and `review`; Ready to merge `landing` and
   `needs_you`. `needs_you` counts as Working in a run whose last gate failed, and `checks` as Ready to merge in a run that

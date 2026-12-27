@@ -5,6 +5,7 @@ import { agentMenuItems, agentMenuLabel, type AgentMenuSurface } from '../lib/ag
 import { placeOf, type LineMark, type LinePlace } from '../lib/line';
 import { statusTime } from '../lib/lineStatus';
 import { trackContextMenuOpened } from '../lib/telemetry';
+import { useAgentLandsItself } from '../lib/useLandsItself';
 import { useNow } from '../screens/Wall/actions';
 import { useArchiveAgent } from '../screens/Wall/components/VideoTakes';
 import { latestActivity, permissionView } from '../screens/Wall/logic';
@@ -47,7 +48,8 @@ export interface LineRowProps {
  * right-click, or the Menu key / Shift+F10, opens the agent's menu.
  */
 export const LineRow = memo(function LineRow({ agent, surface, onOpen, onFocus, id, current, focused, highlighted, light, subagents = 0, tipHint, children }: LineRowProps) {
-  const place = placeOf(agent);
+  const at = placeOf(agent);
+  const place = useAgentLandsItself(agent) ? { ...at, text: `${at.text}, lands on its own` } : at;
   const ref = useRef<HTMLButtonElement>(null);
   const menu = useContextMenu({ onOpen: (via) => trackContextMenuOpened(surface, via) });
   const { archive, dialog } = useArchiveAgent(agent);

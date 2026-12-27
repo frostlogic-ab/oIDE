@@ -6,7 +6,7 @@ import { useAgents } from '../stores/agents';
 import { useSettings } from '../stores/settings';
 import { useUi } from '../stores/ui';
 import { installFallbackBridge } from './bridge';
-import { canMergeFromLine, lineMergeBlock, mergeAgent, mergeFromLine, useLineMerges, type LineMergeBlock, type LineMergeFacts } from './mergeAgent';
+import { canMergeFromLine, landsItself, lineMergeBlock, mergeAgent, mergeFromLine, useLineMerges, type LineMergeBlock, type LineMergeFacts, type OwnLandingFacts } from './mergeAgent';
 import { settings } from './mock/fixtures';
 import { lineAgents } from './mock/wall';
 
@@ -51,6 +51,50 @@ describe('canMergeFromLine', () => {
   it.each(NO)('says no to %s', (_, block, patch, more) => {
     expect(lineMergeBlock(agent('A', patch), facts(more))).toBe(block);
     expect(canMergeFromLine(agent('A', patch), facts(more))).toBe(false);
+  });
+});
+
+describe('landsItself', () => {
+  const queue = (patch: Partial<NonNullable<OwnLandingFacts['queue']>> = {}) => ({ projectId: 'oide', push: true, queued: ['A'], ...patch });
+  const lands = (patch: Partial<AgentSummary>, facts: Partial<OwnLandingFacts>) => landsItself(agent('A', patch), { landing: 'merge_main', trusted: true, ...facts });
+
+  it.each<[LandingMode, boolean]>([
+    ['manual', false],
+    ['pull_request', true],
+    ['merge_main', true],
+  ])('verified work in a %s project: %s', (landing, expected) => {
+    expect(lands({}, { landing })).toBe(expected);
+    expect(lands({ pr: { number: 1, url: 'https://example.com/1', state: 'open' } }, { landing })).toBe(expected);
+  });
+
+  const guarded = { count: 1, sample: [], submittedAt: 1 };
+  it.each<[string, Partial<AgentSummary>]>([
+    ['paths that need a person', { needsPerson: guarded }],
+    ['a gate that ends with a person', { verification: { ...verified.verification!, state: 'needs-person' } }],
+    ['no gate result', { verification: undefined }],
+    ['the project folder', { workIn: 'project-folder' }],
+    ['work pushed elsewhere', { pushedTo: { remote: 'origin', branch: 'fix', at: 1 } }],
+    ['conflicts with main', { baseConflict: { files: ['a.ts'] } as unknown as AgentSummary['baseConflict'] }],
+  ])('never %s', (_, patch) => {
+    for (const landing of ['manual', 'pull_request', 'merge_main'] as const) expect(lands(patch, { landing })).toBe(false);
+  });
+
+  it('not in a project that is not trusted', () => {
+    expect(lands({}, { trusted: false })).toBe(false);
+  });
+
+  it('merge queue: only what is in it, and not while it holds', () => {
+    expect(lands({}, { queue: queue() })).toBe(true);
+    expect(lands({}, { queue: queue({ queued: [], current: { agentId: 'A', step: 'merging' } }) })).toBe(true);
+    expect(lands({}, { queue: queue({ queued: [], batch: ['B', 'A'] }) })).toBe(true);
+    expect(lands({}, { queue: queue({ queued: ['B'] }) })).toBe(false);
+    for (const holding of ['paused', 'no_checks', 'push_refused'] as const) expect(lands({}, { queue: queue({ holding }) })).toBe(false);
+  });
+
+  it('pull requests: not when none can be opened, or a person closed it', () => {
+    expect(lands({}, { landing: 'pull_request', prAvailable: true })).toBe(true);
+    expect(lands({}, { landing: 'pull_request', prAvailable: false })).toBe(false);
+    expect(lands({ pr: { number: 1, url: 'https://example.com/1', state: 'closed' } }, { landing: 'pull_request' })).toBe(false);
   });
 });
 

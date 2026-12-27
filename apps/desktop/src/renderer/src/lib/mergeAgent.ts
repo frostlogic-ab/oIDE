@@ -4,7 +4,7 @@
  * `mergeAgent`, so what a merge does, its auto-stash note and the offer to push are the same in both.
  */
 import { create } from 'zustand';
-import { needsPerson, landingModeOf, type AgentSummary, type CommandOutput, type LandingMode, type MergePrediction } from '@oide/protocol';
+import { needsPerson, landingModeOf, type AgentSummary, type CommandOutput, type LandingMode, type LocalLandingProjectStatus, type MergePrediction } from '@oide/protocol';
 import { runSync } from '../screens/SourceControl/actions';
 import { useGit } from '../screens/SourceControl/gitStore';
 import { reasonsText } from '../screens/Wall/line/asks';
@@ -89,6 +89,32 @@ export function summaryBlock(agent: AgentSummary, { landing, openPr }: LineMerge
   // Its pull requests or its merge queue land the work: a merge here would race them.
   if (landing !== 'manual') return 'lands-another-way';
   return undefined;
+}
+
+/** What `landsItself` needs besides the agent's summary. */
+export interface OwnLandingFacts {
+  landing: LandingMode;
+  trusted: boolean;
+  /** Its project's merge queue as main last told it; undefined while main has not. */
+  queue?: LocalLandingProjectStatus | undefined;
+  /** False: no pull request can be opened (no `gh`, or no remote). */
+  prAvailable?: boolean | undefined;
+}
+
+/**
+ * Whether oIDE lands this finished work without the person: it is Verified, and its project's merge queue or pull
+ * requests take it. No when the queue holds or passed it over (then it is not in the queue), or it conflicts: that waits
+ * for the person.
+ */
+export function landsItself(agent: AgentSummary, { landing, trusted, queue, prAvailable }: OwnLandingFacts): boolean {
+  if (landing === 'manual' || !trusted) return false;
+  const block = summaryBlock(agent, { landing });
+  if (block !== 'lands-another-way' && block !== 'open-pr') return false;
+  if (agent.mergeConflict || agent.baseConflict || agent.prFixHeld) return false;
+  // A pull request a person closed is not opened again.
+  if (landing === 'pull_request') return prAvailable !== false && agent.pr?.state !== 'closed' && agent.pr?.state !== 'merged';
+  if (!queue) return true;
+  return !queue.holding && (queue.current?.agentId === agent.id || queue.batch?.includes(agent.id) === true || queue.queued.includes(agent.id));
 }
 
 export function lineMergeBlock(agent: AgentSummary, facts: LineMergeFacts): LineMergeBlock | undefined {

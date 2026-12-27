@@ -71,7 +71,7 @@ export function askingTheSame(agent: AgentSummary, agents: readonly AgentSummary
   return own === undefined ? [] : sortStep('working', agents).flatMap((a) => (key(a) === own ? [{ agentId: a.id, request: a.pendingPermission! }] : []));
 }
 
-/** Finished work, split by whether it can merge from the line (`useReadyWork`). */
+/** Finished work that waits for the person, split by whether it can merge from the line (`useReadyWork`). */
 export interface ReadyWork {
   merge: readonly MergeGroup[];
   review: readonly AgentSummary[];
@@ -106,9 +106,9 @@ export function askGroups(agents: readonly AgentSummary[], ready: ReadyWork = { 
   return groups.sort((x, y) => y.agents.length - x.agents.length).slice(0, MAX_CARDS);
 }
 
-/** How many agents wait for the person in any way, also those no card can answer (a failed gate, for one). */
-export function countWaiting(agents: readonly AgentSummary[]): number {
-  return agents.filter((a) => isNeedsYou(a) || lineMarkOf(a)?.mark === 'ready').length;
+/** How many agents wait for the person in any way, also those no card can answer (a failed gate, for one). Not the work oIDE lands on its own (`landsItself`). */
+export function countWaiting(agents: readonly AgentSummary[], landsItself: (a: AgentSummary) => boolean = () => false): number {
+  return agents.filter((a) => isNeedsYou(a) || (lineMarkOf(a)?.mark === 'ready' && !landsItself(a))).length;
 }
 
 export interface AskText {
