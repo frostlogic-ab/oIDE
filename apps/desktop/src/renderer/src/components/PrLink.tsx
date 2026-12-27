@@ -1,5 +1,5 @@
 import type { AgentPrInfo } from '@oide/protocol';
-import { Badge, Button, Icon, StatusDot, cn, type BadgeTone } from '@oide/ui';
+import { Badge, Button, Icon, StatusDot, cn, type BadgeTone, type MenuItem } from '@oide/ui';
 import { ipcErrorMessage, oide } from '../lib/bridge';
 import { toast } from '../stores/ui';
 
@@ -24,6 +24,8 @@ export function PrStateBadge({ pr }: { pr: AgentPrInfo }) {
     </Badge>
   );
 }
+
+const checksUrl = (pr: AgentPrInfo): string => `${pr.url.replace(/\/+$/, '')}/checks`;
 
 type Checks = NonNullable<AgentPrInfo['checks']>;
 
@@ -65,7 +67,7 @@ export function PrChecks({ pr }: { pr: AgentPrInfo }) {
   return (
     <button
       type="button"
-      onClick={() => openPrPage(`${pr.url.replace(/\/+$/, '')}/checks`)}
+      onClick={() => openPrPage(checksUrl(pr))}
       title={`${label}. Open the checks on GitHub${notRun ? ' to rerun them' : ''}.`}
       aria-label={`${label}. Open the checks of pull request #${pr.number}.`}
       className={cn('inline-flex items-center gap-1 h-5 px-1 rounded-[6px] text-[11px] font-mono whitespace-nowrap border-0 bg-transparent cursor-pointer hover:underline hover:bg-raised', tone)}
@@ -120,6 +122,15 @@ export function PrStatus({ pr }: { pr: AgentPrInfo }) {
       <PrChecks pr={pr} />
     </span>
   );
+}
+
+/** What `PrLink` shows and opens, as menu items: the pull request with its state, and its checks (Focus on a phone). */
+export function prMenuItems(pr: AgentPrInfo): MenuItem[] {
+  const live = pr.state === 'open' || pr.state === 'draft';
+  const state = `${PR_STATE_LABEL[pr.state]}${live && pr.autoMerge?.on ? ' · auto-merge on' : ''}`;
+  const items: MenuItem[] = [{ id: 'pr', label: `View PR #${pr.number}`, icon: 'external-link', hint: state, onSelect: () => openPrPage(pr.url) }];
+  if (pr.checks && live) items.push({ id: 'pr-checks', label: checksDescription(pr.checks), icon: 'external-link', onSelect: () => openPrPage(checksUrl(pr)) });
+  return items;
 }
 
 export function PrLink({ pr, size = 28, className }: { pr: AgentPrInfo; size?: 28 | 32; className?: string }) {

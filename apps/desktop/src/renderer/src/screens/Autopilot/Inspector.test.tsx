@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { AutopilotRuns, LINE_NODES, LINE_SETTING_DEFS, Settings, type LineDispatch, type OideBridge, type Technique } from '@oide/protocol';
+import { PHONE_QUERY } from '@oide/ui';
 import { installFallbackBridge } from '../../lib/bridge';
 import { settings as fxSettings } from '../../lib/mock/fixtures';
 import { useAutopilot } from '../../stores/autopilot';
@@ -56,6 +57,9 @@ function setSettings(edit: (s: Settings) => void = () => undefined) {
   useSettings.setState({ settings: current });
 }
 
+/** A phone's window: `usePhone` and `isPhone` say yes. */
+const onPhone = () => vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === PHONE_QUERY, addEventListener: () => {}, removeEventListener: () => {} }));
+
 const graph = () => screen.getByTestId('line-graph');
 const inspector = () => screen.getByRole('complementary', { name: 'Inspector' });
 const nodeButton = (title: string) => within(graph()).getByRole('button', { name: new RegExp(`^${title},`) });
@@ -87,6 +91,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
   delete (window as { oide?: unknown }).oide;
 });
@@ -286,5 +291,31 @@ describe('Autopilot inspector › Settings', () => {
     fireEvent.click(nodeButton('Checks'));
     expect((within(inspector()).getByRole('switch', { name: "Run the project's checks when an agent submits" }) as HTMLElement).getAttribute('aria-checked')).toBe('false');
     expect(updates()).toEqual([]);
+  });
+});
+
+describe('Autopilot inspector on a phone', () => {
+  // A sheet's entry in the browser's history goes a moment after it (lib/backStep.ts).
+  afterEach(async () => {
+    cleanup();
+    await new Promise((r) => setTimeout(r, 0));
+    await waitFor(() => expect(window.history.state?.oideBackSteps ?? 0).toBe(0));
+  });
+
+  it('a setting changed in a stage’s sheet is saved and shows on the line under it', async () => {
+    onPhone();
+    render(<AutopilotScreen />);
+    const review = () => within(screen.getByTestId('line-column')).getByRole('button', { name: /^Review, run by/ });
+    const off = /, off$/.test(review().getAttribute('aria-label')!);
+    fireEvent.click(review());
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Review' })).getByRole('switch', { name: /independent reviewer/ }));
+    await waitFor(() => expect(updates()).toEqual([{ agents: { verification: { reviewer: off } } }]));
+    expect(/, off$/.test(review().getAttribute('aria-label')!)).toBe(!off);
+  });
+
+  it('lists no agents beside the drawing, which has their marks', () => {
+    open({ node: 'build' });
+    render(<AutopilotScreen />);
+    expect(within(inspector()).queryByText('Agents here')).toBeNull();
   });
 });

@@ -83,14 +83,14 @@ export function Inspector({ agent, events, subEvents, tab, onTab, now, stopReque
       id={PANEL_ID.inspector}
       aria-label="Inspector"
       className={cn(
-        '@container flex flex-col bg-panel border-l border-line box-border min-h-0 @max-[1045px]/focus:absolute @max-[1045px]/focus:inset-y-0 @max-[1045px]/focus:right-0 @max-[1045px]/focus:z-30 @max-[1045px]/focus:max-w-full @max-[1045px]/focus:shadow-dialog',
+        '@container flex flex-col bg-panel border-l border-line box-border min-h-0 @max-[1045px]/focus:absolute @max-[1045px]/focus:inset-y-0 @max-[1045px]/focus:right-0 @max-[1045px]/focus:z-30 @max-[1045px]/focus:max-w-full @max-[1045px]/focus:shadow-dialog phone:w-full! phone:border-l-0',
         !over && '@max-[1045px]/focus:hidden',
       )}
       handleClassName="@max-[1045px]/focus:hidden"
     >
       <div className="hidden @max-[1045px]/focus:flex items-center justify-end gap-2 px-2 pt-2">
         {tab === 'term' && (
-          <span className="flex items-center gap-1.5 text-[11.5px] text-ink-3">
+          <span className="flex items-center gap-1.5 text-[11.5px] text-ink-3 touch:hidden">
             <Kbd>F6</Kbd> leaves the terminal
           </span>
         )}
@@ -195,7 +195,7 @@ function DetailsPanel({ agent, events, onTab }: { agent: AgentSummary; events: r
         title="Changes"
         action={
           diff && (
-            <button type="button" onClick={() => onTab('changes')} className="h-7 px-1.5 border-0 rounded-sm bg-transparent text-[12px] text-link hover:text-link-hover hover:bg-raised">
+            <button type="button" onClick={() => onTab('changes')} className="h-7 touch:h-11 px-1.5 border-0 rounded-sm bg-transparent text-[12px] text-link hover:text-link-hover hover:bg-raised">
               Open Changes
             </button>
           )
@@ -495,7 +495,7 @@ function ChangesList({ agent, showReviewAll }: { agent: AgentSummary; showReview
               type="button"
               onClick={() => navigate('review', { agentId: agent.id, path: f.path })}
               title={`Open ${f.path} in Review`}
-              className="w-full flex gap-2 p-1.5 border-0 rounded-sm bg-transparent text-ink-2 text-left font-mono text-[11.5px] hover:bg-raised"
+              className="w-full flex gap-2 p-1.5 touch:min-h-11 touch:items-center border-0 rounded-sm bg-transparent text-ink-2 text-left font-mono text-[11.5px] hover:bg-raised"
             >
               <span className="flex-1 min-w-0 truncate">{f.path}</span>
               {f.additions > 0 && <span className="text-ok">+{f.additions}</span>}
@@ -644,13 +644,13 @@ function AgentTools({ projectId }: { projectId: string }) {
   return (
     <div className="px-4 py-3 border-t border-line flex flex-col gap-2">
       <span className="text-[11px] font-semibold tracking-[0.08em] uppercase text-ink-3">Agent tools</span>
-      <div className="flex gap-1.5 flex-wrap">
+      <div className="flex gap-1.5 flex-wrap touch:items-center">
         {enabled.map((e) => (
           <span key={e.id} className="px-2 py-[3px] rounded-sm bg-selected text-[12px] text-ink-2">
             {e.displayName}
           </span>
         ))}
-        <button type="button" onClick={() => navigate('marketplace', {})} className="px-2 py-[3px] rounded-sm border border-dashed border-line-hover bg-transparent text-[12px] text-ink-2 hover:bg-raised">
+        <button type="button" onClick={() => navigate('marketplace', {})} className="px-2 py-[3px] touch:min-h-11 rounded-sm border border-dashed border-line-hover bg-transparent text-[12px] text-ink-2 hover:bg-raised">
           + Marketplace
         </button>
       </div>

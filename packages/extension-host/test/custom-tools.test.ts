@@ -157,6 +157,35 @@ describe('CustomTools.save', () => {
     }
   });
 
+  it('saveAsks says beforehand whether save asks: a new command or a newly pre-allowed tool, not a change to its name', async () => {
+    let asked = 0;
+    const tools = new CustomTools({ repo: memoryCustomRepo(), secrets: memorySecrets(), openExternal: () => undefined, project: () => undefined, confirm: () => (asked++, true) });
+    const server = (over: Record<string, unknown> = {}) =>
+      CustomServer.parse({ id: 's1', name: 'local-search', route: 'command', transport: { kind: 'stdio', command: 'npx', args: [] }, tools: [{ name: 'search', risk: 'ask' }], savedTo: 'my-settings', ...over });
+    const save = async (s: CustomServer) => {
+      const asks = await tools.saveAsks(s);
+      const before = asked;
+      await tools.save(s);
+      expect(asked - before).toBe(asks ? 1 : 0);
+      return asks;
+    };
+    expect(await save(server())).toBe(true);
+    expect(await save(server({ name: 'renamed' }))).toBe(false);
+    expect(await save(server({ tools: [{ name: 'search', risk: 'read' }] }))).toBe(true);
+    expect(await save(server({ transport: { kind: 'stdio', command: 'uvx', args: [] } }))).toBe(true);
+  });
+
+  it('a save that showed no other question, and whose own was answered meanwhile, saves nothing', async () => {
+    const repo = memoryCustomRepo();
+    let owed = true;
+    const tools = new CustomTools({ repo, secrets: memorySecrets(), openExternal: () => undefined, project: () => undefined, confirm: () => ((owed = false), true), confirmOwed: () => owed });
+    const server = CustomServer.parse({ id: 's1', name: 'one', route: 'command', transport: { kind: 'stdio', command: 'npx', args: [] }, savedTo: 'my-settings' });
+    await tools.save(server);
+    owed = true;
+    await expect(tools.save({ ...server, name: 'two' })).rejects.toThrow(/changed meanwhile/);
+    expect([...repo.items.values()].map((s) => s.name)).toEqual(['one']);
+  });
+
   it('writes remote servers in the standard http format', () => {
     const s = CustomServer.parse({ id: 'r', name: 'wiki', route: 'url', transport: { kind: 'http', url: 'https://wiki.example/mcp', auth: 'header' }, savedTo: 'project-mcp-json' });
     expect(mcpJsonEntry(s)).toEqual({ type: 'http', url: 'https://wiki.example/mcp', headers: { Authorization: '${WIKI_TOKEN}' } });

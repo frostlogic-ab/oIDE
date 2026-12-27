@@ -285,6 +285,8 @@ export interface CustomToolsOptions {
    * pre-allowed. Resolve false (or throw) to refuse. Omitted: no confirmation (package tests).
    */
   confirm?(req: ConfirmRequest): MaybePromise<boolean>;
+  /** The caller showed no question of its own because this call was certain to ask, and it has not yet. */
+  confirmOwed?(): boolean;
   now?: () => number;
   /** Resolve a project id to its folder (for `.mcp.json`). */
   project(projectId: string): MaybePromise<ProjectRef | undefined>;
@@ -389,6 +391,22 @@ export class CustomTools {
    * secrets of the old one (SEC-09): they are deleted unless new values come in the same call.
    */
   async save(input: CustomServer, secrets: Record<string, string> = {}): Promise<CustomServer> {
+    const { server, prev, question } = await this.saveQuestion(input, secrets);
+    if (question) await this.ask({ kind: 'save', servers: [question] });
+    // Its question was answered meanwhile (the same command, probed): not saved unasked.
+    else if (this.o.confirmOwed?.()) throw new Error('This server changed meanwhile, so it was not saved. Try again.');
+    const t = server.transport;
+    if (t.kind === 'stdio') this.probed.delete(commandKey(t.command, t.args));
+    return this.saveConfirmed(server, secrets, prev);
+  }
+
+  /** `save` opens its question for this server. */
+  async saveAsks(input: CustomServer, secrets: Record<string, string> = {}): Promise<boolean> {
+    return this.o.confirm !== undefined && (await this.saveQuestion(input, secrets)).question !== undefined;
+  }
+
+  /** What `save` asks the person first; no `question` when nothing new would run and no tool is newly pre-allowed. */
+  private async saveQuestion(input: CustomServer, secrets: Record<string, string>): Promise<{ server: CustomServer; prev?: CustomServer; question?: ConfirmServer }> {
     const server = CustomServer.parse(input);
     const prev = (await this.o.repo.list()).find((s) => s.id === server.id);
     const t = server.transport;
@@ -397,12 +415,9 @@ export class CustomTools {
     const execChanged = t.kind === 'stdio' && !sameCommand(prev, t.command, t.args);
     const probedAt = t.kind === 'stdio' ? this.probed.get(commandKey(t.command, t.args)) : undefined;
     const recentlyProbed = probedAt !== undefined && this.now() - probedAt < PROBE_CONFIRM_TTL_MS;
-    if ((execChanged && !recentlyProbed) || preAllowed.length) {
-      const one: ConfirmServer = t.kind === 'stdio' ? { name: server.name, command: t.command, args: t.args, envKeys: [...new Set([...t.envKeys, ...Object.keys(secrets)])], preAllowed } : { name: server.name, url: t.url, preAllowed };
-      await this.ask({ kind: 'save', servers: [one] });
-    }
-    if (t.kind === 'stdio') this.probed.delete(commandKey(t.command, t.args));
-    return this.saveConfirmed(server, secrets, prev);
+    if ((!execChanged || recentlyProbed) && !preAllowed.length) return { server, prev };
+    const question: ConfirmServer = t.kind === 'stdio' ? { name: server.name, command: t.command, args: t.args, envKeys: [...new Set([...t.envKeys, ...Object.keys(secrets)])], preAllowed } : { name: server.name, url: t.url, preAllowed };
+    return { server, prev, question };
   }
 
   private async saveConfirmed(input: CustomServer, secrets: Record<string, string>, prev?: CustomServer): Promise<CustomServer> {

@@ -385,6 +385,8 @@ the card matches every spec.
   each, by tapping only: Review, ···, Pull, a commit of chosen files with the keyboard open, branches, revert, a diverged branch.
 - `phone-spawn.spec.ts` ([screen-spawn](screen-spawn.md#on-a-phone)): one project, the fake Claude CLI and the agy and Codex
   replayers, by tapping only: every option for each CLI, context, Minimize and Back, a schedule made and changed, agents started.
+- `phone-autopilot.spec.ts` ([screen-autopilot](screen-autopilot.md#on-a-phone)): the line, every stage's sheet, runs and a comparison, by
+  tapping only. `autopilot.runs` is answered by the spec (every arrow taken); settings, the board and the agent are real.
 - `smoke.spec.ts`: window and web preferences, isolation and CSP, error codes over real IPC, rail
   navigation by `aria-current`, Ctrl+K.
 - **Agents opens on the Line.** A spec that needs a tile (its prompt, badges or buttons) calls

@@ -994,6 +994,21 @@ describe('OrchestratorService: another model, effort or CLI', { timeout: 30_000 
   });
 });
 
+describe('OrchestratorService: a native dialog of its command waits', () => {
+  it('its status says so until every open dialog is answered, and each change is pushed', async () => {
+    const h = await harness();
+    const said = () => h.pushed.flatMap((e) => (e.kind === 'status' ? [e.status.dialog] : []));
+    expect(h.svc.status()).not.toHaveProperty('dialog');
+    const first = h.svc.dialogOpened();
+    const second = h.svc.dialogOpened();
+    first();
+    expect(h.svc.status().dialog).toBe(true);
+    second();
+    expect(h.svc.status()).not.toHaveProperty('dialog');
+    expect(said()).toEqual([true, undefined]);
+  });
+});
+
 describe('OrchestratorService: the nudge when the person waits (wiki orchestrator.md › A dispatcher, not a worker)', { timeout: 20_000 }, () => {
   const NUDGE = oideNoticeSummary({ kind: 'oide-notice', notice: 'waiting' });
   const nudges = (h: Awaited<ReturnType<typeof harness>>, id: string) => h.events.filter((e) => e.agentId === id && e.type === 'user-text' && e.notice === NUDGE);

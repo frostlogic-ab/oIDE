@@ -46,7 +46,7 @@ import { Streaming } from './components/Streaming';
 import { isVideoExport, VIDEO_REPLY_PLACEHOLDER } from '../Wall/logic';
 import { useArchiveAgent } from '../Wall/components/VideoTakes';
 import { useWall } from '../Wall/wallState';
-import { Transcript } from './components/Transcript';
+import { Transcript, type TranscriptHandle } from './components/Transcript';
 import { DEFAULT_SLASH_COMMANDS, modeChoices, nextMode, type ModeChoice } from './model/focus';
 import { loadOlder, useFocusHistory, useTranscriptHistory } from './model/history';
 import { buildRows, eventsFor, groupByParent, reportedSlashCommands } from './model/transcript';
@@ -434,6 +434,8 @@ function FocusBody({ agent, subagentId, commandId, stops, projectName, warnAt, d
   const askRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<ComposerHandle>(null);
   const sessionRef = useRef<HTMLElement>(null);
+  const transcriptRef = useRef<TranscriptHandle>(null);
+  const find = () => transcriptRef.current?.find();
   const asksRef = useRef<HTMLDivElement>(null);
   const dockRef = useRef<HTMLDivElement>(null);
   usePhoneDock({ session: sessionRef, asks: asksRef, dock: dockRef, askId: pending?.requestId });
@@ -461,7 +463,7 @@ function FocusBody({ agent, subagentId, commandId, stops, projectName, warnAt, d
         {command ? (
           <BackgroundCommandView agent={agent} command={command} startedBy={commandStarter} stop={commandStops[command.id]} onLead={() => onSelectSub(undefined)} onStop={() => stops.askStopCommand(command.id)} />
         ) : sub ? (
-          <SubagentHeader agent={agent} sub={sub} now={now} onLead={() => onSelectSub(undefined)} onStop={() => stopSub(sub.id)} stopRequested={stopRequested.has(sub.id)} />
+          <SubagentHeader agent={agent} sub={sub} now={now} onLead={() => onSelectSub(undefined)} onStop={() => stopSub(sub.id)} stopRequested={stopRequested.has(sub.id)} onFind={find} />
         ) : (
           <LeadHeader
             agent={agent}
@@ -473,6 +475,8 @@ function FocusBody({ agent, subagentId, commandId, stops, projectName, warnAt, d
             modes={modes}
             onSetMode={onSetMode}
             needs={needs}
+            onFind={find}
+            onReview={ctx.onOpenReview}
             onCompact={() => setCompactOpen(true)}
             onRawTerminal={() => showTab('term')}
             onPause={() => act('agents.pause')}
@@ -489,6 +493,7 @@ function FocusBody({ agent, subagentId, commandId, stops, projectName, warnAt, d
         )}
         {!command && (
           <Transcript
+            ref={transcriptRef}
             rows={rows}
             ctx={ctx}
             resetKey={`${agent.id}:${subagentId ?? ''}`}

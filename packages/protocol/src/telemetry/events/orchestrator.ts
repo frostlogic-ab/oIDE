@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { AgentProvider } from '../../agent.js';
-import { OrchestratorAgentTool, OrchestratorConfirmationResult, OrchestratorConfirmFor, OrchestratorPresentation, OrchestratorRealtimeProvider, OrchestratorRenewalReason, OrchestratorSource, OrchestratorVoiceMode } from '../../orchestrator.js';
+import { OrchestratorAgentTool, OrchestratorConfirmationResult, OrchestratorConfirmFor, OrchestratorConfirmVia, OrchestratorPresentation, OrchestratorRealtimeProvider, OrchestratorRenewalReason, OrchestratorSource, OrchestratorVoiceMode } from '../../orchestrator.js';
 import { CardsApproveTracked } from '../../orchestrator-approvals.js';
 import { ContextBucket, CountBucket } from '../buckets.js';
 import { def } from '../define.js';
@@ -75,8 +75,8 @@ export const ORCHESTRATOR_EVENTS = {
   orchestrator_confirmation: def({
     from: 'main',
     question:
-      "How do the orchestrator's approval countdowns end: allowed (the countdown ran out or Now), cancelled by the person, denied because no window or voice session could show them, or skipped because the person turned on Bypass all permissions (never counted as allowed)? For permission prompts or risky commands. Never the prompt, the command or its input.",
-    props: z.object({ outcome: OrchestratorConfirmationResult, for: OrchestratorConfirmFor }),
+      "How do the orchestrator's approval countdowns end: allowed (the countdown ran out or Now), cancelled by the person, denied because no window or voice session could show them, or skipped because the person turned on Bypass all permissions (never counted as allowed)? And how often do people say yes or no in the native dialog of a command it ran (via: dialog, allowed or cancelled; one per dialog)? For permission prompts or risky commands. Never the prompt, the command or its input.",
+    props: z.object({ outcome: OrchestratorConfirmationResult, for: OrchestratorConfirmFor, via: OrchestratorConfirmVia.optional() }),
   }),
   orchestrator_cards_approve: def({
     from: 'main',

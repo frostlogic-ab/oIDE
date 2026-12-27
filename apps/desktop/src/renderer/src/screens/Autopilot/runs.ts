@@ -187,6 +187,8 @@ export function edgeCountText(edge: Pick<LineGraphEdge, 'id' | 'kind'>, n: numbe
 /** An edge as drawn: with past runs, how often it was taken (`n`, 0 for none) and its count text. */
 export interface DrawnEdge extends LineGraphEdge {
   n?: number;
+  /** While a change is compared: how often it was taken before it (`n` is after). */
+  before?: number;
   count?: string;
   /** While a run is traced: how often it took the edge (absent: not taken, drawn dimmed). */
   traced?: number;
@@ -267,6 +269,22 @@ export function liveByNode(agents: readonly AgentSummary[]): Partial<Record<Line
     (out[node] ??= []).push({ agentId: a.id, title: a.title, ...liveStatus(a) });
   }
   return out;
+}
+
+/**
+ * What an arrow says, as a line of text on the stage it leaves (the line on a phone, `LineColumn`): "Sends back to Build,
+ * 3 times · at most 3 rounds", with both sides while a change is compared ("7 → 2 times") and how often the run took it
+ * while one is traced. An arrow nothing took carries no number.
+ */
+export function edgeLine(edge: DrawnEdge, to: string, tracing = false): string {
+  const verb = { flow: 'Goes on to', send_back: 'Sends back to', hand_over: 'Hands over to', feedback: 'Your answer goes back to', retry: 'Sends back to', close: 'Ends in' }[edge.kind];
+  const count = tracing
+    ? edge.traced && `${plural(edge.traced, 'time')} by this run`
+    : edge.before !== undefined
+      ? `${edge.before} → ${edge.n ?? 0} ${edge.kind === 'flow' ? 'runs' : 'times'}`
+      : edge.n && plural(edge.n, edge.kind === 'flow' ? 'run' : 'time');
+  const note = edge.id === UNRECORDED_EDGE ? 'step not recorded' : edge.label && `${edge.label.charAt(0).toLowerCase()}${edge.label.slice(1)}`;
+  return `${verb} ${to}${count ? `, ${count}` : ''}${note ? ` · ${note}` : ''}`;
 }
 
 // ── One run traced through the line (the Runs tab) ──────────────────────────────────────────────────────────────────

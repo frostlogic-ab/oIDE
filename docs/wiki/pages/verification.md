@@ -1876,7 +1876,7 @@ What happens after Verified is measured too when the landing queue merges the wo
 - **Local only.** Kept in oIDE's settings by project id (`landingModeOf(settings, projectId)` in
   `@oide/protocol`); never read from `.oide/`, a board or anything in the repository
   (`test/security/landing-mode.test.ts`). One value per project, so the two landing paths are never both on.
-- **Main enforces it** (`confirmLanding` in `handlers/settings.ts`): any mode but Manual needs a trusted
+- **Main enforces it** (`planLanding` in `handlers/settings.ts`): any mode but Manual needs a trusted
   project; "Merge into main" needs declared checks ("Declare checks first: oIDE merges only after they pass.";
   the option is disabled in Settings too) and, the first time for a project, a native confirmation that oIDE
   merges Verified work into main and pushes it, with no pull request (`localmerge-confirmed:<projectId>`).

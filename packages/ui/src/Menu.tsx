@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type RefCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { cn } from './cn.js';
 import { Icon, type IconName } from './Icon.js';
@@ -31,6 +31,8 @@ export interface MenuProps {
   /** Open below the trigger (default) or above it, for triggers at the bottom edge (the status bar). */
   side?: 'bottom' | 'top';
   triggerClassName?: string;
+  /** The trigger button, for a caller that gives it the focus or asks whether it is on screen. */
+  triggerRef?: RefCallback<HTMLButtonElement>;
   className?: string;
   /**
    * Render the list in `document.body` at a fixed position under the trigger, for triggers inside
@@ -45,7 +47,7 @@ export interface MenuProps {
 const MARGIN = 4;
 
 /** Dropdown menu button: role="menu", arrow keys / Home / End, Enter selects, Esc closes. */
-export function Menu({ trigger, label, triggerTitle, items, align = 'start', side = 'bottom', triggerClassName, className, portal = false }: MenuProps) {
+export function Menu({ trigger, label, triggerTitle, items, align = 'start', side = 'bottom', triggerClassName, triggerRef, className, portal = false }: MenuProps) {
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
   const [pos, setPos] = useState<CSSProperties>({});
@@ -162,7 +164,7 @@ export function Menu({ trigger, label, triggerTitle, items, align = 'start', sid
       className={cn(
         // Long menus (a project's run scripts) scroll instead of running off the window. As wide as its
         // longest item (the popup sits on a narrow trigger, which would otherwise squeeze it to min-w).
-        'z-40 w-max min-w-[180px] max-w-[min(28rem,90vw)] max-h-[min(calc(var(--app-height)*0.7),480px)] overflow-y-auto py-1 rounded-md border border-line-3 bg-card shadow-dialog',
+        'z-40 w-max min-w-[180px] max-w-[min(28rem,90vw)] max-h-[min(calc(var(--app-height)*0.7),480px)] phone:max-h-[calc(var(--app-height)*0.8)] overflow-y-auto py-1 rounded-md border border-line-3 bg-card shadow-dialog',
         portal ? 'fixed' : cn('absolute', side === 'top' ? 'bottom-[calc(100%+4px)]' : 'top-[calc(100%+4px)]', align === 'end' ? 'right-0' : 'left-0'),
       )}
     >
@@ -205,7 +207,10 @@ export function Menu({ trigger, label, triggerTitle, items, align = 'start', sid
   return (
     <div ref={wrap} className={cn('relative inline-flex', className)}>
       <button
-        ref={btn}
+        ref={(el) => {
+          btn.current = el;
+          triggerRef?.(el);
+        }}
         type="button"
         aria-haspopup="menu"
         aria-expanded={open}

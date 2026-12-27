@@ -4,14 +4,17 @@
  * so rows the virtualizer has not rendered are found; navigating scrolls the virtualizer to the row.
  * Visible occurrences are painted with the CSS Custom Highlight API (no DOM changes to the rows).
  *
+ * By touch it opens from the header (More › Find in transcript, SessionHeader.tsx).
+ *
  * Keys: Enter next, Shift+Enter previous, Esc closes and gives focus back to where it was.
  * Ctrl/Cmd+F is left alone in text fields, editors and terminals other than the bar's own input.
  * Telemetry: one `focus_transcript_find` (bucketed result count, never the query) per search
  * session, sent when the bar closes or the transcript goes away.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
-import { Icon, IconButton, Spinner } from '@oide/ui';
+import { Icon, IconButton, Spinner, isPhone } from '@oide/ui';
 import { isEditableTarget } from '../../../lib/keymap';
+import { onResize } from '../../../lib/roomAbove';
 import { trackTranscriptFind } from '../../../lib/telemetry';
 import { useKeymapScope } from '../../../lib/useKeymap';
 import { countLabel, findMatches, relocate, startIndex, stepIndex, type FindAnchor, type FindMatch } from '../model/find';
@@ -45,6 +48,8 @@ export interface TranscriptFind {
   inputRef: RefObject<HTMLInputElement | null>;
   setQuery(q: string): void;
   step(dir: 1 | -1): void;
+  /** Opens the bar, or goes back to its field when it is open. */
+  show(): void;
   close(): void;
 }
 
@@ -150,7 +155,7 @@ export function useTranscriptFind({ rows, scrollToRow, firstVisibleRow, fallback
   useKeymapScope('transcript-find-open', { 'view.back': () => close() }, { enabled: open });
 
   const m = current >= 0 ? matches[current] : undefined;
-  return { open, query, matches, current, matchKeys, currentKey: m?.key, currentOccurrence: m?.occurrence ?? -1, inputRef, setQuery, step, close };
+  return { open, query, matches, current, matchKeys, currentKey: m?.key, currentOccurrence: m?.occurrence ?? -1, inputRef, setQuery, step, show: openFind, close };
 }
 
 export interface FindBarProps {
@@ -164,6 +169,12 @@ export function FindBar({ find, hasMore, loading, onLoadOlder }: FindBarProps) {
   const { query, matches, current, inputRef, setQuery, step, close } = find;
   const label = countLabel(current, matches.length, query);
   const none = matches.length === 0;
+  // A phone's session scrolls as a whole: the bar and the transcript under it come to its top, also once the keyboard opens.
+  const bar = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = bar.current;
+    if (el && isPhone()) return onResize([el.closest('main')], () => el.scrollIntoView?.({ block: 'start' }));
+  }, []);
 
   const onBarKey = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.key !== 'Escape') return;
@@ -178,9 +189,10 @@ export function FindBar({ find, hasMore, loading, onLoadOlder }: FindBarProps) {
   };
 
   return (
-    <div role="search" aria-label="Find in transcript" onKeyDown={onBarKey} className="absolute top-2 right-5 z-10 flex flex-col items-end gap-1">
-      <div className="flex items-center gap-1 h-9 pl-2 pr-1 rounded-lg border border-line-3 bg-card shadow-dialog">
-        <Icon name="search" size={14} className="text-ink-3" />
+    // On a phone a row above the transcript: laid over it, the bar would hide a large part of what is left with the keyboard open.
+    <div ref={bar} role="search" aria-label="Find in transcript" onKeyDown={onBarKey} className="absolute top-2 right-5 z-10 flex flex-col items-end gap-1 phone:static phone:order-first phone:shrink-0 phone:items-stretch phone:px-2 phone:py-1.5">
+      <div className="flex items-center gap-1 h-9 touch:h-[46px] pl-2 pr-1 touch:pr-0 rounded-lg border border-line-3 bg-card shadow-dialog phone:shadow-none">
+        <Icon name="search" size={14} className="text-ink-3 phone:hidden" />
         <input
           ref={inputRef}
           type="text"
@@ -188,12 +200,13 @@ export function FindBar({ find, hasMore, loading, onLoadOlder }: FindBarProps) {
           placeholder="Find in transcript"
           spellCheck={false}
           autoComplete="off"
+          enterKeyHint="search"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={onInputKey}
-          className="w-[200px] h-7 px-1.5 rounded-sm border border-transparent bg-chrome text-[12.5px] text-ink placeholder:text-ink-4 outline-none focus:border-accent"
+          className="w-[200px] phone:w-auto phone:flex-1 phone:min-w-0 h-7 touch:h-9 px-1.5 rounded-sm border border-transparent bg-chrome text-[12.5px] text-ink placeholder:text-ink-4 outline-none focus:border-accent"
         />
-        <span aria-live="polite" className={`min-w-[64px] px-1 text-[11.5px] tabular-nums text-right whitespace-nowrap ${query.trim() && none ? 'text-bad' : 'text-ink-3'}`}>
+        <span aria-live="polite" className={`min-w-[64px] phone:min-w-0 px-1 text-[11.5px] tabular-nums text-right whitespace-nowrap ${query.trim() && none ? 'text-bad' : 'text-ink-3'}`}>
           {label}
         </span>
         <IconButton icon="arrow-up" iconSize={14} aria-label="Previous match" title="Previous match (Shift+Enter)" disabled={none} onClick={() => step(-1)} />
@@ -209,7 +222,7 @@ export function FindBar({ find, hasMore, loading, onLoadOlder }: FindBarProps) {
               <Spinner size={11} label="Loading older messages" /> Loading…
             </span>
           ) : (
-            <button type="button" onClick={onLoadOlder} className="border-0 bg-transparent p-0 text-link text-[11.5px] hover:text-link-hover">
+            <button type="button" onClick={onLoadOlder} className="border-0 bg-transparent p-0 touch:min-h-11 touch:px-2 text-link text-[11.5px] hover:text-link-hover">
               Load older
             </button>
           )}

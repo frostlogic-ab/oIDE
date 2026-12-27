@@ -2,7 +2,8 @@
  * Whether Autopilot is on for the scope's boards, and why it waits (wiki screen-autopilot.md, "Is it on"): under the
  * screen's heading. On: one line per board with it on, its name (opens the board) and its state in the board header's
  * own words (`autopilotLineFromStatus`), with Resume while paused. Off: says so, with the boards to choose from. It reads the Autopilot
- * store, which main keeps current (`autopilot.changed`), so the lines change without a reload.
+ * store, which main keeps current (`autopilot.changed`), so the lines change without a reload. On a phone, which shows no
+ * tooltip, each line's reason stands below it in full (paused: the line above them says it, with Resume).
  */
 import { useEffect, useMemo, useState } from 'react';
 import type { ArtifactMeta, AutopilotBoardStatus } from '@oide/protocol';
@@ -12,6 +13,7 @@ import { TIP_TRIGGER, TipLines } from '../../components/TipLines';
 import { invokeOr, ipcErrorMessage, oide } from '../../lib/bridge';
 import { trackLineSetting } from '../../lib/telemetry';
 import { enabledBoards, useAutopilot } from '../../stores/autopilot';
+import { usePhone } from '../../lib/phone';
 import { useProjects } from '../../stores/projects';
 import { navigate } from '../../stores/router';
 import { useSettings } from '../../stores/settings';
@@ -19,7 +21,7 @@ import { toast } from '../../stores/ui';
 import { autopilotLineFromStatus, autopilotLineTip } from '../Artifacts/Board/AutopilotBar';
 import { CreateBoard } from './CreateBoard';
 
-const LINK = 'p-0 bg-transparent border-0 font-[inherit] text-[12.5px] text-left text-link hover:text-link-hover hover:underline cursor-pointer';
+const LINK = 'touch:min-h-11 p-0 bg-transparent border-0 font-[inherit] text-[12.5px] text-left text-link hover:text-link-hover hover:underline cursor-pointer';
 
 const openBoard = (id: string) => navigate('artifacts', { artifactId: id, open: true });
 const nameOf = (b: AutopilotBoardStatus) => b.title ?? 'Untitled board';
@@ -102,6 +104,7 @@ export function BoardStates({ projectId, on }: { projectId: string | undefined; 
 
 function OnBoards({ on, withProject }: { on: OnBoard[]; withProject: boolean }) {
   const opts = useLineOpts();
+  const phone = usePhone();
   const resume = () =>
     void useAutopilot
       .getState()
@@ -130,11 +133,16 @@ function OnBoards({ on, withProject }: { on: OnBoard[]; withProject: boolean }) 
                 {nameOf(status)}
               </button>
               {withProject && <span className="text-[11.5px] text-ink-3">{project}</span>}
-              <Tooltip content={<TipLines lines={tip} />} disabled={!tip.length} placement="bottom-start" portal anchorClassName="min-w-0">
-                <span role="status" tabIndex={tip.length ? 0 : undefined} className={`${TIP_TRIGGER} rounded-sm ${!opts.paused && holds(status) ? 'text-warn' : 'text-ink-2'}`}>
+              <Tooltip content={<TipLines lines={tip} />} disabled={phone || !tip.length} placement="bottom-start" portal anchorClassName="min-w-0">
+                <span role="status" tabIndex={tip.length && !phone ? 0 : undefined} className={`${TIP_TRIGGER} rounded-sm ${!opts.paused && holds(status) ? 'text-warn' : 'text-ink-2'}`}>
                   {line}
                 </span>
               </Tooltip>
+              {phone && !opts.paused && tip.length > 0 && (
+                <span data-testid="autopilot-board-reason" className="basis-full text-ink-3 leading-normal">
+                  {tip.join(' ')}
+                </span>
+              )}
             </li>
           );
         })}

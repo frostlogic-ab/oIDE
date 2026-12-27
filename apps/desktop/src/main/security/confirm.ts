@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import type { MainContext } from '../context.js';
 
 /**
@@ -100,8 +101,48 @@ export function setConfirmOverride(fn: ConfirmFn | null): void {
   override = fn;
 }
 
-export async function confirmNative(ctx: MainContext, unsafeOpts: ConfirmOptions): Promise<boolean> {
-  const opts = sanitize(unsafeOpts);
+/** Told when a confirmation opens; the function it returns is told the answer. */
+export type ConfirmWatch = () => (ok: boolean) => void;
+
+const watching = new AsyncLocalStorage<{ watch: ConfirmWatch; owed: boolean }>();
+
+/**
+ * Runs `run` and tells `watch` of every confirmation it opens, however deep in the services: the orchestrator's
+ * `oide_invoke` shows that a dialog waits, and reports a no as refused. It changes no answer.
+ * `owed`: the countdown was skipped because this call opens a dialog; `confirmOwed` is true until it does.
+ */
+export async function watchConfirms<T>(watch: ConfirmWatch, run: () => Promise<T>, owed = false): Promise<T> {
+  const call = { watch, owed };
+  try {
+    return await watching.run(call, run);
+  } finally {
+    call.owed = false;
+  }
+}
+
+/**
+ * This call skipped its countdown for a dialog that has not opened yet. What made the dialog certain may have changed since
+ * (another call's yes, while this one waited its turn): code that finds its question already answered checks this right
+ * before it goes ahead, and asks anyway or refuses. Never true for the person's own calls.
+ */
+export function confirmOwed(): boolean {
+  return watching.getStore()?.owed === true;
+}
+
+export async function confirmNative(ctx: MainContext, opts: ConfirmOptions): Promise<boolean> {
+  const call = watching.getStore();
+  if (call) call.owed = false;
+  const answered = call?.watch();
+  let ok = false;
+  try {
+    ok = await ask(ctx, sanitize(opts));
+    return ok;
+  } finally {
+    answered?.(ok);
+  }
+}
+
+async function ask(ctx: MainContext, opts: ConfirmOptions): Promise<boolean> {
   if (override) return override(opts);
   // Plain Node (unit tests, the web server before it sets its override): no dialog to show, so Cancel.
   // Checked before the import: outside Electron, `electron` resolves to its npm package, whose

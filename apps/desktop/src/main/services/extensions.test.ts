@@ -206,7 +206,7 @@ describe('ctx.ui: an extension asks the person, or opens a page', () => {
       writeFileSync(join(path, 'package.json'), JSON.stringify({ name: `@acme/${name}`, version: '1.0.0', oide: { engine: '^1.0.0', displayName } }));
       await service.addFromFolder(path, false);
     }
-    return { ui: service.hostServices, opened };
+    return { ui: service.hostServices, opened, service, dir };
   }
 
   /** Dialogs that stay open until the test answers them. */
@@ -216,6 +216,32 @@ describe('ctx.ui: an extension asks the person, or opens a page', () => {
     return shown;
   }
   const settle = () => new Promise((r) => setTimeout(r, 10));
+
+  it('says beforehand whether turning one on, or a setting, opens its own question', async () => {
+    const { service, dir } = await setup();
+    const path = join(dir, 'server');
+    mkdirSync(path);
+    const settings = { program: { type: 'string', title: 'Program' }, note: { type: 'string', title: 'Note' } };
+    writeFileSync(
+      join(path, 'package.json'),
+      JSON.stringify({ name: '@acme/server', version: '1.0.0', oide: { engine: '^1.0.0', displayName: 'Server', mcpServers: { tools: { command: '${setting:program}', args: [], tools: {} } }, contributes: { settings } } }),
+    );
+    const { id } = await service.addFromFolder(path, false);
+    const shown: string[] = [];
+    setConfirmOverride((o) => (shown.push(o.title), true));
+    /** What the question check says, then whether the call really asked. */
+    const both = async (asks: boolean, run: () => Promise<unknown>) => {
+      const before = shown.length;
+      await run();
+      expect(shown.length - before).toBe(asks ? 1 : 0);
+      return asks;
+    };
+    const turn = (on: boolean) => both(service.setEnabledAsks(id, on), () => service.setEnabled(id, on));
+    expect([await turn(true), await turn(false), await turn(true)]).toEqual([true, false, false]);
+    const set = (key: string, value: string | null) => both(service.setSettingAsks(id, key, value), () => service.setSetting(id, key, value));
+    expect([await set('note', 'x'), await set('program', 'my-server'), await set('program', 'my-server'), await set('program', null)]).toEqual([false, true, false, false]);
+    expect(() => service.setSettingAsks(id, 'program', './relative')).toThrow(/absolute path/);
+  });
 
   it('names the asking extension and escapes control characters, so no text can pose as oIDE or another extension', async () => {
     const { ui } = await setup();

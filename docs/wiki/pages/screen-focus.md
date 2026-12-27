@@ -35,6 +35,7 @@ In a narrow or zoomed window the two side panels [open over the session](#narrow
 | `lib/background.ts` (renderer, shared with the Wall) | Background command helpers: label, status colour and text, elapsed / timeout left, running vs finished split, tool use id → command id |
 | `components/StepTracker.tsx` | The line's five steps under the title, see [Step, status and the next that needs you](#step-status-and-the-next-that-needs-you) |
 | `components/SessionHeader.tsx` | Lead header ([status, step and Next that needs you](#step-status-and-the-next-that-needs-you); project, worktree, "started by <agent>" for an agent another agent started (`AgentSummary.startedBy`, ADR 0027; hidden below 700px), mode menu (any mode at any time, e.g. Plan → Manual → Auto or Bypass; portalled `Menu` so the clipping meta line does not cut it; a streaming transcript does not close it; Bypass offered to project-folder agents too (ADR 0043); Allow Bypass and Auto follow the agent's own CLI, ADR 0030), model (for Antigravity agents "Antigravity ·" and a menu of agy's models, switched live with `agents.setModel`), when it was created, context ring → compact, Raw terminal, Pause/Resume, Run again (error / stopped), Archive, More actions, Stop; the title is renamable: pencil or double-click, see [Header extras](#header-extras)) and subagent header (breadcrumb, model/effort/route/status/tokens, own context ring, Stop subagent) |
+| `components/PhoneActions.tsx` | The header's actions [on a phone](#reading-and-steering-on-a-phone): one button for the state and More with the rest; also the More menu and its copy items, which the desktop header uses |
 | `components/AskCard.tsx` | [The ask card](#the-ask-card) above the message field: what the agent waits for, with the answer on it. `askFrame.ts` holds its frame, shared with the two forms below |
 | `components/PermissionPrompt.tsx` (shared with the artifact Agent panel and the orchestrator) | The permission form: what it asks in full (a command keeps its line breaks and scrolls, never cut), the answers underneath; Y / Always in &lt;project&gt; / D answer the exact `requestId` once (`answerPermission`); an `agents_start` prompt (ADR 0027) reads "wants to start a new agent" with labelled rows (title, mode, starts from, model, card; `startAgentPrompt` in `model/focus.ts`, the title one clean line) and the whole goal in a scrollable box (never cut), never with Always. A plan (`ExitPlanMode`) is a plan approval, not a tool to allow: "Has a plan ready: approve it to start implementing", the whole plan as markdown in a scrollable box, then **Start, edit automatically** (Y; `implementIn: 'acceptEdits'`), **Start, ask before edits** (`implementIn: 'default'`) and **Keep planning** (D; denies with `KEEP_PLANNING_MESSAGE`, the agent stays in plan mode and waits for feedback in the composer). Answers are built by `permissionAnswer` in `model/focus.ts` (shared with the Wall). An `AskUserQuestion` gets `QuestionPrompt.tsx` instead: each question with its header, options (radio, or checkboxes for a multi-select) and an "Other" text field; Send answer(s) (enabled once every question has one) returns them as `updatedInput.answers` (`model/questions.ts`), Skip denies with `SKIPPED_QUESTIONS` (a note to carry on); no Allow/Always and no Y / D keys |
 | `components/Composer.tsx` | Enter or Ctrl/Cmd+Enter sends (the Send button's title names the platform's keys, `modEnterLabel()` in `lib/bridge.ts`), Shift+Enter newline, Shift+Tab switches mode (as in the CLI); `/` menu (shared `components/SlashMenu.tsx`); pasted screenshots, dropped files and Attach file (paperclip) as removable chips (shared `components/Attachments.tsx`); Attach artifact picker (shared `components/ArtifactPicker.tsx`, `artifacts.list`): ticks several at once, each a removable chip (the chips wrap and scroll past two lines), all sent as one `artifact` message with `artifactIds` in the order picked, up to `MESSAGE_ARTIFACT_LIMIT`; the agent's own artifact is never offered. When it cannot take messages it is disabled and says why (`disabledReason`; under a draft too, which hides the placeholder): "It can take messages once it starts" (queued) or "Merged. This session is read-only."; an agent archived another way has only its read-only line. Unsent text is a per-agent draft (`composerDrafts.ts`, module-level, in memory only): switching agents or leaving Focus keeps it and coming back restores it; a successful `agents.send` removes the sent text and keeps only what was typed after it while the send was in flight (`afterSent`, so Enter can't send it twice; a composer mounted again for that agent meanwhile is told through `onDraftChange`), a failed one keeps it, and removing or archiving the agent drops it. The picked artifacts and attachments are still cleared on agent change and after a send |
@@ -66,7 +67,7 @@ In a narrow or zoomed window the two side panels [open over the session](#narrow
 
 Tool lines and messages have a right-click menu (`useContextMenu`, [design-system › Right-click
 menus](design-system.md#right-click-menus); `context_menu_opened` with surface `focus_tool_line` or
-`focus_message`). The row shows `bg-selected` while it is open.
+`focus_message`). The row shows `bg-selected` while it is open. By touch a `···` under a message opens the same menu.
 
 - **Tool line** (the line's button; the Menu key or Shift+F10 opens it from the keyboard). Items come from the
   call's input through `toolCallTarget` in `model/focus.ts`, which reads it with `permissionCopy`, so one parser
@@ -211,7 +212,8 @@ the design's widths less the 56px rail, so a pinned orchestrator panel counts as
 - **Raw terminal** and **Comment on plan** open the Inspector on their tab where it is hidden. The shell does not take the
   keyboard there (`TerminalTabs autoFocus`), so Esc closes the panel. Once in the shell, Esc and Tab are the shell's;
   **F6** goes back to the tabs, and the panel says so.
-- Every session header has both buttons: lead, archived, subagent and background command.
+- Every session header has both buttons: lead, archived, subagent and background command. On a phone the lead's Inspector
+  button is an item of More, which stands for it (`buttons.inspector`): the focus goes back to More.
 - Only CSS knows the layout. A panel can open when its button is visible (`checkVisibility`), so in a wide window nothing
   opens and Esc goes straight back.
 - `reading-flow: flex-visual` keeps Tab in the order on screen where CSS `order` moves things.
@@ -262,6 +264,38 @@ In a window under 700px ([phone](phone.md)) and by touch. With a mouse in a wide
   (`lib/roomAbove.ts` `useRoomAbove`); rows are 44px. By touch the picker does not put the focus in its filter: that would
   open the keyboard over the list.
 
+## Reading and steering on a phone
+
+Under 700px ([phone](phone.md)) and by touch; at 1280px with a mouse nothing differs.
+
+- **Header** (`components/PhoneActions.tsx`): Agents (back), the title on up to two lines, one action for the state and
+  More (`···`). Everything else the desktop header has is an item of More, 44px high, in this order: Next that needs you,
+  Find in transcript, Inspector, the pull request and its checks (`prMenuItems` in `components/PrLink.tsx`), Raw terminal,
+  Pause, Compact… (with how full the context is), Run again, Rename…, Archive, the copy and worktree items, Delete
+  permanently…. The mode menu (and the model menu of the other CLIs) stays in the meta line: it says what is set.
+
+  | State | Action |
+  | --- | --- |
+  | running, starting, needs permission, queued | Stop |
+  | paused, stopped, failed, rate-limited | Resume |
+  | the same, but it cannot be resumed | Run again; More › "Why it cannot be resumed" says why (a tooltip never shows for a tap) |
+  | ready for review | Review |
+  | archived | Unarchive |
+  | turn ended, has a question, done | none: the ask card and the message box have the next step |
+
+- **Find in transcript** opens from More (on a tablet too; a subagent's header has a search button). On a phone the bar is a
+  row above the transcript with 44px Previous, Next and Close, not laid over it. With the keyboard open the session scrolls
+  so that the bar is at its top, and the transcript keeps 200px while the bar is open.
+- **A message's `···`** (`MessageMenu` in `components/rows.tsx`, by touch) opens the [right-click menu](#right-click-a-row):
+  Copy text, Copy as Markdown and, on your own message, Put in composer.
+- **Comment on the plan**: no mouseup ends a touch selection, so the panel follows `selectionchange` and offers Comment once
+  the selection has rested for 250ms. It is a bar at the lower edge of the panel, because the phone puts its own menu
+  (Copy, Share) at the selection.
+- **The agent list and the Inspector** fill the session, with 44px rows and buttons and no key hints.
+- **Wide content**: code blocks and tables scroll inside themselves; long paths and check names wrap. Chat markdown has a
+  class of its own, `oide-md-chat`, because `.oide-md` is the class of artifact documents too, and their padding applies
+  wherever both stylesheets are loaded. A take's buttons wrap under its line.
+
 ## Header extras
 
 Added 2026-11-29 (`screens/Focus/actions.ts`, `model/exportMarkdown.ts`):
@@ -286,7 +320,7 @@ Added 2026-11-29 (`screens/Focus/actions.ts`, `model/exportMarkdown.ts`):
 
 ## Find in transcript
 
-Ctrl/Cmd+F (`focus.find`, rebindable) opens a bar at the top right of the transcript (`components/TranscriptFind.tsx`,
+Ctrl/Cmd+F (`focus.find`, rebindable), or More › Find in transcript by touch, opens a bar at the top right of the transcript (`components/TranscriptFind.tsx`,
 pure matching in `model/find.ts`): input "Find in transcript", "3 of 12" (`aria-live`), Previous / Next / Close.
 Enter / Shift+Enter step and wrap; Esc closes and puts focus back (while open, Esc closes the bar instead of going
 back to the Wall). The key works from the transcript and the composer (`data-transcript-find`), not from other
@@ -322,7 +356,8 @@ Dev screenshots: `?focus=a-invoice` in the browser mock opens Focus on an agent 
 ## Comment on the plan
 
 The plan from plan mode (Inspector › Details, `components/PlanComments.tsx`) takes comments, like a review of the
-plan. Select text in it and a floating **Comment** button appears under the selection; it opens a small form
+plan. Select text in it and a floating **Comment** button appears under the selection ([by touch](#reading-and-steering-on-a-phone)
+at the lower edge of the panel); it opens a small form
 ("What should change here?", Ctrl/Cmd+Enter adds, Esc cancels). Repeat for as many passages as needed. The
 comments list under the plan as "Your comments · N" (quote, comment, Edit, Delete; clicking a quote selects the
 passage in the plan), with a bar pinned to the bottom of the panel: an optional overall note, Discard and
@@ -578,6 +613,10 @@ On a phone: `e2e/phone-focus.spec.ts` (built web server, 390 and 360px, touch, a
 box and Enter, a photo that reaches the CLI and two refused files, Sketch drawn with a finger, the `/` menu and the picker, a
 permission with a long command and a question with four options and Other. `Composer.test.tsx`, `ArtifactPicker.test.tsx`,
 `SlashMenu.test.tsx`, `SketchDialog.test.tsx` and `QuestionPrompt.test.tsx` have the same by unit (`lib/mediaTestHelper.ts`).
+`e2e/phone-focus-read.spec.ts`: the header and all of More for a running, stopped, failed and archived agent, find with the
+keyboard open, a message's `···` (the real clipboard), a plan comment that reaches the agent, the agent list, the Inspector
+and wide content. By unit: `SessionHeader.test.tsx` (the action and the items of More per state), `Find.test.tsx`,
+`Transcript.test.tsx`, `PlanComments.test.tsx`, `TakePlayer.test.tsx`, `Inspector.test.tsx`, `SidePanels.test.tsx`.
 
 The Details tab: `components/Inspector.test.tsx` (sections and tabs in order, an agent with and without a card, the
 Board row opening the card, a board that cannot be read or is deleted, the other CLIs' names, unknown context, to-do
