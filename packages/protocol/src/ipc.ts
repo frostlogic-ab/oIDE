@@ -649,6 +649,8 @@ export const Commands = {
   'review.comments': cmd(z.object({ agentId: Id }), z.array(ReviewComment)),
   /** Adds a review comment on a file (and line) of an agent's diff. */
   'review.addComment': cmd(z.object({ agentId: Id, path: z.string(), line: z.number().int().optional(), side: z.enum(['old', 'new']).default('new'), body: z.string().min(1) }), ReviewComment),
+  /** Rewords a comment of the person's that is not sent yet. */
+  'review.updateComment': cmd(z.object({ commentId: Id, body: z.string().min(1) }), ReviewComment),
   /** Deletes one review comment. */
   'review.deleteComment': cmd(z.object({ commentId: Id }), Ok),
   /** Sends the review comments (and an optional note) to the agent as its next message. */
