@@ -16,7 +16,7 @@ import { PreviewDrafts } from './artifact-preview.js';
 import type { Services } from './index.js';
 import { ConfirmationService } from './orchestrator-approvals.js';
 import { CardsApproveRefused, OrchestratorCardApprovals } from './orchestrator-card-approvals.js';
-import { DRIVE_PAUSED_REFUSAL, OrchestratorDriveService } from './orchestrator-drive.js';
+import { OrchestratorDriveService } from './orchestrator-drive.js';
 
 const dirs: string[] = [];
 afterAll(() => {
@@ -447,9 +447,9 @@ describe('cards_approve: drive or background', () => {
     expect(shown.seen).toEqual([{ to: 'artifact', artifactId: shown.boardId, cardId }, 'countdown', `pulse ${cardId}`]);
   });
 
-  it('is refused with nothing approved while the person has taken over, before the call or while the window rests', async () => {
+  it('goes on in the background once the person has the window, before the call or while the window rests: the countdown shows and it approves', async () => {
     for (const when of ['before', 'resting'] as const) {
-      const t = await setup({ presentation: 'drive', bypass: true });
+      const t = await setup({ presentation: 'drive' });
       const cardId = await t.add('A');
       const version = t.version();
       if (when === 'before') {
@@ -457,13 +457,24 @@ describe('cards_approve: drive or background', () => {
         expect(t.drive.pause()).toBe(true);
         t.seen.length = 0;
       } else t.whileResting(() => void t.drive.pause());
-      await expect(t.svc.approve({ boardId: t.boardId, cardIds: [cardId], version })).rejects.toThrow(DRIVE_PAUSED_REFUSAL.message);
-      expect(t.seen).toEqual(when === 'before' ? [] : [{ to: 'artifact', artifactId: t.boardId, cardId }]);
-      expect(t.version()).toBe(version);
-      expect(await t.columnOf(cardId)).toBe('Proposed');
-      expect(await t.approvals()).toEqual({});
-      expect(t.commands).not.toContain('artifacts.boardApply');
-      expect(t.tracked).toEqual([{ outcome: 'paused', cards: '1' }]);
+      const run = t.svc.approve({ boardId: t.boardId, cardIds: [cardId], version });
+      await t.answer('now');
+      expect(await run).toMatchObject({ outcome: 'approved' });
+      // No route once it is theirs, and no pulse.
+      expect(t.seen).toEqual(when === 'before' ? ['countdown'] : [{ to: 'artifact', artifactId: t.boardId, cardId }, 'countdown']);
+      expect(await t.columnOf(cardId)).not.toBe('Proposed');
+      expect(t.drive.state).toBe('paused');
+      expect(t.tracked).toEqual([{ outcome: 'approved', cards: '1' }]);
     }
+  });
+
+  it('a cancelled countdown still approves nothing while the person has the window', async () => {
+    const t = await setup({ presentation: 'drive' });
+    const cardId = await t.add('A');
+    t.whileResting(() => void t.drive.pause());
+    const run = t.svc.approve({ boardId: t.boardId, cardIds: [cardId], version: t.version() });
+    await t.answer('cancel');
+    expect(await run).toMatchObject({ outcome: 'cancelled' });
+    expect(await t.columnOf(cardId)).toBe('Proposed');
   });
 });

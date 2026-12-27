@@ -186,6 +186,9 @@ describe('orchestratorContract', () => {
 
   it('still says how to run a command that opens a native picker, and leaves the detail to the feature map', () => {
     expect(contract).toMatch(/native picker[^\n]*in drive mode only, after saying what to pick/);
+    // The person's click is no reason to stop or to ask.
+    expect(contract).toContain('the window is theirs until Show me again or their next request. Finish in the background, without checking with them.');
+    expect(contract).not.toMatch(/whether to go on|pauses you/);
   });
 
   it('keeps the countdown it names within 3 to 15 seconds', () => {

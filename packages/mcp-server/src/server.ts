@@ -641,7 +641,7 @@ const TOOLS = {
   set_presentation: {
     name: SET_PRESENTATION_TOOL,
     description:
-      "Drive or background for the rest of the person's current request. drive: oIDE moves the window to where the person would act before each oide_invoke and ui_open and pulses what changed; the person's own click, key or scroll pauses you. background: the window stays where the person is. Their next request goes back to the default from Settings. A call's own mode still wins.",
+      "Drive or background for the rest of the person's current request. drive: oIDE moves the window to where the person would act before each oide_invoke and ui_open and pulses what changed; after the person's own click, key or scroll the window stays theirs and you go on in the background. background: the window stays where the person is. Their next request goes back to the default from Settings. A call's own mode still wins.",
     inputSchema: { type: 'object', properties: { mode: { type: 'string', enum: ['drive', 'background'] } }, required: ['mode'] },
   },
   agents_list: {
