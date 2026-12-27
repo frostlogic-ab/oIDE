@@ -4,7 +4,7 @@
  * is a board operation, saved at once (text fields when they lose focus or on Enter).
  */
 import { useEffect, useId, useRef, useState } from 'react';
-import { BOARD_LIMITS, CARD_IMAGE_LIMITS, parseBoard, blockersOf, cardImageMarkdown, cardImageRefs, type CardImageUpload, cardIssueUrl, cardsBlockedBy, goalForCard, gateLineVerified, hasAcceptanceCriteriaHeading, latestGateComment, resolveRoles, type AgentSummary, type ArtifactMeta, type BoardCard, type BoardOp, type BoardOpResult, type BoardProperty, type BoardValueInput, type KanbanBoard } from '@oide/protocol';
+import { BOARD_LIMITS, CARD_IMAGE_LIMITS, parseBoard, blockersOf, cardContentHash, cardImageMarkdown, cardImageRefs, type CardImageUpload, cardIssueUrl, cardsBlockedBy, goalForCard, gateLineVerified, hasAcceptanceCriteriaHeading, latestGateComment, resolveRoles, type AgentSummary, type ArtifactMeta, type BoardCard, type BoardOp, type BoardOpResult, type BoardProperty, type BoardValueInput, type KanbanBoard } from '@oide/protocol';
 import { agentStatusMeta, Button, Checkbox, Dialog, Icon, IconButton, Select, StatusDot, Tooltip, cn } from '@oide/ui';
 import { OnceTip } from '../../../components/OnceTip';
 import { APPROVAL_TIPS } from '../../../lib/badgeTips';
@@ -19,7 +19,7 @@ import { ipcErrorMessage, oide } from '../../../lib/bridge';
 import { toast } from '../../../stores/ui';
 import { issueLabel } from './issueSync';
 import { CriteriaChecklist } from '../../Review/CriteriaChecklist';
-import { approvalText, blockerCandidates, chipStyle, commentAuthorLabel, triageChanges, withAcceptanceCriteria, type CardApproval, type CardTriage, type DiffLine, type TriageChanges } from './boardModel';
+import { approvalText, blockerCandidates, cardChanges, chipStyle, commentAuthorLabel, withAcceptanceCriteria, type CardApproval, type CardChanges, type CardTriage, type DiffLine } from './boardModel';
 import { imageFiles, insertImageMarkdown, readCardImage, rememberCardImage, useCardImages, type PendingCardImage } from './cardImages';
 import { DeleteCardDialog } from './DeleteCardDialog';
 import { CardDesigns, designsForBuilder, useLinkableDesigns } from './CardDesigns';
@@ -132,10 +132,13 @@ export function CardPanel({ meta, board, card, agents, approval, onApprove, tria
 
         <IssueRow board={board} card={card} imported={issueImported} changed={issueChanged} onRefresh={onRefreshIssue} announce={announce} guard={guard} />
 
+        {inQueue && approval?.state === 'changed' && approval.by !== 'setting' && (
+          <ChangesSection key={`changed-${card.id}`} since="approval" boardId={meta.id} version={approval.approvedVersion} hash={approval.approvedHash} board={board} card={card} />
+        )}
         {inQueue && approval !== undefined && <ApprovalRow card={card} approval={approval} onApprove={onApprove} announce={announce} />}
         {inQueue && triageOn && approval?.state === 'approved' && approval.by !== 'setting' && <TriageRow card={card} triage={approval.triage} onApprove={onApprove} announce={announce} />}
         {inQueue && approval?.state === 'approved' && approval.triage && approval.triage.approvedVersion < meta.version && (
-          <TriageChangesSection boardId={meta.id} version={approval.triage.approvedVersion} board={board} card={card} />
+          <ChangesSection key={`triage-${card.id}`} since="triage" boardId={meta.id} version={approval.triage.approvedVersion} board={board} card={card} />
         )}
         {showOutsideQueue && (
           <OutsideQueueRow
@@ -399,47 +402,72 @@ export function foldDiff(lines: readonly DiffLine[]): Array<DiffLine | { kind: '
   return out;
 }
 
+/** The words around a card's changes: `triage` edits keep the approval (ADR 0057); after any other edit (`approval`) it no longer holds. */
+const CHANGES_COPY = {
+  triage: {
+    heading: 'What triage changed',
+    lead: 'Since you approved it. Its edits keep your approval: read them before Autopilot starts it.',
+    gone: "What triage changed can't be shown: the version you approved is no longer in this board's history.",
+  },
+  approval: {
+    heading: 'What changed since you approved it',
+    lead: 'The text you approved against the card as it is now.',
+    gone: "The earlier text is not available, so what changed can't be shown. Read the whole card before you approve it again.",
+  },
+} as const;
+type ChangesSince = keyof typeof CHANGES_COPY;
+
 /**
- * What triage changed (ADR 0057): triage's edits keep the person's approval, so the panel shows the card's title,
- * description and blockers as the person approved them (the board version `version`, from its history) against now.
+ * The card's title, description, blockers and designs as the person approved them (the board version `version`, from
+ * its history) against now. `hash`: the card in that version must still hash to it, as a pull can replace a repo
+ * board's snapshots. Says so when the approved text cannot be read.
  */
-function TriageChangesSection({ boardId, version, board, card }: { boardId: string; version: number; board: KanbanBoard; card: BoardCard }) {
+function ChangesSection({ since, boardId, version, hash, board, card }: { since: ChangesSince; boardId: string; version: number | undefined; hash?: string | undefined; board: KanbanBoard; card: BoardCard }) {
   const [then, setThen] = useState<{ board: KanbanBoard; card: BoardCard } | null | 'gone'>(null);
   useEffect(() => {
+    if (version === undefined) return setThen('gone');
     let live = true;
     oide
       .invoke('artifacts.readVersion', { id: boardId, version })
       .then(({ content }) => {
         const old = parseBoard(content);
         const c = old.cards.find((x) => x.id === card.id);
-        if (live) setThen(c ? { board: old, card: c } : 'gone');
+        if (live) setThen(c && (hash === undefined || cardContentHash(c) === hash) ? { board: old, card: c } : 'gone');
       })
       .catch(() => live && setThen('gone'));
     return () => {
       live = false;
     };
-  }, [boardId, version, card.id]);
+  }, [boardId, version, hash, card.id]);
   if (then === null) return null;
   if (then === 'gone') {
     return (
-      <section aria-label="What triage changed" className="rounded-lg border border-line-2 px-3 py-2 text-[12px] text-ink-3">
-        What triage changed can't be shown: the version you approved is no longer in this board's history.
+      <section aria-label={CHANGES_COPY[since].heading} className="rounded-lg border border-line-2 px-3 py-2 text-[12px] text-ink-3">
+        {CHANGES_COPY[since].gone}
       </section>
     );
   }
-  const changes = triageChanges(then, { board, card });
-  if (!changes) return null;
-  return <TriageChangesView changes={changes} />;
+  const changes = cardChanges(then, { board, card });
+  if (!changes) {
+    if (since === 'triage') return null;
+    // The approval no longer holds, yet nothing came or went: say so rather than show nothing above Approve.
+    return (
+      <section aria-label={CHANGES_COPY[since].heading} className="rounded-lg border border-line-2 px-3 py-2 text-[12px] text-ink-3">
+        The title and description read the same. Only the order of its blockers or linked designs changed.
+      </section>
+    );
+  }
+  return <CardChangesView since={since} changes={changes} />;
 }
 
-export function TriageChangesView({ changes }: { changes: TriageChanges }) {
+function CardChangesView({ since, changes }: { since: ChangesSince; changes: CardChanges }) {
   const headingId = useId();
   return (
     <section aria-labelledby={headingId} className="flex flex-col gap-2 rounded-lg border border-line-2 bg-card px-3 py-2.5 text-[12.5px]">
       <h3 id={headingId} className="m-0 text-[12.5px] font-semibold text-ink">
-        What triage changed
+        {CHANGES_COPY[since].heading}
       </h3>
-      <p className="m-0 text-[12px] text-ink-3">Since you approved it. Its edits keep your approval: read them before Autopilot starts it.</p>
+      <p className="m-0 text-[12px] text-ink-3">{CHANGES_COPY[since].lead}</p>
       {changes.title && (
         <div className="flex flex-col gap-0.5">
           <span className="text-[11.5px] text-ink-3">Title</span>
@@ -482,6 +510,13 @@ export function TriageChangesView({ changes }: { changes: TriageChanges }) {
               </li>
             ))}
           </ul>
+        </div>
+      )}
+      {changes.designs && (
+        <div className="flex flex-col gap-0.5">
+          <span className="text-[11.5px] text-ink-3">Linked designs</span>
+          {changes.designs.added > 0 && <span className="text-ok">Added: {changes.designs.added}</span>}
+          {changes.designs.removed > 0 && <span className="text-bad">Removed: {changes.designs.removed}</span>}
         </div>
       )}
     </section>
