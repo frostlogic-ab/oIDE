@@ -53,6 +53,16 @@ describe('measured checks helpers', () => {
       { name: 'Build', command: 'pnpm run build' },
     ]);
   });
+
+  it('suggests all of them for a project with no checks, never one already in the list by name or command', () => {
+    const scripts = ['test', 'lint', 'typecheck'].map((name): ProjectScript => ({ id: `npm:package.json:${name}`, name, runner: 'npm', command: `npm run ${name}`, file: 'package.json' }));
+    const all = suggestChecks(scripts, []);
+    expect(all.map((c) => c.command)).toEqual(['npm run typecheck', 'npm run lint', 'npm run test']);
+    // Add all, then ask again: nothing left.
+    expect(suggestChecks(scripts, all)).toEqual([]);
+    expect(suggestChecks(scripts, [{ name: ' LINT ', command: 'eslint .' }, { name: 'Unit', command: ' npm run test ' }]).map((c) => c.name)).toEqual(['Typecheck']);
+    expect(suggestChecks([], [])).toEqual([]);
+  });
 });
 
 describe('rerun of failing test files (Settings › Projects › Checks)', () => {

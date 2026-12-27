@@ -109,6 +109,8 @@ const P = {
       <circle cx="12" cy="12" r="9" />
     </>
   ),
+  /** The "!" alone, for a filled circle. */
+  exclamation: <path d="M12 5v9M12 18.5v.5" />,
   warning: (
     <>
       <path d="M12 4l9 16H3z" />

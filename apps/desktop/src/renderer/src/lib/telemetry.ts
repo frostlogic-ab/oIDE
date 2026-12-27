@@ -26,6 +26,7 @@
  * - a sketch attached or discarded (where, an element count bucket, whether it was edited again);
  * - the Auto-mode block banner answered (Retry and ask me or Dismiss, in Focus or an artifact's Agent panel);
  * - the install help of a missing agent CLI used in Settings (which CLI, command copied or page opened);
+ * - suggested checks added in Settings › Projects › Checks (one or all, how many, whether the project had none);
  * - uncaught errors and unhandled rejections (main scrubs them before anything leaves).
  *   Screen error boundaries already report through `app.reportError`.
  */
@@ -138,6 +139,11 @@ export function trackCommand(id: string, source: 'core' | 'extension' | undefine
 /** The install help of a missing agent CLI (Settings › Agent CLIs, or the notice below) was used. */
 export function trackCliInstallHelp(provider: AgentProvider, action: 'copy_command' | 'open_page'): void {
   if (usageOn()) send({ type: 'event', name: 'cli_install_help_used', props: { provider, action } });
+}
+
+/** Suggested checks were added to the editor (Settings › Projects › Checks), not saved yet. Never a name or command. */
+export function trackChecksSuggestion(how: 'one' | 'all', count: number, first: boolean): void {
+  if (usageOn()) send({ type: 'event', name: 'checks_suggestion_added', props: { how, count: countBucket(count), first } });
 }
 
 /** The notice that a CLI cannot run agents (`components/CliNotReady.tsx`): its buttons, or a Spawn it stopped. */
