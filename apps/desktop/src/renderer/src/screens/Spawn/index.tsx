@@ -8,11 +8,15 @@
  * Minimize (next to ×) docks the dialog as a tab in the status bar (stores/spawnDock.ts) and returns
  * to the previous screen; AppFrame's SpawnHost keeps this component mounted, hidden, so the draft
  * survives until the tab restores it (or opening Spawn again does).
+ *
+ * On a phone it covers the visible window, one column, with Spawn agent at full width in the footer.
  */
 import { useEffect, useId, useRef, useState, type ReactNode, type Ref } from 'react';
 import { AGENT_PROVIDER_LABELS, DEFAULT_ACCOUNT, AGY_DEFAULT_MODEL as AGY_DEFAULT, CODEX_DEFAULT_MODEL, MODEL_FAMILIES, KNOWN_MODEL_VERSIONS, type AgentProvider, type ModelFamily, type PermissionMode, type ScheduleSpecInput, type Technique } from '@oide/protocol';
 import { Badge, Button, Checkbox, Dialog, Icon, IconButton, Kbd, SegmentedControl, Select, TextArea, cn } from '@oide/ui';
 import { invokeOr, ipcErrorMessage, isMac, oide } from '../../lib/bridge';
+import { useBackStep } from '../../lib/backStep';
+import { usePhone, useTouch } from '../../lib/phone';
 import { useKeymapScope } from '../../lib/useKeymap';
 import { useAccounts } from '../../stores/accounts';
 import { useAgents } from '../../stores/agents';
@@ -412,6 +416,17 @@ export default function SpawnScreen() {
     setScheduleSpec({ ...(provider ? { provider } : {}), projectId, title, ...(autoTitle ? { autoTitle } : {}), goal, context, mode, strategy, ...(customModel ? { customModel } : {}), ...(accountId ? { accountId } : {}), techniques: tech, extensions: ext, ...(extensionsOnly ? { extensionsOnly } : {}) });
   };
 
+  // On a phone the dialog is the screen: the browser's Back closes what is on top, and asks before typed work is lost.
+  const phone = usePhone();
+  const touch = useTouch();
+  useBackStep(visible && (phone || touch), () => {
+    // Sign-in and Sketch lie over Spawn and close with their own buttons.
+    if (signingIn || atts.sketching) return;
+    if (pendingLeave) setPendingLeave(null);
+    else if (scheduleSpec) setScheduleSpec(null);
+    else leave(cancel);
+  });
+
   useKeymapScope('spawn', { 'composer.send': () => void submit() }, { modal: true, enabled: visible || pendingLeave !== null });
 
   const minimizeRef = useRef<HTMLButtonElement>(null);
@@ -471,6 +486,7 @@ export default function SpawnScreen() {
         title="Spawn an agent"
         position="top"
         width={720}
+        className="phone:fixed phone:inset-x-0 phone:top-(--app-top) phone:h-(--app-height) phone:rounded-none phone:border-0"
         initialFocus={goalRef}
         headerActions={
           <IconButton
@@ -484,26 +500,29 @@ export default function SpawnScreen() {
           />
         }
         footer={
-          // One row: the note gives way (truncates, full text on hover) so the buttons never wrap.
-          <div className="-mx-5 -my-4 px-5 py-3.5 flex-1 min-w-0 flex items-center gap-2.5 bg-panel">
-            <span className="flex-1 min-w-0 truncate text-[12px] text-ink-3" title={`Runs ${runs.cmd} ${runs.rest}`}>
+          // One row: the note gives way (truncates, full text on hover) so the buttons never wrap. On a phone there is no
+          // note, and Spawn agent has a row of its own over the other two (one row again when the phone is turned).
+          <div className="-mx-5 -my-4 px-5 py-3.5 flex-1 min-w-0 flex items-center gap-2.5 bg-panel phone:-my-2.5 phone:py-2.5 phone:flex-wrap phone:gap-2">
+            <span className="phone:hidden flex-1 min-w-0 truncate text-[12px] text-ink-3" title={`Runs ${runs.cmd} ${runs.rest}`}>
               Runs <span className="font-mono text-ink-2">{runs.cmd}</span> {runs.rest}
             </span>
-            <Button size={36} className="h-[34px]! shrink-0" onClick={() => leave(cancel)} disabled={busy} title={busy ? 'The agent is being spawned' : undefined}>
-              Cancel
-            </Button>
-            <Button size={36} className="h-[34px]! shrink-0" onClick={saveAsSchedule} disabled={busy || atts.busy || noProjects} title="Start this agent at set times instead, while oIDE is open">
-              Save as schedule…
-            </Button>
+            <div className="contents phone:flex phone:grow phone:gap-2 phone:*:grow">
+              <Button size={36} className="h-[34px]! shrink-0" onClick={() => leave(cancel)} disabled={busy} title={busy ? 'The agent is being spawned' : undefined}>
+                Cancel
+              </Button>
+              <Button size={36} className="h-[34px]! shrink-0" onClick={saveAsSchedule} disabled={busy || atts.busy || noProjects} title="Start this agent at set times instead, while oIDE is open">
+                Save as schedule…
+              </Button>
+            </div>
             <button
               type="button"
               onClick={() => void submit()}
               disabled={busy || atts.busy || noProjects}
               aria-keyshortcuts={isMac() ? 'Meta+Enter' : 'Control+Enter'}
-              className="h-[34px] shrink-0 whitespace-nowrap px-4 rounded-md border-0 bg-accent text-on-accent font-semibold text-[13px] flex items-center gap-2 hover:brightness-110 disabled:opacity-50"
+              className="h-[34px] touch:min-h-11 shrink-0 whitespace-nowrap px-4 rounded-md border-0 bg-accent text-on-accent font-semibold text-[13px] flex items-center gap-2 hover:brightness-110 disabled:opacity-50 phone:order-first phone:grow phone:shrink phone:basis-96 phone:justify-center phone:text-[14px]"
             >
               {busy ? 'Spawning…' : atts.busy ? 'Attaching…' : spawnLabel}
-              <Kbd className="text-on-accent! border-[rgba(11,13,16,0.35)]!">{isMac() ? '⌘ ↵' : 'Ctrl ↵'}</Kbd>
+              <Kbd className="touch:hidden text-on-accent! border-[rgba(11,13,16,0.35)]!">{isMac() ? '⌘ ↵' : 'Ctrl ↵'}</Kbd>
             </button>
           </div>
         }
@@ -530,7 +549,7 @@ export default function SpawnScreen() {
           {noProjects && (
             <Notice tone="warn">
               Open a project first. Agents run in a git worktree of a project.{' '}
-              <button type="button" className="underline bg-transparent border-0 p-0 text-warn" onClick={() => openNewProject('open')}>
+              <button type="button" className="underline bg-transparent border-0 p-0 text-warn touch:py-3 touch:-my-3" onClick={() => openNewProject('open')}>
                 New project
               </button>
             </Notice>
@@ -545,7 +564,8 @@ export default function SpawnScreen() {
               label="Goal"
               rows={3}
               resizable
-              className="max-h-[60vh]"
+              // No edge to drag by touch: the box grows with the text instead.
+              className="max-h-[60vh] touch:field-sizing-content phone:min-h-[calc(5lh+22px)]! phone:max-h-[calc(var(--app-height)*0.5)]"
               value={form.goal}
               placeholder={atts.dragging ? 'Drop to attach' : 'What should the agent do? For example: Add a usage panel that opens from the status bar.'}
               onChange={(e) => update({ goal: e.target.value })}
@@ -583,7 +603,7 @@ export default function SpawnScreen() {
           )}
 
           {/* Project + Work in */}
-          <div className="grid grid-cols-2 gap-3.5">
+          <div className="grid grid-cols-2 phone:grid-cols-1 gap-3.5">
             <div ref={fieldEl('projectId')} className="min-w-0">
               <Select
                 label="Project"
@@ -628,7 +648,7 @@ export default function SpawnScreen() {
 
           {/* Account: only with two or more Claude Code accounts, and not for a custom model (no Claude plan). */}
           {showAccount && settings && (
-            <div ref={fieldEl('account')} className="grid grid-cols-2 gap-3.5">
+            <div ref={fieldEl('account')} className="grid grid-cols-2 phone:grid-cols-1 gap-3.5">
               <Select
                 label="Account"
                 size={36}
@@ -648,7 +668,7 @@ export default function SpawnScreen() {
               <span id={modeLbl} className={cn(LBL, 'flex-1')}>
                 Mode
               </span>
-              <span className="text-[12px] text-ink-3">Shift + Tab switches mode on a running agent</span>
+              <span className="touch:hidden text-[12px] text-ink-3">Shift + Tab switches mode on a running agent</span>
             </div>
             <CardRadioGroup
               labelledBy={modeLbl}
@@ -725,10 +745,10 @@ export default function SpawnScreen() {
           ) : (
           <div ref={fieldEl('strategy')} className="flex flex-col gap-2">
             <div className="flex items-baseline gap-2.5 flex-wrap">
-              <span id={focusLbl} className={LBL}>
+              <span id={focusLbl} className={cn(LBL, 'phone:flex-1')}>
                 Models
               </span>
-              <span className="flex-1 text-right text-[12px] text-ink-3">{strategySummary(form.kind, form.slots, customModels, efforts.length > 0)}</span>
+              <span className="flex-1 text-right text-[12px] text-ink-3 phone:order-last phone:basis-full phone:text-left">{strategySummary(form.kind, form.slots, customModels, efforts.length > 0)}</span>
               <NavLink onClick={() => leave(() => navigate('settings', { section: 'models' }))}>Edit presets</NavLink>
             </div>
             <CardRadioGroup
@@ -755,6 +775,7 @@ export default function SpawnScreen() {
                 { value: 'custom', label: 'Custom', desc: 'Your own mix, set under Advanced.' },
               ]}
               columns={Math.min(4, presets.length + 1)}
+              phoneColumns={2}
             />
             {errors.strategy && <FieldError id={strategyErr}>{errors.strategy}</FieldError>}
 
@@ -763,7 +784,7 @@ export default function SpawnScreen() {
               aria-expanded={advOpen}
               aria-controls="spawn-adv"
               onClick={() => setAdvOpen((o) => !o)}
-              className="self-start h-[30px] pl-1 pr-2 border-0 rounded-sm bg-transparent text-ink-2 text-[12.5px] flex items-center gap-1.5 hover:bg-raised"
+              className="self-start h-[30px] touch:min-h-11 pl-1 pr-2 border-0 rounded-sm bg-transparent text-ink-2 text-[12.5px] flex items-center gap-1.5 hover:bg-raised"
             >
               <Icon name="chevron-right" size={16} className={cn('transition-transform', advOpen && 'rotate-90')} />
               Advanced model settings
@@ -844,7 +865,7 @@ export default function SpawnScreen() {
                 aria-label="Fewer attempts"
                 disabled={form.attempts <= 1}
                 onClick={() => update({ attempts: Math.max(1, form.attempts - 1) })}
-                className="w-9 h-9 rounded-md border border-line-3 bg-transparent text-ink text-[16px] hover:bg-raised disabled:opacity-40"
+                className="w-9 h-9 touch:w-11 touch:h-11 shrink-0 rounded-md border border-line-3 bg-transparent text-ink text-[16px] hover:bg-raised disabled:opacity-40"
               >
                 −
               </button>
@@ -856,7 +877,7 @@ export default function SpawnScreen() {
                 aria-label="More attempts"
                 disabled={form.attempts >= MAX_ATTEMPTS}
                 onClick={() => update({ attempts: Math.min(MAX_ATTEMPTS, form.attempts + 1) })}
-                className="w-9 h-9 rounded-md border border-line-3 bg-transparent text-ink text-[16px] hover:bg-raised disabled:opacity-40"
+                className="w-9 h-9 touch:w-11 touch:h-11 shrink-0 rounded-md border border-line-3 bg-transparent text-ink text-[16px] hover:bg-raised disabled:opacity-40"
               >
                 +
               </button>
@@ -895,7 +916,7 @@ export default function SpawnScreen() {
                     e.preventDefault();
                     leave(() => navigate('marketplace', {}));
                   }}
-                  className="flex items-center h-[30px] px-2.5 rounded-md border border-dashed border-line-hover text-[12.5px] text-ink-2 no-underline box-border hover:text-ink"
+                  className="flex items-center h-[30px] touch:min-h-11 px-2.5 rounded-md border border-dashed border-line-hover text-[12.5px] text-ink-2 no-underline box-border hover:text-ink"
                 >
                   + Find more in Marketplace
                 </a>
@@ -1029,7 +1050,7 @@ function NavLink({ onClick, children }: { onClick: () => void; children: ReactNo
   return (
     <a
       href="#settings"
-      className="text-[12px] underline underline-offset-2"
+      className="text-[12px] underline underline-offset-2 touch:inline-flex touch:items-center touch:min-h-11"
       onClick={(e) => {
         e.preventDefault();
         onClick();
@@ -1040,10 +1061,10 @@ function NavLink({ onClick, children }: { onClick: () => void; children: ReactNo
   );
 }
 
-const SELECT = 'h-8 px-2 rounded-md border border-line-3 bg-chrome text-ink text-[12px] outline-none focus:border-accent';
-/** Label · model pills · effort, one shared grid (rows are subgrids). */
-const MODEL_GRID = 'grid grid-cols-[160px_max-content_max-content] items-center gap-x-2.5 gap-y-2';
-const MODEL_ROW = 'grid grid-cols-subgrid col-span-3 items-center justify-items-start';
+const SELECT = 'h-8 touch:min-h-11 px-2 rounded-md border border-line-3 bg-chrome text-ink text-[12px] outline-none focus:border-accent';
+/** Label · model pills · effort, one shared grid (rows are subgrids); on a phone the three stand under each other. */
+const MODEL_GRID = 'grid grid-cols-[160px_max-content_max-content] items-center gap-x-2.5 gap-y-2 phone:flex phone:flex-col phone:items-stretch phone:gap-y-4';
+const MODEL_ROW = 'grid grid-cols-subgrid col-span-3 items-center justify-items-start phone:flex phone:flex-col phone:items-start phone:gap-2';
 
 function ModelRow({
   label,
@@ -1076,6 +1097,7 @@ function ModelRow({
       <SegmentedControl
         label={`${label}: model`}
         variant="inset"
+        className="phone:flex-wrap"
         value={value}
         options={options}
         onChange={(v) => {
@@ -1084,7 +1106,7 @@ function ModelRow({
         }}
       />
       {efforts.length > 0 && (
-        <select aria-label={`${label} effort`} value={slot.effort ?? ''} onChange={(e) => onChange({ effort: (e.target.value || undefined) as typeof slot.effort })} className={SELECT}>
+        <select aria-label={`${label} effort`} value={slot.effort ?? ''} onChange={(e) => onChange({ effort: (e.target.value || undefined) as typeof slot.effort })} className={cn(SELECT, 'phone:w-full')}>
           {!slot.effort && <option value="">Effort: Default</option>}
           {EFFORTS.filter((e) => efforts.includes(e.value)).map((e) => (
             <option key={e.value} value={e.value}>
@@ -1106,12 +1128,12 @@ function VersionsRow({ slots, keys, onChange }: { slots: SpawnForm['slots']; key
   if (!families.length) return null;
   return (
     <div role="group" aria-label="Model versions" className="flex items-center gap-2.5 flex-wrap">
-      <span className="w-40 text-[12.5px] text-ink-2">Model versions</span>
+      <span className="w-40 phone:w-full text-[12.5px] text-ink-2">Model versions</span>
       {families.map((fam) => {
         const first = keys.find((k) => familyOf(slots[k].model) === fam)!;
         const label = fam[0]!.toUpperCase() + fam.slice(1);
         return (
-          <label key={fam} className="flex items-center gap-1.5 text-[12px] text-ink-3">
+          <label key={fam} className="flex items-center gap-1.5 text-[12px] text-ink-3 phone:w-full phone:justify-between">
             {label}
             <select
               value={slotVersion(slots[first].model)}
@@ -1120,7 +1142,7 @@ function VersionsRow({ slots, keys, onChange }: { slots: SpawnForm['slots']; key
                 for (const k of keys) if (!next[k].model.startsWith(CUSTOM_PREFIX) && familyOf(next[k].model) === fam) next[k] = { ...next[k], model: modelFor(fam, e.target.value) };
                 onChange(next);
               }}
-              className={SELECT}
+              className={cn(SELECT, 'phone:w-52')}
             >
               <option value="latest">Latest</option>
               {KNOWN_MODEL_VERSIONS[fam].map((v) => (
@@ -1161,7 +1183,7 @@ function TechniquesSection({
         aria-expanded={open}
         aria-controls="spawn-tech"
         onClick={onToggleOpen}
-        className="self-stretch h-[34px] pl-1 pr-2.5 border-0 rounded-sm bg-transparent text-ink text-[13px] font-semibold flex items-center gap-1.5 text-left hover:bg-raised"
+        className="self-stretch h-[34px] touch:min-h-11 pl-1 pr-2.5 border-0 rounded-sm bg-transparent text-ink text-[13px] font-semibold flex items-center gap-1.5 text-left hover:bg-raised"
       >
         <Icon name="chevron-right" size={16} className={cn('transition-transform', open && 'rotate-90')} />
         <span className="flex-1">Advanced techniques</span>
@@ -1190,7 +1212,7 @@ function TechniquesSection({
                     {t.placement === 'first-message' ? 'First message' : 'System prompt'}
                   </Badge>
                 </div>
-                {enabled && <div className="ml-[26px] px-2.5 py-2 rounded-md bg-chrome font-mono text-[11.5px] leading-[1.6] text-ink-code whitespace-pre-wrap">{t.text}</div>}
+                {enabled && <div className="ml-[26px] phone:ml-0 px-2.5 py-2 rounded-md bg-chrome font-mono text-[11.5px] leading-[1.6] text-ink-code whitespace-pre-wrap">{t.text}</div>}
               </div>
             );
           })}

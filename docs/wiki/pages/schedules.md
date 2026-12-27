@@ -101,7 +101,7 @@ event `schedules.changed` (the whole list). Errors: `forbidden` (untrusted, Bypa
 - **Rule dialog** (`ScheduleDialog`): Daily / On chosen days / Every N hours, the time (local) or N, the
   rule in words with the next time ("Weekdays at 02:00 · next Tomorrow, 02:00"), and that it runs only
   while oIDE is open (web mode on a server for always-on, [web-mode](web-mode.md)). From Settings it
-  also edits the goal and the mode (no Bypass).
+  also edits the goal and the mode (no Bypass). On a phone: [screen-spawn](screen-spawn.md#on-a-phone).
 - **Settings › Agents › Schedules** ([screen-settings](screen-settings.md)): each schedule with its
   project, the goal's first line, the rule in words, next run (and "waiting: …" while held), last run
   ("Missed …", "Skipped: …", "Started") with a link to its agent, an on/off switch, Run now, Edit, Delete.

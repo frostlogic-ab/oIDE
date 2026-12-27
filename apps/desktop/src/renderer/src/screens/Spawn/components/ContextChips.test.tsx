@@ -135,3 +135,25 @@ describe('ContextChips: Add context', () => {
     expect(onChange).toHaveBeenCalledWith([...files(9), { kind: 'artifact', id: 'a-main', title: 'Main window' }]);
   });
 });
+
+describe('ContextChips on a phone', () => {
+  it('chips and buttons are as high as a finger, and a long name is cut instead of leaving the window', () => {
+    const path = 'src/checkout/payment-methods/saved-cards/SavedCardsList.tsx';
+    render(<ContextChips value={[{ kind: 'file', path }]} onChange={() => {}} projectId="oide" />);
+    const name = screen.getByText(path);
+    expect(name.className).toContain('phone:truncate');
+    expect(name.parentElement!.className).toMatch(/touch:h-11.*phone:max-w-full/);
+    expect(screen.getByRole('button', { name: '+ Artifact, file or URL' }).className).toContain('touch:h-11');
+  });
+
+  it('a path or link has a row of its own over Add and Cancel', () => {
+    render(<ContextChips value={[]} onChange={() => {}} projectId="oide" />);
+    const panel = open();
+    for (const [kind, field] of [['File', 'File path in the project'], ['URL', 'URL']] as const) {
+      fireEvent.click(within(panel).getByRole('radio', { name: kind }));
+      const input = within(panel).getByRole('textbox', { name: field });
+      expect(input.className).toContain('phone:basis-full');
+      expect(input.parentElement!.className).toContain('phone:flex-wrap');
+    }
+  });
+});
