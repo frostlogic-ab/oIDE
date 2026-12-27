@@ -13,6 +13,7 @@ import { useUi } from '../../stores/ui';
 import { draftIdsKey, useArtifactDrafts } from './draftStore';
 import { useArtifactFeedback } from './feedbackStore';
 import { ARTIFACTS_VIEW_KEY, readArtifactsView, useArtifactsView } from './viewStore';
+import { openNewBoard, useNewArtifact } from './newArtifactStore';
 import ArtifactsScreen from './index';
 import { connectArtifactOpenRequests } from './openArtifactAgent';
 import { DesignCardsStrip } from './DesignCards';
@@ -192,6 +193,56 @@ describe('Artifacts screen', () => {
     await waitFor(() => expect(screen.queryByRole('region', { name: /\(open\)/ })).toBeNull());
     expect(screen.getByRole('heading', { name: 'Webhook retry design', level: 2 })).toBeTruthy();
     expect(useRouter.getState().route).toEqual({ screen: 'artifacts', params: { artifactId: 'a-doc' } });
+  });
+
+  it('New board… opens New artifact on Board for the current project, over an open Viewer too; + New artifact stays on Doc', async () => {
+    const kindOf = (d: HTMLElement) => within(d).getAllByRole('radio').find((r) => r.getAttribute('aria-checked') === 'true')?.textContent;
+    useScope.setState({ scope: 'oide' });
+    render(<ArtifactsScreen />);
+    await waitFor(() => expect(cardTitles()).toEqual(['Main window v2', 'Session lifecycle']));
+    act(() => openNewBoard('command_bar'));
+    let dialog = await screen.findByRole('dialog', { name: 'New artifact' });
+    expect(kindOf(dialog)).toBe('Board');
+    expect((within(dialog).getByLabelText('Project') as HTMLSelectElement).value).toBe('oide');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New artifact' })).toBeNull());
+
+    fireEvent.click(screen.getByRole('button', { name: '+ New artifact' }));
+    dialog = await screen.findByRole('dialog', { name: 'New artifact' });
+    expect(kindOf(dialog)).toBe('Doc');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+
+    act(() => useRouter.getState().navigate('artifacts', { artifactId: 'a-doc', open: true }));
+    await screen.findByRole('region', { name: /\(open\)/ });
+    act(() => openNewBoard('command_bar'));
+    expect(kindOf(await screen.findByRole('dialog', { name: 'New artifact' }))).toBe('Board');
+    act(() => useNewArtifact.getState().close());
+  });
+
+  it('a board made with New board… opens once the list has it', async () => {
+    const board = ArtifactMeta.parse({ id: 'b-new', slug: 'backlog', title: 'Backlog', kind: 'board', projectId: 'oide', location: 'app-data', version: 1, entry: 'board.json', createdAt: 1, updatedAt: 1 });
+    const real = invoke.getMockImplementation()!;
+    let made = false;
+    invoke.mockImplementation(async (command: string, input: unknown) => {
+      if (command === 'artifacts.create') {
+        made = true;
+        return board;
+      }
+      if (command === 'artifacts.get' && (input as { id: string }).id === board.id) return { meta: board, content: serializeBoard(defaultBoard()), uses: [], versions: [] };
+      const out = await real(command, input);
+      return command === 'artifacts.list' && made ? [...(out as ArtifactMeta[]), board] : out;
+    });
+    onTestFinished(() => {
+      invoke.mockImplementation(real);
+    });
+    render(<ArtifactsScreen />);
+    await waitFor(() => expect(cardTitles()).toHaveLength(3));
+    act(() => openNewBoard('command_bar', 'oide'));
+    const dialog = await screen.findByRole('dialog', { name: 'New artifact' });
+    fireEvent.change(within(dialog).getByLabelText('Title'), { target: { value: 'Backlog' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create' }));
+    await waitFor(() => expect(useRouter.getState().route).toEqual({ screen: 'artifacts', params: { artifactId: 'b-new', open: true } }));
+    expect(invoke).toHaveBeenCalledWith('artifacts.create', expect.objectContaining({ kind: 'board', projectId: 'oide' }));
   });
 
   it('a route with only an artifact selects its card without opening it', async () => {

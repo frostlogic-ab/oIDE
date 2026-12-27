@@ -9,6 +9,7 @@ import { useProjects } from '../../stores/projects';
 import { useRouter } from '../../stores/router';
 import { useScope } from '../../stores/scope';
 import { useSettings } from '../../stores/settings';
+import { useNewArtifact } from '../Artifacts/newArtifactStore';
 import AutopilotScreen from './index';
 
 function withReviewer(on: boolean) {
@@ -212,6 +213,19 @@ describe('Autopilot screen, past runs and live agents', () => {
     expect(within(graph()).getAllByRole('button')).toHaveLength(11);
     fireEvent.click(screen.getByRole('button', { name: 'Switch Autopilot on for a board…' }));
     expect(useRouter.getState().route.screen).toBe('artifacts');
+  });
+
+  it('with no board, says what a board is for and opens New artifact with Board chosen', async () => {
+    const invoke = vi.fn(async (command: string) => (command === 'autopilot.runs' ? EMPTY_RUNS : command === 'artifacts.list' ? [] : null));
+    installFallbackBridge({ invoke: invoke as unknown as OideBridge['invoke'], on: () => () => {}, platform: 'win32' });
+    useScope.setState({ scope: 'oide' });
+    render(<AutopilotScreen />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Create a board…' }));
+    expect(screen.getByText('Autopilot works through the cards you approve on a board.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Switch Autopilot on for a board…' })).toBeNull();
+    expect(invoke).toHaveBeenCalledWith('artifacts.list', { kind: 'board', projectId: 'oide' });
+    expect(useNewArtifact.getState().request).toEqual({ kind: 'board', projectId: 'oide' });
+    useNewArtifact.getState().close();
   });
 
   it('asks to open a project when none is open', () => {

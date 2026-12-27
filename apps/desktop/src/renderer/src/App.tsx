@@ -3,6 +3,7 @@ import { AppFrame } from './components/frame/AppFrame';
 import { TelemetryConsent } from './components/TelemetryConsent';
 import { WhatsNew } from './components/WhatsNew';
 import { NewProjectDialog } from './components/NewProjectDialog';
+import { NewArtifactDialogHost } from './screens/Artifacts/NewArtifactDialogHost';
 import { ResearchDialogHost } from './screens/Artifacts/Research/ResearchDialog';
 import { ShortcutsOverlay } from './components/ShortcutsOverlay';
 import { DivergedDialog } from './screens/SourceControl/DivergedDialog';
@@ -39,6 +40,7 @@ export function App() {
       <TelemetryConsent />
       <WhatsNew />
       <NewProjectDialog />
+      <NewArtifactDialogHost />
       <ResearchDialogHost />
       <ShortcutsOverlay />
       <DivergedDialog />
