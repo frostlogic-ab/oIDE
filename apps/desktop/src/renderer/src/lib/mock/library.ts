@@ -43,6 +43,7 @@ import {
   classifyDesignLink,
   designLinkSource,
   defaultBoard,
+  acceptanceCriteria,
   parseBoard,
   serializeBoard,
   designEntryFor,
@@ -1395,6 +1396,15 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
     'artifacts.get': ({ id }) => {
       const a = getArt(id);
       return { meta: a.meta, content: a.content, uses: uses.filter((u) => u.artifactId === id).sort((x, y) => y.ts - x.ts), versions: a.versions };
+    },
+    // Review › The card: as main, for an agent Autopilot started (the mock links no others).
+    'review.card': ({ agentId }) => {
+      const own = ctx.getAgent?.(agentId)?.autopilot;
+      if (!own) return null;
+      const a = artifacts.get(own.boardId);
+      const card = a && parseBoard(a.content).cards.find((c) => c.id === own.cardId);
+      if (!card) return { status: 'deleted' as const, boardId: own.boardId, ...(own.cardTitle ? { title: own.cardTitle } : {}) };
+      return { status: 'available' as const, boardId: own.boardId, cardId: card.id, title: card.title, criteria: acceptanceCriteria(card.body) };
     },
     'artifacts.designPlanned': ({ id }) => {
       if (getArt(id).meta.kind !== 'design') fail('invalid_input', 'Not a design.');

@@ -669,6 +669,8 @@ person closes or rewrites while its agent works changes what happens to that wor
 - **The reviewer judges what the builder last received**: after a send, `reviewCriteria` takes the
   criteria of the sent card instead of the goal's, and the reviewer's first message quotes that card
   ([verification](verification.md#acceptance-criteria)).
+- **Review shows the card** (`cardFor`, `review.card`): its title and criteria now; the record's `lastTitle` keeps the
+  newest title, so a deleted card still has a name ([screen-review](screen-review.md#the-card)).
 - Records go when the agent is archived or removed; at startup those of agents that no longer exist.
 - **Telemetry**: `board_change_reached_agent { kind: stop_offered | stopped | changes_sent | landing_refused, autopilot }`
   ([telemetry](telemetry.md)).
@@ -800,7 +802,7 @@ code fences (``` or ~~~) is never read, so a heading inside an example is not th
 - **Card panel**: under **Agents**, each linked agent with a verdict shows "N of M criteria met" and
   the reviewer's answer and note for each criterion; "The card's criteria changed since this agent
   started" when they no longer match.
-- **Review** and **Wall**: [screen-review](screen-review.md#request-a-review) (the checklist),
+- **Review** and **Wall**: [screen-review](screen-review.md#the-card) (the criteria, then the checklist),
   [screen-wall](screen-wall.md#reviewer-agents) ("Review: fail · 1 of 4 criteria unmet").
 
 ## UI

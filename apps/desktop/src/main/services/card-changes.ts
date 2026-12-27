@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { acceptanceCriteria, sha256Hex, type AgentCardChange, type AgentSummary, type ArtifactMeta, type BoardCard, type BoardOp, type KanbanBoard } from '@oide/protocol';
+import { BOARD_LIMITS, acceptanceCriteria, sha256Hex, type AgentCardChange, type AgentSummary, type ArtifactMeta, type AutopilotMark, type BoardCard, type BoardOp, type KanbanBoard, type ReviewCard } from '@oide/protocol';
 import { boardVisibleTo } from './board-follow.js';
 import { lineDiff } from './line-diff.js';
 
@@ -26,6 +26,8 @@ const Snapshot = z.object({
   cardId: z.string().max(64),
   title: z.string().max(1000),
   body: z.string().max(60_000),
+  /** The card's title when oIDE last saw it, once it differs from `title`: what Review shows after the card is deleted. */
+  lastTitle: z.string().max(1000).optional(),
   /** False: taken when the agent was found on the card. True: the last Send the changes. */
   sent: z.boolean(),
   at: z.number(),
@@ -224,6 +226,25 @@ export class CardChangeService {
     return snap?.sent ? { title: snap.title, body: snap.body } : undefined;
   }
 
+  /**
+   * The card an agent works on, for Review (`review.card`): the one Autopilot started it for (`own`), else the
+   * one it was found on. Undefined without a card, or once a person unlinked it. Throws when the board does not read.
+   */
+  async cardFor(agentId: string, own?: AutopilotMark): Promise<ReviewCard | undefined> {
+    const snap = this.deps.kv.get(SNAP_KEY(agentId), Snapshot);
+    const ref = own ?? snap;
+    if (!ref) return undefined;
+    const { boardId, cardId } = ref;
+    const seen = snap?.boardId === boardId && snap.cardId === cardId ? snap : undefined;
+    const title = (seen?.lastTitle ?? seen?.title ?? own?.cardTitle)?.slice(0, BOARD_LIMITS.title);
+    const deleted: ReviewCard = { status: 'deleted', boardId, ...(title ? { title } : {}) };
+    if (this.safeMeta(boardId)?.kind !== 'board') return deleted;
+    const card = (await this.deps.readBoard(boardId)).board.cards.find((c) => c.id === cardId);
+    if (!card) return deleted;
+    if (!own && !card.agents.includes(agentId)) return undefined;
+    return { status: 'available', boardId, cardId, title: card.title, criteria: acceptanceCriteria(card.body) };
+  }
+
   private safeMeta(id: string): ArtifactMeta | undefined {
     try {
       return this.deps.metaOf(id);
@@ -281,6 +302,7 @@ export class CardChangeService {
     }
     // An agent on two cards: the first one it was found on.
     if (snap.boardId !== boardId || snap.cardId !== card.id) return;
+    if ((snap.lastTitle ?? snap.title) !== card.title) this.deps.kv.set(SNAP_KEY(s.id), { ...snap, lastTitle: card.title } satisfies CardSnapshot);
     this.deps.setCardChange(s.id, this.changeOf(snap, card, user));
   }
 
