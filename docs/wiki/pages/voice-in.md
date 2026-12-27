@@ -83,7 +83,7 @@ everywhere. It is not there where voice is not available (`useVoiceAvailable`). 
 - **Leaving the page on a touch device** (another app, a locked phone: `visibilitychange`) closes the microphone at once
   (`leave`). What was being said is dropped, and on return the line says so (`LEFT_THE_PAGE`). A request that had already ended at
   its pause is still sent. The wake word stops too, says nothing, and listens again on return (`comeBack`).
-- The project switcher and each screen's own buttons in the top bar shrink and scroll in a narrow window, so the button stays in
+- The project switcher, the title and each screen's own buttons in the top bar shrink and scroll in a narrow window, so the button stays in
   view from 360 px.
 
 #### On an iPhone

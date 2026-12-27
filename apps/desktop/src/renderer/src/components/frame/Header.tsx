@@ -96,5 +96,5 @@ export function ScopeSwitcher() {
     () => [{ value: 'all' as Scope, label: 'All projects' }, ...projects.map((p) => ({ value: p.id as Scope, label: p.name }))],
     [projects],
   );
-  return <SegmentedControl label="Project scope" options={options} value={scope} onChange={(s) => void setScope(s)} className="[scrollbar-width:none]" />;
+  return <SegmentedControl label="Project scope" options={options} value={scope} onChange={(s) => void setScope(s)} className="[scrollbar-width:none] touch:py-0 touch:border-y-0" />;
 }
