@@ -290,6 +290,17 @@ export const SOURCE_CONTROL_EVENTS = {
       builders: CountBucket,
     }),
   }),
+  checks_suggestion_added: def({
+    from: 'renderer',
+    question: "Do people take the checks oIDE suggests from a project's scripts, one at a time or all at once, and is it how a project gets its first checks? Never a check's name or command.",
+    props: z.object({
+      how: z.enum(['one', 'all']),
+      /** Checks this click put in the editor (not saved yet). */
+      count: CountBucket,
+      /** The project declared no checks. */
+      first: z.boolean(),
+    }),
+  }),
   pr_checks_opened: def({
     from: 'main',
     question: "Do people open a pull request's CI checks from the tile's CI indicator?",

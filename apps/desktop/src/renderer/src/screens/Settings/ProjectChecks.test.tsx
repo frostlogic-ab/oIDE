@@ -157,6 +157,96 @@ describe('Settings › Projects › Checks', () => {
     expect(within(suggested).queryByRole('button', { name: /Add Lint/ })).toBeNull();
   });
 
+  describe('a project with no checks', () => {
+    /** billing-api starts with none (what `checks.save` writes is kept), and has these scripts. */
+    const withNoChecks = async (scripts: string[] | Error, errors: string[] = []) => {
+      const { invoke, real } = await setupMockApp();
+      let saved = false;
+      invoke.mockImplementation(async (command, input) => {
+        if (command === 'scripts.list') {
+          if (scripts instanceof Error) throw scripts;
+          return scripts.map((name) => ({ id: `pnpm:package.json:${name}`, name, runner: 'pnpm', command: `pnpm run ${name}`, file: 'package.json' })) as never;
+        }
+        const out = await real(command, input);
+        if (command === 'checks.save') saved = true;
+        return (command === 'checks.forProject' && !saved ? { ...(out as object), checks: [], hash: 'none', accepted: true, exists: false, errors } : out) as never;
+      });
+      projectsSection();
+      fireEvent.click(screen.getByRole('button', { name: 'billing-api', expanded: false }));
+      const section = await screen.findByRole('region', { name: 'Checks' });
+      return { invoke, section };
+    };
+    const calls = (invoke: { mock: { calls: unknown[][] } }, command: string) => invoke.mock.calls.filter(([c]) => c === command);
+
+    it('shows its scripts as suggestions without a click; Add all fills the editor, unsaved, and Save sends every command', async () => {
+      const { invoke, section } = await withNoChecks(['dev', 'test', 'typecheck', 'lint']);
+      const box = await within(section).findByRole('group', { name: 'oIDE found these in your project' });
+      const rows = within(within(box).getByRole('list', { name: 'Suggested checks' })).getAllByRole('listitem');
+      expect(rows.map((r) => r.textContent)).toEqual(['Typecheckpnpm run typecheckAdd', 'Lintpnpm run lintAdd', 'Testpnpm run testAdd']);
+      expect(within(section).queryByRole('button', { name: 'Suggest from scripts' })).toBeNull();
+
+      fireEvent.click(within(box).getByRole('button', { name: 'Add all' }));
+      expect(within(section).getAllByRole('textbox', { name: /^Command of/ }).map((i) => (i as HTMLInputElement).value)).toEqual(['pnpm run typecheck', 'pnpm run lint', 'pnpm run test']);
+      expect(within(section).queryByRole('group', { name: 'oIDE found these in your project' })).toBeNull();
+      // Only the editor changed: nothing is written or accepted before Save.
+      expect(calls(invoke, 'checks.save')).toHaveLength(0);
+      expect(calls(invoke, 'checks.accept')).toHaveLength(0);
+
+      const save = within(section).getByRole('button', { name: 'Save checks' }) as HTMLButtonElement;
+      expect(save.disabled).toBe(false);
+      fireEvent.click(save);
+      // `checks.save` is what opens the native confirmation in main, with the commands it is given.
+      await waitFor(() =>
+        expect(invoke).toHaveBeenCalledWith('checks.save', {
+          projectId: 'billing-api',
+          checks: [
+            { id: 'typecheck', name: 'Typecheck', command: 'pnpm run typecheck', timeoutSec: 900 },
+            { id: 'lint', name: 'Lint', command: 'pnpm run lint', timeoutSec: 900 },
+            { id: 'test', name: 'Test', command: 'pnpm run test', timeoutSec: 900 },
+          ],
+        }),
+      );
+      // Saved: the project has checks now, so suggestions are behind the button again.
+      expect(await within(section).findByRole('button', { name: 'Suggest from scripts' })).toBeTruthy();
+      expect(within(section).queryByRole('list', { name: 'Suggested checks' })).toBeNull();
+    });
+
+    it('stops suggesting one that is added, and suggests it again after Discard', async () => {
+      const { section } = await withNoChecks(['test', 'lint']);
+      fireEvent.click(await within(section).findByRole('button', { name: 'Add Lint: pnpm run lint' }));
+      expect(within(section).queryByRole('button', { name: 'Add Lint: pnpm run lint' })).toBeNull();
+      expect(within(section).getByRole('button', { name: 'Add Test: pnpm run test' })).toBeTruthy();
+      fireEvent.click(within(section).getByRole('button', { name: 'Discard' }));
+      expect(within(section).getByRole('button', { name: 'Add Lint: pnpm run lint' })).toBeTruthy();
+    });
+
+    it('with no scripts, says so and shows an example', async () => {
+      const { section } = await withNoChecks(['dev']);
+      const example = await within(section).findByRole('group', { name: 'Example of a check' });
+      expect(example.textContent).toMatch(/oIDE found no typecheck, lint, test or build scripts/);
+      expect(within(example).getByText('npm test')).toBeTruthy();
+      expect(within(section).queryByRole('button', { name: 'Add all' })).toBeNull();
+      fireEvent.click(within(section).getByRole('button', { name: 'Add check' }));
+      expect(within(section).queryByRole('group', { name: 'Example of a check' })).toBeNull();
+    });
+
+    it('says why when the scripts cannot be read, and tries again on Suggest from scripts', async () => {
+      const { invoke, section } = await withNoChecks(new Error('[internal] EACCES'));
+      expect(await within(section).findByText(/Couldn't read the project's scripts: .*EACCES/)).toBeTruthy();
+      expect(within(section).queryByRole('group', { name: 'Example of a check' })).toBeNull();
+      const before = calls(invoke, 'scripts.list').length;
+      fireEvent.click(within(section).getByRole('button', { name: 'Suggest from scripts' }));
+      await waitFor(() => expect(calls(invoke, 'scripts.list')).toHaveLength(before + 1));
+    });
+
+    it('suggests nothing on its own when checks.json has errors', async () => {
+      const { invoke, section } = await withNoChecks(['test'], ['Not valid JSON']);
+      expect(within(section).getByText(/Not valid JSON/)).toBeTruthy();
+      expect(within(section).getByRole('button', { name: 'Suggest from scripts' })).toBeTruthy();
+      expect(calls(invoke, 'scripts.list')).toHaveLength(0);
+    });
+  });
+
   it('says a list changed only when one was accepted before', async () => {
     const { invoke, real } = await setupMockApp();
     invoke.mockImplementation(async (command, input) => {
@@ -182,12 +272,15 @@ describe('Settings › Projects › Checks', () => {
   });
 
   it('says checks need a trusted project, with no disabled controls', async () => {
-    await setupMockApp();
+    const { invoke } = await setupMockApp();
     const p = useProjects.getState().list[0]!;
     render(<ProjectsSection projects={[{ ...p, trusted: false }]} errors={[]} settings={useSettings.getState().settings} />);
     expect(screen.getByText('Trust this project to set checks and landing.')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Save checks' })).toBeNull();
     expect(screen.queryByRole('switch')).toBeNull();
+    // Nothing is suggested either: its scripts are not even read.
+    expect(screen.queryByText('oIDE found these in your project')).toBeNull();
+    expect(invoke.mock.calls.filter(([c]) => c === 'scripts.list')).toHaveLength(0);
   });
 });
 
