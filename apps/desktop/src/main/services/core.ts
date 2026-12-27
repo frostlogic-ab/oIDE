@@ -2741,6 +2741,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       filesState: (projectId, files) => git.mainFilesState(projectId, files),
       mergeMainIn: (id, base, sha, ref) => git.mergeMainIntoBranch(id, base, sha, ref),
       land: (id, o) => git.landCommit(id, o),
+      identityMissing: (projectId) => git.identityMissing(projectId),
       targetHead: (projectId, base, push) => git.landingHead(projectId, base, push),
       checkoutBehind: (projectId, base, sha) => git.checkoutBehind(projectId, base, sha),
       revert: (projectId, sha, push, base) => git.revertLocalMerge(projectId, sha, push, base),
