@@ -535,6 +535,74 @@ describe('BoardViewer (ADR 0022)', () => {
     expect(list.textContent).toContain('No test.');
   });
 
+  describe("the agent's state in words (kanban-boards.md › What the agent is doing)", () => {
+    const agent = (over: Record<string, unknown>) => AgentSummary.parse({ id: 'a1', projectId: 'oide', title: 'Login agent', status: 'ready-for-review', mode: 'default', model: 'sonnet', createdAt: now, updatedAt: now, ...over });
+    const gate = (state: string, over: Record<string, unknown> = {}) => ({ state, round: 1, maxRounds: 3, startedAt: now, ...over });
+    /** Links the agents to Fix login, oldest first, and shows the board. */
+    const show = (...agents: AgentSummary[]) => {
+      useAgents.setState({ byId: Object.fromEntries(agents.map((a) => [a.id, a])) });
+      board = applyBoardOps(board, agents.map((a) => ({ op: 'link_agent' as const, cardId: board.cards[0]!.id, agentId: a.id })), { author: 'user' }).board;
+      render(<Harness />);
+    };
+    const tile = () => screen.getByRole('button', { name: 'Fix login' }).closest<HTMLElement>('[data-card-id]')!;
+    const openPanel = () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Fix login' }));
+      return within(screen.getByRole('complementary', { name: 'Card' })).getByRole('region', { name: 'Agents' });
+    };
+    /** Everything a person can read, hover or hear in `el`. */
+    const said = (el: HTMLElement) => [el.textContent, ...[...el.querySelectorAll('*')].flatMap((e) => ['title', 'aria-label'].map((n) => e.getAttribute(n)))].filter(Boolean).join(' | ');
+    const CODES = /needs-permission|has-question|turn-ended|waiting-on-job|ready-for-review|rate-limited|needs-person|base-failing|checks-missing/;
+    const needsPerson = { count: 1, sample: [{ path: '.oide/checks.json', pattern: '.oide/**', source: 'built-in' }], submittedAt: 1 };
+
+    it.each<[string, Record<string, unknown>, string, RegExp | null, boolean]>([
+      ['running', { status: 'running' }, 'Working', null, false],
+      ['its checks run', { verification: gate('checking') }, 'Checking', /^Checking\. Round 1 of 3\. It runs the project's checks/, false],
+      ['the reviewer reads it', { verification: gate('reviewing') }, 'Checking', /^In review\. Round 1 of 3\. A read-only reviewer/, false],
+      ['fixing its checks', { status: 'running', verification: gate('fixing', { fixing: 'checks', reason: 'Lint failed' }) }, 'Fixing', /^Fixing checks\. Round 1 of 3\. Lint failed\./, false],
+      ['Verified', { verification: gate('verified') }, 'Verified', /^Round 1 of 3\. The checks that ran passed/, true],
+      ['ready, without a gate', {}, 'Ready for review', null, true],
+      ['failing what main fails too', { verification: gate('base-failing') }, 'Main fails this check too', /fail on main too/, true],
+      ['asking for a permission', { status: 'needs-permission' }, 'Needs you', /^Needs permission\.$/, false],
+      ['asking a question', { status: 'has-question' }, 'Needs you', /^Has a question\.$/, false],
+      ['given up by the gate', { verification: gate('failed', { reason: 'Typecheck failed' }) }, 'Needs you', /^Gate failed\. Round 1 of 3\. Typecheck failed\./, true],
+      ['not checked at all', { verification: gate('checks-missing', { missing: 'not-run' }) }, 'Needs you', /^Checks did not run: merge main\./, true],
+      ['touching paths that need a person', { verification: gate('needs-person'), needsPerson }, 'Needs you', /^Needs a person\./, true],
+      ['touching such paths, without a gate', { needsPerson }, 'Needs you', /^Needs a person\. 1 changed file always needs a person's review\. Paths: \.oide\/checks\.json\./, true],
+      ['waiting for its checks list to be accepted', { verification: gate('checking'), checksRun: { state: 'queued', waiting: 'accept', trigger: 'submit', checks: [], startedAt: 1 } }, 'Needs you', /^Checks list changed: accept it\.$/, true],
+    ])('an agent %s', (_name, over, label, tip, review) => {
+      show(agent(over));
+      const state = within(tile()).getByText(label);
+      if (tip) expect(tipOf(state)).toMatch(tip);
+      else expect(state.getAttribute('aria-describedby')).toBeNull();
+      expect(within(tile()).getByTitle(`Login agent: ${label}`).textContent).toBe('Login agent');
+      expect(said(tile())).not.toMatch(CODES);
+
+      const agents = openPanel();
+      expect(within(agents).getByText(label)).toBeTruthy();
+      expect(said(agents)).not.toMatch(CODES);
+      expect(within(agents).queryByRole('button', { name: 'Open review of Login agent' }) !== null).toBe(review);
+    });
+
+    it('a card with several agents says the state of the newest one', () => {
+      show(agent({ id: 'a1', title: 'First try', status: 'has-question' }), agent({ id: 'a2', title: 'Second try', verification: gate('verified') }));
+      expect(within(tile()).getByText('Verified')).toBeTruthy();
+      expect(within(tile()).queryByText('Needs you')).toBeNull();
+      expect(within(tile()).getByTitle('First try: Needs you')).toBeTruthy();
+    });
+
+    it('a card without an agent says nothing about one', () => {
+      show(agent({ status: 'running' }));
+      const other = screen.getByRole('button', { name: 'Dark mode' }).closest<HTMLElement>('[data-card-id]')!;
+      expect(other.textContent).not.toMatch(/Working|agent/);
+    });
+
+    it('Open review opens Review for that agent', () => {
+      show(agent({ id: 'a1', title: 'First try' }), agent({ id: 'a2', title: 'Second try', verification: gate('verified') }));
+      fireEvent.click(within(openPanel()).getByRole('button', { name: 'Open review of First try' }));
+      expect(useRouter.getState().route).toMatchObject({ screen: 'review', params: { agentId: 'a1' } });
+    });
+  });
+
   it('switching cards with a comment typed asks before dropping it', async () => {
     render(<Harness />);
     fireEvent.click(screen.getByRole('button', { name: 'Fix login' }));

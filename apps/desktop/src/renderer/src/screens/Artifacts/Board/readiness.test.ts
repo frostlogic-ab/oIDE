@@ -200,6 +200,24 @@ describe('readinessStations (autopilot.md › Setup)', () => {
     expect(byId(readinessStations(input({ settings: st, pr: { available: true } })), 'landing').text).toBe('Pull request: opens the pull request once the work is Verified');
   });
 
+  it('Landing on Merge into main: not ready until the declared checks are accepted, with the same Accept as Checks', () => {
+    const st = fresh();
+    st.agents.landing.mode = { p1: 'merge_main' };
+    const checks = { checks: [{ id: 'test', name: 'Tests', command: 'pnpm test', timeoutSec: 600 }], trusted: true, accepted: false, hash: 'abc', exists: true, errors: [] };
+    const before = readinessStations(input({ settings: st, checks }));
+    expect(byId(before, 'landing')).toMatchObject({
+      state: 'missing',
+      text: "Merge into main: nothing lands until you accept this project's checks on this computer.",
+      action: { label: 'Review and accept', do: { kind: 'accept-checks', hash: 'abc' } },
+    });
+    const after = readinessStations(input({ settings: st, checks: { ...checks, accepted: true } }));
+    expect(byId(after, 'landing').state).toBe('ready');
+    expect(readyCount(after).ready - readyCount(before).ready).toBe(2);
+    // The other choices do not wait for the checks.
+    st.agents.landing.mode = { p1: 'pull_request' };
+    expect(byId(readinessStations(input({ settings: st, checks, pr: { available: true } })), 'landing').state).toBe('ready');
+  });
+
   it('Landing on Merge into main: needs declared checks, says whether it pushes; Merge needs nothing more', () => {
     const st = fresh();
     st.agents.landing.mode = { p1: 'merge_main' };

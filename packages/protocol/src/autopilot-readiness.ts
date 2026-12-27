@@ -309,6 +309,8 @@ export function readinessStations(input: ReadinessInput): Station[] {
     const push = projectId ? settings.agents.landing.localMerge[projectId]?.push === true : false;
     if (checks === undefined) out.push(loading('landing', 'Landing'));
     else if (!checks?.checks.length) out.push({ id: 'landing', name: 'Landing', state: 'missing', text: 'Merge into main: declare checks first: oIDE merges only after they pass.', action: { label: 'Declare checks…', do: { kind: 'checks' } } });
+    else if (!checks.accepted)
+      out.push({ id: 'landing', name: 'Landing', state: 'missing', text: "Merge into main: nothing lands until you accept this project's checks on this computer.", action: { label: 'Review and accept', do: { kind: 'accept-checks', hash: checks.hash } } });
     else out.push({ id: 'landing', name: 'Landing', state: 'ready', text: `Merge into main: merges Verified work once the checks pass on main merged in${push ? ', then pushes' : ', without pushing'}`, action: choose });
   } else if (pr === undefined) out.push(loading('landing', 'Landing'));
   else if (pr === null || !pr.available) out.push({ id: 'landing', name: 'Landing', state: 'missing', text: `Idle: ${pr?.reason ?? 'the GitHub CLI (gh) or a git remote is missing.'}`, action: choose });

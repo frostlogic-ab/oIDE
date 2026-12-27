@@ -42,28 +42,41 @@ export function useProjectChecks(projectId: string | undefined, trusted?: boolea
 }
 
 /**
+ * Accepts the list as shown (`checks.accept`): main confirms in a native dialog that lists every command, and refuses
+ * when the file changed meanwhile. Accepted, declined or changed, `reload` then reads the list as it is now.
+ * Resolves true only when it was accepted.
+ */
+export function useAcceptChecks(projectId: string, reload: () => void | Promise<void>) {
+  const [busy, setBusy] = useState(false);
+  const accept = async (hash: string): Promise<boolean> => {
+    setBusy(true);
+    let accepted = false;
+    try {
+      await oide.invoke('checks.accept', { projectId, hash });
+      accepted = true;
+    } catch (err) {
+      toast(`Couldn't accept the checks: ${ipcErrorMessage(err)}`, 'error');
+    }
+    try {
+      await reload();
+    } finally {
+      setBusy(false);
+    }
+    return accepted;
+  };
+  return { busy, accept };
+}
+
+/**
  * The list in the main checkout is not accepted on this computer, so oIDE does not run it: "This project
  * has checks…" when none ever was (`acceptedBefore` false), "This project's checks changed" when another
  * one was. Lists every command; Accept asks main, which confirms in a native dialog and refuses when the
  * file changed meanwhile.
  */
 export function ChecksAcceptBanner({ projectId, info, onAccepted }: { projectId: string; info: ProjectChecksInfo; onAccepted(): void | Promise<void> }) {
-  const [busy, setBusy] = useState(false);
+  const { busy, accept } = useAcceptChecks(projectId, onAccepted);
   if (!info.trusted || info.checks.length === 0 || info.accepted) return null;
   const first = info.acceptedBefore === false;
-  const accept = async () => {
-    setBusy(true);
-    try {
-      await oide.invoke('checks.accept', { projectId, hash: info.hash });
-      await onAccepted();
-    } catch (err) {
-      toast(`Couldn't accept the checks: ${ipcErrorMessage(err)}`, 'error');
-      // The list may have changed on disk since it was shown: show the current one.
-      await onAccepted();
-    } finally {
-      setBusy(false);
-    }
-  };
   return (
     <div role="region" aria-label="Checks to accept" className="flex flex-col gap-2 p-3 rounded-lg border border-warn-line bg-warn-bg text-[12.5px] leading-[1.45]">
       <span className="flex items-center gap-1.5 font-semibold text-warn">
@@ -83,7 +96,7 @@ export function ChecksAcceptBanner({ projectId, info, onAccepted }: { projectId:
           </li>
         ))}
       </ul>
-      <Button variant="warn" size={28} className="self-start" loading={busy} onClick={() => void accept()}>
+      <Button variant="warn" size={28} className="self-start" loading={busy} onClick={() => void accept(info.hash)}>
         Accept
       </Button>
     </div>
