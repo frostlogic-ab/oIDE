@@ -12,6 +12,7 @@ import { PANELS } from '../../../lib/panels';
 import { subagentMenuItems, subagentMenuLabel } from '../../../lib/subagentMenu';
 import { trackContextMenuOpened } from '../../../lib/telemetry';
 import { subagentsAtWork } from '../../../stores/agents';
+import { ClosePanelButton, PANEL_ID } from './SidePanels';
 
 const GROUP_TITLE: Record<LineGroup, string> = {
   needs: 'Needs you',
@@ -48,6 +49,8 @@ export interface AgentListProps {
   /** Subagents a stop was already sent to. */
   stopRequested?: ReadonlySet<string>;
   labels: { next: string; prev: string; needs: string; back: string };
+  /** Opened over the session, where a narrow window has no room for it (SidePanels.tsx). */
+  over?: boolean;
 }
 
 /**
@@ -55,7 +58,7 @@ export interface AgentListProps {
  * step; the open one shows its tree. One flat list, headings included, so an agent that changes group keeps its row:
  * React moves it with its keyboard focus, its open menu and its tree.
  */
-export const AgentList = memo(function AgentList({ groups, currentId, subagentId, commandId, backLabel, onBack, onSelect, onSelectSubagent, onSelectCommand, onStopSubagent, onStopCommand, stopRequested, labels }: AgentListProps) {
+export const AgentList = memo(function AgentList({ groups, currentId, subagentId, commandId, backLabel, onBack, onSelect, onSelectSubagent, onSelectCommand, onStopSubagent, onStopCommand, stopRequested, labels, over = false }: AgentListProps) {
   const list = useRef<HTMLUListElement>(null);
 
   // Another agent opened (J, K, N, a click): its row and tree scroll into view, the row last so it always shows. When
@@ -71,13 +74,26 @@ export const AgentList = memo(function AgentList({ groups, currentId, subagentId
 
   return (
     // The list scrolls; the keyboard hints stay pinned at the bottom (visible at 700px tall).
-    <ResizableAside panel={PANELS.focusAgents} aria-label="Other agents" className="flex flex-col bg-panel border-r border-line box-border min-h-0">
-      <div className="shrink-0 px-2 pt-2.5">
-        <button type="button" onClick={onBack} className="w-full h-7 flex items-center gap-1.5 px-1.5 border-0 rounded-md bg-transparent text-left text-[12px] text-ink-3 hover:bg-raised hover:text-ink">
+    <ResizableAside
+      panel={PANELS.focusAgents}
+      id={PANEL_ID.list}
+      aria-label="Other agents"
+      className={cn(
+        'flex flex-col bg-panel border-r border-line box-border min-h-0 @max-[705px]/focus:absolute @max-[705px]/focus:inset-0 @max-[705px]/focus:z-30 @max-[705px]/focus:!w-full @max-[705px]/focus:border-r-0',
+        !over && '@max-[705px]/focus:hidden',
+      )}
+      handleClassName="@max-[705px]/focus:hidden"
+    >
+      <div className="shrink-0 flex items-center gap-1 px-2 pt-2.5">
+        <button type="button" onClick={onBack} className="flex-1 min-w-0 h-7 flex items-center gap-1.5 px-1.5 border-0 rounded-md bg-transparent text-left text-[12px] text-ink-3 hover:bg-raised hover:text-ink">
           <Icon name="chevron-left" size={14} />
           <span className="flex-1">{backLabel}</span>
-          <Kbd>{labels.back}</Kbd>
+          {/* Over the session, Esc closes the list first. */}
+          <span className="flex @max-[705px]/focus:hidden">
+            <Kbd>{labels.back}</Kbd>
+          </span>
         </button>
+        <ClosePanelButton label="Close the agent list" className="@max-[705px]/focus:flex" />
       </div>
       <div className="flex-1 min-h-0 overflow-y-auto px-2 pb-3">
         <ul ref={list} className={cn('m-0 p-0 list-none', !groups[0]?.group && 'pt-2')}>

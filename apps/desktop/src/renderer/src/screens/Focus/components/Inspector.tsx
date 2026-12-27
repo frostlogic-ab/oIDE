@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AGENT_PROVIDER_LABELS, providerOf, type AgentEvent, type AgentSummary, type ArtifactMeta, type ArtifactUse, type AutopilotMark, type BackgroundCommandInfo, type FileDiff } from '@oide/protocol';
-import { Button, ContextMeter, EmptyState, Icon, Spinner, Tabs, contextFraction, contextPercent, modelFamily, subagentStatusMeta, tabPanelProps } from '@oide/ui';
+import { Button, ContextMeter, EmptyState, Icon, Spinner, Tabs, cn, contextFraction, contextPercent, modelFamily, subagentStatusMeta, tabPanelProps } from '@oide/ui';
 import { invokeOr, ipcErrorMessage, oide } from '../../../lib/bridge';
 import { formatDuration, formatTokens } from '../../../lib/format';
 import { projectName, useProjects } from '../../../stores/projects';
@@ -15,6 +15,7 @@ import { InspectorPanelFrames, useInspectorPanels } from '../../../extensions/In
 import { useProjectExtensions } from '../../../extensions/useProjectExtensions';
 import { useModelLabel } from '../modelLabel';
 import { PlanWithComments } from './PlanComments';
+import { ClosePanelButton, PANEL_ID } from './SidePanels';
 import { ResizableAside } from '../../../components/ResizableAside';
 import { PANELS } from '../../../lib/panels';
 import { OnceTip } from '../../../components/OnceTip';
@@ -39,11 +40,13 @@ export interface InspectorProps {
   commandStops?: Readonly<Record<string, CommandStopState>>;
   onOpenCommand?(id: string): void;
   onStopCommand?(id: string): void;
+  /** Opened over the session, where a narrow window has no room for it (SidePanels.tsx). */
+  over?: boolean;
 }
 
 const ID = 'focus-insp';
 
-export function Inspector({ agent, events, subEvents, tab, onTab, now, stopRequested, onOpenSubagent, onStopSubagent, commandStops, onOpenCommand, onStopCommand }: InspectorProps) {
+export function Inspector({ agent, events, subEvents, tab, onTab, now, stopRequested, onOpenSubagent, onStopSubagent, commandStops, onOpenCommand, onStopCommand, over = false }: InspectorProps) {
   const [termMounted, setTermMounted] = useState(tab === 'term');
   useEffect(() => {
     if (tab === 'term') setTermMounted(true);
@@ -67,7 +70,17 @@ export function Inspector({ agent, events, subEvents, tab, onTab, now, stopReque
   return (
     // A size container: at its default 340px and below the five tabs tighten their padding, and near the 300px
     // minimum their text too, so they stay on one row with "Subagents 99" and "Terminal" is never clipped.
-    <ResizableAside panel={PANELS.focusInspector} aria-label="Inspector" className="@container flex flex-col bg-panel border-l border-line box-border min-h-0">
+    <ResizableAside
+      panel={PANELS.focusInspector}
+      id={PANEL_ID.inspector}
+      aria-label="Inspector"
+      className={cn(
+        '@container flex flex-col bg-panel border-l border-line box-border min-h-0 @max-[1045px]/focus:absolute @max-[1045px]/focus:inset-y-0 @max-[1045px]/focus:right-0 @max-[1045px]/focus:z-30 @max-[1045px]/focus:max-w-full @max-[1045px]/focus:shadow-dialog',
+        !over && '@max-[1045px]/focus:hidden',
+      )}
+      handleClassName="@max-[1045px]/focus:hidden"
+    >
+      <ClosePanelButton label="Close the inspector" className="@max-[1045px]/focus:flex justify-end px-2 pt-2" />
       <div ref={tabsRef} className="px-2 @max-[339px]:px-1 pt-2 border-b border-line">
         <Tabs
           tabs={tabs}

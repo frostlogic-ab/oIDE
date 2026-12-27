@@ -533,6 +533,13 @@ const P = {
       <path d="M8.5 8v3M12 6.5v6M15.5 8v3" />
     </>
   ),
+  /** Extra: open a side panel that a narrow window hides. */
+  'panel-right': (
+    <>
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <path d="M15 4v16" />
+    </>
+  ),
   /** Extra: pin a panel as a sidebar. */
   pin: (
     <>

@@ -139,7 +139,8 @@ export function Transcript({ rows, ctx, resetKey, hasMore, loading, onLoadOlder,
   const items = virtualizer.getVirtualItems();
 
   return (
-    <div className="relative flex-1 min-h-0 flex flex-col">
+    // One column: the session scrolls when it is too low for its parts, and the transcript keeps some room.
+    <div className="relative flex-1 min-h-0 flex flex-col @max-[705px]/focus:min-h-[120px]">
       <div
         ref={scrollRef}
         onScroll={onScroll}

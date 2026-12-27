@@ -3,6 +3,8 @@
  *
  *   [Agents on the line 216] [Session: header · transcript · what it asks · composer] [Inspector 300–340]
  *
+ * Without the room for that, the panels open over the session from its header (components/SidePanels.tsx).
+ *
  * The transcript is the agent's full event log (`agents.events`, paged backwards) plus the live
  * tail, virtualized. Selecting a subagent (route param `subagentId`) shows its own transcript:
  * events tagged with its Task tool_use id.
@@ -38,6 +40,7 @@ import { trackFocusNextNeedsYou } from '../../lib/telemetry';
 import { QueuedGoal } from './components/QueuedGoal';
 import type { RowContext, ViewRow } from './components/rows';
 import { LeadHeader, SubagentHeader, type NeedsYouNext } from './components/SessionHeader';
+import { SidePanelsProvider, useSidePanels, useSidePanelsContext } from './components/SidePanels';
 import { Streaming } from './components/Streaming';
 import { isVideoExport, VIDEO_REPLY_PLACEHOLDER } from '../Wall/logic';
 import { useArchiveAgent } from '../Wall/components/VideoTakes';
@@ -135,8 +138,21 @@ export default function FocusScreen() {
 
   const selectAgent = useCallback((id: string) => replace('focus', { agentId: id }), [replace]);
   const go = (a: AgentSummary | undefined) => a && selectAgent(a.id);
+  const panels = useSidePanels(agentId);
   const selectSub = useCallback((id: string | undefined) => agentId && replace('focus', id ? { agentId, subagentId: id } : { agentId }), [agentId, replace]);
   const selectCommand = useCallback((id: string) => agentId && replace('focus', { agentId, commandId: id }), [agentId, replace]);
+
+  // Picked in a panel: when that lies over the session it closes, also on what is open already.
+  const { close: closePanel } = panels;
+  const inPanel = useMemo(() => {
+    const thenClose =
+      <T,>(select: (id: T) => void) =>
+      (id: T) => {
+        select(id);
+        closePanel();
+      };
+    return { selectAgent: thenClose(selectAgent), selectSub: thenClose(selectSub), selectCommand: thenClose(selectCommand) };
+  }, [selectAgent, selectSub, selectCommand, closePanel]);
 
   const autoOk = hasAuto !== false;
   const modes = useMemo(() => modeChoices({ allowBypass, hasAuto: autoOk, cliLabel }), [allowBypass, autoOk, cliLabel]);
@@ -196,42 +212,47 @@ export default function FocusScreen() {
   const openSub = unknownSub || commandId ? undefined : subagentId;
   const openCommand = unknownCommand ? undefined : commandId;
   return (
-    <>
-      {/* Outside the body, which starts afresh per agent: the list keeps its scroll position and its keyboard focus. */}
-      <AgentList
-        groups={groups}
-        currentId={agent.id}
-        subagentId={openSub}
-        commandId={openCommand}
-        backLabel={backLabel}
-        onBack={back}
-        onSelect={selectAgent}
-        onSelectSubagent={selectSub}
-        onStopSubagent={stops.stopSub}
-        stopRequested={stops.stopRequested}
-        onSelectCommand={selectCommand}
-        onStopCommand={stops.askStopCommand}
-        labels={labels}
-      />
-      <FocusBody
-        key={agent.id}
-        agent={agent}
-        subagentId={openSub}
-        commandId={openCommand}
-        stops={stops}
-        projectName={projectName}
-        warnAt={warnAt}
-        dangerAt={dangerAt}
-        labels={labels}
-        needs={{ count: othersNeed, shortcut: labels.needs, onNext: () => goNextNeed('button'), buttonRef: nextButton }}
-        onSelectSub={selectSub}
-        onSelectCommand={selectCommand}
-        onBack={back}
-        onCycleMode={cycleMode}
-        modes={modes}
-        onSetMode={setMode}
-      />
-    </>
+    <SidePanelsProvider value={panels}>
+      {/* The screen's size container: the panels' layouts follow its width (SidePanels.tsx). */}
+      <div className="@container/focus relative flex-1 min-w-0 min-h-0 flex">
+        {/* Outside the body, which starts afresh per agent: the list keeps its scroll position and its keyboard focus. */}
+        <AgentList
+          groups={groups}
+          currentId={agent.id}
+          subagentId={openSub}
+          commandId={openCommand}
+          backLabel={backLabel}
+          onBack={back}
+          onSelect={inPanel.selectAgent}
+          onSelectSubagent={inPanel.selectSub}
+          onStopSubagent={stops.stopSub}
+          stopRequested={stops.stopRequested}
+          onSelectCommand={inPanel.selectCommand}
+          onStopCommand={stops.askStopCommand}
+          labels={labels}
+          over={panels.open === 'list'}
+        />
+        <FocusBody
+          key={agent.id}
+          agent={agent}
+          subagentId={openSub}
+          commandId={openCommand}
+          stops={stops}
+          projectName={projectName}
+          warnAt={warnAt}
+          dangerAt={dangerAt}
+          labels={labels}
+          needs={{ count: othersNeed, shortcut: labels.needs, onNext: () => goNextNeed('button'), buttonRef: nextButton }}
+          onSelectSub={selectSub}
+          onSelectCommand={selectCommand}
+          inInspector={inPanel}
+          onBack={back}
+          onCycleMode={cycleMode}
+          modes={modes}
+          onSetMode={setMode}
+        />
+      </div>
+    </SidePanelsProvider>
   );
 }
 
@@ -315,13 +336,15 @@ interface BodyProps {
   needs: NeedsYouNext;
   onSelectSub(id: string | undefined): void;
   onSelectCommand(id: string): void;
+  /** The same two, from the Inspector. */
+  inInspector: { selectSub(id: string): void; selectCommand(id: string): void };
   onBack(): void;
   onCycleMode(): void;
   modes: readonly ModeChoice[];
   onSetMode(mode: PermissionMode): void;
 }
 
-function FocusBody({ agent, subagentId, commandId, stops, projectName, warnAt, dangerAt, labels, needs, onSelectSub, onSelectCommand, onBack, onCycleMode, modes, onSetMode }: BodyProps) {
+function FocusBody({ agent, subagentId, commandId, stops, projectName, warnAt, dangerAt, labels, needs, onSelectSub, onSelectCommand, inInspector, onBack, onCycleMode, modes, onSetMode }: BodyProps) {
   useTranscriptHistory(agent.id);
   const projectTrusted = useProjects((s) => s.list.find((p) => p.id === agent.projectId)?.trusted);
   const events = useFocusHistory((s) => s.events);
@@ -329,6 +352,11 @@ function FocusBody({ agent, subagentId, commandId, stops, projectName, warnAt, d
   const loading = useFocusHistory((s) => s.loading);
   const now = useNow();
   const [tab, setTab] = useState<InspectorTab>(agent.subagents.length || agent.backgroundCommands.some((c) => c.status === 'running') ? 'subs' : 'plan');
+  const panels = useSidePanelsContext();
+  const showTab = (to: InspectorTab) => {
+    setTab(to);
+    panels?.show('inspector');
+  };
   const [compactOpen, setCompactOpen] = useState(false);
   // A video export session asks before it closes and says where its takes stay (ADR 0052).
   const { archive: archiveVideoOrAgent, dialog: archiveDialog } = useArchiveAgent(agent);
@@ -417,7 +445,12 @@ function FocusBody({ agent, subagentId, commandId, stops, projectName, warnAt, d
   return (
     <>
       {/* A size container: the header and the permission prompt adapt to the session width. */}
-      <main className="@container flex-1 min-w-[360px] min-h-0 flex flex-col" aria-label={command ? `Background command ${commandLabel(command)}` : sub ? `Subagent ${sub.name}` : agent.title}>
+      <main
+        className="@container flex-1 min-w-[360px] min-h-0 flex flex-col @max-[705px]/focus:min-w-0 @max-[705px]/focus:overflow-x-hidden @max-[705px]/focus:overflow-y-auto"
+        onPointerDown={panels?.leave}
+        onFocus={panels?.leave}
+        aria-label={command ? `Background command ${commandLabel(command)}` : sub ? `Subagent ${sub.name}` : agent.title}
+      >
         {command ? (
           <BackgroundCommandView agent={agent} command={command} startedBy={commandStarter} stop={commandStops[command.id]} onLead={() => onSelectSub(undefined)} onStop={() => stops.askStopCommand(command.id)} />
         ) : sub ? (
@@ -434,7 +467,7 @@ function FocusBody({ agent, subagentId, commandId, stops, projectName, warnAt, d
             onSetMode={onSetMode}
             needs={needs}
             onCompact={() => setCompactOpen(true)}
-            onRawTerminal={() => setTab('term')}
+            onRawTerminal={() => showTab('term')}
             onPause={() => act('agents.pause')}
             onResume={() => act('agents.resume')}
             onStop={() => act('agents.stop')}
@@ -487,7 +520,7 @@ function FocusBody({ agent, subagentId, commandId, stops, projectName, warnAt, d
                   projectName={projectName(agent.projectId)}
                   subagentName={pendingSub?.name}
                   onViewSubagent={pendingSub ? () => onSelectSub(pendingSub.id) : undefined}
-                  onCommentPlan={() => setTab('plan')}
+                  onCommentPlan={() => showTab('plan')}
                   onAnswered={onAnswered}
                 />
               </div>
@@ -522,11 +555,12 @@ function FocusBody({ agent, subagentId, commandId, stops, projectName, warnAt, d
         onTab={setTab}
         now={now}
         stopRequested={stopRequested}
-        onOpenSubagent={(id) => onSelectSub(id)}
+        onOpenSubagent={inInspector.selectSub}
         onStopSubagent={stopSub}
         commandStops={commandStops}
-        onOpenCommand={onSelectCommand}
+        onOpenCommand={inInspector.selectCommand}
         onStopCommand={stops.askStopCommand}
+        over={panels?.open === 'inspector'}
       />
       <StopCommandDialog command={confirmStop ? agent.backgroundCommands.find((c) => c.id === confirmStop) : undefined} onCancel={stops.cancelStopCommand} onConfirm={stops.stopCommand} />
       {archiveDialog}

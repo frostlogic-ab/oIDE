@@ -11,6 +11,8 @@ Route: `focus { agentId, subagentId?, commandId? }` (`commandId`: a [background 
 [Agents 216px] [header · transcript · what it asks · composer] [Inspector 320px basis, max 340]
 ```
 
+In a narrow or zoomed window the two side panels [open over the session](#narrow-and-zoomed-windows) instead.
+
 ## Files
 
 | File | What it does |
@@ -28,6 +30,7 @@ Route: `focus { agentId, subagentId?, commandId? }` (`commandId`: a [background 
 | `components/Streaming.tsx` | "Writing…" from `partial` deltas: listens to `agents.batch` itself (partials are not stored), flushes once per frame, re-renders only itself |
 | `components/Markdown.tsx` | `marked` → DOMPurify (no style/iframe/img/forms) → cached HTML; links open via `shell.openLink` (http/https; main confirms a site off the allow-list first, see [security](security.md#window-hardening)); a refused link shows a toast |
 | `components/AgentList.tsx` | [The agent list](#the-agent-list): the agents on the line as one-line rows (shared `components/LineRow.tsx` and `StatusMark.tsx`), grouped by what needs you and by step; the open agent shows its lead + subagent tree, then its [background commands](#background-commands) |
+| `components/SidePanels.tsx` | The agent list and the Inspector in [narrow and zoomed windows](#narrow-and-zoomed-windows): `useSidePanels` (which one is open, Esc, where the focus goes) and the buttons in the session headers |
 | `components/BackgroundCommand.tsx` | One background command's view (`BackgroundCommandView`: command, folder, started at, timeout countdown, status, exit code, output tail, Stop) and the shared `StopCommandDialog` |
 | `lib/background.ts` (renderer, shared with the Wall) | Background command helpers: label, status colour and text, elapsed / timeout left, running vs finished split, tool use id → command id |
 | `components/StepTracker.tsx` | The line's five steps under the title, see [Step, status and the next that needs you](#step-status-and-the-next-that-needs-you) |
@@ -167,7 +170,7 @@ Commands the agent left running (`AgentSummary.backgroundCommands`, ADR 0054: Cl
 ## Step, status and the next that needs you
 
 Added 2026-12-27 (design: the Focus header of the oIDE Design). The header has three rows: title, status and **Next that
-needs you**; what the agent is and its actions; its step on the line. They never wrap.
+needs you**; what the agent is and its actions; its step on the line. They wrap only where the session is [the only column](#narrow-and-zoomed-windows).
 
 - **Step** (`StepTracker`): Queued, Working, Checking, Ready to merge, Landed, an ordered list from `lineMarkOf`
   ([screen-wall › The line](screen-wall.md#the-line)). A done step is green with a check and reads "(done)"; the current one
@@ -184,9 +187,30 @@ needs you**; what the agent is and its actions; its step on the line. They never
   a kind stay unanswered, N goes back and forth between them; J and the list reach the others. The button keeps the
   keyboard focus from agent to agent. The app-wide command (`oide.nextNeedsYou`) still goes by order alone. Telemetry:
   `focus_next_needs_you { via, same_kind }`.
-- **Narrow** (session width under 700px, as at a 1100px window): only the current step keeps its text, the button reads
+- **Narrow** (session width under 700px): only the current step keeps its text, the button reads
   "Next · 4" (its accessible name stays whole) and the actions are icons. The mode and model menus are outside the meta
   text that gets cut, so they stay in reach.
+
+## Narrow and zoomed windows
+
+Added 2026-12-27 (design: the 1100px and 760px layouts of the oIDE Design). The window is never narrower than 1100px, but
+at 200% zoom it has room for 550px. The layouts are container queries on the screen (`@container/focus` in `index.tsx`), at
+the design's widths less the 56px rail, so a pinned orchestrator panel counts as well.
+
+| Window | Class | Layout |
+| --- | --- | --- |
+| up to 1100px | `@max-[1045px]/focus` | The Inspector is hidden. A button at the end of the header opens it over the right of the session |
+| up to 760px | `@max-[705px]/focus` | One column. **Agents**, the back button at the start of the header, opens the agent list over the whole session; its first row goes on to the Agents screen. The header's buttons have a row of their own and the title the full width under them (two lines at most). When the window is too low for all of it, the session scrolls and the transcript keeps 120px |
+
+- **One panel at a time** (`useSidePanels`, given to the headers through a context). Opening moves the keyboard to the
+  open agent's row or the selected tab. Esc, the panel's × and a pick in it (an agent, a subagent, a command) close it and
+  return the focus to its button; the next Esc leaves Focus. A click or focus in the session closes it too, and the focus
+  stays there. J and K walk the open list; the Inspector closes when another agent opens.
+- **Raw terminal** and **Comment on plan** open the Inspector on their tab where it is hidden.
+- Every session header has both buttons: lead, archived, subagent and background command.
+- Only CSS knows the layout. A panel can open when its button is visible (`checkVisibility`), so in a wide window nothing
+  opens and Esc goes straight back.
+- `reading-flow: flex-visual` keeps Tab in the order on screen where CSS `order` moves things.
 
 ## The ask card
 
@@ -365,8 +389,7 @@ scrubbing (`components/TakeScenes.tsx`, wired in `TakePlayer`). Without scenes (
 - Inspector basis 320px (canvas 300); at its default 340px and below the tabs tighten their padding, and below 320px
   their text goes to 11.5px too (container queries), so all five stay on one row at the 300px minimum, also with a
   three-digit Subagents count. Should they still not fit (extension tabs), the row wraps; a tab name is never cut off.
-- At the 1100×700 minimum (session column < 700px, a container query on `<main>`): the header stays
-  one row (title and meta truncate, the model family and the word "worktree" drop, Raw terminal /
+- With a session column under 700px (a container query on `<main>`) the header's rows get shorter (title and meta truncate, the model family and the word "worktree" drop, Raw terminal /
   Pause / "Context" show only their icon with the words kept as accessible names); subagent cards
   stay one row ("Subagent" and "routed as" drop, the name truncates).
 - The agent list is the oIDE Design's one-line rows, not the canvas's cards; the project, context meter and second line went
@@ -508,6 +531,9 @@ menu, and a right-click over selected text left to the native menu; `model/focus
 `components/AutoBlocked.test.tsx`: a tool line Auto mode blocked reads "Blocked by Auto mode" (from the `auto-denied` event or from `summary.autoBlocked` alone) with the classifier's reason when expanded, a person's deny does not; the banner's Retry and ask me sets `default` then sends one message (never `bypassPermissions`), Dismiss hides it until a new block, never on an archived agent. `Focus.test.tsx` shows the banner above the composer and hides it while a prompt waits.
 
 `components/AskCard.test.tsx` (the whole Focus screen): each ask and none, Y with the exact request id, the group button (each agent its own id, once; the scope; no group for a tool `allowedFromTile` refuses), the error's reason and why it cannot resume, the merge, what the ready card may claim (skipped checks, an old or withdrawn prediction, no commits), focus after an answer, and both reasons the message field is disabled.
+
+`SidePanels.test.tsx` (the whole Focus screen): each panel opens from its button, takes the focus, closes with Esc, × or a
+pick, and gives the focus back to its button; Esc leaves Focus only after that; nothing opens in a wide window.
 
 Slash menu and attachments: `lib/slash.test.ts` (grouping, labels, scoring, filter order),
 `components/Attachments.test.tsx` (pending image preview from the tray and the Spawn context row),

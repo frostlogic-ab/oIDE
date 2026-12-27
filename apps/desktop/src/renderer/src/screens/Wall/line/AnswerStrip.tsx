@@ -47,43 +47,47 @@ export function AnswerStrip({ scope, query }: { scope: Scope; query: string }) {
   // Two projects can ask the same, or both have branches to merge: then each card names its own.
   const titles = groups.map((g) => cardTitle(g));
   return (
-    <section
-      ref={strip}
-      tabIndex={-1}
-      aria-label="What clears the most"
-      data-testid="answer-strip"
-      className="shrink-0 grid grid-cols-[128px_minmax(0,1fr)] bg-panel border-t border-line outline-none"
-    >
-      <h2 className="m-0 pt-[17px] pl-5 text-[11px] leading-[1.5] font-semibold tracking-[0.08em] uppercase text-ink-3">
-        What clears
-        <br /> the most
-      </h2>
-      <ol className="list-none m-0 p-0 min-w-0 flex overflow-x-auto">
-        {groups.map((group, i) => (
-          <Card
-            key={group.key}
-            group={group}
-            project={titles.filter((t) => t === titles[i]).length > 1 ? projectName(projects, group.agents[0]!.projectId) : undefined}
-            settled={settled}
-            onMerge={setConfirm}
+    // The section takes the focus from code only. Chromium's Tab passes by a `reading-flow` item (LineView.tsx) like that with
+    // all that is in it, so the item is this box.
+    <div className="shrink-0">
+      <section
+        ref={strip}
+        tabIndex={-1}
+        aria-label="What clears the most"
+        data-testid="answer-strip"
+        className="grid grid-cols-[128px_minmax(0,1fr)] bg-panel border-t border-line outline-none @max-[705px]/wall:block @max-[705px]/wall:border-b"
+      >
+        <h2 className="m-0 pt-[17px] pl-5 text-[11px] leading-[1.5] font-semibold tracking-[0.08em] uppercase text-ink-3 @max-[705px]/wall:pt-4 @max-[705px]/wall:pb-2.5 @max-[705px]/wall:pl-4">
+          What clears
+          <br className="@max-[705px]/wall:hidden" /> the most
+        </h2>
+        <ol className="list-none m-0 p-0 min-w-0 flex overflow-x-auto @max-[705px]/wall:gap-2 @max-[705px]/wall:px-4 @max-[705px]/wall:pb-4">
+          {groups.map((group, i) => (
+            <Card
+              key={group.key}
+              group={group}
+              project={titles.filter((t) => t === titles[i]).length > 1 ? projectName(projects, group.agents[0]!.projectId) : undefined}
+              settled={settled}
+              onMerge={setConfirm}
+            />
+          ))}
+          {groups.length === 0 && others !== undefined && (
+            <li className="flex-1 flex items-center min-h-[104px] px-3.5 border-l border-line text-[13px] text-ink-3 @max-[705px]/wall:min-h-0 @max-[705px]/wall:px-0 @max-[705px]/wall:border-l-0">{ready.checking ? 'Checking what can merge…' : emptyText(others, words.length > 0)}</li>
+          )}
+        </ol>
+        {confirm && (
+          <MergeReadyDialog
+            group={confirm}
+            onClose={() => setConfirm(null)}
+            onMerge={() => {
+              setConfirm(null);
+              trackLineAnswered('merge', confirm.agents.length);
+              void mergeFromLine(confirm, confirm.agents);
+            }}
           />
-        ))}
-        {groups.length === 0 && others !== undefined && (
-          <li className="flex-1 flex items-center min-h-[104px] px-3.5 border-l border-line text-[13px] text-ink-3">{ready.checking ? 'Checking what can merge…' : emptyText(others, words.length > 0)}</li>
         )}
-      </ol>
-      {confirm && (
-        <MergeReadyDialog
-          group={confirm}
-          onClose={() => setConfirm(null)}
-          onMerge={() => {
-            setConfirm(null);
-            trackLineAnswered('merge', confirm.agents.length);
-            void mergeFromLine(confirm, confirm.agents);
-          }}
-        />
-      )}
-    </section>
+      </section>
+    </div>
   );
 }
 
@@ -152,8 +156,10 @@ function Card({ group, project, settled, onMerge }: CardProps) {
       data-lit={lit || undefined}
       onPointerEnter={light.on}
       onPointerLeave={light.off}
-      onFocus={() => {
+      onFocus={(e) => {
         light.on();
+        // Tab leaves a card that is partly in view where it is. Only for the keyboard: a card must not move under a click.
+        if (e.target.matches(':focus-visible')) ref.current?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
         // Y and D answer the selected agent, which is not what this card shows.
         useWall.getState().setFocused(null);
       }}
@@ -162,10 +168,12 @@ function Card({ group, project, settled, onMerge }: CardProps) {
       }}
       className={cn(
         'basis-0 flex flex-col gap-[5px] px-3.5 pt-[15px] pb-3.5 border-l border-line motion-safe:transition-colors motion-safe:duration-[140ms]',
+        // Narrow: cards side by side in a row that scrolls sideways.
+        '@max-[705px]/wall:grow-0 @max-[705px]/wall:shrink-0 @max-[705px]/wall:basis-[210px] @max-[705px]/wall:border @max-[705px]/wall:border-line-2 @max-[705px]/wall:rounded-lg',
         // More room for a command that needs it; one that is read in full pushes the other cards aside.
         whole ? 'min-w-[min(600px,100%)]' : 'min-w-[168px]',
         (target?.length ?? 0) > 60 ? 'grow-2' : 'grow',
-        lit && 'bg-selected',
+        lit ? 'bg-selected' : '@max-[705px]/wall:bg-card',
       )}
     >
       <h3 ref={titleRef} id={titleId} className={cn('m-0 overflow-y-auto text-[13px] leading-[17px] font-semibold', whole ? 'max-h-[30vh]' : 'max-h-[85px]')}>
@@ -251,13 +259,18 @@ function useCutOff(ref: RefObject<HTMLElement | null>, text: string | undefined)
   return cutOff;
 }
 
-/** Toasts sit at the lower left (components/frame/Toasts.tsx): above the strip, so they do not cover its buttons. */
+/**
+ * Toasts sit at the lower left (components/frame/Toasts.tsx): above the strip, so they do not cover its buttons. When the
+ * strip is above the columns (narrow) there is nothing to stay clear of.
+ */
 function useToastLift(ref: RefObject<HTMLElement | null>): void {
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
     const root = document.documentElement.style;
-    const stop = onSize(el, () => root.setProperty('--toast-lift', `${el.offsetHeight}px`));
+    const columns = el.parentElement!.previousElementSibling as HTMLElement | null;
+    const atBottom = () => !columns || columns.offsetTop <= el.offsetTop;
+    const stop = onSize(el, () => root.setProperty('--toast-lift', atBottom() ? `${el.offsetHeight}px` : '0px'));
     return () => {
       stop();
       root.removeProperty('--toast-lift');
