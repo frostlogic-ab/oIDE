@@ -1,0 +1,223 @@
+import { describe, expect, it } from 'vitest';
+import { AgentStatus, AgentSummary, AgentVerification, ArchiveReason, lineNodeOf, type LineNode } from '@oide/protocol';
+import { LINE_MARKS, LINE_STEPS, lineMarkOf, lineOrder, lineParts, lineStepOf, sortStep, type LineMark, type LineStep } from './line';
+
+type GateState = AgentVerification['state'];
+const GATE_STATES = AgentVerification.shape.state.options;
+
+const agent = (patch: Partial<AgentSummary> = {}): AgentSummary =>
+  AgentSummary.parse({
+    id: 'a1',
+    projectId: 'p1',
+    title: 'Agent',
+    status: 'running',
+    mode: 'default',
+    model: 'claude-opus-5-6',
+    workIn: 'worktree-from-main',
+    branch: 'oide/agent',
+    worktreePath: '/wt/agent',
+    createdAt: 1,
+    updatedAt: 1,
+    ...patch,
+  });
+
+const gate = (state: GateState, patch: Partial<AgentVerification> = {}): AgentVerification =>
+  AgentVerification.parse({ state, round: 0, maxRounds: 3, startedAt: 1, ...patch });
+
+const guarded: NonNullable<AgentSummary['needsPerson']> = { count: 1, sample: [], submittedAt: 1 };
+
+/** Every status without a gate result. A new AgentStatus fails the test below until it has a row. */
+const BY_STATUS: Record<AgentStatus, [LineStep, LineMark, string]> = {
+  queued: ['queued', 'queued', 'Queued'],
+  starting: ['working', 'running', 'Starting'],
+  running: ['working', 'running', 'Running'],
+  'waiting-on-job': ['working', 'running', 'Waiting on a job'],
+  'rate-limited': ['working', 'running', 'Paused by plan limit'],
+  'needs-permission': ['working', 'permission', 'Needs permission'],
+  'has-question': ['working', 'question', 'Has a question'],
+  'turn-ended': ['working', 'question', 'Turn ended'],
+  error: ['working', 'stopped', 'Error'],
+  stopped: ['working', 'stopped', 'Stopped'],
+  paused: ['working', 'stopped', 'Paused'],
+  'ready-for-review': ['ready', 'ready', 'Ready for review'],
+  done: ['ready', 'ready', 'Ready for review'],
+};
+
+/** Every gate state on submitted work. A new state fails the test below until it has a row. */
+const BY_GATE: Record<GateState, [LineStep, LineMark, string]> = {
+  checking: ['checking', 'checks', 'Checking'],
+  'base-failing': ['checking', 'checks', 'Main fails this check too'],
+  'checks-missing': ['checking', 'checks', 'Checks did not run: merge main'],
+  reviewing: ['checking', 'review', 'In review'],
+  fixing: ['working', 'failing', 'Fixing checks'],
+  failed: ['working', 'failing', 'Gate failed'],
+  verified: ['ready', 'ready', 'Verified'],
+  'needs-person': ['ready', 'ready', 'Needs a person'],
+};
+
+const row = (a: AgentSummary) => {
+  const p = lineMarkOf(a);
+  return p && [p.step, p.mark, p.text];
+};
+
+describe('lineMarkOf', () => {
+  it('has a row for every status and every gate state', () => {
+    expect(Object.keys(BY_STATUS).sort()).toEqual([...AgentStatus.options].sort());
+    expect(Object.keys(BY_GATE).sort()).toEqual([...GATE_STATES].sort());
+  });
+
+  it.each(AgentStatus.options)('status %s', (status) => {
+    expect(row(agent({ status }))).toEqual(BY_STATUS[status]);
+    expect(lineStepOf(agent({ status }))).toBe(BY_STATUS[status][0]);
+  });
+
+  it.each(GATE_STATES)('gate %s on submitted work', (state) => {
+    for (const status of ['ready-for-review', 'done'] as const) expect(row(agent({ status, verification: gate(state) }))).toEqual(BY_GATE[state]);
+  });
+
+  it('marks an agent at work on a send-back as failing, unless it waits for something else', () => {
+    const fixing = gate('fixing', { fixing: 'review' });
+    for (const status of ['starting', 'running', 'waiting-on-job'] as const) expect(row(agent({ status, verification: fixing }))).toEqual(['working', 'failing', 'Fixing review findings']);
+    for (const status of ['rate-limited', 'needs-permission', 'has-question', 'error', 'paused'] as const) expect(row(agent({ status, verification: fixing }))).toEqual(BY_STATUS[status]);
+  });
+
+  it('goes by the status, not by an old gate result, while the agent works again', () => {
+    expect(row(agent({ status: 'running', verification: gate('verified') }))).toEqual(BY_STATUS.running);
+    expect(row(agent({ status: 'stopped', verification: gate('verified') }))).toEqual(BY_STATUS.stopped);
+  });
+
+  it('never claims that checks passed when there is no gate result, or when they did not run', () => {
+    const claims = /pass|verified|checked/i;
+    expect(lineMarkOf(agent({ status: 'ready-for-review' }))!.text).not.toMatch(claims);
+    expect(lineMarkOf(agent({ status: 'done' }))!.text).not.toMatch(claims);
+    expect(lineMarkOf(agent({ status: 'ready-for-review', needsPerson: guarded }))!.text).toBe('Needs a person');
+    expect(lineMarkOf(agent({ status: 'ready-for-review', verification: gate('needs-person', { checks: 'skipped' }) }))!.text).not.toMatch(claims);
+    expect(lineMarkOf(agent({ status: 'ready-for-review', verification: gate('checks-missing') }))!.text).not.toMatch(claims);
+  });
+
+  it('says why an agent stands still', () => {
+    const over: AgentSummary['budget'] = { tokens: 2, workingMs: 1, maxTokens: 1, maxMs: 1, budgets: 1, over: { kind: 'tokens', at: 1 } };
+    expect(row(agent({ status: 'paused', budget: over }))).toEqual(['working', 'stopped', 'Over its budget']);
+    expect(row(agent({ status: 'stopped', interrupted: { at: 1, reason: 'restart' } }))).toEqual(['working', 'stopped', 'Interrupted']);
+
+    const autoBlocked: AgentSummary['autoBlocked'] = { count: 1, last: { toolUseId: 't', tool: 'Bash', summary: 'x', at: 1 } };
+    for (const status of ['turn-ended', 'waiting-on-job'] as const) expect(row(agent({ status, autoBlocked }))).toEqual(['working', 'question', 'Auto mode blocked an action']);
+    expect(row(agent({ status: 'ready-for-review', autoBlocked }))).toEqual(['ready', 'ready', 'Auto mode blocked an action']);
+
+    const checksRun: AgentSummary['checksRun'] = { state: 'queued', trigger: 'submit', startedAt: 1, checks: [], waiting: 'accept' };
+    expect(row(agent({ status: 'ready-for-review', verification: gate('checking'), checksRun }))).toEqual(['checking', 'checks', 'Checks list changed: accept it']);
+  });
+});
+
+describe('who is on the line', () => {
+  it('leaves out reviewers, artifact agents and the orchestrator', () => {
+    for (const status of AgentStatus.options) {
+      expect(lineStepOf(agent({ status, reviewOf: 'b1' }))).toBeUndefined();
+      expect(lineStepOf(agent({ status, artifactId: 'art1', workIn: 'artifact-folder' }))).toBeUndefined();
+      expect(lineStepOf(agent({ status, kind: 'orchestrator' }))).toBeUndefined();
+    }
+  });
+
+  it('gives a project-folder agent and a video export session a step', () => {
+    const folder = { workIn: 'project-folder' as const, branch: undefined };
+    expect(lineNodeOf(agent(folder))).toBeUndefined();
+    for (const status of AgentStatus.options) expect(lineStepOf(agent({ status, ...folder }))).toBe(BY_STATUS[status][0]);
+    expect(lineStepOf(agent({ artifactId: 'art1', purpose: 'video-export' }))).toBe('working');
+  });
+
+  it('of the archived agents, only merged ones landed', () => {
+    for (const reason of ArchiveReason.options) {
+      const a = agent({ status: 'done', archived: { at: 1, reason, worktreeRemoved: false } });
+      expect(row(a)).toEqual(reason === 'merged' ? ['landed', 'landed', 'Merged'] : undefined);
+    }
+    expect(lineStepOf(agent({ reviewOf: 'b1', archived: { at: 1, reason: 'merged', worktreeRemoved: false } }))).toBeUndefined();
+  });
+});
+
+it("agrees with Autopilot's lineNodeOf wherever that names a stage", () => {
+  // needs_you covers cases in several steps, so it says nothing here.
+  const STEP: Partial<Record<LineNode, LineStep>> = { dispatch: 'queued', setup: 'working', build: 'working', checks: 'checking', review: 'checking', landing: 'ready' };
+  const seen = new Set<LineNode>();
+  const all = [...AgentStatus.options.map((status) => agent({ status })), ...GATE_STATES.map((s) => agent({ status: 'ready-for-review', verification: gate(s) }))];
+  for (const a of all) {
+    const node = lineNodeOf(a);
+    if (!node || !STEP[node]) continue;
+    seen.add(node);
+    expect(lineStepOf(a), `${a.status} / ${a.verification?.state}`).toBe(STEP[node]);
+  }
+  expect([...seen].sort()).toEqual(Object.keys(STEP).sort());
+});
+
+describe('lineParts', () => {
+  const chips = (step: LineStep, n: number) => lineParts(step).map((p) => [p.mark, p.label(n)]);
+
+  it("has the design's chips", () => {
+    expect(chips('working', 2)).toEqual([
+      ['running', 'running'],
+      ['failing', 'failing checks'],
+      ['permission', 'need permission'],
+      ['question', 'questions'],
+      ['stopped', 'stopped'],
+    ]);
+    expect(chips('working', 1).map((c) => c[1])).toEqual(['running', 'failing checks', 'needs permission', 'question', 'stopped']);
+    expect(chips('checking', 2)).toEqual([
+      ['checks', 'in checks'],
+      ['review', 'in review'],
+    ]);
+    for (const step of ['queued', 'ready', 'landed'] as const) expect(lineParts(step)).toEqual([]);
+  });
+
+  it('counts every agent of Working and Checking under exactly one chip', () => {
+    const all = [...AgentStatus.options.map((status) => agent({ status })), ...GATE_STATES.map((s) => agent({ status: 'done', verification: gate(s) }))];
+    const places = all.map((a) => lineMarkOf(a)!);
+    for (const step of ['working', 'checking'] as const) {
+      const marks = lineParts(step).map((p) => p.mark);
+      expect(new Set(marks).size).toBe(marks.length);
+      for (const p of places) if (p.step === step) expect(marks).toContain(p.mark);
+    }
+    expect(new Set(places.map((p) => p.mark))).toEqual(new Set(LINE_MARKS.filter((m) => m !== 'landed')));
+  });
+});
+
+describe('order', () => {
+  const at = (id: string, createdAt: number, patch: Partial<AgentSummary>) => agent({ id, createdAt, ...patch });
+  const agents = [
+    at('landed-old', 1, { status: 'done', archived: { at: 100, reason: 'merged', worktreeRemoved: false } }),
+    at('landed-new', 2, { status: 'done', archived: { at: 200, reason: 'merged', worktreeRemoved: false } }),
+    at('ready-new', 9, { status: 'ready-for-review' }),
+    at('ready-old', 3, { status: 'ready-for-review', verification: gate('verified') }),
+    at('review', 5, { status: 'ready-for-review', verification: gate('reviewing') }),
+    at('checks-new', 6, { status: 'ready-for-review', verification: gate('checking') }),
+    at('checks-old', 4, { status: 'ready-for-review', verification: gate('checking') }),
+    at('running-old', 1, { status: 'running' }),
+    at('running-new', 8, { status: 'starting' }),
+    at('failing', 7, { status: 'running', verification: gate('fixing') }),
+    at('stopped', 7, { status: 'error' }),
+    at('question', 8, { status: 'has-question' }),
+    at('permission-new', 9, { status: 'needs-permission' }),
+    at('permission-old', 2, { status: 'needs-permission' }),
+    at('queued-b', 3, { status: 'queued' }),
+    at('queued-a', 3, { status: 'queued' }),
+    at('reviewer', 1, { status: 'running', reviewOf: 'review' }),
+  ];
+  const ids = (list: AgentSummary[]) => list.map((a) => a.id);
+  const working = ['permission-old', 'permission-new', 'question', 'stopped', 'failing', 'running-old', 'running-new'];
+
+  it('puts what waits for the person first inside Working, oldest first in each', () => {
+    expect(ids(sortStep('working', agents))).toEqual(working);
+  });
+
+  it('goes by age in the other steps, and newest first in Landed', () => {
+    expect(ids(sortStep('queued', agents))).toEqual(['queued-a', 'queued-b']);
+    expect(ids(sortStep('checking', agents))).toEqual(['checks-old', 'review', 'checks-new']);
+    expect(ids(sortStep('ready', agents))).toEqual(['ready-old', 'ready-new']);
+    expect(ids(sortStep('landed', agents))).toEqual(['landed-new', 'landed-old']);
+  });
+
+  it('J and K walk the columns left to right, without landed agents and reviewers', () => {
+    const walk = ['queued-a', 'queued-b', ...working, 'checks-old', 'review', 'checks-new', 'ready-old', 'ready-new'];
+    expect(ids(lineOrder(agents))).toEqual(walk);
+    expect(ids(lineOrder([...agents].reverse()))).toEqual(walk);
+    expect(LINE_STEPS).toEqual(['queued', 'working', 'checking', 'ready', 'landed']);
+  });
+});

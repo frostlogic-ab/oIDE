@@ -1,0 +1,160 @@
+/**
+ * The line (wiki screen-wall.md › The line): which of the five steps an agent is in, and its small status mark
+ * with a short text. The line, the river, the answer cards and Focus all ask here, so they always agree. Pure: it
+ * renders nothing and reads no store (from `stores/agents.ts` it takes only the predicates on a summary).
+ */
+import { isOverBudget, needsPerson, waitsAfterAutoBlock, type AgentStatus, type AgentSummary, type AgentVerification } from '@oide/protocol';
+import { agentStatusMeta } from '@oide/ui';
+import { checksMissingLabel, verificationBadge } from '../screens/Review/verification';
+import { tileStatusLabel } from '../screens/Wall/logic';
+import { onWall, waitsForChecksAccept } from '../stores/agents';
+
+/** The steps, in the order work goes through them (the design's columns, left to right). */
+export const LINE_STEPS = ['queued', 'working', 'checking', 'ready', 'landed'] as const;
+export type LineStep = (typeof LINE_STEPS)[number];
+
+export const LINE_MARKS = ['queued', 'permission', 'question', 'stopped', 'failing', 'running', 'checks', 'review', 'ready', 'landed'] as const;
+export type LineMark = (typeof LINE_MARKS)[number];
+
+/** An agent's place on the line. `text` is its status in a few words, for the tooltip and the accessible name. */
+export interface LinePlace {
+  step: LineStep;
+  mark: LineMark;
+  text: string;
+}
+
+/** Every mark belongs to one step, so an agent's step and its mark can never disagree. */
+const STEP_OF: Record<LineMark, LineStep> = {
+  queued: 'queued',
+  permission: 'working',
+  question: 'working',
+  stopped: 'working',
+  failing: 'working',
+  running: 'working',
+  checks: 'checking',
+  review: 'checking',
+  ready: 'ready',
+  landed: 'landed',
+};
+
+/** Work at rest: only then does the verification gate say where it is (`settled` in stores/agents.ts). */
+type SettledStatus = 'ready-for-review' | 'done';
+
+/** The mark of an agent that is not at rest. A new status does not compile until it has one. */
+const STATUS_MARK: Record<Exclude<AgentStatus, SettledStatus>, LineMark> = {
+  queued: 'queued',
+  starting: 'running',
+  running: 'running',
+  'waiting-on-job': 'running',
+  'rate-limited': 'running',
+  'needs-permission': 'permission',
+  'has-question': 'question',
+  'turn-ended': 'question',
+  paused: 'stopped',
+  stopped: 'stopped',
+  error: 'stopped',
+};
+
+/** The mark of submitted work, by what the gate says. A new gate state does not compile until it has one. */
+const GATE_MARK: Record<AgentVerification['state'], LineMark> = {
+  fixing: 'failing',
+  failed: 'failing',
+  checking: 'checks',
+  'base-failing': 'checks',
+  'checks-missing': 'checks',
+  reviewing: 'review',
+  verified: 'ready',
+  'needs-person': 'ready',
+};
+
+const place = (mark: LineMark, text: string): LinePlace => ({ step: STEP_OF[mark], mark, text });
+
+const AUTO_BLOCKED = 'Auto mode blocked an action';
+
+/**
+ * Where the agent is, or undefined when it is not on the line: a reviewer (the builder it reviews stands for it), an
+ * agent the Wall leaves out (`onWall`), and an archived one that did not merge.
+ *
+ * Autopilot's `lineNodeOf` says the same for the stages it knows (line.test.ts holds them together), but it has no
+ * answer for project-folder agents and one `needs_you` for cases that sit in different steps here.
+ */
+export function lineMarkOf(a: AgentSummary): LinePlace | undefined {
+  if (a.reviewOf || !onWall(a)) return undefined;
+  if (a.archived) return a.archived.reason === 'merged' ? place('landed', 'Merged') : undefined;
+  if (a.status === 'ready-for-review' || a.status === 'done') return settledPlace(a);
+
+  if (isOverBudget(a)) return place('stopped', 'Over its budget');
+  if (a.status !== 'has-question' && waitsAfterAutoBlock(a)) return place('question', AUTO_BLOCKED);
+  const mark = STATUS_MARK[a.status];
+  // At work on what the gate sent back. A plan limit holds that work too, and is the more useful thing to say.
+  if (mark === 'running' && a.status !== 'rate-limited' && a.verification?.state === 'fixing') return place('failing', verificationBadge(a.verification).label);
+  return place(mark, tileStatusLabel(a, agentStatusMeta(a.status).label));
+}
+
+/** Submitted work: the gate decides. Without a gate result it is ready to read, and the text claims nothing more. */
+function settledPlace(a: AgentSummary): LinePlace {
+  const v = a.verification;
+  if (waitsForChecksAccept(a)) return place('checks', checksMissingLabel('not-accepted'));
+  const mark = v ? GATE_MARK[v.state] : 'ready';
+  if (v && mark !== 'ready') return place(mark, verificationBadge(v).label);
+  // Not the badge's "Checked, needs a person": the gate also ends here when its checks were skipped.
+  if (needsPerson(a) || v?.state === 'needs-person') return place('ready', 'Needs a person');
+  if (waitsAfterAutoBlock(a)) return place('ready', AUTO_BLOCKED);
+  return place('ready', v ? verificationBadge(v).label : 'Ready for review');
+}
+
+export function lineStepOf(a: AgentSummary): LineStep | undefined {
+  return lineMarkOf(a)?.step;
+}
+
+/** A status chip inside a step: the agents with this mark, and the words after their number. */
+export interface LinePart {
+  mark: LineMark;
+  label: (n: number) => string;
+}
+
+const PARTS: Partial<Record<LineStep, readonly LinePart[]>> = {
+  working: [
+    { mark: 'running', label: () => 'running' },
+    { mark: 'failing', label: () => 'failing checks' },
+    { mark: 'permission', label: (n) => (n === 1 ? 'needs permission' : 'need permission') },
+    { mark: 'question', label: (n) => (n === 1 ? 'question' : 'questions') },
+    { mark: 'stopped', label: () => 'stopped' },
+  ],
+  checking: [
+    { mark: 'checks', label: () => 'in checks' },
+    { mark: 'review', label: () => 'in review' },
+  ],
+};
+
+/** The status chips of a step, in the design's order. Steps with one kind of agent have none. */
+export function lineParts(step: LineStep): readonly LinePart[] {
+  return PARTS[step] ?? [];
+}
+
+/** Working puts what waits for the person first; the other steps go by age alone. */
+const WORKING_ORDER: readonly LineMark[] = ['permission', 'question', 'stopped', 'failing', 'running'];
+
+/**
+ * The agents of `agents` that are in the step, in the design's order: in Working by mark, then oldest first; landed
+ * work newest first.
+ */
+export function sortStep(step: LineStep, agents: readonly AgentSummary[]): AgentSummary[] {
+  return agents
+    .flatMap((agent) => {
+      const at = lineMarkOf(agent);
+      return at?.step === step ? [{ agent, rank: WORKING_ORDER.indexOf(at.mark) }] : [];
+    })
+    .sort((x, y) => x.rank - y.rank || (step === 'landed' ? landedAt(y.agent) - landedAt(x.agent) : x.agent.createdAt - y.agent.createdAt) || (x.agent.id < y.agent.id ? -1 : 1))
+    .map((x) => x.agent);
+}
+
+const landedAt = (a: AgentSummary): number => a.archived?.at ?? 0;
+
+/**
+ * The order J and K walk: the columns from left to right, each from top to bottom. Landed agents are left out: their
+ * work is done, so the keys never stop there.
+ */
+export function lineOrder(agents: readonly AgentSummary[]): AgentSummary[] {
+  return LINE_STEPS.filter((step) => step !== 'landed').flatMap((step) => sortStep(step, agents));
+}
