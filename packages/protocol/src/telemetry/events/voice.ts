@@ -31,7 +31,7 @@ export const VOICE_EVENTS = {
   voice_press: def({
     from: 'main',
     question:
-      'When people press push-to-talk (the shortcut in oIDE, the orchestrator button, or the shortcut in another app), does it start listening, and if not, why? One per press; never what was said, an error text or the microphone.',
+      'When people press push-to-talk (the shortcut in oIDE, the orchestrator button held, the microphone button or Send, or the shortcut in another app), does it start listening, and if not, why? One per press; never what was said, an error text or the microphone.',
     props: z.object({ source: VoicePressSource, outcome: VoicePressOutcome }),
   }),
   voice_model_download: def({

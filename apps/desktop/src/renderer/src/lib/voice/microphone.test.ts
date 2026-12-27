@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { VOICE_PRESS_LINES } from '@oide/protocol';
-import { browserMicrophone, openMicrophone } from './microphone';
+import { browserMicrophone, openMicrophone, prepareAudio } from './microphone';
 
 /** The microphone stream (wiki voice-in.md) on fake browser audio: a stream that ends, and a suspended context. */
 
@@ -166,6 +166,43 @@ describe('openMicrophone: a suspended audio context', () => {
     ctx.resume.mockRejectedValue(new Error('no'));
     ctx.become('suspended');
     await Promise.resolve();
+    expect(ctx.resume).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('prepareAudio: the context made in the press', () => {
+  const stream = async () => ({ getTracks: () => [new FakeTrack()] }) as unknown as MediaStream;
+
+  it('starts at once and is the one the microphone uses and closes', async () => {
+    const ctx = new FakeContext('suspended');
+    const audio = prepareAudio({ createAudioContext: () => ctx as unknown as AudioContext });
+    expect(ctx.resume).toHaveBeenCalledTimes(1);
+    const createAudioContext = vi.fn();
+    const mic = await openMicrophone({ audio: () => audio }, { getUserMedia: stream, createAudioContext });
+    expect(createAudioContext).not.toHaveBeenCalled();
+    mic.close();
+    expect(ctx.close).toHaveBeenCalledTimes(1);
+  });
+
+  it('is not asked for when the microphone is refused, so its owner can close it', async () => {
+    const audio = vi.fn();
+    await expect(openMicrophone({ audio }, { getUserMedia: async () => Promise.reject(new Error('NotAllowedError')), createAudioContext: vi.fn() })).rejects.toThrow('NotAllowedError');
+    expect(audio).not.toHaveBeenCalled();
+  });
+
+  it('a browser that cannot make one then still gets one later', () => {
+    expect(
+      prepareAudio({
+        createAudioContext: () => {
+          throw new Error('no');
+        },
+      }),
+    ).toBeUndefined();
+  });
+
+  it('runs again after the system interrupted it (Safari)', async () => {
+    const { ctx } = await open();
+    ctx.become('interrupted');
     expect(ctx.resume).toHaveBeenCalledTimes(1);
   });
 });

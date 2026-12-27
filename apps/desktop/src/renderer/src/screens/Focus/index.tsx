@@ -32,6 +32,7 @@ import { AutoBlockedBanner } from './components/AutoBlockedBanner';
 import { CompactDialog } from './components/CompactDialog';
 import { AskCard } from './components/AskCard';
 import { Composer, type ComposerHandle } from './components/Composer';
+import { usePhoneDock } from './components/phoneDock';
 import { Inspector, type InspectorTab } from './components/Inspector';
 import { BackgroundCommandView, StopCommandDialog, type CommandStopState } from './components/BackgroundCommand';
 import { commandLabel, commandsByToolUse } from '../../lib/background';
@@ -429,8 +430,13 @@ function FocusBody({ agent, subagentId, commandId, stops, projectName, warnAt, d
   const act = (cmd: 'agents.pause' | 'agents.resume' | 'agents.stop') => oide.invoke(cmd, { agentId: agent.id }).catch((err: unknown) => toast(ipcErrorMessage(err), 'error'));
   const readOnly = Boolean(agent.archived);
   const merged = agent.archived?.reason === 'merged';
+  const canWrite = !readOnly || merged;
   const askRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<ComposerHandle>(null);
+  const sessionRef = useRef<HTMLElement>(null);
+  const asksRef = useRef<HTMLDivElement>(null);
+  const dockRef = useRef<HTMLDivElement>(null);
+  usePhoneDock({ session: sessionRef, asks: asksRef, dock: dockRef, askId: pending?.requestId });
   // The answered card goes away with its button. The keyboard focus then goes to the message field, unless the person
   // already moved on to something else.
   const onAnswered = useCallback(() => {
@@ -446,7 +452,8 @@ function FocusBody({ agent, subagentId, commandId, stops, projectName, warnAt, d
     <>
       {/* A size container: the header and the permission prompt adapt to the session width. */}
       <main
-        className="@container flex-1 min-w-[360px] min-h-0 flex flex-col @max-[705px]/focus:min-w-0 @max-[705px]/focus:overflow-x-hidden @max-[705px]/focus:overflow-y-auto"
+        ref={sessionRef}
+        className="@container flex-1 min-w-[360px] min-h-0 flex flex-col @max-[705px]/focus:min-w-0 @max-[705px]/focus:overflow-x-hidden @max-[705px]/focus:overflow-y-auto phone:scroll-pb-28"
         onPointerDown={panels?.leave}
         onFocus={panels?.leave}
         aria-label={command ? `Background command ${commandLabel(command)}` : sub ? `Subagent ${sub.name}` : agent.title}
@@ -495,8 +502,9 @@ function FocusBody({ agent, subagentId, commandId, stops, projectName, warnAt, d
         <div aria-live="polite" className="sr-only">
           {announce}
         </div>
-        <div className="px-5 pb-4 pt-1">
-          <div className="max-w-[860px] mx-auto flex flex-col gap-2.5">
+        {/* What it asks, then the message box, 10px apart. Two boxes: on a phone the second stays in view when the session scrolls. */}
+        <div ref={asksRef} className={`px-5 phone:px-2 pt-1 ${canWrite ? '' : 'pb-1.5'}`}>
+          <div className="max-w-[860px] mx-auto flex flex-col *:mb-2.5">
             {!pending && agent.interruptedPermission && (
               <div role="note" aria-label="Unanswered permission prompt" className="flex flex-col gap-1 px-3.5 py-2.5 rounded-lg border border-warn-line bg-card text-[12.5px] leading-normal">
                 <span className="text-warn">{INTERRUPTED_PERMISSION_NOTE}</span>
@@ -531,21 +539,25 @@ function FocusBody({ agent, subagentId, commandId, stops, projectName, warnAt, d
                 {archivedResumeNote(agent, projectTrusted)}
               </div>
             )}
-            {(!readOnly || merged) && (
-            <Composer
-              ref={composerRef}
-              agentId={agent.id}
-              projectId={agent.projectId}
-              placeholder={placeholder}
-              commands={commands}
-              subagentName={sub?.name}
-              disabledReason={merged ? 'Merged. This session is read-only.' : queued ? 'It can take messages once it starts' : undefined}
-              onCompact={() => setCompactOpen(true)}
-              onCycleMode={sub ? undefined : onCycleMode}
-            />
-            )}
           </div>
         </div>
+        {canWrite && (
+          <div ref={dockRef} className="px-5 pb-4 phone:p-0 phone:sticky phone:bottom-0 phone:z-20">
+            <div className="max-w-[860px] mx-auto">
+              <Composer
+                ref={composerRef}
+                agentId={agent.id}
+                projectId={agent.projectId}
+                placeholder={placeholder}
+                commands={commands}
+                subagentName={sub?.name}
+                disabledReason={merged ? 'Merged. This session is read-only.' : queued ? 'It can take messages once it starts' : undefined}
+                onCompact={() => setCompactOpen(true)}
+                onCycleMode={sub ? undefined : onCycleMode}
+              />
+            </div>
+          </div>
+        )}
       </main>
       <Inspector
         agent={agent}

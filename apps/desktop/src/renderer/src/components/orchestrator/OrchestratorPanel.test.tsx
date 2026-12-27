@@ -32,6 +32,8 @@ const { useOrchestrator } = await import('../../stores/orchestrator');
 const { useAgents } = await import('../../stores/agents');
 const { useRouter } = await import('../../stores/router');
 const { useSettings } = await import('../../stores/settings');
+const { useVoiceIn } = await import('../../lib/voice/voiceIn');
+const { useVoiceSetup } = await import('../../lib/voice/voiceSetup');
 const { formatDay, formatResetTime } = await import('../../lib/format');
 const { agents } = await import('../../lib/mock/fixtures');
 const { useKeymapScope } = await import('../../lib/useKeymap');
@@ -534,5 +536,28 @@ describe('OrchestratorPanel: one continuous thread', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
     expect(await transcript().findByText('The first message')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+  });
+});
+
+describe('OrchestratorPanel: the microphone button', () => {
+  const row = () => screen.getByRole('textbox', { name: 'Message the orchestrator' }).parentElement!;
+  afterEach(() => {
+    useVoiceIn.setState({ state: 'idle', pressed: false });
+    useVoiceSetup.setState({ status: null });
+  });
+
+  it.each(['popover', 'sidebar'] as const)('is in the message row, also on the desktop, and turns into Stop and send (%s)', (variant) => {
+    render(<OrchestratorPanel variant={variant} />);
+    expect(within(row()).getByRole('button', { name: 'Talk to the orchestrator' })).toBeTruthy();
+    act(() => useVoiceIn.setState({ state: 'listening', pressed: true }));
+    expect(within(row()).getByRole('button', { name: 'Stop and send' })).toBeTruthy();
+    // What was typed keeps its own Send.
+    expect(within(row()).getByRole('button', { name: 'Send' })).toBeTruthy();
+  });
+
+  it('is not there where voice is not available', () => {
+    useVoiceSetup.setState({ status: { available: false } as never });
+    render(<OrchestratorPanel variant="popover" />);
+    expect(within(row()).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Send']);
   });
 });

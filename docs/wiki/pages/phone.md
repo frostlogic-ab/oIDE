@@ -9,7 +9,7 @@ which did the shared parts (`@oide/ui`); each screen's own layout is its own car
 | Question | Class variant | In code | Decides |
 | --- | --- | --- | --- |
 | Is the window narrower than 700px? | `phone:` | `usePhone()` (`renderer/src/lib/phone.ts`), `isPhone()` | size and layout |
-| Is the main pointer a finger (`pointer: coarse`)? | `touch:` | `isTouch()` | hit areas, press handling |
+| Is the main pointer a finger (`pointer: coarse`)? | `touch:` | `useTouch()` (`renderer/src/lib/phone.ts`), `isTouch()` | hit areas, press handling |
 
 Do not mix them up: a tablet has a finger and a wide window, a narrow desktop window has a mouse. The variants are in
 `packages/ui/src/tokens.css`, the same queries for code in `packages/ui/src/touch.ts` (`test/phone-rules.test.ts` keeps
@@ -45,27 +45,27 @@ may change: with a mouse at 1280px every size stays as it is on the canvas.
 it sets both variables, which size the app's root, and brings the focused field into view when the room shrinks. It ignores
 two-finger zoom, and does nothing without touch. Do not listen to `visualViewport` anywhere else.
 
+**Popups that stand on a field** (the `/` menu, the artifact picker) take `useRoomAbove` (`renderer/src/lib/roomAbove.ts`):
+the height left above them, so their list scrolls instead of leaving the window.
+
 **Dialogs.** `Dialog` fits the visible window: title and footer always show, the body scrolls. On `phone:` it takes the full
-width, 8px from the edges, whatever its `width` or its minimum size (Sketch has one). Put the actions in `footer`, not at the end of the body.
+width, 8px from the edges, whatever its `width` or its minimum size. Sketch covers the whole visible window. Put the actions in `footer`, not at the end of the body.
 
 ## Side panels are sheets
 
 A panel (`ResizableAside`) has a minimum width that a phone does not have. With its `sheet` prop it is, on a phone only, a sheet
 over the screen area (between top bar, navigation and status bar): full width, a title, a 44px Close, its own scrolling, no
-resize handle. Closed, it is hidden and stays mounted. Without the prop the panel is what it always was. Source control is the
-example:
+resize handle. Closed, it is hidden and stays mounted. Without the prop the panel is what it always was. The Marketplace's
+details are the example:
 
 ```tsx
-const [sideOpen, setSideOpen] = useState(false);
+const [detailsOpen, setDetailsOpen] = useState(false);
 
-<main className={cn('flex-1 px-6 py-5', MAIN_MIN_CLASS)}>
-  {/* Only a phone needs a way in: elsewhere the panel is beside main. */}
-  <span className="hidden phone:flex">
-    <Button aria-haspopup="dialog" aria-expanded={sideOpen} onClick={() => setSideOpen(true)}>Needs you</Button>
-  </span>
-</main>
-<ResizableAside panel={PANELS.sourceControlSide} aria-label="Needs you" className="flex flex-col gap-3 px-4"
-  sheet={{ open: sideOpen, onClose: () => setSideOpen(false), title: 'Needs you' }}>
+// Only on a phone: elsewhere the panel is beside main, and a window made narrow later must not open a sheet.
+const select = (item) => { …; if (isPhone()) setDetailsOpen(true); };
+
+<ResizableAside panel={PANELS.marketplaceDetails} aria-label="Extension details" className="flex flex-col gap-4 px-4"
+  sheet={{ open: detailsOpen, onClose: () => setDetailsOpen(false), title: 'Extension details' }}>
 ```
 
 - **The screen owns `open`.** Close, Esc and Back only call `onClose`. A panel that exists only while something is picked (a
@@ -76,6 +76,9 @@ const [sideOpen, setSideOpen] = useState(false);
   (844px wide is not `phone:`). `ResizableAside` keeps the same elements. So pass `sheet` always, not only on a phone.
 - With `sheet` the content sits in one more box. On a phone that box has your `className` and scrolls; elsewhere it is
   `display: contents`. Classes that pick direct children of the `<aside>` (`*:`, `[&>…]`) do not reach them.
+- **A panel that is what people come for is no sheet.** [Source control](screen-source-control.md#on-a-phone) puts its panel above
+  main in one scrolling column: a flex box around both that is `phone:flex-col phone:overflow-y-auto`, `phone:flex-none!
+  phone:w-full! phone:min-w-0!` on the panel (they beat its own width), `handleClassName="phone:hidden"`.
 - Focus goes to the sheet, Tab stays in it, and it returns to what opened it (`lib/useSheet.ts`).
 
 **Back closes what is open.** The router keeps its routes in memory, so the browser's Back leaves oIDE. `useBackStep(open, close)`
@@ -126,4 +129,5 @@ need their own `--output`.
 
 `phone-controls.spec.ts` covers the shared parts, and their desktop sizes with a mouse. From `apps/desktop`, after
 `pnpm run build:web`: `pnpm exec playwright test e2e/phone-controls.spec.ts`.
-`phone-sheets.spec.ts` covers sheets and Back on Source control, and its panel at 1280px.
+`phone-sheets.spec.ts` covers sheets and Back on the Marketplace's details, and that panel at 1280px.
+`phone-source-control.spec.ts` covers [Source control](screen-source-control.md#on-a-phone).

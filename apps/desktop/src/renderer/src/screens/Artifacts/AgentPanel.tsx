@@ -108,6 +108,7 @@ import { Streaming } from '../Focus/components/Streaming';
 import { Transcript } from '../Focus/components/Transcript';
 import { clearDraft, getDraft, getFirstMessageDraft, setDraft, setFirstMessageDraft } from '../Focus/composerDrafts';
 import { DEFAULT_SLASH_COMMANDS, MODE_LABEL, modeChoices, nextMode, type ModeChoice, type ModeOptions } from '../Focus/model/focus';
+import { enterSends } from '../../lib/enterKey';
 import { isImeComposing } from '../../lib/ime';
 import { loadOlder, useFocusHistory, useTranscriptHistory } from '../Focus/model/history';
 import { buildRows, eventsFor, groupByParent, reportedSlashCommands } from '../Focus/model/transcript';
@@ -1683,7 +1684,7 @@ function StartAgent({
                 onChange={(e) => setText(e.target.value)}
                 onPaste={atts.onPaste}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.shiftKey && !isImeComposing(e)) {
+                  if (enterSends(e) && !isImeComposing(e)) {
                     e.preventDefault();
                     if (canSend) sendText();
                   }
@@ -1704,7 +1705,7 @@ function StartAgent({
                     title="Attach artifact"
                     disabled={busy !== null || artifacts.length >= MESSAGE_ARTIFACT_LIMIT}
                     onClick={() => setPickerOpen((o) => !o)}
-                    className="w-[30px] h-[30px] shrink-0 rounded-[7px] border border-line-3 bg-transparent text-ink-2 flex items-center justify-center hover:bg-raised disabled:opacity-50"
+                    className="w-[30px] h-[30px] touch:w-11 touch:h-11 shrink-0 rounded-[7px] border border-line-3 bg-transparent text-ink-2 flex items-center justify-center hover:bg-raised disabled:opacity-50"
                   >
                     <Icon name="artifacts" size={14} />
                   </button>
@@ -1715,7 +1716,7 @@ function StartAgent({
                   title="Start the agent (Enter)"
                   disabled={!canSend}
                   onClick={sendText}
-                  className={cn(COMPACT_COMPOSER.send, 'w-8 h-8 shrink-0 rounded-md border-0 bg-accent text-on-accent flex items-center justify-center hover:brightness-110 disabled:opacity-50')}
+                  className={cn(COMPACT_COMPOSER.send, 'w-8 h-8 touch:w-11 touch:h-11 shrink-0 rounded-md border-0 bg-accent text-on-accent flex items-center justify-center hover:brightness-110 disabled:opacity-50')}
                 >
                   <Icon name="arrow-up" size={18} />
                 </button>

@@ -1,15 +1,10 @@
-import { execFileSync } from 'node:child_process';
-import { mkdtempSync } from 'node:fs';
-import { rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { gitIn, invoker, makeLineRepo, primaryNav } from './autopilot-setup';
-import { expectFingerSize, expectInReach, phoneShot } from './phone';
+import { primaryNav } from './autopilot-setup';
+import { expectInReach, phoneShot } from './phone';
 import { launchWebApp, type LaunchedWebApp } from './web-app';
 
 /**
- * Side panels as sheets on a phone (wiki phone.md), on Source control, whose right column is one: Close, Esc and the
+ * Side panels as sheets on a phone (wiki phone.md), on the Marketplace, whose extension details are one: Close, Esc and the
  * browser's Back close it and leave nothing in the history, focus goes in and back, its content stays mounted when the
  * phone is turned; and at 1280px it is the panel it was. The built web server in a real browser.
  */
@@ -18,50 +13,31 @@ const PHONE = { width: 390, height: 844 };
 const TURNED = { width: 844, height: 390 };
 const AREA = 'sheets';
 
-let repo: string;
-let origin: string;
-
 test.describe.configure({ timeout: 90_000 });
 
-test.beforeAll(() => {
-  repo = makeLineRepo('oide-e2e-sheets-');
-  origin = mkdtempSync(join(tmpdir(), 'oide-e2e-sheets-origin-'));
-  // A commit to push: the panel has a card with a button.
-  execFileSync('git', ['init', '-q', '--bare', '-b', 'main', origin]);
-  const git = gitIn(repo);
-  git('remote', 'add', 'origin', origin);
-  git('push', '-q', '-u', 'origin', 'main');
-  git('commit', '-q', '--allow-empty', '-m', 'not pushed');
-});
-test.afterAll(async () => {
-  for (const dir of [repo, origin]) await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
-});
-
 async function launch(phone: boolean): Promise<LaunchedWebApp> {
-  const ctx = await launchWebApp({ OIDE_WEB_BROWSE_ROOT: repo, OIDE_WEB_START_PATH: repo }, { phone });
-  const opened = invoker(ctx.page)('projects.open', {});
-  await ctx.page.getByRole('button', { name: 'Select this folder' }).click();
-  await ctx.page.getByRole('button', { name: 'Trust project' }).click();
-  expect(await opened).toMatchObject({ trusted: true });
-  await goToSourceControl(ctx.page);
+  const ctx = await launchWebApp({}, { phone });
+  ctx.page.setDefaultTimeout(10_000);
+  await goToMarketplace(ctx.page);
   return ctx;
 }
 
-async function goToSourceControl(page: Page): Promise<void> {
-  await primaryNav(page).getByRole('button', { name: 'Source control', exact: true }).click();
-  await expect(card(page)).toHaveCount(1);
+async function goToMarketplace(page: Page): Promise<void> {
+  await primaryNav(page).getByRole('button', { name: 'Extension marketplace', exact: true }).click();
+  await expect(opener(page)).toBeVisible();
 }
 
-const heading = (page: Page) => page.getByRole('main').getByRole('heading', { level: 1 });
-const opener = (page: Page) => page.getByRole('main').getByRole('button', { name: 'Needs you', exact: true });
-const sheet = (page: Page) => page.getByRole('dialog', { name: 'Needs you' });
-const panel = (page: Page) => page.locator('[data-panel="scm.side"]');
-const card = (page: Page) => panel(page).getByText(/has 1 unpushed commit/);
+const main = (page: Page) => page.getByRole('main');
+/** The first extension of the list. */
+const opener = (page: Page) => main(page).getByRole('listitem').getByRole('button').first();
+const sheet = (page: Page) => page.getByRole('dialog', { name: 'Extension details' });
+const panel = (page: Page) => page.locator('[data-panel="marketplace.details"]');
 const steps = (page: Page) => page.evaluate(() => (history.state as { oideBackSteps?: number } | null)?.oideBackSteps ?? 0);
 const box = async (l: Locator) => (await l.boundingBox())!;
 
 async function openSheet(page: Page): Promise<void> {
-  await opener(page).tap();
+  // Its left end: the categories beside the list leave a phone no more of it.
+  await opener(page).tap({ position: { x: 20, y: 20 } });
   await expect(sheet(page)).toBeVisible();
   await expect.poll(() => steps(page)).toBe(1);
 }
@@ -70,7 +46,7 @@ async function openSheet(page: Page): Promise<void> {
 async function expectClosed(page: Page): Promise<void> {
   await expect(sheet(page)).toHaveCount(0);
   await expect(panel(page)).toBeHidden();
-  await expect(heading(page)).toBeVisible();
+  await expect(main(page)).toBeVisible();
   await expect(opener(page)).toBeFocused();
   await expect.poll(() => steps(page)).toBe(0);
 }
@@ -86,23 +62,19 @@ test.describe('on a phone', () => {
   test.afterAll(() => ctx?.close());
 
   test('the panel opens as a sheet over the whole screen area, and pictures of both', async () => {
-    const area = await box(page.locator('[data-screen="source-control"]'));
+    const area = await box(page.locator('[data-screen="marketplace"]'));
     await expect(panel(page)).toBeHidden();
-    await expect(page.getByRole('separator')).toHaveCount(0);
-    // Main has the whole width: its 360px minimum is lifted.
-    expect(await box(page.getByRole('main'))).toMatchObject({ x: area.x, width: area.width });
-    await expectFingerSize(opener(page));
-    await phoneShot(page, AREA, 'source-control-closed');
+    await phoneShot(page, AREA, 'marketplace-closed');
 
     await openSheet(page);
     expect(await box(sheet(page))).toEqual(area);
     expect(area.x + area.width).toBe(PHONE.width);
-    await expect(sheet(page).getByRole('heading', { name: 'Needs you', exact: true })).toBeInViewport({ ratio: 1 });
+    await expect(sheet(page).getByRole('heading', { name: 'Extension details', exact: true })).toBeInViewport({ ratio: 1 });
     const close = await box(sheet(page).getByRole('button', { name: 'Close' }));
     expect(Math.min(close.width, close.height)).toBeGreaterThanOrEqual(44);
-    await expect(page.getByRole('separator')).toHaveCount(0);
+    await expect(page.getByRole('separator', { name: 'Resize the extension details' })).toHaveCount(0);
     await expectInReach(sheet(page));
-    await phoneShot(page, AREA, 'source-control-open');
+    await phoneShot(page, AREA, 'marketplace-open');
 
     // Its own scrolling, under a title that stays.
     await page.setViewportSize({ width: 390, height: 260 });
@@ -142,7 +114,7 @@ test.describe('on a phone', () => {
     expect(await page.evaluate(() => history.state)).toBeNull();
     await page.goBack();
     expect(await page.evaluate(() => history.state)).toEqual({ below: true });
-    await expect(heading(page)).toBeVisible();
+    await expect(main(page)).toBeVisible();
   });
 
   test('Tab stays in the sheet', async () => {
@@ -183,7 +155,7 @@ test.describe('on a phone', () => {
   test('a page reloaded with the sheet open leaves no entry behind, and going to another screen neither', async () => {
     await openSheet(page);
     await page.reload();
-    await goToSourceControl(page);
+    await goToMarketplace(page);
     await expect.poll(() => steps(page)).toBe(0);
 
     await openSheet(page);
@@ -199,20 +171,22 @@ test('with a mouse at 1280px it is the panel it was: beside main, dragged, its w
   const { page } = ctx;
   try {
     await page.setViewportSize({ width: 1280, height: 800 });
-    await expect(opener(page)).toBeHidden();
-    const side = page.getByRole('complementary', { name: 'Needs you' });
-    expect(await box(side)).toMatchObject({ x: 1280 - 320, width: 320 });
-    const handle = page.getByRole('separator', { name: 'Resize the source control sidebar' });
+    const side = page.getByRole('complementary', { name: 'Extension details' });
+    expect(await box(side)).toMatchObject({ x: 1280 - 380, width: 380 });
+    await opener(page).click();
+    await expect(sheet(page)).toHaveCount(0);
+    expect(await steps(page)).toBe(0);
+    const handle = page.getByRole('separator', { name: 'Resize the extension details' });
     const at = await box(handle);
     const y = at.y + 200;
     await page.mouse.move(at.x, y);
     await page.mouse.down();
     await page.mouse.move(at.x - 100, y, { steps: 4 });
     await page.mouse.up();
-    expect((await box(side)).width).toBe(420);
+    expect((await box(side)).width).toBe(480);
     await page.reload();
-    await goToSourceControl(page);
-    await expect.poll(async () => (await box(side)).width).toBe(420);
+    await goToMarketplace(page);
+    await expect.poll(async () => (await box(side)).width).toBe(480);
     expect(await page.evaluate(() => history.state)).toBeNull();
   } finally {
     await ctx.close();

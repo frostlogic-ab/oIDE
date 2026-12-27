@@ -17,7 +17,7 @@ import {
 } from '@oide/protocol';
 import { normalizeCombo, comboFromEvent, type KeyEventLike } from '../keymap';
 import { chooseMicrophone, fallbackNotice, isMissingMicrophone, openChosenMicrophone, type ListedMicrophone, type MicrophoneChoice, type OpenedMicrophone } from './chooseMicrophone';
-import { listMicrophones, microphoneNeedsHttps, openMicrophone, type MicrophoneStream } from './microphone';
+import { listMicrophones, microphoneNeedsHttps, openMicrophone, prepareAudio, type MicrophoneStream, type OpenMicrophoneOptions } from './microphone';
 import { connectionLostLine, VOICE_LOST, VOICE_MAYBE_LOST } from '../web/voiceQueue';
 
 /**
@@ -29,6 +29,8 @@ import { connectionLostLine, VOICE_LOST, VOICE_MAYBE_LOST } from '../web/voiceQu
  *   `pressSends`; with a cloud voice main is then told when a press is a hold, `voice.hold`). Esc drops what was heard. While no oIDE window has
  *   focus, main's global shortcut sends `toggle` (a tap). A press while a tapped request is being transcribed starts
  *   the next request; main still sends the earlier one.
+ * - **The microphone button** (`tap`) is a tap of its own: one press listens, the next one sends (`send`), and the pill's
+ *   Send and Cancel do the same without a keyboard. On a touch device a page in the background never listens (`leave`).
  * - **Wake word** (off by default). Only while it is on does the microphone stay open between pushes; with it off,
  *   the microphone opens on a press and closes when the session ends.
  * - **The microphone fails.** One that does not open within `MIC_OPEN_MS` is given up on (its stream is closed if it
@@ -53,6 +55,9 @@ export const TAP_MS = 300;
 /** How long a press waits for the microphone to open. */
 export const MIC_OPEN_MS = 8000;
 
+/** A wake word session replaced this soon after its tab got the focus lost to a request sent before the server knew of the focus. */
+export const WAKE_FOCUS_MS = 2000;
+
 /** With the wake word on, a lost microphone is reopened on its own at most once in this time (never in a loop). */
 export const MIC_REOPEN_MS = 60_000;
 
@@ -68,10 +73,15 @@ export const WAKE_STOPPED = 'The connection to the oIDE server is too bad to lis
 /** Web mode: another tab, maybe someone else's, took the one microphone slot from a push or a tap. */
 export const OTHER_TAB_LISTENS = 'Another oIDE tab started listening, so what you said here was not sent.';
 
+/** A touch device: the page went to the background (another app, a locked phone) while it listened. */
+export const LEFT_THE_PAGE = 'oIDE stopped listening when you left the page, so what you said was not sent.';
+
 export interface VoiceInView {
   state: VoiceState;
   /** A press waits for the microphone and main's session: it does not listen yet. */
   opening: boolean;
+  /** A press started what it listens to (not the wake word): Send and Cancel act on it. */
+  pressed: boolean;
   /** What was heard so far of the utterance. */
   partial: string;
   /** Tapped with "When I press again": only the next press sends, so the pill says how. */
@@ -102,6 +112,7 @@ export interface VoiceInView {
 export const useVoiceIn = create<VoiceInView>()(() => ({
   state: 'idle',
   opening: false,
+  pressed: false,
   partial: '',
   pressSends: false,
   spoken: 0,
@@ -125,7 +136,9 @@ export interface VoiceInDeps {
   bridge: Bridge;
   /** Settings › Orchestrator, or null before settings load. */
   settings(): OrchestratorSettings | null;
-  openMicrophone(o: { deviceId?: string }): Promise<MicrophoneStream>;
+  openMicrophone(o: OpenMicrophoneOptions): Promise<MicrophoneStream>;
+  /** Web mode: the audio context, made in the press itself (Safari starts one only then). */
+  prepareAudio?(): AudioContext | undefined;
   listMicrophones(): Promise<readonly ListedMicrophone[]>;
   isMac: boolean;
   /** Web mode: the microphone is guarded by the browser, and other tabs may be other people's. */
@@ -193,6 +206,10 @@ export class VoiceInController {
   private wakeWanted = false;
   /** The wake word was asked for again (the tab got the focus) while its session was still being opened. */
   private wakeAgain = false;
+  /** Web mode: when this tab last got the focus. */
+  private focusedAt = -Infinity;
+  /** A touch device's page is in the background: nothing opens the microphone (`leave`). */
+  private away = false;
   /** How many `model` events came. */
   private modelEvents = 0;
 
@@ -262,6 +279,17 @@ export class VoiceInController {
     else void this.start('toggle', { press: 'global' });
   }
 
+  /** A tap on the microphone button: listen, or end and send what a press started. */
+  tap(): void {
+    if (this.listening()) this.endByPress('button');
+    else void this.start('toggle', { press: 'button' });
+  }
+
+  /** The pill's Send. Unlike a tap it never starts to listen, also when the request just ended at a pause. */
+  send(): void {
+    if (this.listening()) this.endByPress('button');
+  }
+
   /** Esc: drop what was heard; nothing is sent. Also just after the key was let go, while it is transcribed. */
   cancel(): boolean {
     const s = this.session;
@@ -315,15 +343,21 @@ export class VoiceInController {
     useVoiceIn.setState({ needsModel: false, declined: true });
   }
 
+  /** Web mode: this tab got the focus, so the wake word listens here. */
+  async focused(): Promise<void> {
+    this.focusedAt = this.d.now();
+    await this.syncWake();
+  }
+
   /** Open or close the wake word's always-open session to match settings (on settings change). */
-  async syncWake(): Promise<void> {
+  async syncWake({ keepError = false }: { keepError?: boolean } = {}): Promise<void> {
     const o = this.d.settings();
     if (o?.enabled && useVoiceIn.getState().error === VOICE_PRESS_LINES.off) useVoiceIn.setState({ error: null });
     // The wake word is spotted on the device in every voice mode (with a cloud voice, only what follows it is sent).
-    const want = !!o && o.enabled && o.wakeWord && useVoiceIn.getState().model?.installed === true && !this.d.needsHttps?.();
+    const want = !!o && o.enabled && o.wakeWord && useVoiceIn.getState().model?.installed === true && !this.d.needsHttps?.() && !this.away;
     this.wakeWanted = want;
     const s = this.session;
-    if (want && !s) await this.start('wake');
+    if (want && !s) await this.start('wake', { keepError });
     // The server may refuse the session under way because it does not know yet that this tab got the focus.
     else if (want && s?.trigger === 'wake' && !s.id) this.wakeAgain = true;
     else if (!want && s?.trigger === 'wake') await this.stop(true);
@@ -350,6 +384,29 @@ export class VoiceInController {
     if (s) this.lose(s, this.spotting(s) ? undefined : s.transcribing ? VOICE_MAYBE_LOST : VOICE_LOST);
     if (this.finishing) this.lose(this.finishing, VOICE_MAYBE_LOST);
     if (useVoiceIn.getState().waiting) useVoiceIn.setState({ waiting: false, error: VOICE_LOST });
+  }
+
+  /**
+   * A touch device's page went to the background. The microphone closes at once: a request that is still being spoken is
+   * dropped, and the line says so on return; one that is already being transcribed was complete, so it is still sent.
+   */
+  leave(): void {
+    this.away = true;
+    this.wakeWanted = false;
+    const s = this.session;
+    if (s?.transcribing && s.trigger !== 'wake') void this.stop(false);
+    else if (s) {
+      this.settle(s, 'cancelled');
+      this.lose(s, this.spotting(s) ? undefined : LEFT_THE_PAGE);
+    }
+    this.closeMic();
+  }
+
+  /** The page is in front again: the wake word may listen, and what `leave` said stays. */
+  async comeBack(): Promise<void> {
+    if (!this.away) return;
+    this.away = false;
+    await this.syncWake({ keepError: true });
   }
 
   /** Web mode: the event stream is back. What the model's status did meanwhile was missed. */
@@ -528,7 +585,7 @@ export class VoiceInController {
     const s: Session = { id: undefined, trigger, press, queued: [], queuedSamples: 0, ended: false, transcribing: false, cancelled: false };
     this.session = s;
     this.wakeAgain = false;
-    useVoiceIn.setState({ opening: !!press, partial: '', spoken: 0, pressSends: trigger === 'toggle' && this.pressSends(), needsModel: false, ...(keepError ? {} : { error: null, notices: [] }) });
+    useVoiceIn.setState({ opening: !!press, pressed: !!press, partial: '', spoken: 0, pressSends: trigger === 'toggle' && this.pressSends(), needsModel: false, ...(keepError ? {} : { error: null, notices: [] }) });
     try {
       await this.ensureMic();
       // Ended while the microphone was opening: `openMic` kept the stream only if another session uses it.
@@ -600,6 +657,8 @@ export class VoiceInController {
     this.session = undefined;
     // Main may never hear of it (the microphone was still opening), so no `idle` comes for it.
     if (!s.id) useVoiceIn.setState({ state: 'idle', opening: false });
+    // Shown at once, not when main has answered: over a slow connection a second press would come before that.
+    else useVoiceIn.setState(cancel ? { state: 'idle', partial: '', spoken: 0 } : { state: 'transcribing' });
     this.settle(s, 'cancelled');
     if (s.id && cancel) this.own.delete(s.id);
     if (!cancel) this.finishing = s;
@@ -661,7 +720,19 @@ export class VoiceInController {
   private async openChoice(): Promise<ChoiceOpened | null> {
     const choice = this.choice();
     if (this.mic && this.micIsFallback && this.micFor.includes(choice.id) && chooseMicrophone(choice, await this.d.listMicrophones()).kind !== 'chosen') return null;
-    return { choice, ...(await openChosenMicrophone(choice, { open: (o) => this.d.openMicrophone(o), list: () => this.d.listMicrophones() })) };
+    // Only for a press: the wake word starts with none to use.
+    let audio = this.session?.press ? this.d.prepareAudio?.() : undefined;
+    const take = () => {
+      const ctx = audio;
+      audio = undefined;
+      return ctx;
+    };
+    try {
+      return { choice, ...(await openChosenMicrophone(choice, { open: (o) => this.d.openMicrophone({ ...o, audio: take }), list: () => this.d.listMicrophones() })) };
+    } finally {
+      // No microphone came to use it.
+      void take()?.close().catch(() => undefined);
+    }
   }
 
   private useMic({ mic, choice, fallback, save }: ChoiceOpened): void {
@@ -801,8 +872,15 @@ export class VoiceInController {
           // Main ended it (a toggle sent or timed out, an engine error) or gave the microphone slot to another
           // session, maybe in another window: close this window's microphone. Only after an ordinary end does the
           // wake word's session come back here; a replaced window leaves the slot to the one that took it.
-          if (e.reason === 'replaced') this.closeMic();
-          else void this.afterSession(s);
+          if (e.reason === 'replaced') {
+            this.closeMic();
+            // Another tab asked for the wake word before the server heard that this one got the focus: ask once more. The
+            // server refuses it when that tab has the focus or a request.
+            if (s.trigger === 'wake' && this.wakeWanted && this.d.now() - this.focusedAt < WAKE_FOCUS_MS) {
+              this.focusedAt = -Infinity;
+              void this.start('wake', { keepError: true });
+            }
+          } else void this.afterSession(s);
         }
         return;
       case 'toggle':
@@ -877,7 +955,7 @@ function toBase64(bytes: Uint8Array): string {
 export let voiceIn: VoiceInController | undefined;
 
 export function connectVoiceIn(d: Omit<VoiceInDeps, 'openMicrophone' | 'listMicrophones'> & Partial<Pick<VoiceInDeps, 'openMicrophone' | 'listMicrophones'>>): () => void {
-  const c = new VoiceInController({ openMicrophone: (o) => openMicrophone(o), listMicrophones, ...(d.web ? { needsHttps: microphoneNeedsHttps } : {}), ...d });
+  const c = new VoiceInController({ openMicrophone: (o) => openMicrophone(o), listMicrophones, ...(d.web ? { needsHttps: microphoneNeedsHttps, prepareAudio: () => prepareAudio() } : {}), ...d });
   voiceIn = c;
   const off = c.connect();
   return () => {

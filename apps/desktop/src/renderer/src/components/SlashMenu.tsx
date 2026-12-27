@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useRoomAbove } from '../lib/roomAbove';
 import { filterSlashItems, slashItems, type SlashItem } from '../lib/slash';
 
 /** Rows moved by PageUp / PageDown. */
@@ -115,10 +116,13 @@ export function useSlashMenu({ text, commands, onPick }: { text: string; command
  * The `/` popup (Focus composer). One fixed-height row per command: the name in mono, truncated
  * with the full command in the row's tooltip, the description right-aligned and truncated. Built-in
  * CLI commands first, then skills, plugins and one group per MCP server. Capped at 320 px; the active
- * row is kept in view. Mouse: hover moves the highlight, click picks.
+ * row is kept in view. Mouse: hover moves the highlight, click picks. By touch the rows are 44px and the key hints go;
+ * it takes only the height above the message box.
  */
 export function SlashMenu({ menu, className }: { menu: SlashMenuState; className?: string }) {
   const listRef = useRef<HTMLDivElement>(null);
+  const boxRef = useRef<HTMLDivElement>(null);
+  const maxHeight = useRoomAbove(boxRef, menu.open);
   const { items, active } = menu;
 
   useEffect(() => {
@@ -142,12 +146,12 @@ export function SlashMenu({ menu, className }: { menu: SlashMenuState; className
   const count = items.length === menu.total ? `${menu.total} ${menu.total === 1 ? 'command' : 'commands'}` : `${items.length} of ${menu.total}`;
 
   return (
-    <div className={`absolute bottom-[calc(100%+6px)] left-0 right-0 z-30 flex flex-col overflow-hidden rounded-[10px] border border-line-3 bg-card shadow-dialog ${className ?? ''}`}>
+    <div ref={boxRef} style={{ maxHeight }} className={`absolute bottom-[calc(100%+6px)] left-0 right-0 phone:left-2 phone:right-2 z-30 flex flex-col overflow-hidden rounded-[10px] border border-line-3 bg-card shadow-dialog ${className ?? ''}`}>
       <div className="flex items-center justify-between gap-3 h-7 shrink-0 px-3 border-b border-line-2 text-[11px] text-ink-3">
         <span className="font-semibold tracking-[0.08em] uppercase">Commands</span>
         <span aria-live="polite">{count}</span>
       </div>
-      <div ref={listRef} id={menu.listId} role="listbox" aria-label="Commands" className="max-h-[264px] overflow-y-auto overscroll-contain py-1">
+      <div ref={listRef} id={menu.listId} role="listbox" aria-label="Commands" className="max-h-[264px] min-h-0 overflow-y-auto overscroll-contain py-1">
         {groups.map((g) => (
           <div key={g.key} role="group" aria-labelledby={`${menu.listId}-${g.key}`}>
             <div id={`${menu.listId}-${g.key}`} role="presentation" className="h-6 flex items-center px-3 text-[10.5px] font-semibold tracking-[0.08em] uppercase text-ink-4 truncate">
@@ -166,7 +170,7 @@ export function SlashMenu({ menu, className }: { menu: SlashMenuState; className
                   menu.pick(item);
                 }}
                 onMouseMove={() => index !== active && menu.setActive(index)}
-                className={`flex items-center gap-3 h-7 px-3 cursor-pointer whitespace-nowrap overflow-hidden ${index === active ? 'bg-selected' : ''}`}
+                className={`flex items-center gap-3 h-7 touch:h-11 px-3 cursor-pointer whitespace-nowrap overflow-hidden ${index === active ? 'bg-selected' : ''}`}
               >
                 <span className="min-w-0 shrink truncate font-mono text-[12px] text-ink">{item.label}</span>
                 {item.description && <span className="ml-auto min-w-0 max-w-[60%] shrink-[2] truncate text-right text-[12px] text-ink-3">{item.description}</span>}
@@ -175,7 +179,7 @@ export function SlashMenu({ menu, className }: { menu: SlashMenuState; className
           </div>
         ))}
       </div>
-      <div className="flex items-center gap-3 h-[26px] shrink-0 px-3 border-t border-line-2 text-[11px] text-ink-4" aria-hidden="true">
+      <div className="flex touch:hidden items-center gap-3 h-[26px] shrink-0 px-3 border-t border-line-2 text-[11px] text-ink-4" aria-hidden="true">
         <span>↑ ↓ move</span>
         <span>Enter or Tab insert</span>
         <span>Esc close</span>

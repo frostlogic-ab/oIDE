@@ -112,8 +112,13 @@ the request runs in the background, and your next request drives the tab you ask
 ## Use the microphone (HTTPS)
 
 You can talk to the orchestrator from the browser. Hold its button in the top bar, or `Ctrl+Space`, speak, and let
-go to send. A tap starts listening and a pause sends; Esc drops what you said. The first time, press **Set up** on
+go to send. A tap on the shortcut starts listening and a pause sends; Esc drops what you said. The first time, press **Set up** on
 **Set up voice** (about 315 MB, downloaded once to the server), and allow the microphone when the browser asks.
+
+**On a phone or a tablet**, tap the microphone button beside the orchestrator's button in the top bar. It turns into a Stop button
+while it listens. A pause sends what you said, and so do **Stop** and **Send**; **Cancel** drops it. The same button is in the
+orchestrator's chat, also on a computer. If you go to another app or lock the phone while you speak, oIDE stops listening and
+sends nothing. A phone needs oIDE at an https:// address:
 
 **Browsers give the microphone only to pages on HTTPS or on localhost.** On an address like `http://my-server:8080`
 a press says so. Typing and spoken replies still work there. You have two ways to get it:
@@ -149,7 +154,9 @@ What to know:
   were saying is not sent. The tab says so.
 - **A bad connection.** If the connection drops or is too slow while you speak, nothing is sent and oIDE says so. The
   same goes for a tab you close while you speak.
-- **If you refused the microphone**, allow it again in the browser's settings for this site.
+- **If you refused the microphone**, allow it again in the browser's settings for this site. On an
+  iPhone that is the page menu in Safari's address bar › Website Settings › Microphone; in Chrome on Android it is the icon left of
+  the address › Permissions.
 - The shortcut works while the page has the focus: not from another app, and not with the focus inside a preview.
 
 ## Use a cloud voice
@@ -172,7 +179,8 @@ Voice mode**, pick one, paste the key and press **Save key**. Usage is billed to
 
 - Desktop notifications.
 - Reveal in file manager and Open logs folder.
-- Dropping files from your computer onto a prompt. Use Attach file, which picks a file on the server.
+- Dropping files other than images from your computer onto a prompt. Attach file picks a file on the server. For an image
+  on your phone or computer, use **Photo from this device** beside it.
 - Grid thumbnails of designs.
 - Automatic updates. Rebuild the image to update.
 - Telemetry and crash reports. Nothing is started, asked or sent.

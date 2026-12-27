@@ -38,15 +38,19 @@ async function safe<T>(p: Promise<T>, fallback: T, errors: string[]): Promise<T>
   }
 }
 
-const inflight = new Map<string, Promise<void>>();
+/** `again`: git changed while a load ran, which may have read it before; one more load follows. */
+const inflight = new Map<string, { done: Promise<void>; again: boolean }>();
 
 export const useGit = create<GitState>()((set, get) => ({
   byProject: {},
   patch: (projectId, patch) => set({ byProject: { ...get().byProject, [projectId]: { ...(get().byProject[projectId] ?? EMPTY), ...patch } } }),
   load: (projectId) => {
     const running = inflight.get(projectId);
-    if (running) return running;
-    const p = (async () => {
+    if (running) {
+      running.again = true;
+      return running.done;
+    }
+    const done = (async () => {
       get().patch(projectId, { loading: true });
       const errors: string[] = [];
       const [sync, worktrees, log, overlaps, pr] = await Promise.all([
@@ -67,9 +71,13 @@ export const useGit = create<GitState>()((set, get) => ({
         error: errors[0],
         loadedAt: Date.now(),
       });
-    })().finally(() => inflight.delete(projectId));
-    inflight.set(projectId, p);
-    return p;
+    })().finally(() => {
+      const again = inflight.get(projectId)?.again;
+      inflight.delete(projectId);
+      return again ? get().load(projectId) : undefined;
+    });
+    inflight.set(projectId, { done, again: false });
+    return done;
   },
 }));
 
