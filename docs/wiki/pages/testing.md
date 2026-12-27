@@ -334,7 +334,24 @@ Electron has no true headless mode; `apps/desktop/src/main/hidden-windows.ts` cr
 out of the taskbar, turns `show`/`focus`/`restore`/`maximize`/`flashFrame` into no-ops on them, and adds
 Chromium switches (no background throttling, no occlusion tracking) so a hidden window keeps rendering and
 Playwright can drive it (`document.visibilityState` stays `visible`). `OIDE_E2E_HEADED=1 pnpm e2e` shows the
-windows again, for watching or debugging a test. On Linux CI the run still needs a display (xvfb).
+windows again, for watching or debugging a test. On Linux without a display see
+[below](#linux-server-without-a-display); CI runs under `xvfb-run`.
+
+### Linux server without a display
+
+With no `DISPLAY` or `WAYLAND_DISPLAY`, `launchApp` starts Electron with `--ozone-platform=headless`, Chromium's own
+headless display, so e2e specs and `page.screenshot()` work over SSH and for agents on a server **without Xvfb**.
+To look at your work, from `apps/desktop`: `pnpm run build:web`, then a spec by its path (`pnpm exec playwright test
+e2e/smoke.spec.ts` writes `test-results/wall-frame.png`), or a spec of your own that calls `launchApp()` and
+`page.screenshot({ path })`; read the PNG. Save it inside the worktree (`apps/desktop/test-results/` is git-ignored),
+never in `/tmp`: oIDE shows the person only images inside the agent's working folder. `launchWebApp()` does the same for web mode in the machine's own Chrome.
+
+Xvfb is needed only for `OIDE_E2E_HEADED=1`, for `pnpm dev`, and to run exactly as CI does (`xvfb-run -a pnpm exec
+playwright test <path>`). On Ubuntu 24.04 (needs root; the emoji font is the one the Docker image has too):
+`sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb xauth fonts-noto-color-emoji`.
+A minimal server may also lack Electron's own libraries: `ldd node_modules/electron/dist/electron | grep "not found"`
+(from the repo root) lists them. Ubuntu 24.04 blocks Chromium's sandbox for unpackaged binaries, so `launchApp` passes
+`--no-sandbox` on Linux. With no keyring the app shows its "Secure storage is not available" notice: expected.
 
 **One app per spec file, so UI state carries over.** A spec launches the app once (`beforeAll`), and its
 tests share it; a retry runs in a fresh app. A state the app keeps while it runs (the Layers panel stays

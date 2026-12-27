@@ -47,8 +47,10 @@ export async function launchApp(extraEnv: Record<string, string> = {}, opts: { u
   // Windows stay off the desktop (no pop-ups, no stolen focus; main/hidden-windows.ts). OIDE_E2E_HEADED=1 shows them.
   if (process.env.OIDE_E2E_HEADED !== '1') env.OIDE_E2E_HIDDEN = '1';
   Object.assign(env, extraEnv);
+  // A server with no X or Wayland display: Chromium's own headless display, so no Xvfb is needed. Headed keeps the error.
+  const noDisplay = process.platform === 'linux' && !env.DISPLAY && !env.WAYLAND_DISPLAY && process.env.OIDE_E2E_HEADED !== '1';
   const app = await electron.launch({
-    args: [join(appDir, 'out/main/index.js'), ...(process.platform === 'linux' ? ['--no-sandbox'] : []), ...(opts.args ?? [])],
+    args: [join(appDir, 'out/main/index.js'), ...(process.platform === 'linux' ? ['--no-sandbox'] : []), ...(noDisplay ? ['--ozone-platform=headless'] : []), ...(opts.args ?? [])],
     cwd: appDir,
     env,
   });

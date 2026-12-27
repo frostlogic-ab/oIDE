@@ -87,6 +87,7 @@ pnpm test         # unit tests (tools/fake-claude and recorded agy sessions in t
 pnpm typecheck
 pnpm lint
 pnpm e2e          # Playwright end-to-end against the built app (hidden windows; OIDE_E2E_HEADED=1 shows them)
+                  # Linux without a display works too: docs/wiki/pages/testing.md#linux-server-without-a-display
 pnpm --filter @oide/desktop dist   # build installers for this OS
 ```
 
