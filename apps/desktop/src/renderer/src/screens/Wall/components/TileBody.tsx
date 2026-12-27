@@ -1,6 +1,6 @@
-import { useId, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from 'react';
-import { ASK_USER_QUESTION_TOOL, budgetLimitText, overBudgetText, screenshotsLabel, type AgentSummary, type AgentVerification, type ChecksRun } from '@oide/protocol';
-import { Button, DiffStat, Icon, IconButton, LinkButton, Tooltip } from '@oide/ui';
+import { useId, useLayoutEffect, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from 'react';
+import { ASK_USER_QUESTION_TOOL, budgetLimitText, overBudgetText, screenshotsLabel, type AgentSummary, type AgentVerification, type ChecksRun, type PermissionRequest } from '@oide/protocol';
+import { Button, DiffStat, Icon, IconButton, LinkButton, Tooltip, cn } from '@oide/ui';
 import { commandLabel, commandStatusText, splitCommands } from '../../../lib/background';
 import { clockText, formatResetTime } from '../../../lib/format';
 import { useShortcutLabel } from '../../../lib/useKeymap';
@@ -19,8 +19,11 @@ import { checksRunLine, type ChecksTone } from '../../Review/checks';
 import { verificationSteps, type StepTone } from '../../Review/verification';
 import { OnceTip } from '../../../components/OnceTip';
 import { budgetGateLine } from '../../../components/BudgetNote';
-import { allowedFromTile, canArchive, interruptionText, isVideoExport, parseActivity, VIDEO_REPLY_PLACEHOLDER, shownPr, stoppedForText, permissionView, tileBodyKind } from '../logic';
+import { allowedFromTile, canArchive, interruptionText, isVideoExport, parseActivity, VIDEO_REPLY_PLACEHOLDER, shownPr, stoppedForText, tileBodyKind } from '../logic';
+import { SETTLE_MS, useCutOff } from '../line/AnswerStrip';
+import { seenOf, useWall } from '../wallState';
 import { useArchiveAgent, VideoTakes } from './VideoTakes';
+import { askedView, openOnTile, WholeText, wholeTextId } from './WholeRequest';
 
 /**
  * The black box in the middle of a tile. The canvas draws the prompt boxes 92px tall
@@ -34,26 +37,9 @@ const ACTIVITY_BOX = 'mx-3 bg-chrome rounded-md h-[108px] box-border overflow-hi
 export function TileBody({ agent }: { agent: AgentSummary }) {
   const kind = tileBodyKind(agent);
   switch (kind) {
-    case 'permission': {
-      const v = permissionView(agent.pendingPermission!, agent.subagents);
-      return (
-        <div className={`${BOX} p-2.5 flex flex-col gap-1.5`}>
-          <span className="text-[12px] text-ink-2">
-            {v.subagent ? (
-              <>
-                Subagent <span className="text-warn">{v.subagent}</span> {v.verb}
-              </>
-            ) : (
-              <>{v.verb[0]!.toUpperCase() + v.verb.slice(1)}</>
-            )}
-          </span>
-          <span className="font-mono text-[12px] text-warn truncate" title={v.target}>
-            {v.target}
-          </span>
-          {v.note && <span className="text-[12px] text-ink-3 line-clamp-2">{v.note}</span>}
-        </div>
-      );
-    }
+    case 'permission':
+      // By request, so the next one is measured, and has to be shown, anew.
+      return <PermissionBody key={agent.pendingPermission!.requestId} agent={agent} request={agent.pendingPermission!} />;
     case 'interrupted': {
       const p = agent.interruptedPermission!;
       return (
@@ -163,6 +149,56 @@ export function TileBody({ agent }: { agent: AgentSummary }) {
     case 'activity':
       return <ActivityBody agent={agent} />;
   }
+}
+
+/**
+ * What the agent asks: up to four lines of it, or all of it in a box that scrolls once the person opened it (Show all in
+ * the footer, or Y). It tells the footer and Y whether the whole text has been on screen (`seen` in wallState.ts).
+ */
+function PermissionBody({ agent, request }: { agent: AgentSummary; request: PermissionRequest }) {
+  const v = askedView(agent, request);
+  const opened = useWall((s) => seenOf(s, agent.id, request.requestId) === 'opened');
+  return (
+    <div className="mx-3 shrink-0 bg-chrome rounded-md min-h-[92px] box-border p-2.5 flex flex-col gap-1.5">
+      <span className="text-[12px] text-ink-2">
+        {v.subagent ? (
+          <>
+            Subagent <span className="text-warn">{v.subagent}</span> {v.verb}
+          </>
+        ) : (
+          <>{v.verb[0]!.toUpperCase() + v.verb.slice(1)}</>
+        )}
+      </span>
+      {opened ? <OpenedText requestId={request.requestId} text={v.target} /> : <ClampedText agentId={agent.id} requestId={request.requestId} text={v.target} />}
+      {v.note && <span className={cn('text-[12px] text-ink-3', !opened && 'line-clamp-2')}>{v.note}</span>}
+    </div>
+  );
+}
+
+function ClampedText({ agentId, requestId, text }: { agentId: string; requestId: string; text: string }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const cutOff = useCutOff(ref, text);
+  useLayoutEffect(() => {
+    useWall.getState().setSeen(agentId, cutOff ? null : { requestId, how: 'fits' });
+  }, [agentId, requestId, cutOff]);
+  return (
+    <span ref={ref} className="font-mono text-[12px] text-warn line-clamp-4 whitespace-pre-wrap [overflow-wrap:anywhere]">
+      {text}
+    </span>
+  );
+}
+
+function OpenedText({ requestId, text }: { requestId: string; text: string }) {
+  const ref = useRef<HTMLDivElement>(null);
+  // Answered: the box goes away, and the keyboard stays on the tile.
+  useLayoutEffect(() => {
+    const box = ref.current;
+    const tile = box?.closest<HTMLElement>('[data-agent-id]');
+    return () => {
+      if (tile && document.activeElement === box) queueMicrotask(() => tile.isConnected && document.activeElement === document.body && tile.focus({ preventScroll: true }));
+    };
+  }, []);
+  return <WholeText ref={ref} id={wholeTextId(requestId)} text={text} className="max-h-[200px]" />;
 }
 
 const CHECKS_TONE: Record<ChecksTone, string> = { ok: 'text-ok', bad: 'text-bad', warn: 'text-warn', running: 'text-ink-3', muted: 'text-ink-3' };
@@ -513,13 +549,25 @@ function PermissionActions({ agent, projectName, focused, open }: { agent: Agent
   const allowKey = useShortcutLabel('permission.allow');
   const denyKey = useShortcutLabel('permission.deny');
   const req = agent.pendingPermission!;
+  // Allow only what was on screen in full: until then Show all is in its place.
+  const seen = useWall((s) => seenOf(s, agent.id, req.requestId) !== undefined);
+  const openedAt = useRef(-Infinity);
+  const showAll = () => {
+    openedAt.current = performance.now();
+    openOnTile(agent.id, req.requestId);
+  };
+  const allow = (e: MouseEvent, choice: 'allow' | 'always') => {
+    // The second click of a double click on Show all lands on the button that took its place.
+    if (e.detail > 0 && performance.now() - openedAt.current < SETTLE_MS) return;
+    void answer(choice);
+  };
   const answer = async (choice: PermissionChoice) => {
     setBusy(true);
     await answerPermission(agent.id, req, choice);
     setBusy(false);
   };
   const always = (
-    <Button variant="warn-outline" disabled={busy || !req.suggestedRule} onClick={() => void answer('always')}>
+    <Button variant="warn-outline" disabled={busy || !req.suggestedRule} onClick={(e) => allow(e, 'always')}>
       Always in {projectName}
     </Button>
   );
@@ -528,16 +576,21 @@ function PermissionActions({ agent, projectName, focused, open }: { agent: Agent
   const groupRef = useRef<HTMLDivElement>(null);
   return (
     <div ref={groupRef} className={FOOTER} role="group" aria-label={`Permission: ${req.summary}`}>
-      <OnceTip id="wall.permission" anchorRef={groupRef} when={fromTile} placement="bottom" title="An agent is asking you">
+      <OnceTip id="wall.permission" anchorRef={groupRef} when={fromTile && seen} placement="bottom" title="An agent is asking you">
         Allow once lets it run this one request. Always in {projectName} also saves a rule, so requests like it are allowed
         in this project from now on. With the tile selected, {allowKey} allows and {denyKey} denies.
       </OnceTip>
-      {fromTile && (
-        <Button variant="warn" disabled={busy} kbd={focused ? allowKey : undefined} onClick={() => void answer('allow')}>
+      {fromTile && !seen && (
+        <Button key="show" variant="warn" kbd={focused ? allowKey : undefined} onClick={showAll}>
+          Show all
+        </Button>
+      )}
+      {fromTile && seen && (
+        <Button key="allow" variant="warn" disabled={busy} kbd={focused ? allowKey : undefined} onClick={(e) => allow(e, 'allow')}>
           Allow once
         </Button>
       )}
-      {fromTile && <Tooltip content={req.suggestedRule ? `Allow and save ${req.suggestedRule} for ${projectName}` : NO_ALWAYS_RULE}>{always}</Tooltip>}
+      {fromTile && seen && <Tooltip content={req.suggestedRule ? `Allow and save ${req.suggestedRule} for ${projectName}` : NO_ALWAYS_RULE}>{always}</Tooltip>}
       <Button variant="warn-outline" disabled={busy} kbd={focused ? denyKey : undefined} onClick={() => void answer('deny')}>
         {isPlanApproval(req) ? 'Keep planning' : req.toolName === ASK_USER_QUESTION_TOOL ? 'Skip' : 'Deny'}
       </Button>

@@ -69,9 +69,12 @@ function waitsSince(agent: AgentSummary, run: LineRun | undefined): number | und
   return last.at;
 }
 
-/** The agents in Ready to merge: how many, and since when the oldest one with a known time waits. */
-export function readyWait(agents: readonly AgentSummary[], runs: readonly LineRun[]): { count: number; since: number | undefined } {
-  const ready = agents.filter((a) => lineStepOf(a) === 'ready');
+/**
+ * The agents in Ready to merge that wait for the person: how many, and since when the oldest one with a known time waits.
+ * `landsItself`: the work oIDE lands on its own, which waits for nobody.
+ */
+export function readyWait(agents: readonly AgentSummary[], runs: readonly LineRun[], landsItself: (a: AgentSummary) => boolean = () => false): { count: number; since: number | undefined } {
+  const ready = agents.filter((a) => lineStepOf(a) === 'ready' && !landsItself(a));
   const since = ready.flatMap((a) => waitsSince(a, runs.find((r) => r.agentId === a.id)) ?? []);
   return { count: ready.length, since: since.length ? Math.min(...since) : undefined };
 }

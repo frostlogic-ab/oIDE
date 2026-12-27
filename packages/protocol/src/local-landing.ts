@@ -48,12 +48,20 @@ export const LOCAL_LANDING_HOLD_FILES = 5;
 /** Settings › How work lands › Check up to N Verified changes together: at most this many (1: one at a time). */
 export const LOCAL_LANDING_BATCH_MAX = 10;
 
+/** The unfinished git operation of a `main_dirty` hold (`am`: `git am` stopped on a patch). */
+export const LocalLandingOperation = z.enum(['merge', 'rebase', 'revert', 'cherry-pick', 'am']);
+export type LocalLandingOperation = z.infer<typeof LocalLandingOperation>;
+
 export const LocalLandingHoldDetail = z.object({
-  /** `main_dirty`: the first local changes of the main checkout (paths relative to the repository). */
+  /** `main_dirty`: the operation git says is unfinished. */
+  operation: LocalLandingOperation.optional(),
+  /** `main_dirty`: the worktree it is unfinished in, when the base branch is not checked out in the project folder. */
+  folder: z.string().min(1).max(4096).optional(),
+  /** `main_dirty`: the first conflicted files (paths relative to the repository). */
   files: z.array(z.string().min(1).max(1000)).max(LOCAL_LANDING_HOLD_FILES).optional(),
-  /** `main_dirty`: how many more changed paths there are. */
+  /** `main_dirty`: how many more conflicted files there are. */
   more: z.number().int().nonnegative().optional(),
-  /** `main_not_base`: the branch the main checkout is on (absent on a detached HEAD). */
+  /** `main_not_base`: the base branch, which does not exist on this computer. */
   branch: z.string().min(1).max(250).optional(),
 });
 export type LocalLandingHoldDetail = z.infer<typeof LocalLandingHoldDetail>;
@@ -85,7 +93,7 @@ export const LocalLandingProjectStatus = z.object({
   holding: LocalLandingHold.optional(),
   /** When the hold began (ms since epoch); a change of reason is the same hold. Not set while paused alone. */
   holdingSince: z.number().int().nonnegative().optional(),
-  /** What holds it, named: `main_dirty` the first files (and how many more), `main_not_base` the branch the checkout is on. */
+  /** What holds it, named: `main_dirty` the operation and its conflicted files, `main_not_base` the missing branch. */
   holdingDetail: LocalLandingHoldDetail.optional(),
   /** Push on: the project folder's checkout of the base branch is behind what landed (it did not fast-forward). */
   checkoutBehind: LocalLandingCheckoutBehind.optional(),
@@ -102,15 +110,15 @@ export type LocalLandingStatus = z.infer<typeof LocalLandingStatus>;
 /** A merge the queue made, named by the id main gave it (the toast's Revert this merge). */
 export const LocalMergeId = z.string().regex(/^[a-z0-9-]{8,64}$/);
 
-/** What the status bar says about a hold, in plain words. */
+/** Why landing holds, in plain words, when no more is known (`localLandingHoldDetailText` names the cause). */
 export function localLandingHoldText(reason: LocalLandingHold): string {
   switch (reason) {
     case 'paused':
       return 'paused';
     case 'main_dirty':
-      return 'main has local changes';
+      return 'a merge or rebase is unfinished in the project folder: finish or abort it';
     case 'main_not_base':
-      return 'the project folder is not on the base branch';
+      return 'the base branch does not exist on this computer';
     case 'no_upstream':
       return 'main has no upstream to push to';
     case 'main_behind':
@@ -124,24 +132,34 @@ export function localLandingHoldText(reason: LocalLandingHold): string {
   }
 }
 
+const OPERATION_TEXT: Record<LocalLandingOperation, string> = {
+  merge: 'a merge',
+  rebase: 'a rebase',
+  revert: 'a revert',
+  'cherry-pick': 'a cherry-pick',
+  am: 'a patch (git am)',
+};
+
 /**
- * A hold with what causes it named: "main has local changes in .oide/config.json, README.md and 3 more",
- * "the project folder is on feature/x, not the base branch". Without a detail, `localLandingHoldText`.
+ * A hold with what causes it named, the same wherever it shows: "a merge is unfinished in the project folder, with
+ * conflicts in a.ts, b.ts and 3 more: finish or abort it", "the branch main does not exist on this computer".
+ * Without a detail, `localLandingHoldText`.
  */
 export function localLandingHoldDetailText(reason: LocalLandingHold, detail?: LocalLandingHoldDetail): string {
-  if (reason === 'main_dirty' && detail?.files?.length) {
-    const files = detail.files;
+  if (reason === 'main_dirty' && detail) {
+    const what = detail.operation ? OPERATION_TEXT[detail.operation] : 'a merge or rebase';
+    const files = detail.files ?? [];
     const more = detail.more ?? 0;
     const list = more > 0 ? `${files.join(', ')} and ${more} more` : files.length > 1 ? `${files.slice(0, -1).join(', ')} and ${files[files.length - 1]}` : files[0];
-    return `main has local changes in ${list}`;
+    return `${what} is unfinished in ${detail.folder ?? 'the project folder'}${files.length ? `, with conflicts in ${list}` : ''}: finish or abort it`;
   }
-  if (reason === 'main_not_base' && detail?.branch) return `the project folder is on ${detail.branch}, not the base branch`;
+  if (reason === 'main_not_base' && detail?.branch) return `the branch ${detail.branch} does not exist on this computer`;
   return localLandingHoldText(reason);
 }
 
 /**
  * The board strip's and Review's line for a project whose queue holds (never for Pause, which a person
- * chose): "Landing holds: main has local changes in .oide/config.json · 27 waiting". Undefined when it does not hold.
+ * chose): "Landing holds: the branch main does not exist on this computer · 27 waiting". Undefined when it does not hold.
  */
 export function localLandingHoldLine(p: Pick<LocalLandingProjectStatus, 'holding' | 'holdingDetail' | 'queued'> | undefined): string | undefined {
   if (!p?.holding || p.holding === 'paused') return undefined;

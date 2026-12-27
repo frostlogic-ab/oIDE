@@ -221,9 +221,9 @@ describe('LocalLandingService (local landing, ADR 0038)', { timeout: 360_000 }, 
     await t.landing.evaluate();
     expect(t.merged).toEqual([]);
     const p = t.landing.status().projects[0]!;
-    expect(p).toMatchObject({ holding: 'main_dirty', holdingDetail: { files: ['base.txt'] }, queued: ['a1', 'a2'] });
+    expect(p).toMatchObject({ holding: 'main_dirty', holdingDetail: { operation: 'merge', files: ['base.txt'] }, queued: ['a1', 'a2'] });
     expect(t.held).toEqual([{ reason: 'main_dirty', queued: 2 }]);
-    expect(t.logs[0]).toEqual({ msg: 'Landing hold started: main has local changes', data: { project: 'p1', reason: 'main_dirty', files: ['base.txt'], queued: 2 } });
+    expect(t.logs[0]).toEqual({ msg: 'Landing hold started: a merge is unfinished in the project folder, with conflicts in base.txt: finish or abort it', data: { project: 'p1', reason: 'main_dirty', operation: 'merge', files: ['base.txt'], queued: 2 } });
     run(t.main, 'merge', '--abort');
     t.landing.poke();
     await vi.waitFor(() => expect(t.merged).toEqual(['a1', 'a2']), WAIT);
@@ -244,12 +244,44 @@ describe('LocalLandingService (local landing, ADR 0038)', { timeout: 360_000 }, 
     await t.landing.evaluate();
     await t.landing.evaluate();
     expect(t.merged).toEqual([]);
-    expect(t.landing.status().projects[0]).toMatchObject({ holding: 'main_dirty', queued: ['a1', 'a2'] });
+    expect(t.landing.status().projects[0]).toMatchObject({ holding: 'main_dirty', holdingDetail: { operation: 'rebase', files: ['base.txt'] }, queued: ['a1', 'a2'] });
     expect(run(t.main, 'rev-parse', 'main').trim()).toBe(main);
     run(t.main, 'rebase', '--abort');
     t.landing.poke();
     await vi.waitFor(() => expect(t.merged).toEqual(['a1', 'a2']), WAIT);
     expect(run(t.main, 'symbolic-ref', '--short', 'HEAD').trim()).toBe('main');
+    await t.dispose();
+  });
+
+  it('push off: a merge in progress in another worktree that has main checked out names that worktree', async () => {
+    const t = await setup({ agents: ['a1'] });
+    run(t.main, 'checkout', '-q', '-b', 'side');
+    writeFileSync(join(t.main, 'base.txt'), 'side\n');
+    run(t.main, 'commit', '-q', '-am', 'side');
+    const other = `${t.main}-other`;
+    run(t.main, 'worktree', 'add', '-q', other, 'main');
+    writeFileSync(join(other, 'base.txt'), 'mine\n');
+    run(other, 'commit', '-q', '-am', 'mine');
+    expect(() => run(other, 'merge', '-q', 'side')).toThrow();
+    await t.landing.evaluate();
+    const p = t.landing.status().projects[0]!;
+    expect(p).toMatchObject({ holding: 'main_dirty', holdingDetail: { operation: 'merge', files: ['base.txt'] } });
+    expect(p.holdingDetail?.folder).toMatch(/-other$/);
+    await t.dispose();
+  });
+
+  it('push off: a missing base branch holds the queue and is named; created again, the queue goes on', async () => {
+    const t = await setup({ agents: ['a1'] });
+    const main = run(t.main, 'rev-parse', 'main').trim();
+    run(t.main, 'checkout', '-q', '-b', 'side');
+    run(t.main, 'branch', '-D', 'main');
+    await t.landing.evaluate();
+    expect(t.merged).toEqual([]);
+    expect(t.landing.status().projects[0]).toMatchObject({ holding: 'main_not_base', holdingDetail: { branch: 'main' }, queued: ['a1'] });
+    expect(t.logs[0]?.msg).toBe('Landing hold started: the branch main does not exist on this computer');
+    run(t.main, 'branch', 'main', main);
+    t.landing.poke();
+    await vi.waitFor(() => expect(t.merged).toEqual(['a1']), WAIT);
     await t.dispose();
   });
 
@@ -872,7 +904,7 @@ describe('LocalLandingService holds explain themselves', () => {
     over: { git?: Partial<LocalLandingServiceOptions['git']>; verified?: LocalLandingServiceOptions['verified']; reverify?: LocalLandingServiceOptions['reverify']; push?: boolean; fixesMain?: LocalLandingServiceOptions['fixesMain'] } = {},
   ) {
     let now = 1_000_000;
-    let check: Awaited<ReturnType<LocalLandingServiceOptions['git']['mainCheck']>> = { ok: false, hold: 'main_dirty', detail: { files: ['.oide/config.json'] } };
+    let check: Awaited<ReturnType<LocalLandingServiceOptions['git']['mainCheck']>> = { ok: false, hold: 'main_dirty', detail: { operation: 'merge', files: ['.oide/config.json'] } };
     let agents: AgentSummary[] = [
       {
         id: 'a1',
@@ -941,14 +973,14 @@ describe('LocalLandingService holds explain themselves', () => {
       await s.landing.evaluate();
       s.advance(60_000);
     }
-    expect(s.logs).toEqual([{ msg: 'Landing hold started: main has local changes', data: { project: 'p1', reason: 'main_dirty', files: ['.oide/config.json'], queued: 1 } }]);
-    expect(s.landing.status().projects[0]).toMatchObject({ holding: 'main_dirty', holdingSince: 1_000_000, holdingDetail: { files: ['.oide/config.json'] } });
+    expect(s.logs).toEqual([{ msg: 'Landing hold started: a merge is unfinished in the project folder, with conflicts in .oide/config.json: finish or abort it', data: { project: 'p1', reason: 'main_dirty', operation: 'merge', files: ['.oide/config.json'], queued: 1 } }]);
+    expect(s.landing.status().projects[0]).toMatchObject({ holding: 'main_dirty', holdingSince: 1_000_000, holdingDetail: { operation: 'merge', files: ['.oide/config.json'] } });
     // A change of reason is said (the same hold goes on, since when it began).
-    s.setCheck({ ok: false, hold: 'main_not_base', detail: { branch: 'feature/x' } });
+    s.setCheck({ ok: false, hold: 'main_not_base', detail: { branch: 'develop' } });
     await s.landing.evaluate();
     await s.landing.evaluate();
-    expect(s.logs.slice(1)).toEqual([{ msg: 'Landing hold goes on: the project folder is not on the base branch', data: { project: 'p1', reason: 'main_not_base', branch: 'feature/x', queued: 1, was: 'main_dirty' } }]);
-    expect(s.landing.status().projects[0]).toMatchObject({ holding: 'main_not_base', holdingSince: 1_000_000, holdingDetail: { branch: 'feature/x' } });
+    expect(s.logs.slice(1)).toEqual([{ msg: 'Landing hold goes on: the branch develop does not exist on this computer', data: { project: 'p1', reason: 'main_not_base', branch: 'develop', queued: 1, was: 'main_dirty' } }]);
+    expect(s.landing.status().projects[0]).toMatchObject({ holding: 'main_not_base', holdingSince: 1_000_000, holdingDetail: { branch: 'develop' } });
     // Other files are said too.
     s.setCheck({ ok: false, hold: 'main_dirty', detail: { files: ['a.ts', 'b.ts'] } });
     await s.landing.evaluate();
@@ -973,7 +1005,7 @@ describe('LocalLandingService holds explain themselves', () => {
     expect(s.notices).toEqual([
       {
         level: 'warning',
-        message: 'Landing holds in Proj: main has local changes in .oide/config.json. 1 Verified agent waits. Commit, stash or discard them, and the queue goes on.',
+        message: 'Landing holds in Proj: a merge is unfinished in the project folder, with conflicts in .oide/config.json: finish or abort it. 1 Verified agent waits. Once that is done, the queue goes on.',
         showChanges: { projectId: 'p1' },
       },
     ]);
@@ -985,13 +1017,41 @@ describe('LocalLandingService holds explain themselves', () => {
     // The hold ends, then starts anew: a new hold, told again after its own ten minutes.
     s.setCheck({ ok: true, head: 'h'.repeat(40) });
     await s.landing.evaluate();
-    s.setCheck({ ok: false, hold: 'main_dirty', detail: { files: ['.oide/config.json'] } });
+    s.setCheck({ ok: false, hold: 'main_dirty', detail: { operation: 'merge', files: ['.oide/config.json'] } });
     await s.landing.evaluate();
     expect(s.notices).toHaveLength(1);
     s.advance(10 * 60_000);
     await s.landing.evaluate();
     expect(s.notices).toHaveLength(2);
     expect(s.held).toHaveLength(2);
+  });
+
+  it('a missing base branch is warned about by name, with what ends the hold', async () => {
+    const s = stub();
+    s.setCheck({ ok: false, hold: 'main_not_base', detail: { branch: 'develop' } });
+    await s.landing.evaluate();
+    s.advance(10 * 60_000);
+    await s.landing.evaluate();
+    expect(s.notices.map((n) => n.message)).toEqual(['Landing holds in Proj: the branch develop does not exist on this computer. 1 Verified agent waits. Create that branch here, and the queue goes on.']);
+  });
+
+  it('git failing to look at the target right before the merge lands nothing and claims no hold', async () => {
+    let looks = 0;
+    const asked: boolean[] = [];
+    const s = stub({
+      verified: async () => 'fp',
+      git: {
+        mainCheck: async () => (++looks === 1 ? { ok: true, head: 'h'.repeat(40) } : Promise.reject(new Error('index.lock'))),
+        land: async (_id, o) => {
+          asked.push(await o.beforeMerge());
+          return { ok: false, reason: 'moved' };
+        },
+      },
+    });
+    await s.landing.evaluate();
+    expect(asked).toEqual([false]);
+    expect(s.landing.status().projects[0]?.holding).toBeUndefined();
+    expect(s.held).toEqual([]);
   });
 
   it('a wait on a re-check shows: the status names the agent and since when, main.log says its start and end once, and a person is told once after ten minutes', async () => {

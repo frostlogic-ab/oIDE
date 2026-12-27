@@ -1,13 +1,16 @@
 import { memo, useLayoutEffect, useRef, type ReactNode } from 'react';
-import type { AgentSummary } from '@oide/protocol';
+import type { AgentSummary, PermissionRequest } from '@oide/protocol';
 import { Icon, Tooltip, cn, useContextMenu } from '@oide/ui';
+import { useAgentLandsItself } from '../lib/useLandsItself';
 import { agentMenuItems, agentMenuLabel, type AgentMenuSurface } from '../lib/agentMenu';
 import { placeOf, type LineMark, type LinePlace } from '../lib/line';
 import { limitReset, statusTime } from '../lib/lineStatus';
 import { trackContextMenuOpened } from '../lib/telemetry';
 import { useIsPast, useNow } from '../screens/Wall/actions';
 import { useArchiveAgent } from '../screens/Wall/components/VideoTakes';
-import { latestActivity, permissionView } from '../screens/Wall/logic';
+import { askedBy, askedView } from '../screens/Wall/components/WholeRequest';
+import { isCutOff } from '../screens/Wall/line/AnswerStrip';
+import { latestActivity } from '../screens/Wall/logic';
 import { ROW_LIGHT, type RowLight } from './rowLight';
 import { StatusMark } from './StatusMark';
 
@@ -47,7 +50,8 @@ export interface LineRowProps {
  * right-click, or the Menu key / Shift+F10, opens the agent's menu.
  */
 export const LineRow = memo(function LineRow({ agent, surface, onOpen, onFocus, id, current, focused, highlighted, light, subagents = 0, tipHint, children }: LineRowProps) {
-  const place = placeOf(agent);
+  const at = placeOf(agent);
+  const place = useAgentLandsItself(agent) ? { ...at, text: `${at.text}, lands on its own` } : at;
   const ref = useRef<HTMLButtonElement>(null);
   const menu = useContextMenu({ onOpen: (via) => trackContextMenuOpened(surface, via) });
   const { archive, dialog } = useArchiveAgent(agent);
@@ -110,7 +114,8 @@ export const LineRow = memo(function LineRow({ agent, surface, onOpen, onFocus, 
 function RowTip({ agent, place, subs, hint }: { agent: AgentSummary; place: LinePlace; subs: string; hint?: string }) {
   const now = useNow();
   const time = statusTime(agent, place.mark, now);
-  const doing = doingNow(agent);
+  const asks = agent.status === 'needs-permission' ? agent.pendingPermission : undefined;
+  const doing = asks ? askedText(agent, asks) : latestActivity(agent);
   // A space ends each line, so the accessible description reads as separate phrases.
   return (
     <span className="flex flex-col gap-[3px]">
@@ -119,16 +124,26 @@ function RowTip({ agent, place, subs, hint }: { agent: AgentSummary; place: Line
         {place.text}
         {time && ` · ${time}`}{' '}
       </span>
-      {doing && <span className="line-clamp-4 break-words">{doing} </span>}
+      {doing && (
+        <span data-request={asks?.requestId} className={cn('line-clamp-4 break-words', asks && 'whitespace-pre-wrap')}>
+          {doing}{' '}
+        </span>
+      )}
       {subs && <span>{subs} </span>}
       {hint && <span className="mt-[3px] text-line-3">{hint}</span>}
     </span>
   );
 }
 
-/** What the agent asks (that is what Y and D answer), or its latest activity line. */
-function doingNow(agent: AgentSummary): string {
-  if (agent.status !== 'needs-permission' || !agent.pendingPermission) return latestActivity(agent);
-  const { subagent, verb, target } = permissionView(agent.pendingPermission, agent.subagents);
-  return `${subagent ? `Subagent ${subagent} ${verb}` : verb[0]!.toUpperCase() + verb.slice(1)} ${target}`;
+/** What the agent asks: that is what Y and D answer. */
+function askedText(agent: AgentSummary, request: PermissionRequest): string {
+  const view = askedView(agent, request);
+  return `${askedBy(view)} ${view.target}`;
+}
+
+/** Whether the row's tooltip is open and shows all of this request, right now. */
+export function tipShowsAll(row: HTMLElement | null, requestId: string): boolean {
+  const tip = document.getElementById(row?.getAttribute('aria-describedby') ?? '');
+  const text = tip?.hasAttribute('data-open') ? tip.querySelector<HTMLElement>('[data-request]') : null;
+  return text?.dataset.request === requestId && !isCutOff(text);
 }
