@@ -193,7 +193,7 @@ pnpm exec playwright test e2e/web-voice.spec.ts
   (stops the browser and the server and deletes the profile). Read `page` from the object each time: a restart replaces it.
 - **Stopping**: SIGTERM, and an error if the server has not ended after 20 s. Windows cannot send it, so there the
   server and its children are ended at once: a restart there also covers a crash.
-- **Options**: extra environment for the server, `browserArgs`, `hosts` (more names the server answers to) and `openTab()` (a second tab).
+- **Options**: extra environment for the server, `phone` (390 × 844 with touch, [phone](phone.md#testing-at-phone-size)), `browserArgs`, `hosts` (more names the server answers to) and `openTab()` (a second tab).
 - Of the desktop app's `OIDE_E2E_*` switches only `OIDE_E2E_STT` works here (the scripted transcript, read only from a source
   checkout and on loopback, `server/config.ts`). The teaching tips are marked seen through
   `settings.update` before the tab opens, and a test answers the server's dialogs in the page. To open a project, set

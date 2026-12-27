@@ -81,6 +81,13 @@ it; they hold only on `no`. Codex usually answers at launch (`codex login status
 only once an agent runs. Opening a sign-in sets `no` back to `unknown` (`CliService.signInStarted` for the CLI's own,
 `accounts.signInStarted` per account), as [Spawn](screen-spawn.md#when-the-chosen-cli-cannot-run) starts nothing on `no`.
 
+A check the person asks for does the same: closing the sign-in dialog and **Check again** in Settings run
+`providers.detect` with `refresh`, which calls `recheck()` of that CLI's service (`no` becomes `unknown`, then it
+detects) and, for Claude Code, also clears the default account's `no` in `AccountsService`. An auth error during or after
+it shows "Signed out" again, and a `yes` stays. Plain detection (`cli.detect`: a window loads, the CLI path changes, the
+"not installed" notice looks again) keeps a `no`. Closing the dialog of an extra account runs only that, since its
+sign-in says nothing about the CLI's own.
+
 Numbers come only from the CLI's `rate_limit_event` ([ADR 0007](../../adr/0007-plan-usage-meters-from-rate-limit-events.md)).
 Each event names one window (`rateLimitType`) but carries every window the CLI knows in
 `unifiedWindows` (`five_hour` and `seven_day`, sometimes `seven_day_overage_included` or a per-model

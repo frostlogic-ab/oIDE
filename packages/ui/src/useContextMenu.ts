@@ -1,8 +1,9 @@
-import { createElement, useCallback, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactElement } from 'react';
+import { createElement, useCallback, useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactElement } from 'react';
 import { ContextMenu, type ContextMenuEntry } from './ContextMenu.js';
+import { isTouchContextMenu, watchLongPress } from './longPress.js';
 
-/** How a right-click menu was opened: the pointer (right click) or the keyboard (Menu key, Shift+F10). */
-export type ContextMenuVia = 'pointer' | 'key';
+/** How a right-click menu was opened: the pointer (right click), a finger (long press) or the keyboard (Menu key, Shift+F10). */
+export type ContextMenuVia = 'pointer' | 'touch' | 'key';
 
 export interface UseContextMenuOptions<T> {
   /** Called each time the menu opens (telemetry: `trackContextMenuOpened(surface, via)`). */
@@ -22,7 +23,7 @@ export interface UseContextMenu<T> {
   open: boolean;
   /** What the open menu is for (the value given to `bind`), or undefined. */
   target: T | undefined;
-  /** Right click opens the menu at the pointer; the Menu key or Shift+F10 opens it under the element. */
+  /** Right click or a long press opens the menu at the pointer; the Menu key or Shift+F10 opens it under the element. */
   bind: (target?: T) => ContextMenuBinding;
   /** Closes the menu. */
   close: () => void;
@@ -38,7 +39,7 @@ export const isContextMenuKey = (e: { key: string; shiftKey: boolean }): boolean
   e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10');
 
 /**
- * One right-click menu, opened from the pointer or the keyboard. Each surface that has one uses this
+ * One right-click menu, opened from the pointer, by a long press (longPress.ts) or from the keyboard. Each surface that has one uses this
  * hook so they all behave alike; a list uses one hook and passes the row to `bind(row)`.
  * Esc closes the menu and gives focus back to the element (see `ContextMenu`).
  */
@@ -53,10 +54,12 @@ export function useContextMenu<T = undefined>(options: UseContextMenuOptions<T> 
   }, []);
   const close = useCallback(() => setState(undefined), []);
 
+  useEffect(watchLongPress, []);
+
   const bind = (target?: T): ContextMenuBinding => ({
     onContextMenu: (e) => {
       e.preventDefault();
-      show({ x: e.clientX, y: e.clientY }, target, 'pointer');
+      show({ x: e.clientX, y: e.clientY }, target, isTouchContextMenu(e.nativeEvent) ? 'touch' : 'pointer');
     },
     onKeyDown: (e) => {
       if (!isContextMenuKey(e)) return;

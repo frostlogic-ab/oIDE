@@ -48,3 +48,20 @@ describe('opening the Claude Code sign-in', () => {
     expect(t.cli.current().signedIn).toBe('no');
   });
 });
+
+describe('checking Claude Code again', () => {
+  it('a refresh clears an old "not signed in", of the CLI and of the default account', async () => {
+    const t = await setup();
+    expect(await t.call('providers.detect', { provider: 'claude', refresh: true })).toMatchObject({ found: true, signedIn: 'unknown' });
+    expect(t.accounts.signInStarted).toHaveBeenCalledWith('default');
+  });
+
+  it.each([
+    ['cli.detect', undefined],
+    ['providers.detect', { provider: 'claude' }],
+  ])('%s without a refresh keeps it', async (name, input) => {
+    const t = await setup();
+    expect(await t.call(name, input)).toMatchObject({ signedIn: 'no' });
+    expect(t.accounts.signInStarted).not.toHaveBeenCalled();
+  });
+});

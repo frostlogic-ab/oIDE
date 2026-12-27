@@ -173,7 +173,7 @@ describe('AnswerStrip: requests', () => {
   it('one click allows all of them, says so without an Undo, and leaves them highlighted', async () => {
     seed(asks('A'), asks('B'), asks('C'), agent('Busy'));
     render(<WallScreen />);
-    expect(cards()).toEqual(['3 want pnpm install3 agents carry on.Allow for all 3Deny for all 3']);
+    expect(cards()).toEqual(['3 want pnpm installA, B and C carry on.Allow for all 3Deny for all 3']);
     await click('Allow for all 3');
     expect(answers()).toEqual([once('A'), once('B'), once('C')]);
     expect(toasts()).toMatchObject([{ message: 'pnpm install allowed for 3 agents', level: 'success' }]);
@@ -266,8 +266,8 @@ describe('AnswerStrip: requests', () => {
   it('the same request of two projects is two cards, each with its project', () => {
     seed(asks('A'), asks('B', undefined, { projectId: 'billing-api' }));
     render(<WallScreen />);
-    expect(cards()).toEqual(['1 wants pnpm install1 agent carries on in oide.AllowDeny', '1 wants pnpm install1 agent carries on in billing-api.AllowDeny']);
-    expect(within(strip()).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual([
+    expect(cards()).toEqual(['1 wants pnpm installA carries on in oide.AllowDeny', '1 wants pnpm installB carries on in billing-api.AllowDeny']);
+    expect(within(strip()).getAllByRole('button', { name: /^(Allow|Deny)/ }).map((b) => b.getAttribute('aria-label'))).toEqual([
       'Allow: pnpm install in oide',
       'Deny: pnpm install in oide',
       'Allow: pnpm install in billing-api',
@@ -318,12 +318,60 @@ describe('AnswerStrip: questions and errors', () => {
     seed(agent('Keys', { status: 'error' }), agent('Report', { status: 'error' }), agent('Lost', { status: 'error', resumeBlocked: 'Its worktree was deleted.' }));
     refuses = { 'id-Report': '[internal] No session' };
     render(<WallScreen />);
-    expect(cards()).toEqual(['2 stopped with an error2 agents carry on.Resume']);
+    expect(cards()).toEqual(['2 stopped with an errorKeys and Report carry on.Resume']);
     await click('Resume');
     expect(sent('agents.resume')).toEqual([{ agentId: 'id-Keys' }, { agentId: 'id-Report' }]);
     expect(toasts().map((t) => t.message)).toEqual(['Could not resume: No session', 'Keys resumed']);
     expect(toasts().every((t) => !t.action)).toBe(true);
     expect(Object.keys(useWall.getState().highlighted)).toEqual(['id-Keys']);
+  });
+});
+
+describe('AnswerStrip: which agents, and what went wrong', () => {
+  const opened = () => useRouter.getState().route;
+
+  it.each<[string, () => AgentSummary[]]>([
+    ['an Allow card', () => ['A', 'B', 'C', 'D'].map((t) => asks(t))],
+    ['a Resume card', () => ['A', 'B', 'C', 'D'].map((t) => agent(t, { status: 'error' }))],
+    ['a Resume card after a plan limit', () => ['A', 'B', 'C', 'D'].map((t) => agent(t, { status: 'rate-limited', rateLimitResetAt: 1 }))],
+  ])('%s names its agents, and a click on a name opens that agent and answers nothing', async (_, agents) => {
+    seed(...agents());
+    render(<WallScreen />);
+    expect(cards()[0]).toContain('A, B and 2 more carry on.');
+    expect(within(strip()).queryByRole('button', { name: 'C' })).toBeNull();
+    await click('B');
+    expect(opened()).toMatchObject({ screen: 'focus', params: { agentId: 'id-B' } });
+    expect([...answers(), ...sent('agents.resume')]).toEqual([]);
+    expect(trackLineAnswered).not.toHaveBeenCalled();
+  });
+
+  it('a double click on an answer does not open the agent whose name moves under the pointer', async () => {
+    seed(asks('A'), asks('B', 'pnpm db:migrate'));
+    render(<WallScreen />);
+    apply(agent('A'));
+    await click('B', { detail: 2 });
+    expect(opened().screen).toBe('wall');
+    // From the keyboard it is meant.
+    await click('B');
+    expect(opened().screen).toBe('focus');
+  });
+
+  it('a Resume card shows the first line of the error, as text', () => {
+    seed(agent('Keys', { status: 'error', error: '<img src=x> **401**\n    at main.js:1' }));
+    render(<WallScreen />);
+    expect(cards()).toEqual(['1 stopped with an error<img src=x> **401**Keys carries on.Resume']);
+    expect(strip().querySelector('img')).toBeNull();
+  });
+
+  it('a long title is one line and a long error two, so the buttons stay in the card', () => {
+    const title = 'T'.repeat(400);
+    seed(agent(title, { status: 'error', error: 'e'.repeat(5000) }));
+    render(<WallScreen />);
+    const name = within(strip()).getByRole('button', { name: title });
+    expect([...name.classList]).toEqual(expect.arrayContaining(['max-w-full', 'truncate']));
+    const error = within(strip()).getByText(/^e+…$/);
+    expect(error.textContent).toHaveLength(200);
+    expect([...error.classList]).toEqual(expect.arrayContaining(['line-clamp-2', '[overflow-wrap:anywhere]']));
   });
 });
 

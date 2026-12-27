@@ -1,7 +1,8 @@
-import { useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { cn } from './cn.js';
 import { Icon, type IconName } from './Icon.js';
+import { isPhone, isTouch } from './touch.js';
 
 export interface MenuItem {
   id: string;
@@ -34,10 +35,14 @@ export interface MenuProps {
   /**
    * Render the list in `document.body` at a fixed position under the trigger, for triggers inside
    * a box that clips (`overflow: hidden`). It closes when the window resizes or a box holding the
-   * trigger scrolls, instead of drifting; other scrollers leave it open.
+   * trigger scrolls, instead of drifting; other scrollers leave it open. By touch it follows its trigger
+   * instead (opening it can close the keyboard, which resizes the window).
    */
   portal?: boolean;
 }
+
+/** On a phone the list keeps this far from the window's edges (px). */
+const MARGIN = 4;
 
 /** Dropdown menu button: role="menu", arrow keys / Home / End, Enter selects, Esc closes. */
 export function Menu({ trigger, label, triggerTitle, items, align = 'start', side = 'bottom', triggerClassName, className, portal = false }: MenuProps) {
@@ -50,15 +55,41 @@ export function Menu({ trigger, label, triggerTitle, items, align = 'start', sid
   const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const menuId = useId();
 
+  const place = () => {
+    if (!portal || !btn.current) return;
+    const r = btn.current.getBoundingClientRect();
+    const v = side === 'top' ? { bottom: window.innerHeight - r.top + 4 } : { top: r.bottom + 4 };
+    setPos(align === 'end' ? { ...v, right: window.innerWidth - r.right } : { ...v, left: r.left });
+  };
+  const placeRef = useRef(place);
+  placeRef.current = place;
+
+  // A small window has no room beside most triggers: the list slides back inside it.
+  useLayoutEffect(() => {
+    const el = list.current;
+    if (!open || !el || !(isPhone() || isTouch())) return;
+    el.style.translate = '';
+    const r = el.getBoundingClientRect();
+    const dx = Math.max(MARGIN - r.left, Math.min(0, window.innerWidth - MARGIN - r.right));
+    const dy = Math.max(MARGIN - r.top, Math.min(0, window.innerHeight - MARGIN - r.bottom));
+    if (dx || dy) el.style.translate = `${dx}px ${dy}px`;
+  }, [open, pos]);
+
   useEffect(() => {
     if (!open) return;
-    const onDown = (e: MouseEvent) => {
+    const onDown = (e: Event) => {
       const t = e.target as Node;
       if (wrap.current?.contains(t) || list.current?.contains(t)) return;
       setOpen(false);
     };
+    const stopDown = () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('touchstart', onDown);
+    };
     document.addEventListener('mousedown', onDown);
-    if (!portal) return () => document.removeEventListener('mousedown', onDown);
+    document.addEventListener('touchstart', onDown, { passive: true });
+    if (!portal) return stopDown;
+    const touch = isTouch();
     // A fixed list would drift away from its trigger: close when the trigger itself moves (the window
     // resizes, or a box holding the trigger scrolls). Other scrollers, like a transcript that follows
     // streamed text, leave it open.
@@ -68,12 +99,13 @@ export function Menu({ trigger, label, triggerTitle, items, align = 'start', sid
         const holdsTrigger = t === document || t === window || (t instanceof Node && !!btn.current && t.contains(btn.current));
         if (!holdsTrigger) return;
       }
-      setOpen(false);
+      if (touch) placeRef.current();
+      else setOpen(false);
     };
     window.addEventListener('resize', onMove);
     window.addEventListener('scroll', onMove, true);
     return () => {
-      document.removeEventListener('mousedown', onDown);
+      stopDown();
       window.removeEventListener('resize', onMove);
       window.removeEventListener('scroll', onMove, true);
     };
@@ -92,11 +124,7 @@ export function Menu({ trigger, label, triggerTitle, items, align = 'start', sid
   };
 
   const openMenu = (focusLast = false) => {
-    if (portal && btn.current) {
-      const r = btn.current.getBoundingClientRect();
-      const v = side === 'top' ? { bottom: window.innerHeight - r.top + 4 } : { top: r.bottom + 4 };
-      setPos(align === 'end' ? { ...v, right: window.innerWidth - r.right } : { ...v, left: r.left });
-    }
+    place();
     // A pick-one menu opens on the current choice (also with ArrowUp, by design).
     const checked = items.findIndex((it) => it.checked && !it.disabled);
     setActive(checked >= 0 ? checked : focusLast ? (enabledIdx[enabledIdx.length - 1] ?? 0) : (enabledIdx[0] ?? 0));
@@ -134,7 +162,7 @@ export function Menu({ trigger, label, triggerTitle, items, align = 'start', sid
       className={cn(
         // Long menus (a project's run scripts) scroll instead of running off the window. As wide as its
         // longest item (the popup sits on a narrow trigger, which would otherwise squeeze it to min-w).
-        'z-40 w-max min-w-[180px] max-w-[min(28rem,90vw)] max-h-[min(70vh,480px)] overflow-y-auto py-1 rounded-md border border-line-3 bg-card shadow-dialog',
+        'z-40 w-max min-w-[180px] max-w-[min(28rem,90vw)] max-h-[min(calc(var(--app-height)*0.7),480px)] overflow-y-auto py-1 rounded-md border border-line-3 bg-card shadow-dialog',
         portal ? 'fixed' : cn('absolute', side === 'top' ? 'bottom-[calc(100%+4px)]' : 'top-[calc(100%+4px)]', align === 'end' ? 'right-0' : 'left-0'),
       )}
     >
@@ -157,7 +185,7 @@ export function Menu({ trigger, label, triggerTitle, items, align = 'start', sid
           }}
           className={cn(
             // min-h: a label that still wraps (at the max width) grows its row instead of overlapping the next.
-            'w-full flex items-center gap-2 min-h-8 py-1 px-3 border-0 text-left text-[12.5px] disabled:opacity-50',
+            'w-full flex items-center gap-2 min-h-8 touch:min-h-11 py-1 px-3 border-0 text-left text-[12.5px] disabled:opacity-50',
             i === active ? 'bg-selected' : 'bg-transparent',
             it.danger ? 'text-bad' : 'text-ink',
           )}
@@ -192,7 +220,7 @@ export function Menu({ trigger, label, triggerTitle, items, align = 'start', sid
           }
         }}
         className={cn(
-          'inline-flex items-center gap-1.5 h-7 px-2.5 rounded-sm border border-line-3 bg-transparent text-ink text-[12px] hover:bg-raised',
+          'inline-flex items-center gap-1.5 h-7 px-2.5 rounded-sm border border-line-3 bg-transparent text-ink text-[12px] hover:bg-raised touch:min-w-11 touch:min-h-11',
           triggerClassName,
         )}
       >

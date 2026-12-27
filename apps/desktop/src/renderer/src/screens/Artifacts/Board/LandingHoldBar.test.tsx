@@ -6,7 +6,9 @@ import { useLanding } from '../../../stores/landing';
 import { oide } from '../../../lib/bridge';
 import { showMainChanges } from '../../../lib/showChanges';
 import { useRouter } from '../../../stores/router';
-import { LandingHoldActions, LandingHoldBar } from './LandingHoldBar';
+import { formatResetTime } from '../../../lib/format';
+import { useAgents } from '../../../stores/agents';
+import { LandingHoldActions, LandingHoldBar, LandingHoldRow } from './LandingHoldBar';
 
 vi.mock('../../../lib/showChanges', () => ({ showMainChanges: vi.fn() }));
 
@@ -50,6 +52,55 @@ describe('LandingHoldBar (the board strip says why landing holds)', () => {
     rerender(<LandingHoldBar projectId="p1" />);
     expect(screen.getByTestId('landing-hold-line').textContent).toBe('Landing holds: the project has no accepted checks: oIDE merges only after they pass · 1 waiting');
   });
+
+  it('a missing git identity: the hold on the strip, and both commands in full in the row under it, to copy', async () => {
+    const writeText = vi.fn(async () => {});
+    vi.stubGlobal('navigator', Object.assign(Object.create(navigator), { clipboard: { writeText } }));
+    useLanding.setState({ status: { paused: false, projects: [held({ holding: 'no_identity', holdingSince: 1, queued: ['a1', 'a2'] })] } });
+    render(
+      <>
+        <LandingHoldBar projectId="p1" />
+        <LandingHoldRow projectId="p1" />
+      </>,
+    );
+    expect(screen.getByTestId('landing-hold-line').textContent).toBe('Landing holds: git has no name and email for its merge commits: set user.name and user.email · 2 waiting');
+    const row = screen.getByTestId('landing-hold-row');
+    expect(row.textContent).toContain('on the computer oIDE runs on, as the user oIDE runs as');
+    expect([...row.querySelectorAll('code')].map((c) => c.textContent)).toEqual(['git config --global user.name "Your Name"', 'git config --global user.email you@example.com']);
+    expect(row.querySelector('.truncate')).toBeNull();
+    expect(screen.queryByRole('button', { name: /Show changes/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Copy commands' }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith('git config --global user.name "Your Name"\ngit config --global user.email you@example.com'));
+    vi.unstubAllGlobals();
+  });
+
+  it('a hold with nothing to run has no row', () => {
+    useLanding.setState({ status: { paused: false, projects: [held({ holding: 'main_dirty' })] } });
+    render(<LandingHoldRow projectId="p1" />);
+    expect(screen.queryByTestId('landing-hold-row')).toBeNull();
+  });
+
+  it('work that waits for its next try, and work the queue stopped landing, with the last error', () => {
+    const nextAt = Date.now() + 10 * 60_000;
+    const before = useAgents.getState().byId;
+    useAgents.setState({ byId: { a1: { id: 'a1', title: 'Add login' }, a2: { id: 'a2', title: 'Fix totals' } } as never });
+    const retrying = [{ agentId: 'a1', error: 'index.lock exists', tries: 1, maxTries: 3, nextAt }];
+    useLanding.setState({ status: { paused: false, projects: [held({ queued: [], retrying })] } });
+    const { rerender } = render(<LandingHoldBar projectId="p1" />);
+    const retry = `Add login: Try 1 of 3 failed: index.lock exists. Next try ${formatResetTime(nextAt)}, or when main moves`;
+    expect(screen.getByTestId('landing-waits').textContent).toBe(retry);
+    expect(screen.queryByTestId('landing-hold')).toBeNull();
+    useLanding.setState({ status: { paused: false, projects: [held({ queued: [], retrying, stopped: [{ agentId: 'a2', why: 'tries', error: 'EBUSY', tries: 3 }] })] } });
+    rerender(<LandingHoldBar projectId="p1" />);
+    const stopped = 'Fix totals: oIDE stopped after 3 tries: EBUSY. Merge it from Review';
+    expect(screen.getByTestId('landing-waits').textContent).toBe(`${stopped} · and 1 more`);
+    expect(screen.getByTestId('landing-waits').title).toBe(`${stopped}\n${retry}`);
+    // Paused, no try has a time.
+    useLanding.setState({ status: { paused: true, projects: [held({ queued: [], retrying })] } });
+    rerender(<LandingHoldBar projectId="p1" />);
+    expect(screen.getByTestId('landing-waits').textContent).toBe('Add login: Try 1 of 3 failed: index.lock exists. The next try waits until landing resumes');
+    useAgents.setState({ byId: before });
+  });
 });
 
 describe('LandingHoldActions (each hold has the button that fixes it)', () => {
@@ -76,6 +127,7 @@ describe('LandingHoldActions (each hold has the button that fixes it)', () => {
       main_ahead: ['Show changes'],
       no_checks: ['Review and accept checks'],
       push_refused: ['Try again', 'Change how work lands'],
+      no_identity: ['Copy commands'],
     });
   });
 

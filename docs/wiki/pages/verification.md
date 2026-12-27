@@ -1974,7 +1974,8 @@ own **Merge** and a push instead of a forge (oIDE's own: main is a row of `Merge
      (`main_dirty`, naming the operation and the conflicted files) only while a merge, rebase, revert or cherry-pick is in progress in
      the checkout where `<base>` is checked out (a checkout mid-rebase of `<base>` counts, though its HEAD is detached:
     `checkoutOf` reads `rebase-merge|rebase-apply/head-name`). Git failing to look at the target claims no hold: nothing
-    lands that pass and the next look asks again. `push_refused` holds after a refused push, and Pause. Before
+    lands that pass and the next look asks again. `push_refused` holds after a refused push, and Pause; `no_identity`
+    while git has no name and email to commit with ([below](#landing-no-identity)). Before
      2026-12-10 the main checkout itself had to be on the base branch, clean, not behind and not ahead
      (`main_dirty`, `main_not_base`, `main_behind`, `main_ahead`), with carve-outs for oIDE's repo artifacts and the
      settings it saved; those carve-outs are gone with the rule;
@@ -2056,12 +2057,34 @@ own **Merge** and a push instead of a forge (oIDE's own: main is a row of `Merge
     did not start (or stepped aside) with main merged in. The skip (`SkipRecord`) counts tries per (agent,
     fingerprint) and notes the landing target; it is due again once the target moves (`targetHead`, looked at while
     such a skip waits) or after `RETRY_BACKOFF_MS` (15 minutes; the 60 s tick notices), at most `RETRY_MAX` (3) tries, the
-    first included. A try that fails is only logged ("Landing will try again"); the third is said once: "oIDE tried
+    first included. A try that fails shows at once, from the first one on (next bullet), and is logged
+    ("Landing will try again"); the third is also said once: "oIDE tried
     3 times to land <title> and stopped: <last error>. Merge it from Review." A retry after the gate did not start
     merges main as it is now into the branch when it moved since (else main is already there) and asks the gate
     again; it never merges into main a tree the gate has not seen, and every way it ends counts a try or waits for
     the gate. Conflicts keep their own rule (above), Needs a person and
     Won't do stay skipped until the work changes. In memory: a restart starts the count again.
+- <a id="landing-retries"></a>**Where Verified work is** (2026-12-27, after two Verified agents sat for half an hour with an
+  empty queue and no reason). Verified work that may land is always in exactly one place in `LocalLandingProjectStatus`:
+  being landed (`current`, `batch`), `queued`, `retrying` (`{ agentId, error, tries, maxTries, nextAt }`: out of the queue
+  until `nextAt`, or until main moves) or `stopped` (`{ agentId, why, error, tries? }`, until the work changes or lands;
+  `why`: `tries` after the third failure, `conflicts` when a person has to ask the agent to resolve them). `error` is the
+  last one in a few words (`shortLandingError`: "index.lock exists"). The status bar, the board's strip and Review's
+  landing note show the same line (`landingWaits`): "Try 1 of 3 failed: index.lock exists. Next try 14:35, or when main
+  moves", then "oIDE stopped after 3 tries: index.lock exists. Merge it from Review". The status bar and the board put
+  the agent's title before it and count the others; their tooltip names each one. Paused, no next try is promised.
+- <a id="landing-no-identity"></a>**No git identity holds the queue** (`no_identity`, 2026-12-27). Without a name and email git cannot make
+  the merge commit. Once a pass, before anything is merged and before a batch is built, `GitService.identityMissing` asks
+  git itself (`git var GIT_AUTHOR_IDENT`, `git var GIT_COMMITTER_IDENT`; `missingIdentity` in `packages/git/src/identity.ts`),
+  so an identity from the environment or the repository's config counts. When git says it only in the middle of a step
+  (merging main in, landing one agent, building or landing a batch), `isMissingIdentity` recognises it, the matcher new
+  project creation uses too, and the same hold starts (`identityFailed`). **It does not count as a try**: the work stays
+  queued, a retry keeps its count, and a checked batch is built again without another check (`passedBefore`). Once
+  the identity is set, the next look lands the work, with no click; after an error in the middle of a step it is tried
+  again at the next tick, never sooner than `IDENTITY_RETRY_MS`, and it stays one hold until a step works. The two
+  commands (`localLandingHoldFix`) show in full in the status bar's tooltip, in a row under the board's strip
+  (`LandingHoldRow`) and in Review, to run on the computer oIDE runs on, as the user oIDE runs as; the board and Review
+  have **Copy commands**, and there is no Show changes: there is nothing to see.
 - **A hold says why** (2026-12-09). Verified work sat in In review for hours with nothing but a short status-bar
   phrase to say why. Now the check names the cause (the codes are older than what they mean since 2026-12-10, and stay
   for stored states and telemetry): with `main_dirty` the unfinished operation, the first 5 conflicted paths

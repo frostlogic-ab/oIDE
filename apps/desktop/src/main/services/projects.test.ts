@@ -119,3 +119,30 @@ describe('ProjectsService without git', () => {
     await expect(svc.open(folder)).rejects.toMatchObject({ code: 'not_a_repo' });
   });
 });
+
+describe('ProjectsService without a git identity', () => {
+  /** This computer's own git config never counts. */
+  function noIdentity(config = '') {
+    const s = setup();
+    const file = join(s.parent, 'gitconfig');
+    writeFileSync(file, `[user]\n\tuseConfigOnly = true\n${config}`);
+    vi.stubEnv('GIT_CONFIG_GLOBAL', file);
+    vi.stubEnv('GIT_CONFIG_NOSYSTEM', '1');
+    for (const k of ['GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL', 'GIT_COMMITTER_NAME', 'GIT_COMMITTER_EMAIL', 'EMAIL']) vi.stubEnv(k, undefined);
+    return s;
+  }
+
+  it('says so with the commands before anything is created', async () => {
+    const { svc, parent } = noIdentity();
+    await expect(svc.create(parent, 'fresh')).rejects.toMatchObject({ reason: 'no_identity', message: expect.stringContaining('Git needs your name and email for the first commit. In a terminal, run `git config --global user.name') });
+    expect(existsSync(join(parent, 'fresh'))).toBe(false);
+  });
+
+  it('git refusing the first commit for it gives the same reason, and leaves nothing behind', async () => {
+    const { svc, parent } = noIdentity('\tname = N\n\temail = n@example.com\n');
+    // Configured, but the environment empties it: only the commit itself finds out.
+    vi.stubEnv('GIT_AUTHOR_NAME', '');
+    await expect(svc.create(parent, 'fresh')).rejects.toMatchObject({ reason: 'no_identity', message: expect.stringContaining('Git needs your name and email for the first commit (') });
+    expect(existsSync(join(parent, 'fresh'))).toBe(false);
+  });
+});

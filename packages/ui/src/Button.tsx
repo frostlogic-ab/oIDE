@@ -74,7 +74,7 @@ export function buttonClass(
   return cn(
     'inline-flex items-center justify-center whitespace-nowrap box-border select-none',
     underline ? 'underline underline-offset-2' : 'no-underline',
-    'disabled:opacity-50 disabled:cursor-not-allowed transition-[background-color,filter,border-color]',
+    'disabled:opacity-50 disabled:cursor-not-allowed transition-[background-color,filter,border-color] touch:min-h-11',
     VARIANT[variant],
     SIZE[size],
     className,
@@ -165,7 +165,7 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(functio
       ref={ref}
       type={type}
       className={cn(
-        'inline-flex items-center justify-center shrink-0 disabled:opacity-50 disabled:cursor-not-allowed',
+        'inline-flex items-center justify-center shrink-0 disabled:opacity-50 disabled:cursor-not-allowed touch:min-w-11 touch:min-h-11',
         ICON_VARIANT[variant],
         radius,
         className,
