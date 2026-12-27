@@ -932,10 +932,10 @@ export class GitService {
     // A cached "has a remote" is trusted (REMOTE_TTL_MS), so a Source control reload spawns nothing
     // here; a cached "no remote" is checked again, so a remote added in a terminal shows at once.
     if (projectId && !(await this.hasRemote(projectId, this.remotes.get(projectId)?.has === false))) {
-      return { available: false, reason: 'This project has no git remote to open a pull request against.' };
+      return { available: false, reason: 'This project has no git remote to open a pull request against. Add one with git remote add origin <url> in a terminal.' };
     }
     const ok = await this.gh.available().catch(() => false);
-    return ok ? { available: true } : { available: false, reason: 'The GitHub CLI (gh) is not installed or not signed in.' };
+    return ok ? { available: true } : { available: false, reason: 'The GitHub CLI (gh) is not installed or not signed in. Install gh and run gh auth login in a terminal.' };
   }
 
   overlaps(projectId: string): Promise<OverlapWarning[]> {

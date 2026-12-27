@@ -48,7 +48,7 @@ async function runCardThroughLine(page: Page, invoke: Invoke, cardId: string): P
   await tile.getByRole('link', { name: 'Review diff' }).click();
   const summary = page.getByRole('complementary', { name: 'Review summary' });
   await expect(summary.getByRole('heading', { name: CARD, level: 1 })).toBeVisible();
-  await summary.getByRole('button', { name: /Merge worktree into main locally/ }).click();
+  await summary.getByRole('button', { name: 'Merge into main', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Merge into main?' });
   await expect(dialog.getByRole('button', { name: 'Merge', exact: true })).toBeEnabled({ timeout: 20_000 });
   await dialog.getByRole('button', { name: 'Merge', exact: true }).click();

@@ -5,7 +5,7 @@
  */
 import { ASK_USER_QUESTION_TOOL, type AgentSummary, type PermissionRequest } from '@oide/protocol';
 import { formatResetTime } from '../../../lib/format';
-import { lineMarkOf, sortStep } from '../../../lib/line';
+import { lineMarkOf, lineStepOf, sortStep } from '../../../lib/line';
 import { isNeedsYou } from '../../../stores/agents';
 import { allowedFromTile, permissionView } from '../logic';
 
@@ -149,7 +149,7 @@ export function askGroups(agents: readonly AgentSummary[], ready: ReadyWork = { 
 
 /** How many agents wait for the person in any way, also those no card can answer (a failed gate, for one). Not the work oIDE lands on its own (`landsItself`). */
 export function countWaiting(agents: readonly AgentSummary[], landsItself: (a: AgentSummary) => boolean = () => false): number {
-  return agents.filter((a) => isNeedsYou(a) || (lineMarkOf(a)?.mark === 'ready' && !landsItself(a))).length;
+  return agents.filter((a) => isNeedsYou(a) || (lineStepOf(a) === 'ready' && !landsItself(a))).length;
 }
 
 export interface AskText {

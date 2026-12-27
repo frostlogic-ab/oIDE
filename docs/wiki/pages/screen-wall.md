@@ -202,9 +202,13 @@ view draws it; the tiles above do not use it.
 | submitted, gate `checks-missing` | Checking | unchecked | Checks did not run: merge main (or what else gets them to run) |
 | submitted, its check run waits for the checks list to be accepted | Checking | unchecked | Checks list changed: accept it |
 | submitted, gate `reviewing` | Checking | review | In review |
-| submitted, gate `verified` | Ready to merge | ready | Verified |
-| submitted, gate `needs-person`, or paths that need a person | Ready to merge | ready | Needs a person |
-| submitted, no gate result | Ready to merge | ready | Ready for review |
+| submitted, gate `verified`, nothing in its way | Finished | ready | Verified |
+| finished, CI fails on its open pull request | Finished | ci | CI fails; CI did not run (no runner) |
+| finished, `mergeConflict`, `baseConflict`, or its open pull request conflicts | Finished | conflicts | Resolving merge conflicts; Conflicts with main |
+| finished, `prFix` and no conflict of the branch itself | Finished | fixing | Fixing CI, Fixing PR conflicts |
+| submitted, gate `needs-person`, or paths that need a person | Finished | person | Needs a person |
+| submitted, no gate result, but it has a check run or a review the person asked for | Finished | person | Ready for review |
+| submitted, no gate result | Finished | unverified | Ready for review, not checked |
 | archived, reason `merged` | Landed | landed | Merged |
 | a reviewer, an agent `onWall` leaves out, archived for another reason | none | | |
 
@@ -212,18 +216,22 @@ view draws it; the tiles above do not use it.
   result. The text never says that checks passed when they did not run.
 - `failed` and `unchecked` are work the gate handed to the person (`isGateFailed`, or a checks list to accept): oIDE has stopped,
   so they never share a mark or a chip with work it is still on (`failing`, `checks`). `why` is the gate's own reason.
+- **Finished** is work that is not merged yet; only `ready` is Verified with nothing in its way. What blocks the merge wins over what the
+  gate said, in the words of the tile's badges, and the text names all of it ("Conflicts with main, CI fails", "CI fails, needs a person").
+  CI fails from the first failed check on (`ciFails`), as on the tile. A closed or merged pull request blocks nothing.
 - `lineMarkOf(agent)` gives step, mark and text; `lineStepOf(agent)` the step. A reviewer has no step because the
   builder it reviews stands for it. Project-folder agents have one, which Autopilot's `lineNodeOf` does not give them.
 - `lineParts(step)`: the status chips. Working: running, failing checks, failed (need you), need permission, questions, stopped, plan limit,
   turn ended.
-  Checking: not checked (need you), in checks, in review.
+  Checking: not checked (need you), in checks, in review. Finished: CI fails, have conflicts, being fixed, need your review, not checked;
+  `ready` has none.
 - `sortStep(step, agents)`: Working goes permission, question, stopped, limit, failed, failing, ended, running, oldest first in each; Checking
   puts unchecked first, the rest oldest first; the
   other steps go oldest first, Landed newest first.
 - `lineOrder(agents)`: what J and K walk on the line, the columns left to right and each from top to bottom, without
   Landed.
 - `lineGroups(agents)`: the groups of [Focus's agent list](screen-focus.md#the-agent-list), and what J and K walk there:
-  Needs you (`isNeedsYou`, by mark in Working's order, then submitted work), Ready to merge, Working, Checking, Queued.
+  Needs you (`isNeedsYou`, by mark in Working's order, then submitted work), Finished, Working, Checking, Queued.
 - `placeOf(agent)`: mark and text of any agent, also one that is not on the line (Focus lists the open agent whatever it is).
 - A new `AgentStatus` or gate state does not compile, and fails `lib/line.test.ts`, until it has a mark.
 
@@ -238,7 +246,7 @@ round, see [below](#the-line-in-narrow-and-zoomed-windows).
   on Tiles. No Artifacts aside or filter chips; the chip picked in Tiles does not apply.
 - **Above the columns**: the load error, `LineAlarmBanners`, `ChecksListHeldBanners` and "No agents match …". When they
   need more than half the height they scroll in their own box. "No agents yet" and "Start a project" replace the columns.
-- **Columns** (`LineColumn.tsx`): Queued, Working, Checking, Ready to merge, Landed today, as wide as 1, 3, 1, 1, 1. Each
+- **Columns** (`LineColumn.tsx`): Queued, Working, Checking, Finished ("Not merged yet"), Landed today, as wide as 1, 3, 1, 1, 1. Each
   has its heading, a line of help and its rows (after scope and search); [the river](#the-river) above has the counts. Working flows in three
   text columns. Landed today (`LandedColumn.tsx`) has grey rows, newest first, that open the archived session in Focus;
   it is only its heading until that is read. When everything has landed the columns stay, instead of "No agents yet".
@@ -253,7 +261,8 @@ round, see [below](#the-line-in-narrow-and-zoomed-windows).
   without a gate, the budget hit, the interruption; a plan limit shows when it resets, or did ("resets 4:00 PM", then "reset 4:00 PM"; `limitReset`), and nothing when the
   CLI gave no time. Running has none.
 - **Marks** (`components/StatusMark.tsx`): 16px with an icon for permission, question, stopped, plan limit (an amber ring with a pause sign: it stands still until the person resumes it), failed and unchecked (a filled amber circle with "!"), failing (a red ring with
-  a turning arrow: the agent is on it) and ready; a 10px dot for
+  a turning arrow: the agent is on it), CI fails (a red ring with "!"), conflicts (an amber ring with a branch), fixing (an amber ring with a turning arrow),
+  person (a blue ring with an eye), unverified (an empty blue ring) and ready (a filled blue circle with a check); a 10px dot for
   queued (dashed), turn ended (filled light grey, as on its tile), running (filled green), checks and review (green ring) and landed (grey).
 - **Keys**: the ones in the table above. Esc first unpins a status chip, then clears the selection. J and K walk `lineOrder`; N takes the next agent that needs you in that order.
   Y and D answer only the focused row's own request (Y first [shows all of it](#nothing-is-allowed-unseen) when the tooltip does not), follow `allowedFromTile`, and do nothing while a search or the scope
@@ -274,10 +283,10 @@ columns do, and subscribes to the counts only.
   is its share of the body. A turn that ended is in none of them: it is neither stuck nor waiting.
 - **Counts**: one per step on the river, the only place they show. The picture has `role="img"` and reads them all: "Agents
   in each step: Queued 4, Working 20, …". Landed has no number, there or in the name, until what landed is read.
-- **Status chips** from `lineParts`, under the counts of Working and Checking; a status without agents has none. When the
+- **Status chips** from `lineParts`, under the counts of Working, Checking and Finished; a status without agents has none. When the
   column gets narrow, Working's labels first shorten ("failing", "permission") and then leave the mark and the number;
   Checking's shorten ("need you", "checks", "review"). With a not checked chip Checking's number moves up as Working's
-  and its chips wrap below it. The chips of a plan limit, of turns that ended and of failed work are a sixth to an eighth in Working, so while
+  and its chips wrap below it. Finished's always do; of more than two only mark and number show. The chips of a plan limit, of turns that ended and of failed work are a sixth to an eighth in Working, so while
   they are there the others give way at larger widths (`ROOM` in `River.tsx`). The full words stay in the name and the `title`.
 - **Light**: hovering or focusing a chip lights up its rows and dims all others to 28%, landed ones too. Dimmed rows still
   take clicks and focus; the one with keyboard focus shows at full strength. A click pins the chip (`aria-pressed`), a
@@ -345,7 +354,7 @@ last whatever their size: their card clears nothing, so it never takes the place
 
 `lib/mergeAgent.ts` holds the merge that Review and the line share (`mergeAgent`, `mergedToast`), and the rules of the line.
 
-- **What can merge** (`canMergeFromLine`, pure): Verified; needs no person; a branch of its own with commits; not pushed to another
+- **What can merge** (`canMergeFromLine`, pure): Verified; needs no person; no known conflict (`mergeConflict`, `baseConflict`); a branch of its own with commits; not pushed to another
   branch; no open or draft pull request; the project's How work lands is Manual (a merge would race the pull requests or the merge
   queue); `git.predictMerge` says clean, into a branch; and no changed file configures agents, git or MCP (`FileDiff.sensitive`, whose
   warning only Review shows). What is not known counts as no. `line/useReadyWork.ts` asks git only about work the summary and the
@@ -369,7 +378,7 @@ last whatever their size: their card clears nothing, so it never takes the place
 In a project whose How work lands is Pull request or Merge into main, Verified work needs nothing from the person.
 `landsItself` (`lib/mergeAgent.ts`, pure; `lib/useLandsItself.ts` feeds it from the stores) tells it apart from work that waits.
 
-- Its row stays in Ready to merge and is counted there. Its tooltip and accessible name say "Verified, lands on its own", also in
+- Its row stays in Finished and is counted there. Its tooltip and accessible name say "Verified, lands on its own", also in
   [Focus's agent list](screen-focus.md#the-agent-list).
 - It is on no card, not in "N agents wait for you in another way", and not in the time finished work has waited for you.
 - What still waits for the person in such a project: work that is not Verified or needs a person; in the project folder, or pushed
@@ -395,14 +404,14 @@ known is not shown: a read that fails takes only its own numbers away.
 | "4 an hour" | Landings since the first one today, over the time since then. Needs three landings and an hour; the search does not change it |
 | "Usually 48m each" | `autopilot.runs` with `range: '7d'`, `startedBy: 'any'`: per run the time in the column's stages (`steps[].ms`, all visits added up), then the median. At most the newest 200 runs. A run still in the column does not count for it. Without runs the step's own help line stays |
 | "Usually 6m, now 19m" | The same, and the oldest wait when it is longer |
-| How long finished work waits | `steps[].at` of the last step of the agent's open run, for agents in Ready to merge that wait for the person. No run, or one read before the agent finished: no time |
-| The sentence in the bar | `lineSentence`: "Slowest step: merging. Finished work has waited up to 19m for you." The first part only when that is longer than usual. "Nothing finished is waiting for you." when none in Ready to merge waits for the person. No sentence when work waits but no run says since when. Scope only, never the search |
+| How long finished work waits | `steps[].at` of the last step of the agent's open run, for agents in Finished that wait for the person. No run, or one read before the agent finished: no time |
+| The sentence in the bar | `lineSentence`: "Slowest step: merging. Finished work has waited up to 19m for you." The first part only when that is longer than usual. "Nothing finished is waiting for you." when none in Finished waits for the person. No sentence when work waits but no run says since when. Scope only, never the search |
 
-- Stages per column: Working is `setup` and `build`; Checking `checks` and `review`; Ready to merge `landing` and
-  `needs_you`. `needs_you` counts as Working in a run whose last gate failed, and `checks` as Ready to merge in a run that
+- Stages per column: Working is `setup` and `build`; Checking `checks` and `review`; Finished `landing` and
+  `needs_you`. `needs_you` counts as Working in a run whose last gate failed, and `checks` as Finished in a run that
   never had a gate: nothing checked it, it waited for the person.
 - Read when the Line opens; then, 500 ms after the last of them, when the scope changes, an agent is archived, or one
-  reaches Ready to merge (its wait begins, which only the runs know); and at local midnight, by `useNow`. Never on a timer.
+  reaches Finished (its wait begins, which only the runs know); and at local midnight, by `useNow`. Never on a timer.
   Leaving the Line drops the numbers.
 
 ## Data and performance
@@ -472,7 +481,7 @@ the Line takes what is left, 294px, and is not cut off as Tiles is. When the box
 and stacks:
 
 - The bar wraps, its sentence last on a line of its own; notices show in full.
-- The river is 84px high. A chip is its mark and number. Checking's chips have no mark, so they go, all but not checked; Running's goes when
+- The river is 84px high. A chip is its mark and number. When Finished has all five, Being fixed goes. Checking's chips have no mark, so they go, all but not checked; Running's goes when
   Working is at most 240px wide (a box of 560px), and at 190px (a box of about 440px) the other four close up. With a plan
   limit or turns that ended or failed work this starts earlier, and Turn ended's chip goes after Running's.
 - The answer cards come next, a row of 210px cards that scrolls sideways.

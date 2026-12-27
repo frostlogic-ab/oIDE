@@ -48,6 +48,14 @@ describe('canMergeFromLine', () => {
     ['files that configure agents, git or MCP', 'config-files', {}, { configFiles: true }],
     ['files not read yet', 'config-files', {}, { configFiles: undefined }],
   ];
+  it('a mark other than ready does not change the reason: what blocks finished work is not that it is unverified', () => {
+    const failing = { pr: { number: 1, url: 'https://example.com/1', state: 'open' as const, checks: { state: 'failure' as const, total: 1, completed: 1, failed: 1 } } };
+    const baseConflict = { target: 'main', targetSha: 'c0ffee1', files: ['a.ts'], binary: [], submodules: [], at: 1 };
+    expect(lineMergeBlock(agent('A', failing), facts())).toBe('open-pr');
+    expect(lineMergeBlock(agent('A', { baseConflict }), facts())).toBe('conflicts');
+    expect(lineMergeBlock(agent('A', { ...failing, verification: undefined }), facts())).toBe('not-verified');
+  });
+
   it.each(NO)('says no to %s', (_, block, patch, more) => {
     expect(lineMergeBlock(agent('A', patch), facts(more))).toBe(block);
     expect(canMergeFromLine(agent('A', patch), facts(more))).toBe(false);
@@ -75,7 +83,7 @@ describe('landsItself', () => {
     ['no gate result', { verification: undefined }],
     ['the project folder', { workIn: 'project-folder' }],
     ['work pushed elsewhere', { pushedTo: { remote: 'origin', branch: 'fix', at: 1 } }],
-    ['conflicts with main', { baseConflict: { files: ['a.ts'] } as unknown as AgentSummary['baseConflict'] }],
+    ['conflicts with main', { baseConflict: { target: 'main', targetSha: 'c0ffee1', files: ['a.ts'], binary: [], submodules: [], at: 1 } }],
   ])('never %s', (_, patch) => {
     for (const landing of ['manual', 'pull_request', 'merge_main'] as const) expect(lands(patch, { landing })).toBe(false);
   });
@@ -119,6 +127,8 @@ describe('landsItself', () => {
       expect(byPr(stuck)).toBe(false);
       expect(byPr({ ...stuck, prFix })).toBe(true);
     }
+    // One failed while others still run.
+    expect(byPr(pull({ checks: { state: 'pending', total: 2, completed: 1, failed: 1 } }))).toBe(false);
     // The push of the Verified work failed.
     expect(byPr(pull(), { unpushed: true })).toBe(false);
     expect(byPr(pull(), { unpushed: true, prOverdue: false })).toBe(true);

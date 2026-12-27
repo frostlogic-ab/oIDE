@@ -16,7 +16,7 @@ import { ClosePanelButton, PANEL_ID } from './SidePanels';
 
 const GROUP_TITLE: Record<LineGroup, string> = {
   needs: 'Needs you',
-  ready: 'Ready to merge',
+  ready: 'Finished',
   working: 'Working',
   checking: 'Checking',
   queued: 'Queued',

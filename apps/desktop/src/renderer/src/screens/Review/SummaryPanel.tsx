@@ -21,6 +21,7 @@ import { CardChangeNote } from '../../components/CardChangeNote';
 import { BudgetNote } from '../../components/BudgetNote';
 import { MergeDialog, MergeStatus, SensitiveWarning } from './MergeDialog';
 import { archiveAgent } from '../../stores/archive';
+import { useLandsWithoutClick } from '../../lib/useLandsItself';
 import { canArchive, worksInProjectFolder } from '../Wall/logic';
 import { pushToPullRequest } from '../Wall/actions';
 import { MeasuredChecks } from './MeasuredChecks';
@@ -277,7 +278,47 @@ export function SummaryPanel({ agent, worktree, comments, prAvailable, prReason,
             : 'Send feedback to agent';
   // Nothing pending after a send: the agent has it and is working on it.
   const revising = sendState === 'sent' && pending.length === 0 && unmetToSend === 0 && designToSend === 0;
+  const landing = useSettings((s) => (s.settings ? landingModeOf(s.settings, agent.projectId) : 'manual'));
+  // Work with an open pull request lands through it: View and Push stay first.
+  const hasOpenPr = Boolean(pr?.url) && (pr?.state === 'open' || pr?.state === 'draft');
+  const mergeFirst = !hasOpenPr && (landing === 'merge_main' || prAvailable === false);
+  // A pull request that exists can be viewed without gh.
+  const prBlocked = prAvailable === false && !pr?.url;
+  const mergeLabel = `Merge into ${target}`;
   const prLabel = pr?.url ? `View pull request${pr.number ? ` #${pr.number}` : ''}` : prBusy ? 'Opening…' : 'Open pull request';
+
+  // The main button is the way this work lands (Settings › Projects › How work lands), or the one that is possible;
+  // the other is the secondary button. So the main button is never a disabled one while the other would work.
+  const mergeAction = (
+    <>
+      <MergeStatus agent={agent} prediction={prediction} />
+      <Button ref={mergeRef} variant={mergeFirst ? 'primary' : 'secondary'} size={mergeFirst ? 36 : 32} className="rounded-md" onClick={openMerge}>
+        {mergeLabel}
+      </Button>
+    </>
+  );
+  const prAction = openPrInfo ? (
+    <PushToPr agent={agent} pr={openPrInfo} worktree={worktree} onView={() => void openPr()} />
+  ) : (
+    <>
+      <Button
+        variant={mergeFirst ? 'secondary' : 'primary'}
+        size={mergeFirst ? 32 : 36}
+        className="rounded-md"
+        loading={prBusy}
+        disabled={prBlocked}
+        {...(prBlocked ? { 'aria-describedby': 'pr-unavailable' } : {})}
+        onClick={() => void openPr()}
+      >
+        {prLabel}
+      </Button>
+      {prBlocked && (
+        <span id="pr-unavailable" className="text-[11.5px] text-ink-3 leading-[1.45]">
+          {prReason ?? 'Pull requests need the GitHub CLI. Install gh and run gh auth login in a terminal.'}
+        </span>
+      )}
+    </>
+  );
 
   return (
     <ResizableAside
@@ -380,31 +421,14 @@ export function SummaryPanel({ agent, worktree, comments, prAvailable, prReason,
           <NothingToPush agent={agent} base={base} busy={archiveBusy} onArchive={() => void archive()} />
         ) : (
           <>
-            {prAvailable === false ? (
-              <>
-                <Button variant="primary" size={36} className="rounded-md" disabled aria-describedby="pr-unavailable">
-                  Open pull request
-                </Button>
-                <span id="pr-unavailable" className="text-[11.5px] text-ink-3 leading-[1.45]">
-                  {prReason ?? 'Pull requests need the GitHub CLI: install gh and run gh auth login, then come back.'}
-                </span>
-              </>
-            ) : openPrInfo ? (
-              <PushToPr agent={agent} pr={openPrInfo} worktree={worktree} onView={() => void openPr()} />
-            ) : (
-              <Button variant="primary" size={36} className="rounded-md" loading={prBusy} onClick={() => void openPr()}>
-                {prLabel}
-              </Button>
-            )}
-            <LandingNote agent={agent} base={base} />
+            {mergeFirst ? mergeAction : prAction}
+            {/* Without pull requests, "Will land as a pull request" would not be true. */}
+            {!(landing === 'pull_request' && prBlocked) && <LandingNote agent={agent} base={base} {...(pr?.url ? {} : { action: mergeFirst ? mergeLabel : 'Open pull request' })} />}
             {agent.pr?.openedBy === 'oide' && <span className="text-[11.5px] text-ink-3 leading-[1.45]">{OPENED_BY_OIDE}</span>}
             <AutoMergeNote agent={agent} />
             <PrFixHeldNote agent={agent} />
             <BaseConflictNote agent={agent} />
-            <MergeStatus agent={agent} prediction={prediction} />
-            <Button ref={mergeRef} variant="ghost" size={32} className="rounded-md text-[12.5px]!" onClick={openMerge}>
-              Merge worktree into {target} locally
-            </Button>
+            {mergeFirst ? prAction : mergeAction}
             <OnceTip id="review.merge-locally" anchorRef={mergeRef} placement="left" title="No pull request needed">
               Happy with it? Merge the agent's branch straight into {target} on this computer. oIDE checks for conflicts
               first and, if there are any, can send them back to the agent to resolve.
@@ -444,10 +468,12 @@ export function landingNoteText(mode: LandingMode, agent: Pick<AgentSummary, 've
   return agent.verification?.state === 'verified' ? 'Will land as a pull request' : 'Will land as a pull request once Verified';
 }
 
-export function LandingNote({ agent, base }: { agent: AgentSummary; base: string }) {
+/** `action`: the label of the button above that lands the work now. While oIDE lands it itself, the note says no click is needed. */
+export function LandingNote({ agent, base, action }: { agent: AgentSummary; base: string; action?: string }) {
   const mode = useSettings((s) => (s.settings ? landingModeOf(s.settings, agent.projectId) : 'manual'));
   const hold = useLandingHold(agent.projectId);
   const together = useLandingBatchLine(agent);
+  const onItsOwn = useLandsWithoutClick(agent);
   const text = mode === 'merge_main' && together ? together : landingNoteText(mode, agent, base);
   if (!text) return null;
   // Queued behind a hold of the project's merge queue: why it waits, not a bare "will merge".
@@ -462,6 +488,7 @@ export function LandingNote({ agent, base }: { agent: AgentSummary; base: string
   return (
     <span className="text-[11.5px] text-ink-3 leading-[1.45]" data-testid="landing-note">
       {text}
+      {action && onItsOwn && `. No click needed: ${action} does it now.`}
     </span>
   );
 }

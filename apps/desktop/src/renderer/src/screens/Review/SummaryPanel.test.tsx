@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { LOCAL_LANDING_HOLDS, type AgentSummary, type AgentVerification, type NeedsPerson, type ReviewCard, type ReviewComment } from '@oide/protocol';
+import { LOCAL_LANDING_HOLDS, type AgentSummary, type AgentVerification, type LandingMode, type NeedsPerson, type ReviewCard, type ReviewComment } from '@oide/protocol';
 import { setupMockApp } from '../SourceControl/testing';
 import { useAgents } from '../../stores/agents';
 import { useRouter } from '../../stores/router';
@@ -542,6 +542,100 @@ describe('SummaryPanel: how the work lands (Settings › Projects › How work l
   });
 });
 
+describe('SummaryPanel: the main button is the way the work lands', () => {
+  const noGh = 'The GitHub CLI (gh) is not installed or not signed in. Install gh and run gh auth login in a terminal.';
+  const verification = (state: AgentVerification['state']) => ({ state, round: 0, maxRounds: 3, checks: 'passed', reviewer: 'off', fingerprint: 'f', startedAt: 1, finishedAt: Date.now() }) as AgentVerification;
+
+  async function panel(mode: LandingMode, props: { prAvailable?: boolean; prReason?: string } = { prAvailable: true }, patch: Partial<AgentSummary> = {}) {
+    const mock = await setupMockApp();
+    await useSettings.getState().load();
+    const agent: AgentSummary = { ...useAgents.getState().byId['a-webhook']!, ...patch };
+    const s = useSettings.getState().settings!;
+    act(() => useSettings.setState({ settings: { ...s, agents: { ...s.agents, landing: { ...s.agents.landing, mode: { [agent.projectId]: mode } } } } }));
+    render(<SummaryPanel agent={agent} comments={[]} {...props} onSendFeedback={async () => {}} onJump={() => {}} />);
+    return mock;
+  }
+  const button = (name: string) => screen.getByRole('button', { name }) as HTMLButtonElement;
+  /** The names of the filled buttons: there is one main button. */
+  const main = () => screen.getAllByRole('button').filter((b) => b.classList.contains('bg-accent')).map((b) => b.textContent);
+  const note = () => screen.queryByTestId('landing-note')?.textContent;
+
+  it.each(['manual', 'pull_request'] as const)('%s with GitHub available: Open pull request, and Merge into main is secondary', async (mode) => {
+    await panel(mode);
+    expect(main()).toEqual(['Open pull request']);
+    expect(button('Open pull request').disabled).toBe(false);
+    expect(button('Merge into main').disabled).toBe(false);
+  });
+
+  it('merge_main: Merge into main, which asks first, and Open pull request is secondary', async () => {
+    const { invoke } = await panel('merge_main');
+    expect(main()).toEqual(['Merge into main']);
+    expect(button('Open pull request').disabled).toBe(false);
+    fireEvent.click(button('Merge into main'));
+    expect(await screen.findByRole('dialog', { name: 'Merge into main?' })).toBeTruthy();
+    expect(invoke).not.toHaveBeenCalledWith('git.mergeLocal', expect.anything());
+  });
+
+  it.each(['manual', 'pull_request', 'merge_main'] as const)('%s without the GitHub CLI: an enabled Merge into main; the reason and its fix describe Open pull request', async (mode) => {
+    await panel(mode, { prAvailable: false, prReason: noGh });
+    expect(main()).toEqual(['Merge into main']);
+    expect(button('Merge into main').disabled).toBe(false);
+    const pr = button('Open pull request');
+    expect(pr.disabled).toBe(true);
+    expect(document.getElementById(pr.getAttribute('aria-describedby')!)!.textContent).toBe(noGh);
+    // It cannot land as a pull request, so nothing says it will.
+    if (mode === 'pull_request') expect(note()).toBeUndefined();
+  });
+
+  it.each([true, false])('an open pull request keeps View first in every mode (GitHub available: %s)', async (prAvailable) => {
+    for (const mode of ['manual', 'pull_request', 'merge_main'] as const) {
+      await panel(mode, { prAvailable }, { pr: { state: 'open', number: 21, url: 'https://github.com/you/billing-api/pull/21' } });
+      expect(main(), mode).toEqual(['View pull request #21']);
+      expect(button('View pull request #21').disabled).toBe(false);
+      expect(button('Merge into main')).toBeTruthy();
+      expect(screen.queryByText(/No click needed/)).toBeNull();
+      cleanup();
+    }
+  });
+
+  it('a closed pull request in a merge_main project: Merge into main, and View stays, also without the GitHub CLI', async () => {
+    await panel('merge_main', { prAvailable: false }, { pr: { state: 'closed', number: 21, url: 'https://github.com/you/billing-api/pull/21' } });
+    expect(main()).toEqual(['Merge into main']);
+    expect(button('View pull request #21').disabled).toBe(false);
+  });
+
+  it('says no click is needed while oIDE lands the work itself: Verified, or still in the gate', async () => {
+    for (const state of ['verified', 'checking'] as const) {
+      await panel('merge_main', undefined, { verification: verification(state) });
+      expect(note(), state).toBe('Will merge into main once checks pass. No click needed: Merge into main does it now.');
+      cleanup();
+    }
+    await panel('pull_request', undefined, { verification: verification('verified') });
+    expect(note()).toBe('Will land as a pull request. No click needed: Open pull request does it now.');
+  });
+
+  it('does not say it when the work waits for the person', async () => {
+    const waiting: Array<Partial<AgentSummary>> = [
+      { verification: verification('failed') },
+      { verification: verification('needs-person') },
+      { verification: undefined },
+      { verification: verification('verified'), baseConflict: { target: 'main', targetSha: 'b'.repeat(40), files: ['a.ts'], binary: [], submodules: [], at: 1 } },
+      { verification: verification('checking'), baseConflict: { target: 'main', targetSha: 'b'.repeat(40), files: ['a.ts'], binary: [], submodules: [], at: 1 } },
+    ];
+    for (const patch of waiting) {
+      await panel('merge_main', undefined, patch);
+      expect(note()).toBeTruthy();
+      expect(note()).not.toContain('No click needed');
+      cleanup();
+    }
+    await panel('merge_main', undefined, { verification: verification('checking') });
+    expect(note()).toContain('No click needed');
+    act(() => useLanding.setState({ status: { paused: false, projects: [{ projectId: 'billing-api', push: false, queued: [], holding: 'main_dirty', holdingSince: 1 }] } }));
+    expect(note()).not.toContain('No click needed');
+    act(() => useLanding.setState({ status: { paused: false, projects: [] } }));
+  });
+});
+
 describe('SummaryPanel: the landing hold’s buttons', () => {
   it('are the same as on the board, for every hold', async () => {
     await setupMockApp();
@@ -618,7 +712,7 @@ describe('SummaryPanel: work pushed to a pull request opened before the agent', 
     );
     expect(screen.getByRole('button', { name: 'Archive session' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Open pull request' })).toBeNull();
-    expect(screen.queryByRole('button', { name: /Merge worktree into/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Merge into / })).toBeNull();
     expect(screen.queryByTestId('landing-note')).toBeNull();
   });
 
@@ -628,6 +722,6 @@ describe('SummaryPanel: work pushed to a pull request opened before the agent', 
     render(<SummaryPanel agent={agent} comments={[]} prAvailable onSendFeedback={async () => {}} onJump={vi.fn()} />);
     expect(screen.queryByRole('button', { name: /View pull request/ })).toBeNull();
     expect(screen.getByTestId('pushed-elsewhere').textContent).toContain('pushed its work to origin/release/2');
-    expect(screen.queryByRole('button', { name: /Merge worktree into/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Merge into / })).toBeNull();
   });
 });
