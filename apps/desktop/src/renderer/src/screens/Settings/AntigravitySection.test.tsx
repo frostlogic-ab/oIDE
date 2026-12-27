@@ -126,6 +126,26 @@ describe('Settings › Antigravity', () => {
     expect(screen.queryByRole('button', { name: 'Sign in' })).toBeNull();
   });
 
+  it('shows how to install a missing agy, and Check again finds it once installed', async () => {
+    act(() => useAgy.setState({ info: { ...agyInfo, found: false, path: undefined, version: undefined, models: undefined }, detected: true }));
+    open('antigravity');
+    expect(screen.getByText('irm https://antigravity.google/cli/install.ps1 | iex')).toBeTruthy();
+    fireEvent.click(screen.getByRole('link', { name: 'Antigravity install instructions' }));
+    expect(invoke).toHaveBeenCalledWith('shell.openExternal', { url: 'https://antigravity.google/docs/cli' });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Check again' }));
+    expect(invoke).toHaveBeenCalledWith('providers.detect', { provider: 'antigravity', refresh: true });
+    await waitFor(() => expect(screen.getByText('C:\\agy\\agy.exe · 1.5.20')).toBeTruthy());
+    expect(screen.queryByRole('link', { name: 'Antigravity install instructions' })).toBeNull();
+  });
+
+  it('shows agy’s macOS and Linux command there', () => {
+    installFallbackBridge({ ...bridge, platform: 'darwin' });
+    act(() => useAgy.setState({ info: { ...agyInfo, found: false }, detected: true }));
+    open('antigravity');
+    expect(screen.getByText('curl -fsSL https://antigravity.google/cli/install.sh | bash')).toBeTruthy();
+  });
+
   it('saves the default model (agy’s default clears it), mode, Bypass and flags under antigravity', async () => {
     open('antigravity');
     const model = screen.getByRole('combobox', { name: 'Model' });

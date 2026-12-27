@@ -44,6 +44,44 @@ export const AGENT_PROVIDER_LABELS: Record<AgentProvider, string> = {
   codex: 'Codex',
 };
 
+export interface CliInstall {
+  /** The vendor's own installer for macOS and Linux, run in any terminal. */
+  posix: string;
+  /** The vendor's own installer for Windows, run in PowerShell. */
+  windows: string;
+  /** The vendor's page these commands are on. Main opens only allow-listed pages (`main/security/external.ts`). */
+  url: string;
+}
+
+/**
+ * How to install each agent CLI, copied from the vendor's own page (`url`, read 2026-12-27). oIDE shows the command and
+ * never runs it. Each installer puts the CLI in a folder detection tries after PATH (agent-core `cli.ts`, `known*Paths`),
+ * so Check again finds it without a restart.
+ */
+export const AGENT_CLI_INSTALL: Record<AgentProvider, CliInstall> = {
+  claude: {
+    posix: 'curl -fsSL https://claude.ai/install.sh | bash',
+    windows: 'irm https://claude.ai/install.ps1 | iex',
+    url: 'https://code.claude.com/docs/en/setup',
+  },
+  antigravity: {
+    posix: 'curl -fsSL https://antigravity.google/cli/install.sh | bash',
+    windows: 'irm https://antigravity.google/cli/install.ps1 | iex',
+    url: 'https://antigravity.google/docs/cli',
+  },
+  codex: {
+    posix: 'curl -fsSL https://chatgpt.com/codex/install.sh | sh',
+    windows: 'powershell -ExecutionPolicy ByPass -c "irm https://chatgpt.com/codex/install.ps1 | iex"',
+    url: 'https://github.com/openai/codex',
+  },
+};
+
+/** The install command of a CLI for the operating system oIDE (or its web server) runs on (`OideBridge.platform`). */
+export function cliInstallCommand(provider: AgentProvider, platform: string): string {
+  const i = AGENT_CLI_INSTALL[provider];
+  return platform === 'win32' ? i.windows : i.posix;
+}
+
 /**
  * The CLIs other than Claude Code (ADR 0030, ADR 0040): driven over JSON-RPC, their session id is their own
  * (known once the session started), they ask oIDE before tool calls, and oIDE applies the permission rules.

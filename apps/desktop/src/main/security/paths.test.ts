@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { AGENT_CLI_INSTALL } from '@oide/protocol';
 import { assertInside, assertInsideAny, isInside, PathOutsideRootError } from './paths';
 import { AllowedRoots } from './roots';
 import { isAllowedExternalUrl } from './external';
@@ -171,6 +172,9 @@ describe('isAllowedExternalUrl', () => {
     // git's download page only.
     expect(isAllowedExternalUrl('https://git-scm.com/downloads')).toBe(true);
     expect(isAllowedExternalUrl('https://git-scm.com/book')).toBe(false);
+    // The vendors' install pages (Settings › Agent CLIs), and no other page of a host that is not allowed as a whole.
+    for (const { url } of Object.values(AGENT_CLI_INSTALL)) expect(isAllowedExternalUrl(url)).toBe(true);
+    expect(isAllowedExternalUrl('https://antigravity.google/other')).toBe(false);
     // Open in Figma (ADR 0047): www.figma.com exactly, not its subdomains or look-alikes.
     expect(isAllowedExternalUrl('https://www.figma.com/design/AbCdEf0123456789/Site?node-id=1-2')).toBe(true);
     expect(isAllowedExternalUrl('https://evil.www.figma.com/design/x')).toBe(false);

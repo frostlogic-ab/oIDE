@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { Settings, type CliInfo, type OideBridge } from '@oide/protocol';
 import { installFallbackBridge } from '../../lib/bridge';
 import { builtInPresets, builtInTechniques, seedLibrarySettings } from '../../lib/mock/library';
@@ -85,6 +85,30 @@ describe('Settings › Codex', () => {
     open();
     expect(screen.getByText('Codex CLI not found')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Sign in' })).toBeNull();
+  });
+
+  it('shows how to install a missing Codex, and Check again finds it once installed', async () => {
+    const missing: CliInfo = { provider: 'codex', found: false, inTestedRange: false, signedIn: 'unknown', features: {} };
+    act(() => useCodex.setState({ info: missing, detected: true }));
+    open();
+    expect(screen.getByText('powershell -ExecutionPolicy ByPass -c "irm https://chatgpt.com/codex/install.ps1 | iex"')).toBeTruthy();
+    expect(screen.getByText(/run this in PowerShell/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('link', { name: 'Codex install instructions' }));
+    expect(invoke).toHaveBeenCalledWith('shell.openExternal', { url: 'https://github.com/openai/codex' });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Check again' }));
+    expect(invoke).toHaveBeenCalledWith('providers.detect', { provider: 'codex', refresh: true });
+    await waitFor(() => expect(screen.getByText('Codex CLI found and signed in')).toBeTruthy());
+    expect(screen.queryByRole('link', { name: 'Codex install instructions' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Copy the Codex install command' })).toBeNull();
+  });
+
+  it('shows the macOS and Linux command there', () => {
+    installFallbackBridge({ ...bridge, platform: 'linux' });
+    act(() => useCodex.setState({ info: { ...codexInfo, found: false }, detected: true }));
+    open();
+    expect(screen.getByText('curl -fsSL https://chatgpt.com/codex/install.sh | sh')).toBeTruthy();
+    expect(screen.getByText(/run this in a terminal/)).toBeTruthy();
   });
 
   it('shows the plan, its usage window and a reached limit with its reset', () => {

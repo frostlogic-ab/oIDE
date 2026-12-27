@@ -4,6 +4,7 @@ import { useAgy } from '../../stores/agy';
 import { formatResetIn, formatResetTime } from '../../lib/format';
 import { useTerminals } from '../../stores/terminals';
 import { CliPathInput, ExtraFlagsInput, MODE_OPTIONS } from './ClaudeCodeSection';
+import { CliInstallHelp } from './CliInstallHelp';
 import { H1, Rd, Row, Sec, describedBy, inp, savePatch } from './ui';
 
 /** agy's own modes (recorded on agy 1.5.20): Manual, Edit automatically, Auto, Plan; Bypass is a launch flag. */
@@ -89,9 +90,8 @@ export function AntigravitySection({ settings }: { settings: Settings }) {
         <span aria-hidden="true" className={cn('w-[9px] h-[9px] rounded-full', tone === 'ok' ? 'bg-ok' : tone === 'warn' ? 'bg-warn' : tone === 'idle' ? 'bg-ink-4' : 'bg-bad')} />
         <div className="flex-1 min-w-[240px] flex flex-col gap-0.5">
           <span className={cn('font-semibold', tone === 'ok' ? 'text-[#C9E9DA]' : tone === 'warn' ? 'text-warn' : tone === 'idle' ? 'text-ink' : 'text-bad-bright')}>{title}</span>
-          <span className={cn('font-mono text-[12px]', tone === 'ok' ? 'text-[#A8C9BA]' : 'text-ink-3')}>
-            {info?.found ? `${info.path ?? 'agy'} · ${info.version ?? 'unknown version'}` : 'Install the Antigravity CLI with Google’s installer, or set its path below.'}
-          </span>
+          {info?.found && <span className={cn('font-mono text-[12px]', tone === 'ok' ? 'text-[#A8C9BA]' : 'text-ink-3')}>{`${info.path ?? 'agy'} · ${info.version ?? 'unknown version'}`}</span>}
+          {health === 'missing' && <CliInstallHelp provider="antigravity" cliPath={ag.cliPath} />}
           <span className={cn('text-[11.5px]', tone === 'ok' ? 'text-[#A8C9BA]' : 'text-ink-3')}>
             Tested with {TESTED_AGY_RANGE.min} – {TESTED_AGY_RANGE.max}
             {info?.found && info.signedIn !== 'yes' ? ' · Signed-in state is known once an agent starts' : ''}
