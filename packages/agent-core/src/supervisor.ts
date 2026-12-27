@@ -143,6 +143,7 @@ const idleStatusOf = (rec: AgentRecord): AgentStatus => rec.idleStatus ?? rec.re
  */
 function settleSaved(s: AgentSummary): void {
   delete s.jobWaitSince;
+  delete s.runningSince;
   if (s.status === 'waiting-on-job' || (s.status === 'has-question' && !asksUser(s.lastMessage))) s.status = 'turn-ended';
 }
 /**

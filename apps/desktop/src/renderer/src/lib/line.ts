@@ -17,6 +17,29 @@ export type LineStep = (typeof LINE_STEPS)[number];
 export const LINE_MARKS = ['queued', 'permission', 'question', 'stopped', 'limit', 'failed', 'failing', 'ended', 'running', 'unchecked', 'checks', 'review', 'ci', 'conflicts', 'fixing', 'person', 'unverified', 'ready', 'landed'] as const;
 export type LineMark = (typeof LINE_MARKS)[number];
 
+/** What each mark means, in a few plain words: the Line's legend, and a row's status text where nothing more exact is known. */
+export const MARK_PHRASE: Record<LineMark, string> = {
+  queued: 'Queued',
+  permission: 'Needs permission',
+  question: 'Has a question',
+  stopped: 'Stopped',
+  limit: 'Waits for the plan limit',
+  failed: 'Failed, needs you',
+  failing: 'Fixing what failed',
+  ended: 'Turn ended',
+  running: 'Running',
+  unchecked: 'Not checked, needs you',
+  checks: 'In checks',
+  review: 'In review',
+  ci: 'CI fails',
+  conflicts: 'Has conflicts',
+  fixing: 'Fixing CI or conflicts',
+  person: 'Needs a person',
+  unverified: 'Ready for review, not checked',
+  ready: 'Verified, ready to merge',
+  landed: 'Merged',
+};
+
 /** An agent's place on the line. `text` is its status in a few words, for the tooltip and the accessible name. */
 export interface LinePlace {
   step: LineStep;
@@ -86,7 +109,7 @@ const GATE_MARK: Record<AgentVerification['state'], LineMark> = {
   'needs-person': 'person',
 };
 
-const place = (mark: LineMark, text: string): LinePlace => ({ step: STEP_OF[mark], mark, text });
+const place = (mark: LineMark, text = MARK_PHRASE[mark]): LinePlace => ({ step: STEP_OF[mark], mark, text });
 
 const AUTO_BLOCKED = 'Auto mode blocked an action';
 
@@ -104,13 +127,13 @@ export function lineMarkOf(a: AgentSummary): LinePlace | undefined {
 
 /** The mark and text of any agent, on the line or not: Focus also lists the open agent when it is a reviewer or archived. */
 export function placeOf(a: AgentSummary): LinePlace {
-  if (a.archived) return place('landed', a.archived.reason === 'merged' ? 'Merged' : 'Archived');
+  if (a.archived) return place('landed', a.archived.reason === 'merged' ? undefined : 'Archived');
   if (a.status === 'ready-for-review' || a.status === 'done') return settledPlace(a);
 
   if (isOverBudget(a)) return place('stopped', 'Over its budget');
   if (a.status !== 'has-question' && waitsAfterAutoBlock(a)) return place('question', AUTO_BLOCKED);
   const mark = STATUS_MARK[a.status];
-  if (mark === 'limit') return place(mark, 'Waits for the plan limit');
+  if (mark === 'limit') return place(mark);
   // At work on what the gate sent back.
   if (mark === 'running' && a.verification?.state === 'fixing') return place('failing', verificationBadge(a.verification).label);
   return place(mark, tileStatusLabel(a, agentStatusMeta(a.status).label));
@@ -132,7 +155,7 @@ function conflictText({ mergeConflict, baseConflict, pr, prFixHeld }: AgentSumma
 /** What keeps finished work from merging, whatever the gate said about it; undefined when nothing does. The text names all of it. */
 function blockedPlace(a: AgentSummary): LinePlace | undefined {
   const conflicts = conflictText(a);
-  const ci = ciFails(a) ? (ciDidNotRun(a.pr!.checks!) ? 'CI did not run' : 'CI fails') : undefined;
+  const ci = ciFails(a) ? (ciDidNotRun(a.pr!.checks!) ? 'CI did not run' : MARK_PHRASE.ci) : undefined;
   const fix = a.prFix && (a.prFix.kind === 'ci' ? 'fixing CI' : 'fixing PR conflicts');
   const text = [conflicts, ci, fix].filter(Boolean).join(', ');
   if (!text) return undefined;
@@ -152,12 +175,12 @@ function settledPlace(a: AgentSummary): LinePlace {
   const person = needsPerson(a) || v?.state === 'needs-person';
   const blocked = blockedPlace(a);
   if (blocked) return person ? { ...blocked, text: `${blocked.text}, needs a person` } : blocked;
-  if (person) return place('person', 'Needs a person');
+  if (person) return place('person');
   if (waitsAfterAutoBlock(a)) return place('person', AUTO_BLOCKED);
   if (v) return place(mark, verificationBadge(v).label);
   // Checks or a review the person asked for: not Verified, but "not checked" would be wrong.
   const looked = a.reviewVerdict || a.checksRun?.checks.some((c) => c.status === 'passed' || c.status === 'failed');
-  return looked ? place('person', 'Ready for review') : place('unverified', 'Ready for review, not checked');
+  return looked ? place('person', 'Ready for review') : place('unverified');
 }
 
 export function lineStepOf(a: AgentSummary): LineStep | undefined {

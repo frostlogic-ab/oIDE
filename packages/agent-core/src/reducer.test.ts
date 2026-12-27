@@ -301,6 +301,46 @@ describe('AgentReducer', () => {
     expect(two.r.summary).toMatchObject({ status: 'waiting-on-job', jobWaitSince: since });
   });
 
+  it('runningSince is when this run began: kept while it runs, gone while it does not', () => {
+    const { r } = run([]);
+    const apply = (d: AgentEventDraft) => {
+      const e = ev(d);
+      r.apply(e);
+      return e.ts;
+    };
+    expect(r.summary).not.toHaveProperty('runningSince');
+    const first = apply({ type: 'status', status: 'running' });
+    expect(r.summary.runningSince).toBe(first);
+    apply({ type: 'tool-use', toolUseId: 't1', name: 'Bash', input: { command: 'npm test' } });
+    apply({ type: 'status', status: 'running', detail: 'compact' });
+    expect(r.summary.runningSince).toBe(first);
+    apply({ type: 'result', subtype: 'success', isError: false, text: 'Which one?' });
+    expect(r.summary.status).toBe('has-question');
+    expect(r.summary).not.toHaveProperty('runningSince');
+    // Answered, then stopped and resumed through starting: each time a new run.
+    const answered = apply({ type: 'status', status: 'running' });
+    expect(r.summary.runningSince).toBe(answered);
+    apply({ type: 'status', status: 'stopped' });
+    apply({ type: 'status', status: 'starting' });
+    expect(r.summary).not.toHaveProperty('runningSince');
+    const resumed = apply({ type: 'status', status: 'running' });
+    expect(r.summary.runningSince).toBe(resumed);
+  });
+
+  it('an answered permission prompt starts a new run: runningSince is the answer, allowed or denied', () => {
+    const request = { requestId: 'r1', agentId: 'agent-1', toolName: 'Bash', input: {}, summary: 'Run npm test', createdAt: 1 };
+    for (const behavior of ['allow', 'deny'] as const) {
+      const { r, s } = run([ev({ type: 'status', status: 'running' }), ev({ type: 'permission-request', request })]);
+      expect(s.status).toBe('needs-permission');
+      expect(s).not.toHaveProperty('runningSince');
+      const answer = ev({ type: 'permission-resolved', requestId: 'r1', behavior });
+      r.apply(answer);
+      expect(r.summary).toMatchObject({ status: 'running', runningSince: answer.ts });
+      r.apply(ev({ type: 'tool-use', toolUseId: 't1', name: 'Bash', input: { command: 'npm test' } }));
+      expect(r.summary.runningSince).toBe(answer.ts);
+    }
+  });
+
   it('going back to waiting-on-job (a resume, a restarted process) with no command left is turn-ended', () => {
     const { r } = run([ev({ type: 'status', status: 'paused' }), ev({ type: 'status', status: 'waiting-on-job', detail: 'resume' })]);
     expect(r.summary.status).toBe('turn-ended');
