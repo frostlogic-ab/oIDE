@@ -49,28 +49,18 @@ export function ClaudeCodeSection({ settings, tab, onTab, builtIns }: { settings
 function ClaudeCliTab({ settings, goModels }: { settings: Settings; goModels: () => void }) {
   const info = useCli((s) => s.info);
   const detected = useCli((s) => s.detected);
-  const health = cliHealth(info, detected);
-  const [checking, setChecking] = useState(false);
+  const checking = useCli((s) => s.checking);
+  const health = cliHealth(info, detected, checking);
 
   const signIn = () => {
     useTerminals.getState().openSignIn();
   };
-  const check = async () => {
-    setChecking(true);
-    try {
-      await useCli.getState().detect();
-    } finally {
-      setChecking(false);
-    }
-  };
+  const check = () => useCli.getState().detect();
 
-  const tone = health === 'connected' || health === 'untested' ? 'ok' : health === 'missing' ? 'bad' : 'warn';
+  const tone = health === 'connected' || health === 'untested' ? 'ok' : health === 'missing' ? 'bad' : health === 'sign-in-checking' || health === 'sign-in-unknown' ? 'idle' : 'warn';
   const title =
     health === 'connected'
-      ? // Sign-in is learned from the first agent's init or an auth error; until then do not claim it.
-        info?.signedIn === 'yes'
-        ? 'CLI found and signed in'
-        : 'CLI found'
+      ? 'CLI found and signed in'
       : health === 'untested'
         ? 'CLI found, version not tested with oIDE'
         : health === 'sign-in'
@@ -79,7 +69,11 @@ function ClaudeCliTab({ settings, goModels }: { settings: Settings; goModels: ()
             ? 'Claude Code CLI not found'
             : health === 'checking'
               ? 'Looking for the CLI…'
-              : 'CLI found, sign-in state unknown';
+              : health === 'sign-in-checking'
+                ? 'CLI found, checking sign-in…'
+                : health === 'sign-in-unknown'
+                  ? 'CLI found, sign-in not checked'
+                  : 'CLI status unknown';
 
   const allowBypass = settings.claude.allowBypass;
   const modes = MODE_OPTIONS.filter((m) => m.value !== 'bypassPermissions' || allowBypass || settings.claude.defaultMode === 'bypassPermissions');
@@ -93,16 +87,19 @@ function ClaudeCliTab({ settings, goModels }: { settings: Settings; goModels: ()
           tone === 'ok' && 'border-ok-line bg-ok-bg-2',
           tone === 'warn' && 'border-warn-line bg-warn-bg',
           tone === 'bad' && 'border-bad-line bg-bad-bg',
+          tone === 'idle' && 'border-line-2 bg-card',
         )}
       >
-        <span aria-hidden="true" className={cn('w-[9px] h-[9px] rounded-full', tone === 'ok' ? 'bg-ok' : tone === 'warn' ? 'bg-warn' : 'bg-bad')} />
+        <span aria-hidden="true" className={cn('w-[9px] h-[9px] rounded-full', tone === 'ok' ? 'bg-ok' : tone === 'warn' ? 'bg-warn' : tone === 'idle' ? 'bg-ink-4' : 'bg-bad')} />
         <div className="flex-1 min-w-[240px] flex flex-col gap-0.5">
-          <span className={cn('font-semibold', tone === 'ok' ? 'text-[#C9E9DA]' : tone === 'warn' ? 'text-warn' : 'text-bad-bright')}>{title}</span>
+          <span className={cn('font-semibold', tone === 'ok' ? 'text-[#C9E9DA]' : tone === 'warn' ? 'text-warn' : tone === 'idle' ? 'text-ink' : 'text-bad-bright')}>{title}</span>
           <span className={cn('font-mono text-[12px]', tone === 'ok' ? 'text-[#A8C9BA]' : 'text-ink-3')}>
             {info?.found ? `${info.path ?? 'claude'} · ${info.version ?? 'unknown version'}` : 'Install Claude Code, or set its path below.'}
           </span>
           <span className={cn('text-[11.5px]', tone === 'ok' ? 'text-[#A8C9BA]' : 'text-ink-3')}>
             Tested with {TESTED_CLI_RANGE.min} – {TESTED_CLI_RANGE.max}
+            {/* Learned from the first agent's init or an auth error; until then the card does not claim it. */}
+            {tone === 'idle' ? ' · Signed-in state is known once an agent starts' : ''}
           </span>
         </div>
         {health === 'sign-in' && (
@@ -112,11 +109,11 @@ function ClaudeCliTab({ settings, goModels }: { settings: Settings; goModels: ()
         )}
         <button
           type="button"
-          onClick={check}
+          onClick={() => void check()}
           disabled={checking}
           className={cn(
             'h-[30px] px-3 rounded-[7px] border bg-transparent text-[12.5px] disabled:opacity-50',
-            tone === 'ok' ? 'border-ok-line text-[#C9E9DA]' : tone === 'warn' ? 'border-warn-line text-warn' : 'border-bad-line text-bad-bright',
+            tone === 'ok' ? 'border-ok-line text-[#C9E9DA]' : tone === 'warn' ? 'border-warn-line text-warn' : tone === 'idle' ? 'border-line-3 text-ink-2' : 'border-bad-line text-bad-bright',
           )}
         >
           {checking ? 'Checking…' : 'Check again'}

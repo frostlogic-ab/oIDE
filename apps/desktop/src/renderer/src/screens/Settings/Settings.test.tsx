@@ -134,8 +134,14 @@ describe('Settings screen', () => {
       act(() => useCli.setState({ detected: true, info: { found: true, path: '/bin/claude', version: '2.1.325', inTestedRange: true, signedIn, features: {} } }));
     cli('unknown');
     open('cli');
-    expect(screen.getByText('CLI found')).toBeTruthy();
+    const title = screen.getByText('CLI found, sign-in not checked');
+    expect(screen.getByText(/Signed-in state is known once an agent starts/)).toBeTruthy();
+    // Neutral: neither the green of a confirmed sign-in nor a warning.
+    expect(title.closest('[role="status"]')!.className).not.toMatch(/border-(ok|warn|bad)-line/);
     expect(screen.queryByText('CLI found and signed in')).toBeNull();
+    act(() => useCli.setState({ checking: true }));
+    expect(screen.getByText('CLI found, checking sign-in…')).toBeTruthy();
+    act(() => useCli.setState({ checking: false }));
     cli('yes');
     expect(screen.getByText('CLI found and signed in')).toBeTruthy();
   });
