@@ -10,6 +10,8 @@ interface CodexState {
   info: CliInfo | null;
   /** True once detection answered (or main has no Codex service yet). */
   detected: boolean;
+  /** A detection this window asked for is running. */
+  checking: boolean;
   /** `refresh`: run detection again (Check again), instead of the last result. */
   detect(refresh?: boolean): Promise<void>;
   apply(info: CliInfo): void;
@@ -18,8 +20,14 @@ interface CodexState {
 export const useCodex = create<CodexState>()((set) => ({
   info: null,
   detected: false,
+  checking: false,
   detect: async (refresh = false) => {
-    set({ info: await invokeOr('providers.detect', { provider: 'codex', refresh }, null), detected: true });
+    set({ checking: true });
+    try {
+      set({ info: await invokeOr('providers.detect', { provider: 'codex', refresh }, null), detected: true });
+    } finally {
+      set({ checking: false });
+    }
   },
   apply: (info) => set({ info, detected: true }),
 }));
