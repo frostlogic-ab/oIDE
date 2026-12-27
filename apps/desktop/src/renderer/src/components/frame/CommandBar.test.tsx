@@ -1,11 +1,15 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { commands } from '../../lib/commands';
+import { commands, filterCommands } from '../../lib/commands';
+import { registerCoreCommands } from '../../lib/coreCommands';
+import { NewArtifactDialogHost } from '../../screens/Artifacts/NewArtifactDialogHost';
 import { useFiles } from '../../screens/Files/filesStore';
 import { useAgents } from '../../stores/agents';
 import { setupMockApp } from '../../screens/SourceControl/testing';
+import { useProjects } from '../../stores/projects';
 import { useRouter } from '../../stores/router';
+import { useScope } from '../../stores/scope';
 import { afterCommandBarCloses, useUi } from '../../stores/ui';
 import { CommandBar } from './CommandBar';
 
@@ -46,6 +50,52 @@ describe('command bar: work that waits for it to close', () => {
     let ran = false;
     afterCommandBarCloses(() => (ran = true));
     expect(ran).toBe(true);
+  });
+});
+
+describe('command bar: a first board', () => {
+  it.each(['board', 'kanban'])('"%s" finds New board… and Go to Artifacts', (query) => {
+    const off = registerCoreCommands();
+    useUi.getState().openCommandBar('commands');
+    render(<CommandBar />);
+    fireEvent.change(input(), { target: { value: `>${query}` } });
+    const titles = within(bar()).getAllByRole('option').map((o) => o.textContent ?? '');
+    // "board" is in "Keyboard shortcuts" too, so near the top rather than first.
+    expect(titles.slice(0, 2).some((t) => t.includes('New board…'))).toBe(true);
+    expect(titles.some((t) => t.includes('Go to Artifacts'))).toBe(true);
+    off();
+  });
+
+  it.each(['tickets', 'cards', 'backlog'])('"%s" finds New board…', (query) => {
+    const off = registerCoreCommands();
+    expect(filterCommands(commands.list(), query).map((c) => c.id)).toContain('oide.newBoard');
+    off();
+  });
+
+  it('New board… opens New artifact on Board and the current project, and the new board opens', async () => {
+    const { invoke } = await setupMockApp({ screen: 'wall', params: {} });
+    const off = registerCoreCommands();
+    const project = useProjects.getState().list[1]!;
+    useScope.setState({ scope: project.id });
+    useUi.getState().openCommandBar('commands');
+    render(
+      <>
+        <CommandBar />
+        <NewArtifactDialogHost />
+      </>,
+    );
+    fireEvent.change(input(), { target: { value: '>new board' } });
+    fireEvent.keyDown(input(), { key: 'Enter' });
+    const dialog = await screen.findByRole('dialog', { name: 'New artifact' });
+    expect(within(dialog).getByRole('radio', { name: 'Board' }).getAttribute('aria-checked')).toBe('true');
+    expect((within(dialog).getByLabelText('Project') as HTMLSelectElement).value).toBe(project.id);
+    fireEvent.change(within(dialog).getByLabelText('Title'), { target: { value: 'Backlog' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create' }));
+    await waitFor(() => expect(useRouter.getState().route).toMatchObject({ screen: 'artifacts', params: { open: true } }));
+    expect(invoke).toHaveBeenCalledWith('artifacts.create', expect.objectContaining({ title: 'Backlog', kind: 'board', projectId: project.id }));
+    expect(screen.queryByRole('dialog', { name: 'New artifact' })).toBeNull();
+    useScope.setState({ scope: 'all' });
+    off();
   });
 });
 

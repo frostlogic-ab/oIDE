@@ -10,6 +10,7 @@ import { useRouter } from '../../stores/router';
 import { useScope } from '../../stores/scope';
 import { useSettings } from '../../stores/settings';
 import { NO_CHECKS_FOR_MERGE_MAIN } from '../Settings/ProjectLanding';
+import { NewArtifactDialogHost } from '../Artifacts/NewArtifactDialogHost';
 import AutopilotScreen from './index';
 
 /** The Autopilot inspector's project parts (wiki screen-autopilot.md › A project's settings). */
@@ -38,6 +39,7 @@ function merge(base: unknown, patch: unknown): unknown {
 
 let current: Settings;
 let checks: CommandOutput<'checks.forProject'>;
+let boards: ArtifactMeta[] = [BOARD];
 const enabled = new Set<string>();
 const status = () => ({ paused: false, boards: [...enabled].map((boardId) => ({ boardId, enabled: true, waiting: 0, unapproved: 0 })) });
 
@@ -47,9 +49,11 @@ const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> =
       current = Settings.parse(merge(current, (input as { patch: unknown }).patch));
       return current;
     case 'artifacts.list':
-      return [BOARD];
+      return boards;
     case 'artifacts.get':
       return { meta: BOARD, content: serializeBoard(defaultBoard()), uses: [], versions: [] };
+    case 'artifacts.create':
+      return BOARD;
     case 'autopilot.status':
       return status();
     case 'autopilot.setEnabled': {
@@ -87,6 +91,7 @@ beforeEach(() => {
   installFallbackBridge({ invoke: invoke as unknown as OideBridge['invoke'], on: () => () => {}, platform: 'win32' });
   invoke.mockClear();
   enabled.clear();
+  boards = [BOARD];
   checks = { checks: [], trusted: true, accepted: false, hash: 'h0', exists: false, errors: [] };
   current = Settings.parse({ ...structuredClone(fxSettings), privacy: { usageAnalytics: true } });
   useSettings.setState({ settings: current });
@@ -162,6 +167,32 @@ describe("Autopilot inspector › a project's settings", () => {
     expect(tracked()).toContainEqual({ type: 'event', name: 'autopilot_line_setting_changed', props: { node: 'approved', setting: 'board_autopilot' } });
     fireEvent.click(within(part()).getByRole('button', { name: 'Open board Shop backlog' }));
     expect(useRouter.getState().route).toEqual({ screen: 'artifacts', params: { artifactId: BOARD.id, open: true } });
+  });
+
+  it('Approved: without a board, Create a board… makes one for the project through New artifact, and it opens', async () => {
+    boards = [];
+    show('approved');
+    render(<NewArtifactDialogHost />);
+    expect(await within(part()).findByText('Autopilot works through the cards you approve on a board.')).toBeTruthy();
+    fireEvent.click(within(part()).getByRole('button', { name: 'Create a board…' }));
+    const dialog = await screen.findByRole('dialog', { name: 'New artifact' });
+    expect(within(dialog).getByRole('radio', { name: 'Board' }).getAttribute('aria-checked')).toBe('true');
+    expect((within(dialog).getByLabelText('Project') as HTMLSelectElement).value).toBe(PROJECT.id);
+    expect(tracked()).toContainEqual({ type: 'event', name: 'new_board_opened', props: { from: 'autopilot' } });
+    fireEvent.change(within(dialog).getByLabelText('Title'), { target: { value: 'Shop backlog' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create' }));
+    await waitFor(() => expect(useRouter.getState().route).toEqual({ screen: 'artifacts', params: { artifactId: BOARD.id, open: true } }));
+    expect(invoke).toHaveBeenCalledWith('artifacts.create', expect.objectContaining({ title: 'Shop backlog', kind: 'board', projectId: PROJECT.id }));
+  });
+
+  it('Approved: with boards but no queue column, says so', async () => {
+    boards = [{ ...BOARD, id: 'b-unreadable' }];
+    const get = invoke.getMockImplementation()!;
+    invoke.mockImplementation(async (command, input) => (command === 'artifacts.get' ? null : get(command, input)));
+    show('approved');
+    expect(await within(part()).findByText(/No board of shop has a queue column/)).toBeTruthy();
+    expect(within(part()).queryByRole('button', { name: 'Create a board…' })).toBeNull();
+    invoke.mockImplementation(get);
   });
 
   it('Checks: lists the declared checks read-only, and Accept asks main', async () => {
