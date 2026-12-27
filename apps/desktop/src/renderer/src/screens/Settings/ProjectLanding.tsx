@@ -1,15 +1,18 @@
 import { useEffect, useId, useState } from 'react';
 import { LOCAL_LANDING_BATCH_MAX, landingBatchOf, landingModeOf, localLandingHoldDetailText, type LandingMode, type Project, type Settings } from '@oide/protocol';
-import { Toggle, cn } from '@oide/ui';
+import { Button, Toggle, cn } from '@oide/ui';
 import { invokeOr } from '../../lib/bridge';
 import { useLanding } from '../../stores/landing';
-import { useProjectChecks } from '../Review/ProjectChecks';
+import { useAcceptChecks, useProjectChecks } from '../Review/ProjectChecks';
 import { ProjectAutoMerge } from './ProjectAutoMerge';
 import type { ProjectChecksState } from './ProjectChecksEditor';
 import { Rd, Row, inp, savePatch } from './ui';
 
 /** Why "Merge into main" cannot be chosen for a project without declared checks (main refuses it too). */
 export const NO_CHECKS_FOR_MERGE_MAIN = 'Declare checks first: oIDE merges only after they pass.';
+
+/** "Merge into main" is on, but the declared checks are not accepted on this computer: the queue holds all of it. */
+export const CHECKS_NOT_ACCEPTED_FOR_MERGE_MAIN = "Nothing lands yet: accept this project's checks";
 
 /** One line under each option: exactly what oIDE will do. */
 export const LANDING_OPTIONS: ReadonlyArray<{ value: LandingMode; label: string; desc: string }> = [
@@ -48,8 +51,8 @@ export function ProjectLanding({
   checks?: ProjectChecksState;
   /** The forge switch could not read the base branch rules (the panel's "Can't read branch rules" chip). */
   onRulesUnreadable?: (unreadable: boolean) => void;
-  /** A change was saved (the Autopilot screen counts it): the choice, "And push main", the batch or the forge switch. */
-  onSaved?: (what: 'mode' | 'push' | 'batch' | 'auto_merge') => void;
+  /** A change was saved (the Autopilot screen counts it): the choice, "And push main", the batch, the forge switch or the checks accepted here. */
+  onSaved?: (what: 'mode' | 'push' | 'batch' | 'auto_merge' | 'checks_accept') => void;
 }) {
   const mode = landingModeOf(settings, project.id);
   const push = settings.agents.landing.localMerge[project.id]?.push === true;
@@ -57,18 +60,21 @@ export function ProjectLanding({
   const forgeOn = settings.agents.landing.autoMerge[project.id]?.on === true;
   const [busy, setBusy] = useState(false);
   const own = useProjectChecks(project.trusted && !shared ? project.id : undefined, project.trusted);
-  const checks = (shared ?? own).info;
+  const { info: checks, reload } = shared ?? own;
+  const { busy: accepting, accept } = useAcceptChecks(project.id, reload);
   const showForge = mode === 'pull_request' || (mode === 'manual' && forgeOn);
   // The forge block is not shown: nothing of it can be unreadable.
   useEffect(() => {
     if (!showForge) onRulesUnreadable?.(false);
   }, [showForge, onRulesUnreadable]);
   const held = useLanding((s) => s.status.projects.find((p) => p.projectId === project.id));
-  const hold = held?.holding;
   const groupId = useId();
   const name = `landing-mode-${project.id}`;
 
   const noChecks = checks !== null && checks.checks.length === 0;
+  const notAccepted = checks !== null && !noChecks && !checks.accepted;
+  // Once the checks are accepted, a "no accepted checks" hold is only the queue's last look: it looks again at once.
+  const hold = held?.holding === 'no_checks' && checks !== null ? undefined : held?.holding;
   const idle = usePullRequestIdle(mode === 'pull_request', settings);
 
   const choose = async (next: LandingMode) => {
@@ -167,10 +173,24 @@ export function ProjectLanding({
               </select>
             )}
           </Row>
-          {(hold || noChecks) && (
+          {(hold || noChecks || notAccepted) && (
             <div className="py-3 border-b border-line-6 flex flex-col gap-1" aria-live="polite">
               {noChecks && <Rd className="text-warn">{NO_CHECKS_FOR_MERGE_MAIN} Until then nothing is merged.</Rd>}
-              {hold && !noChecks && <Rd className="text-warn">The queue is holding: {localLandingHoldDetailText(hold, held.holdingDetail)}.</Rd>}
+              {notAccepted && (
+                <>
+                  <Rd className="text-warn">{CHECKS_NOT_ACCEPTED_FOR_MERGE_MAIN}</Rd>
+                  <Button
+                    variant="warn"
+                    size={28}
+                    className="self-start mt-1"
+                    loading={accepting}
+                    onClick={() => void accept(checks.hash).then((ok) => ok && onSaved?.('checks_accept'))}
+                  >
+                    Review and accept
+                  </Button>
+                </>
+              )}
+              {hold && !noChecks && !notAccepted && <Rd className="text-warn">The queue is holding: {localLandingHoldDetailText(hold, held?.holdingDetail)}.</Rd>}
             </div>
           )}
         </div>

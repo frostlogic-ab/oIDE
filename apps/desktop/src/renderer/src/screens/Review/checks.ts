@@ -123,6 +123,9 @@ export { slowCheckHint } from '@oide/protocol';
 /** Scripts Settings › Projects › Checks suggests, in this order. */
 export const SUGGESTED_SCRIPTS = ['typecheck', 'lint', 'test', 'build'] as const;
 
+/** Shown when a project has none of those scripts: what a check looks like. */
+export const EXAMPLE_CHECK = { name: 'Tests', command: 'npm test' } as const;
+
 /**
  * Suggested checks from the project's own scripts (`scripts.list`): typecheck, lint, test and build
  * from files at the checkout's root (checks run from the worktree root, so a nested package's

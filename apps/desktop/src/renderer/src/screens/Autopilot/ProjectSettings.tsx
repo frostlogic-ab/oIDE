@@ -345,7 +345,7 @@ function ChecksPart({ project, settings, on }: PartProps) {
 
 /* ------------------------------------------------------------------- Landing */
 
-const LANDING_KEYS = { mode: 'landing_mode', push: 'landing_push', batch: 'landing_batch', auto_merge: 'forge_auto_merge' } as const;
+const LANDING_KEYS = { mode: 'landing_mode', push: 'landing_push', batch: 'landing_batch', auto_merge: 'forge_auto_merge', checks_accept: 'checks_accept' } as const;
 
 function LandingPart({ project, settings, on }: PartProps) {
   const checks = useProjectChecks(project.id, project.trusted);
