@@ -38,7 +38,7 @@ Route: `focus { agentId, subagentId?, commandId? }` (`commandId`: a [background 
 | `components/WorktreeRecreatedNote.tsx` (shared) | Above the composer while `summary.worktreeRecreated` is set: "Worktree recreated from oide/&lt;slug&gt;; setup runs before the next turn" (Unarchive made the cleaned-up worktree again from its kept branch; the line goes once the setup ran, see [agent-supervisor](agent-supervisor.md)). An archived agent's read-only line (`archivedResumeNote`) promises a new worktree ("Unarchive makes it again from oide/&lt;slug&gt; when that branch is still there and its old folder is free") only when Unarchive may make one: worktree deleted, a session, a branch, its own old folder (not one the pool handed on) and a trusted project; otherwise "Its worktree was deleted, so it cannot be resumed." |
 | `components/QueuedGoal.tsx` | While the agent waits in the queue and never launched (`goalEditable`: queued or paused while queued, no worktree, not a reviewer): a "Waiting for a free slot" (or "Paused before it started") card above the composer with the goal it will start with (`agents.goal`), the model and effort it starts on (shared `components/ModelPickers.tsx`, `agents.setModel`) and Edit goal: a textarea, Ctrl/Cmd+Enter or Save goal saves through `agents.setGoal`, Esc or Cancel closes without a call. An open editor is kept per agent in memory, so switching agents or leaving Focus does not lose it. A `conflict` (it started meanwhile) closes the editor with the error toast; if it starts while an edit is unsaved (card on screen or not), the edit is dropped and a toast says to send the change as a message |
 | `components/CompactDialog.tsx` | "Compact this session?" → `agents.compact`; modal keymap scope |
-| `components/Inspector.tsx` | Tabs Plan (todos, plan text with [comments](#comment-on-the-plan), changed files, artifacts in use, as drawn), Subagents (counts, routing, timeline, cards with Open/Stop, token share, then a Background commands section with Open/Stop; the tab label counts subagents and background commands), Changes (`git.diff` → Review; clicking a changed file opens Review on that file), Artifacts (`artifacts.list` + `artifacts.uses` filtered to this agent, plus its `mcp__oide__artifacts_*` calls), Terminal; Agent tools footer (the extensions on for the project, `useProjectExtensions`) |
+| `components/Inspector.tsx` | Tabs [Details](#the-details-tab) (the overview: plan, changes, where the work came from, artifacts in use), Subagents (counts, routing, timeline, cards with Open/Stop, token share, then a Background commands section with Open/Stop; the tab label counts subagents and background commands), Changes (`git.diff` → Review; clicking a changed file opens Review on that file), Artifacts (`artifacts.list` + `artifacts.uses` filtered to this agent, plus its `mcp__oide__artifacts_*` calls), Terminal; Agent tools footer (the extensions on for the project, `useProjectExtensions`) |
 | `components/terminal/TerminalTabs.tsx` (shared with Files) | Terminal tab: several shells in the agent's worktree (group `agent:<id>` in `stores/terminals.ts`), a tab per shell with close ×, New terminal; the first shell opens by itself. xterm (`TerminalView.tsx`) is lazy-loaded with the first one shown. Shells keep running when you switch agents or screens and close when the agent is archived or removed. See [Files › Run scripts and terminals](screen-files.md#run-scripts-and-terminals) |
 | `components/frame/PlanUsage.tsx` (frame) | Status-bar plan meter, see [desktop-shell](desktop-shell.md) |
 
@@ -166,9 +166,30 @@ the matched words with the CSS Custom Highlight API (no change to the row DOM). 
 and occurrence as events stream in. Only loaded pages are searched: "Searching loaded messages · Load older"
 loads the previous page. `focus_transcript_find` is sent once when the bar closes.
 
+## The Details tab
+
+The inspector's first tab (called Plan until 2026-12-27; its internal id is still `plan`, so `setTab('plan')`, tips and
+stored widths did not change). It answers three questions at a glance, in the order the "oIDE Design" side panel
+draws them. `DetailsPanel` in `components/Inspector.tsx`:
+
+- **Plan**: the agent's own to-do list (a filled green check for done, a bright ring and bold text for the one in
+  progress, also `aria-current="step"`), then the plan from plan mode with [comments](#comment-on-the-plan). With
+  neither, one quiet line: "No plan yet." The design's four generic steps are a mock and are never made up.
+- **Changes**: "4 files +76 −20" from `agent.diff` and **Open Changes** (the Changes tab), then the changed files (a
+  click opens Review on that file). Without changes only "No changes in this worktree yet."
+- **Details**: a row only for what is known. **Board**: the title of the board of the card the agent was started for
+  (`agent.autopilot`); it opens that card. While the title is not known it reads "Open the card"; "Deleted" when the
+  board is gone. **Project**. **Runs on**: the CLI and model, e.g. "Claude Code · Opus" (`useModelLabel` in
+  `modelLabel.ts`, shared with the header's model menu). **Context**: "35% full", left out while `contextUsed` is 0
+  (the CLI has not reported yet).
+- **Artifacts in use**, last.
+
+Dev screenshots: `?focus=a-invoice` in the browser mock opens Focus on an agent with a card, a to-do list and changes
+(`?focus=<agentId>` opens any other).
+
 ## Comment on the plan
 
-The plan from plan mode (Inspector › Plan, `components/PlanComments.tsx`) takes comments, like a review of the
+The plan from plan mode (Inspector › Details, `components/PlanComments.tsx`) takes comments, like a review of the
 plan. Select text in it and a floating **Comment** button appears under the selection; it opens a small form
 ("What should change here?", Ctrl/Cmd+Enter adds, Esc cancels). Repeat for as many passages as needed. The
 comments list under the plan as "Your comments · N" (quote, comment, Edit, Delete; clicking a quote selects the
@@ -188,7 +209,7 @@ note? }`, plan order); a successful send clears them.
   message. Either way the text is `planFeedbackText` (agent-core `messages.ts`): each passage as a Markdown block
   quote with the comment under it, then "Overall note: …"; the transcript shows the same text.
 - The plan-approval prompt (Start, edit automatically / Start, ask before edits / Keep planning) also offers
-  **Comment on plan**, which opens the Plan tab. Keep planning sends a fixed reason; comments send yours.
+  **Comment on plan**, which opens the Details tab. Keep planning sends a fixed reason; comments send yours.
 - Telemetry: `plan_feedback_sent` (main; comment count bucket, `has_note`), never the comments or the plan.
 
 ## Comment on a take
@@ -257,8 +278,9 @@ scrubbing (`components/TakeScenes.tsx`, wired in `TakePlayer`). Without scenes (
 
 ## Decisions and deviations
 
-- Inspector basis 320px (canvas 300); below 340px (1100–1280px windows) the tabs tighten their padding
-  (container query) so all five fit at the 300px minimum.
+- Inspector basis 320px (canvas 300); at its default 340px and below the tabs tighten their padding, and below 320px
+  their text goes to 11.5px too (container queries), so all five stay on one row at the 300px minimum, also with a
+  three-digit Subagents count. Should they still not fit (extension tabs), the row wraps; a tab name is never cut off.
 - At the 1100×700 minimum (session column < 700px, a container query on `<main>`): the header stays
   one row (title and meta truncate, the model family and the word "worktree" drop, Raw terminal /
   Pause / "Context" show only their icon with the words kept as accessible names); subagent cards
@@ -411,6 +433,10 @@ sniffing and limits, copies and `info/exclude`), agent-core `messages.test.ts` (
 `supervisor.test.ts` (images through fake-claude, Spawn files materialized, stored spec without attachments),
 `e2e/attachments.spec.ts` (paste in the real app: fake-claude's stdin has the image block; thumbnail and dialog
 in the transcript).
+
+The Details tab: `components/Inspector.test.tsx` (sections and tabs in order, an agent with and without a card, the
+Board row opening the card, a board that cannot be read or is deleted, the other CLIs' names, unknown context, to-do
+marks, no plan, the changes line and Open Changes, no changes).
 
 Comment on the plan: `components/PlanComments.test.tsx` (jsdom: offsets across elements, select → Comment →
 Add, plan order, Send makes one `plan-feedback` and clears, edit / delete / Esc, the plan-approval hint, per-agent

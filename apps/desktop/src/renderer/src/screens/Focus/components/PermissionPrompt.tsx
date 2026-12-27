@@ -22,7 +22,7 @@ export interface PermissionPromptProps {
   /** Name of the subagent that asked, when the prompt belongs to one. */
   subagentName?: string;
   onViewSubagent?: () => void;
-  /** Plan approval (ExitPlanMode): open the Plan tab to comment on the plan instead of allowing it. */
+  /** Plan approval (ExitPlanMode): open the Details tab to comment on the plan instead of allowing it. */
   onCommentPlan?: () => void;
   /** False: no Allow / Deny keys (nor their hints). The orchestrator's panel sits beside the Wall, whose focused tile they answer. */
   shortcuts?: boolean;
@@ -43,7 +43,7 @@ export function PermissionPrompt(props: PermissionPromptProps) {
  * Allow once, Always in <project>, Deny (hints show the current bindings).
  * A plan (ExitPlanMode) is not a tool to allow but a plan to approve: it shows the whole plan and
  * offers to start implementing (editing automatically or asking first) or to keep planning, and
- * Comment on plan (opens the Plan tab, where comments on the plan are written and sent together).
+ * Comment on plan (opens the Details tab, where comments on the plan are written and sent together).
  */
 function ToolPermissionPrompt({ agentId, request, projectName, subagentName, onViewSubagent, onCommentPlan, shortcuts = true, always = true }: PermissionPromptProps) {
   const [busy, setBusy] = useState(false);
@@ -157,7 +157,7 @@ function ToolPermissionPrompt({ agentId, request, projectName, subagentName, onV
             Keep planning
           </Button>
           {onCommentPlan && !request.subagentId && (
-            <Button variant="warn-outline" size={32} icon="comment" disabled={busy} onClick={onCommentPlan} title="Opens the Plan tab: select text in the plan to comment on it, then send all comments together">
+            <Button variant="warn-outline" size={32} icon="comment" disabled={busy} onClick={onCommentPlan} title="Opens the Details tab: select text in the plan to comment on it, then send all comments together">
               Comment on plan
             </Button>
           )}

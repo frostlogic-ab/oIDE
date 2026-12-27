@@ -69,6 +69,21 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
       prFixHeld: { pr: 12, headSha, base: 'main', reason: 'budget', since: Date.now() },
     });
   }
+  // `?focus=a-invoice`: it works on a board card and keeps a to-do list, so Focus › Details shows every section.
+  const invoice = agents.get('a-invoice');
+  if (typeof location !== 'undefined' && new URLSearchParams(location.search).get('focus') === 'a-invoice' && invoice) {
+    agents.set(invoice.id, {
+      ...invoice,
+      autopilot: { boardId: 'art-backlog', cardId: 'c1' },
+      contextUsed: 70_000,
+      diff: { files: 1, additions: 6, deletions: 2 },
+      todos: [
+        { content: 'Reproduce the failure around midnight', status: 'completed' },
+        { content: 'Pick the timezone invoice dates use', status: 'in_progress' },
+        { content: 'Run the invoice tests ten times', status: 'pending' },
+      ],
+    });
+  }
   const events = new Map<string, AgentEvent[]>(Object.entries({ ...fx.events, ...focusEvents, ...seedVideoEvents(typeof location !== 'undefined' ? location.search : '') }).map(([k, v]) => [k, [...v]]));
   // `?orchestrator=idle|working|confirm`: the orchestrator's agent and transcript (./orchestrator.ts).
   const orchestratorState = orchestratorMockState(typeof location !== 'undefined' ? location.search : '');

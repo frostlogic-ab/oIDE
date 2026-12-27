@@ -1,5 +1,5 @@
 /**
- * Comment on the plan (Focus › Inspector › Plan). The user selects text in the plan from plan mode,
+ * Comment on the plan (Focus › Inspector › Details). The user selects text in the plan from plan mode,
  * clicks the floating Comment button, writes what should change, and repeats. Comments stay as drafts (planComments.ts) until Send, which sends
  * them all in one `plan-feedback` message. While the agent waits for plan approval, main answers
  * that prompt with the comments (deny, "keep planning"); otherwise they go as a normal message.

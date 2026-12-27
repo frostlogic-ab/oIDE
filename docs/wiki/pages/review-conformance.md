@@ -109,7 +109,7 @@ Paths are relative to the repo root.
 | Error / Paused by plan limit | done | `supervisor.test.ts` (crash exit code, rate limit, no retry) |
 | Activity lines, Thinking / Writing | done | `TileBody.tsx` from tool-use and partial events |
 | Diff counts (`git diff --numstat`, debounced) | done | `services/git.ts` `scheduleDiff` |
-| Plan tab (todo list, plan-mode text) | done | `reducer.ts` handles TodoWrite and ExitPlanMode; `Inspector.tsx` |
+| Plan tab, now Details (todo list, plan-mode text) | done | `reducer.ts` handles TodoWrite and ExitPlanMode; `Inspector.tsx` |
 
 ### Subagents
 

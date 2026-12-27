@@ -1704,7 +1704,7 @@ export const AgentSummary = z.object({
   error: z.string().optional(),
   rateLimitResetAt: z.number().optional(),
   exitCode: z.number().nullable().optional(),
-  /** Plan text from plan mode (ExitPlanMode input), shown in the Plan tab. Added by agent-core. */
+  /** Plan text from plan mode (ExitPlanMode input), shown in the Details tab. Added by agent-core. */
   planText: z.string().optional(),
   /**
    * The prompt that was still waiting for an answer when oIDE quit (it was denied then). Cleared when
@@ -1940,7 +1940,7 @@ export type CheckFailureMessage = z.infer<typeof CheckFailureMessage>;
 export const CHECK_FAILURE_OUTPUT_MAX = 8000;
 
 /**
- * Comments the user left on the plan in the Plan tab (select text, Comment), sent together. Each
+ * Comments the user left on the plan in the Details tab (select text, Comment), sent together. Each
  * quotes the passage it is about. While the agent waits for plan approval (ExitPlanMode), the
  * comments deny it and become the reason, so the agent keeps planning; otherwise they go as a message.
  */

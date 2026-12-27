@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import type { AgentEvent, AgentSummary, ArtifactMeta, ArtifactUse, BackgroundCommandInfo, FileDiff } from '@oide/protocol';
-import { Button, ContextMeter, EmptyState, Icon, Spinner, Tabs, contextFraction, modelFamily, subagentStatusMeta, tabPanelProps } from '@oide/ui';
+import { AGENT_PROVIDER_LABELS, providerOf, type AgentEvent, type AgentSummary, type ArtifactMeta, type ArtifactUse, type AutopilotMark, type BackgroundCommandInfo, type FileDiff } from '@oide/protocol';
+import { Button, ContextMeter, EmptyState, Icon, Spinner, Tabs, contextFraction, contextPercent, modelFamily, subagentStatusMeta, tabPanelProps } from '@oide/ui';
 import { invokeOr, ipcErrorMessage, oide } from '../../../lib/bridge';
 import { formatDuration, formatTokens } from '../../../lib/format';
+import { projectName, useProjects } from '../../../stores/projects';
 import { navigate } from '../../../stores/router';
 import { isSubagentActive, modelEffort, routeLabel, routingLine, subagentStatusText, subagentSummary, subagentTokenShare, timeline, tokenCount } from '../model/focus';
 import { clockText } from '../../../lib/format';
@@ -12,6 +13,7 @@ import { useSecondClock } from '../../../lib/useSecondClock';
 import type { CommandStopState } from './BackgroundCommand';
 import { InspectorPanelFrames, useInspectorPanels } from '../../../extensions/InspectorPanels';
 import { useProjectExtensions } from '../../../extensions/useProjectExtensions';
+import { useModelLabel } from '../modelLabel';
 import { PlanWithComments } from './PlanComments';
 import { ResizableAside } from '../../../components/ResizableAside';
 import { PANELS } from '../../../lib/panels';
@@ -52,7 +54,8 @@ export function Inspector({ agent, events, subEvents, tab, onTab, now, stopReque
   const isExt = tab.startsWith('ext:');
   const subsCount = agent.subagents.length + agent.backgroundCommands.length;
   const tabs: Array<{ id: InspectorTab; label: string }> = [
-    { id: 'plan', label: 'Plan' },
+    // The id stays `plan` (the tab's first name): saved state, tips and links use it.
+    { id: 'plan', label: 'Details' },
     // Counts the subagents and the background commands both (the tab lists them together).
     { id: 'subs', label: `Subagents${subsCount ? ` ${subsCount}` : ''}` },
     { id: 'changes', label: 'Changes' },
@@ -62,8 +65,8 @@ export function Inspector({ agent, events, subEvents, tab, onTab, now, stopReque
   ];
 
   return (
-    // A size container: below its 340px maximum (the 1100–1280px windows) the five tabs tighten
-    // their padding so "Terminal" is never clipped.
+    // A size container: at its default 340px and below the five tabs tighten their padding, and near the 300px
+    // minimum their text too, so they stay on one row with "Subagents 99" and "Terminal" is never clipped.
     <ResizableAside panel={PANELS.focusInspector} aria-label="Inspector" className="@container flex flex-col bg-panel border-l border-line box-border min-h-0">
       <div ref={tabsRef} className="px-2 @max-[339px]:px-1 pt-2 border-b border-line">
         <Tabs
@@ -72,18 +75,19 @@ export function Inspector({ agent, events, subEvents, tab, onTab, now, stopReque
           onChange={onTab}
           label="Inspector"
           idPrefix={ID}
-          // Extension panels add tabs: tighter padding, and the row wraps so every tab stays visible
+          // Extension panels add tabs: tighter padding. The row wraps when it must, so every tab stays visible
           // (a hidden-scrollbar row clipped "Preview" past the panel edge at 1440 and 1100).
-          className={extTabs.length ? 'flex-wrap' : '[scrollbar-width:none]'}
-          tabClassName={extTabs.length ? 'px-1' : '@max-[339px]:px-1'}
+          className="flex-wrap"
+          tabClassName={extTabs.length ? 'px-1' : '@max-[359px]:px-1 @max-[319px]:px-[3px] @max-[319px]:text-[11.5px]'}
         />
       </div>
       <OnceTip id="focus.inspector" anchorRef={tabsRef} placement="left" closeOnAnchorClick={false} title="Everything about this agent">
-        Plan is its to-do list (comment on a plan before you approve it), Subagents its helpers, Changes the files it
-        touched, Artifacts what it read or made, and Terminal a shell in its worktree.
+        Details is the overview: its plan (comment on it before you approve it), what it changed, and the board, project
+        and CLI behind it. Subagents are its helpers, Changes the files it touched, Artifacts what it read or made, and
+        Terminal a shell in its worktree.
       </OnceTip>
       <div className="flex-1 min-h-0 overflow-y-auto flex flex-col" hidden={tab === 'term' || isExt}>
-        {tab === 'plan' && <PlanPanel agent={agent} events={events} />}
+        {tab === 'plan' && <DetailsPanel agent={agent} events={events} onTab={onTab} />}
         {tab === 'subs' && (
           <SubagentsPanel
             agent={agent}
@@ -126,41 +130,148 @@ function Panel({ id, children, className }: { id: InspectorTab; children: ReactN
 
 const SECTION = 'px-4 pt-2 pb-1 text-[11px] font-semibold tracking-[0.08em] uppercase text-ink-3';
 
-// ---------- Plan ----------
+// ---------- Details ----------
 
-function PlanPanel({ agent, events }: { agent: AgentSummary; events: readonly AgentEvent[] }) {
+/** One section of the Details tab: 24px below the one before it, as the design draws them. */
+function DetailsSection({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
+  const id = `${ID}-details-${title.toLowerCase().replaceAll(' ', '-')}`;
   return (
-    <Panel id="plan" className="gap-0">
-      {agent.todos.length === 0 && !agent.planText ? (
-        <EmptyState icon="info" title="No plan yet" description="When the agent writes a todo list or leaves plan mode, its plan shows here." className="py-10" />
-      ) : (
-        <ul aria-label="Plan" className="m-0 list-none flex flex-col gap-[9px] px-4 py-3.5">
-          {agent.todos.map((t, i) => (
-            <li key={i} className={`flex gap-2 items-start ${t.status === 'completed' ? 'text-ink-2' : t.status === 'in_progress' ? 'font-semibold text-ink' : 'text-ink-3'}`}>
-              {t.status === 'completed' ? (
-                <Icon name="check" size={16} className="text-ok shrink-0" />
-              ) : (
-                <span aria-hidden="true" className={`w-4 h-4 rounded-full box-border shrink-0 ${t.status === 'in_progress' ? 'border-2 border-warn' : 'border-[1.5px] border-line-hover'}`} />
-              )}
-              <span>{t.status === 'in_progress' && t.activeForm ? t.content : t.content}</span>
-              <span className="sr-only">({t.status === 'completed' ? 'done' : t.status === 'in_progress' ? 'in progress' : 'to do'})</span>
-            </li>
-          ))}
-        </ul>
-      )}
-      {agent.planText && (
-        <>
-          <div className={SECTION}>Plan from plan mode</div>
-          {/* Select text to comment on it; the comments go to the agent together (PlanComments.tsx). */}
-          <PlanWithComments agent={agent} plan={agent.planText} />
-        </>
-      )}
-      {/* The canvas draws the plan with the changed files and artifacts in use underneath. */}
-      <div className={SECTION}>Changed files</div>
-      <ChangesList agent={agent} />
-      <div className={`${SECTION} pt-1`}>Artifacts in use</div>
-      <ArtifactsList agent={agent} events={events} />
+    <section aria-labelledby={id} className="pt-3 last:pb-2">
+      <div className="flex items-center justify-between gap-2 min-h-7 pr-2.5">
+        <h3 id={id} className={`${SECTION} m-0 !py-0`}>
+          {title}
+        </h3>
+        {action}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+/** The agent at a glance: how far its plan is, how much it changed, where the work came from, the artifacts it used. */
+function DetailsPanel({ agent, events, onTab }: { agent: AgentSummary; events: readonly AgentEvent[]; onTab(tab: InspectorTab): void }) {
+  const diff = agent.diff?.files ? agent.diff : undefined;
+  return (
+    <Panel id="plan">
+      <DetailsSection title="Plan">
+        {agent.todos.length === 0 && !agent.planText && <p className="m-0 px-4 py-1 text-[12px] text-ink-3">No plan yet.</p>}
+        {agent.todos.length > 0 && <TodoList todos={agent.todos} />}
+        {/* Select text to comment on it; the comments go to the agent together (PlanComments.tsx). */}
+        {agent.planText && (
+          <div className="pt-1.5">
+            <PlanWithComments agent={agent} plan={agent.planText} />
+          </div>
+        )}
+      </DetailsSection>
+      <DetailsSection
+        title="Changes"
+        action={
+          diff && (
+            <button type="button" onClick={() => onTab('changes')} className="h-7 px-1.5 border-0 rounded-sm bg-transparent text-[12px] text-link hover:text-link-hover hover:bg-raised">
+              Open Changes
+            </button>
+          )
+        }
+      >
+        {diff && (
+          <p className="m-0 px-4 py-1 flex justify-between gap-2 text-[12.5px] text-ink-2">
+            <span>{diff.files === 1 ? '1 file' : `${diff.files} files`}</span>{' '}
+            <span className="font-mono text-[12px]">
+              <span className="text-ok">+{diff.additions}</span> <span className="text-bad">−{diff.deletions}</span>
+            </span>
+          </p>
+        )}
+        <ChangesList agent={agent} />
+      </DetailsSection>
+      <DetailsSection title="Details">
+        <DetailRows agent={agent} />
+      </DetailsSection>
+      <DetailsSection title="Artifacts in use">
+        <ArtifactsList agent={agent} events={events} />
+      </DetailsSection>
     </Panel>
+  );
+}
+
+function TodoList({ todos }: { todos: AgentSummary['todos'] }) {
+  return (
+    <ul aria-label="Plan" className="m-0 list-none flex flex-col gap-2.5 px-4 py-1.5 text-[12.5px]">
+      {todos.map((t, i) => {
+        const done = t.status === 'completed';
+        const current = t.status === 'in_progress';
+        return (
+          <li key={i} aria-current={current ? 'step' : undefined} className={`flex gap-[9px] items-start ${done ? 'text-ink-2' : current ? 'font-semibold text-ink' : 'text-ink-3'}`}>
+            <span
+              aria-hidden="true"
+              className={`w-4 h-4 rounded-full box-border shrink-0 grid place-items-center border-[1.5px] ${done ? 'border-ok bg-ok text-on-accent' : current ? 'border-ink' : 'border-line-hover'}`}
+            >
+              {done && <Icon name="check" size={10} strokeWidth={3} />}
+            </span>
+            <span className="min-w-0 break-words">{t.content}</span>
+            <span className="sr-only">({done ? 'done' : current ? 'in progress' : 'to do'})</span>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+/** Where the work came from and what it runs on. A row only shows for what is known. */
+function DetailRows({ agent }: { agent: AgentSummary }) {
+  const project = useProjects((s) => projectName(s.list, agent.projectId));
+  const model = useModelLabel(agent);
+  return (
+    <dl className="m-0 px-4 py-1 flex flex-col gap-2 text-[12.5px]">
+      {agent.autopilot && (
+        <DetailRow label="Board">
+          <BoardLink mark={agent.autopilot} />
+        </DetailRow>
+      )}
+      <DetailRow label="Project">{project}</DetailRow>
+      <DetailRow label="Runs on">
+        {AGENT_PROVIDER_LABELS[providerOf(agent)]} · {model}
+      </DetailRow>
+      {/* 0 until the CLI's first report. */}
+      {agent.contextUsed > 0 && <DetailRow label="Context">{contextPercent(contextFraction(agent.contextUsed, agent.contextWindow))}% full</DetailRow>}
+    </dl>
+  );
+}
+
+function DetailRow({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="flex justify-between gap-4">
+      <dt className="shrink-0 text-ink-3">{label}</dt>
+      <dd className="m-0 min-w-0 text-right break-words text-ink">{children}</dd>
+    </div>
+  );
+}
+
+/** The board by its title; opens the card the agent was started for. */
+function BoardLink({ mark }: { mark: AutopilotMark }) {
+  const { boardId, cardId, cardTitle } = mark;
+  /** Null: the board is gone. Undefined: not known (yet), and the link still opens the card. */
+  const [title, setTitle] = useState<string | null>();
+  useEffect(() => {
+    let cancelled = false;
+    setTitle(undefined);
+    invokeOr('artifacts.list', { kind: 'board' }, null).then(
+      (boards) => !cancelled && boards && setTitle(boards.find((b) => b.id === boardId)?.title ?? null),
+      () => {},
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [boardId]);
+  if (title === null) return <>Deleted</>;
+  return (
+    <button
+      type="button"
+      onClick={() => navigate('artifacts', { artifactId: boardId, open: true, cardId })}
+      title={cardTitle ? `Open the card "${cardTitle}"` : 'Open the card'}
+      className="p-0 border-0 bg-transparent font-[inherit] text-right break-words text-link hover:text-link-hover hover:underline underline-offset-2"
+    >
+      {title ?? 'Open the card'}
+    </button>
   );
 }
 

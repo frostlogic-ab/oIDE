@@ -12,6 +12,7 @@ import { PrLink } from '../../../components/PrLink';
 import { formatTokens } from '../../../lib/format';
 import type { WorktreeAction } from '../../../lib/telemetry';
 import { useRenameRequest } from '../actions';
+import { useModelLabel } from '../modelLabel';
 import { MODE_LABEL, type ModeChoice, isSubagentActive, modelEffort, routeLabel, runningText, subagentStatusText, tokenCount } from '../model/focus';
 import { budgetTip, startedByAutopilotTip, startedByScheduleTip } from '../../../lib/badgeTips';
 // The status sets the header and the agent's right-click menu share.
@@ -465,7 +466,7 @@ function CliModelMenu({ agent, provider }: { agent: AgentSummary; provider: 'ant
   const codexModels = useCodex((s) => s.info?.models);
   const models = (provider === 'codex' ? codexModels : agyModels) ?? [];
   const name = provider === 'codex' ? 'Codex' : 'Antigravity';
-  const label = agent.model === 'default' ? 'default model' : (models.find((m) => m.id === agent.model)?.label ?? agent.model);
+  const label = useModelLabel(agent);
   return (
     <label className="shrink-0 inline-flex items-center gap-1">
       <span>{name} ·</span>
