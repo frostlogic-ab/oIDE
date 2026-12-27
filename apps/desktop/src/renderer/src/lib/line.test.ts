@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { AgentStatus, AgentSummary, AgentVerification, ArchiveReason, lineNodeOf, type LineNode } from '@oide/protocol';
+import { agentStatusMeta } from '@oide/ui';
 import { LINE_MARKS, LINE_STEPS, lineGroups, lineMarkOf, lineOrder, lineParts, lineStepOf, sortStep, type LineMark, type LineStep } from './line';
 import { formatResetTime } from './format';
 import { statusTime } from './lineStatus';
+import { tileStatusLabel } from '../screens/Wall/logic';
 import { isNeedsYou } from '../stores/agents';
 
 type GateState = AgentVerification['state'];
@@ -38,7 +40,7 @@ const BY_STATUS: Record<AgentStatus, [LineStep, LineMark, string]> = {
   'rate-limited': ['working', 'limit', 'Waits for the plan limit'],
   'needs-permission': ['working', 'permission', 'Needs permission'],
   'has-question': ['working', 'question', 'Has a question'],
-  'turn-ended': ['working', 'question', 'Turn ended'],
+  'turn-ended': ['working', 'ended', 'Turn ended'],
   error: ['working', 'stopped', 'Error'],
   stopped: ['working', 'stopped', 'Stopped'],
   paused: ['working', 'stopped', 'Paused'],
@@ -82,6 +84,13 @@ describe('lineMarkOf', () => {
     const fixing = gate('fixing', { fixing: 'review' });
     for (const status of ['starting', 'running', 'waiting-on-job'] as const) expect(row(agent({ status, verification: fixing }))).toEqual(['working', 'failing', 'Fixing review findings']);
     for (const status of ['rate-limited', 'needs-permission', 'has-question', 'error', 'paused'] as const) expect(row(agent({ status, verification: fixing }))).toEqual(BY_STATUS[status]);
+  });
+
+  it('uses the words of the tile for a turn that ended, and never the question mark', () => {
+    const ended = agent({ status: 'turn-ended' });
+    const words = tileStatusLabel(ended, agentStatusMeta('turn-ended').label);
+    expect(lineMarkOf(ended)).toEqual({ step: 'working', mark: 'ended', text: words });
+    expect(lineParts('working').find((p) => p.mark === 'ended')!.label(1)).toBe(words.toLowerCase());
   });
 
   it('goes by the status, not by an old gate result, while the agent works again', () => {
@@ -170,8 +179,9 @@ describe('lineParts', () => {
       ['question', 'questions'],
       ['stopped', 'stopped'],
       ['limit', 'plan limit'],
+      ['ended', 'turn ended'],
     ]);
-    expect(chips('working', 1).map((c) => c[1])).toEqual(['running', 'failing checks', 'needs permission', 'question', 'stopped', 'plan limit']);
+    expect(chips('working', 1).map((c) => c[1])).toEqual(['running', 'failing checks', 'needs permission', 'question', 'stopped', 'plan limit', 'turn ended']);
     expect(chips('checking', 2)).toEqual([
       ['checks', 'in checks'],
       ['review', 'in review'],
@@ -246,7 +256,7 @@ describe('order', () => {
     expect(groups).toEqual([
       ['needs', ['permission-old', 'permission-new', 'question', 'stopped', 'limited', 'gate-failed', 'checks-missing']],
       ['ready', ['ready-old', 'ready-new']],
-      ['working', ['ended', 'paused', 'failing', 'running-old', 'running-new']],
+      ['working', ['paused', 'failing', 'ended', 'running-old', 'running-new']],
       ['checking', ['checks-old', 'review', 'checks-new']],
       ['queued', ['queued-a', 'queued-b']],
     ]);
