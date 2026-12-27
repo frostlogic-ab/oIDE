@@ -29,7 +29,7 @@ interface Result {
   end?: { why: 'person' } | { why: 'refused'; message: string };
 }
 
-function harness(opts: { agents?: number; delays?: number[]; projects?: string[]; cpu?: () => number | undefined } = {}) {
+function harness(opts: { agents?: number; delays?: number[]; projects?: string[]; cpu?: () => number | undefined; limited?: Set<string> } = {}) {
   const n = opts.agents ?? 1;
   const settings = { agents: { verification: { checks: true, reviewer: false, maxRounds: 3, rerunFailedChecks: true } } } as unknown as Settings;
   const agents = new Map<string, AgentSummary>();
@@ -95,6 +95,7 @@ function harness(opts: { agents?: number; delays?: number[]; projects?: string[]
     notifyReady: (id, end) => void ends.push({ id, end }),
     notifyListHeld: (id) => void listHeld.push(id),
     now: () => now,
+    ...(opts.limited ? { accountLimited: (id: string) => opts.limited!.has(id) } : {}),
     envRetryDelaysMs: opts.delays ?? [300, 300, 300],
     ...(opts.cpu ? { machine: { cpuLoad: opts.cpu } } : {}),
   });
@@ -368,6 +369,109 @@ describe('VerificationService: one alarm for the line', () => {
     await h.submit('a1');
     await h.submit('a2');
     expect(h.sent.map((s) => s.id)).toEqual(['a2']);
+    expect(h.ver('a2')?.line).toBeUndefined();
+    h.svc.dispose();
+  });
+});
+
+describe('VerificationService: "Run their checks again" on a line alarm', () => {
+  const FILES = ['src/a.test.ts'];
+  /** a1 is sent back (the first to fail), a2.. are held for one alarm. Returns its id. */
+  async function heldLine(h: ReturnType<typeof harness>, n: number): Promise<string> {
+    for (let i = 1; i <= n; i++) {
+      h.results(`a${i}`, { checks: FAILED, files: FILES });
+      await h.submit(`a${i}`);
+    }
+    h.checks.run.mockClear();
+    return h.ver('a2')!.line!.id;
+  }
+  const ran = (h: ReturnType<typeof harness>) => h.checks.run.mock.calls.map((c) => c[0]).sort();
+
+  it('starts the gate for every held agent of that alarm and no other; one that passes is Verified and off the alarm', async () => {
+    // p2 has an alarm of its own (a5 is sent back, a6 held).
+    const h = harness({ agents: 6, projects: ['p1', 'p1', 'p1', 'p1', 'p2', 'p2'] });
+    const id = await heldLine(h, 6);
+    expect(h.ver('a6')!.line!.id).not.toBe(id);
+    for (const a of ['a2', 'a3', 'a4', 'a6']) h.results(a, { checks: PASSED });
+    expect(h.svc.rerunLine(id)).toEqual({ started: ['a2', 'a3', 'a4'], skipped: [] });
+    // Said at once: checking, still on its alarm (the banner stays, busy).
+    expect(h.ver('a2')).toMatchObject({ state: 'checking', line: { id } });
+    await flush();
+    expect(ran(h)).toEqual(['a2', 'a3', 'a4']);
+    for (const a of ['a2', 'a3', 'a4']) {
+      expect(h.ver(a)).toMatchObject({ state: 'verified', checks: 'passed' });
+      expect(h.ver(a)?.line).toBeUndefined();
+    }
+    expect(h.ver('a1')).toMatchObject({ state: 'fixing' });
+    expect(h.ver('a6')).toMatchObject({ state: 'failed' });
+    expect(h.svc.endTrigger('a2')).toBe('line_rerun');
+  });
+
+  it('a second click while they run, or after they passed, starts nothing twice', async () => {
+    const h = harness({ agents: 3 });
+    const id = await heldLine(h, 3);
+    for (const a of ['a2', 'a3']) h.results(a, { checks: PASSED });
+    expect(h.svc.rerunLine(id).started).toEqual(['a2', 'a3']);
+    expect(h.svc.rerunLine(id)).toEqual({ started: [], skipped: [] });
+    await flush();
+    expect(h.svc.rerunLine(id)).toEqual({ started: [], skipped: [] });
+    await flush();
+    expect(ran(h)).toEqual(['a2', 'a3']);
+  });
+
+  it('an agent that may not start is left as it was, with the reason; an unknown alarm starts nothing', async () => {
+    const limited = new Set<string>();
+    const h = harness({ agents: 7, limited });
+    const id = await heldLine(h, 7);
+    limited.add('a2');
+    h.publish('a3', { mergeConflict: { files: ['x'] } as never });
+    h.publish('a4', { prFix: { kind: 'ci' } as never });
+    h.publish('a5', { budget: { over: { by: 'tokens' } } as never });
+    h.publish('a6', { status: 'paused' });
+    h.results('a7', { checks: PASSED });
+    expect(h.svc.rerunLine('line-nope')).toEqual({ started: [], skipped: [] });
+    expect(h.svc.rerunLine(id)).toEqual({
+      started: ['a7'],
+      skipped: [
+        { agentId: 'a2', reason: 'limit' },
+        { agentId: 'a3', reason: 'conflict' },
+        { agentId: 'a4', reason: 'pr_fix' },
+        { agentId: 'a5', reason: 'budget' },
+        { agentId: 'a6', reason: 'busy' },
+      ],
+    });
+    await flush();
+    expect(ran(h)).toEqual(['a7']);
+    expect(h.ver('a2')).toMatchObject({ state: 'failed', line: { id } });
+    // The limit reset: the next click takes it.
+    limited.clear();
+    h.results('a2', { checks: PASSED });
+    expect(h.svc.rerunLine(id).started).toEqual(['a2']);
+    await flush();
+    expect(h.ver('a2')).toMatchObject({ state: 'verified' });
+  });
+
+  it('still failing, hours later: held for the same alarm again, nothing sent and no second notice', async () => {
+    const h = harness({ agents: 3 });
+    const id = await heldLine(h, 3);
+    const sent = h.sent.length;
+    h.advance(3 * 60 * 60_000);
+    h.svc.rerunLine(id);
+    await flush();
+    for (const a of ['a2', 'a3']) expect(h.ver(a)).toMatchObject({ state: 'failed', line: { id, agents: 2 } });
+    expect(h.sent).toHaveLength(sent);
+    expect(h.ends.slice(-2).every((e) => e.end.line?.raised === false)).toBe(true);
+  });
+
+  it('new work submitted during the rerun is no longer of the alarm', async () => {
+    const h = harness({ agents: 2 });
+    const id = await heldLine(h, 2);
+    h.results('a2', { state: 'cancelled' });
+    h.svc.rerunLine(id);
+    await flush();
+    expect(h.ver('a2')).toMatchObject({ state: 'checking', retry: { attempt: 1 }, line: { id } });
+    await h.submit('a2');
+    expect(h.ver('a2')?.state).toBe('checking');
     expect(h.ver('a2')?.line).toBeUndefined();
     h.svc.dispose();
   });

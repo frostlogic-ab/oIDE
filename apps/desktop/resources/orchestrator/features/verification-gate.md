@@ -4,7 +4,7 @@ title: The verification gate
 summary: When an agent submits, oIDE runs the project's accepted checks and an optional independent reviewer, sends failures back to the agent, and marks passing work Verified.
 areas: [checks, verification]
 screens: [review, settings]
-commands: [checks.forProject, checks.accept, checks.save, checks.run, checks.cancel, checks.output, checks.changed, verification.changed, review.requestReview, review.reviewerState]
+commands: [checks.forProject, checks.accept, checks.save, checks.run, checks.cancel, checks.output, checks.changed, verification.changed, verification.rerunLine, review.requestReview, review.reviewerState]
 tools: [oide_invoke, agent_read, ui_open]
 stations: [checks, gate]
 guide: [worktrees-and-review.md]
@@ -36,5 +36,6 @@ Checks run on this computer, at most two runs at once. Each send-back is a norma
 - `checks.run` and `checks.cancel`: run the checks now on an agent's worktree (confirmed), or cancel.
 - `checks.output`: the end of one check's output.
 - `checks.changed` and `verification.changed`: did the worktree change since the last run or since Verified.
+- `verification.rerunLine`: when several agents failed the same tests and oIDE held their work, run the checks of all of them again, by the alarm's id (confirmed). Agents it could not start come back with the reason.
 - `review.reviewerState` and `review.requestReview`: whether a reviewer can start, and start one.
 - `ui_open` to Settings › Agents: the gate and reviewer switches.
