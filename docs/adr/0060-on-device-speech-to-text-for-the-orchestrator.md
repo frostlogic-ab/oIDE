@@ -84,6 +84,6 @@ Whisper runs on the server in the same helper as on the desktop.
 - **HTTPS.** Browsers give the microphone only to pages on HTTPS or localhost. Elsewhere a press and Settings say so;
   oIDE makes no certificate of its own.
 - **Not there**: the shortcut from another app (a page gets no keys without the focus) or inside a preview, and the cloud
-  realtime voice: a cloud mode in the settings counts as local voice.
+  realtime voice (added later the same day: ADR 0059, amendment 2026-12-27).
 - **The scripted transcript** of the tests (`OIDE_E2E_STT`) is read by the web server only when it runs from a source checkout
   and listens on loopback.

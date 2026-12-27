@@ -1525,7 +1525,7 @@ Tests: `apps/desktop/e2e/web-orchestrator.spec.ts` and `web-voice.spec.ts`, in a
   only whether one is stored comes back, as `OrchestratorStatus.realtimeKeys`), never in settings (the schema is strict and refuses it), never
   logged, never in an agent's environment. Main's `RealtimeVoiceService` holds the connection only while the person
   talks (and briefly after, to say the answer), relays the orchestrator's replies to it, and falls back to local voice
-  when the key is missing or refused or the provider is unreachable: [realtime voice](realtime-voice.md).
+  when the key is missing or refused or the provider is unreachable: [realtime voice](realtime-voice.md). It works in web mode too.
 
 ## The contract (`packages/protocol/src/orchestrator.ts`)
 

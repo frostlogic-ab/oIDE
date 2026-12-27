@@ -141,7 +141,8 @@ a press says so. Typing and spoken replies still work there. You have two ways t
 What to know:
 
 - **Where your voice goes.** The browser sends what the microphone hears to your oIDE server while it listens. It is
-  turned into text there, on the server's own model, and is not stored.
+  turned into text there, on the server's own model, and is not stored. With a [cloud voice](#use-a-cloud-voice) the server
+  passes it on to the provider.
 - **The wake word** ("Hey oIDE", off by default) keeps the microphone open. While it is on, its audio is streamed to
   the server all the time, from the tab you used last only.
 - **One person talks at a time.** A press in another tab, also someone else's, takes the microphone over, and what you
@@ -151,9 +152,24 @@ What to know:
 - **If you refused the microphone**, allow it again in the browser's settings for this site.
 - The shortcut works while the page has the focus: not from another app, and not with the focus inside a preview.
 
+## Use a cloud voice
+
+The orchestrator can also talk through OpenAI Realtime or Gemini Live, on your own API key. In **Settings > Orchestrator >
+Voice mode**, pick one, paste the key and press **Save key**. Usage is billed to that key. You need the microphone, so
+[HTTPS or localhost](#use-the-microphone-https).
+
+- **Where your voice goes.** From your browser to your oIDE server, and from there to OpenAI or Google. The server must be
+  able to reach them.
+- **Where the key is kept.** In an encrypted file in the server's profile. It is never shown again. **Everyone who can sign in to
+  this server talks on that key**, and so on your bill.
+- **Save the key over HTTPS or on localhost.** The page sends it to the server. On plain HTTP others on the network could read
+  it, and Settings warns you before you save.
+- **Only the tab you talked in plays the answer.** If you close it, or its connection drops, the server ends the connection
+  to the provider at once.
+- **If the key is missing or refused**, oIDE says so and goes on with the server's own speech model.
+
 ## Not available in web mode
 
-- Cloud voices for the orchestrator. It listens and speaks with models on the server.
 - Desktop notifications.
 - Reveal in file manager and Open logs folder.
 - Dropping files from your computer onto a prompt. Use Attach file, which picks a file on the server.

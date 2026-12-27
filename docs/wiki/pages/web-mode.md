@@ -204,9 +204,19 @@ pnpm exec playwright test e2e/web-voice.spec.ts
 and its reply, a countdown cancelled and one that runs out, a drive that moves the tab, a click that pauses one, the
 conversation after a restart, and no console errors.
 
+`server/realtime-tabs.test.ts` covers [the cloud voice](#the-cloud-voice) with two tabs and a fake provider.
+
 `web-voice.spec.ts` covers [the microphone](#the-microphone), with a recorded request as Chromium's fake microphone: held and
 tapped, by button and shortcut, Esc, a tab closed while it listens, two tabs with the wake word on, and a plain HTTP address
-(a made-up host name mapped to loopback).
+(a made-up host name mapped to loopback), where a cloud voice's key field shows its warning, and a cloud voice without a key.
+
+## The cloud voice
+
+OpenAI Realtime and Gemini Live work as on the desktop ([realtime voice](realtime-voice.md#in-web-mode); ADR 0059, amendment
+2026-12-27). The server connects to the provider, so it needs outgoing access to it; the browser never does. Only the tab that
+talked hears the answer, and the connection closes when that tab goes. The API key is kept encrypted in the server's profile
+(`web-secrets.key`, as every secret here) and everyone who can sign in uses it. The page sends it to the server when it is saved:
+over plain HTTP to an address that is not localhost, Settings warns first.
 
 ## Proxy details
 
@@ -218,7 +228,7 @@ server's.
 
 ## Not in web mode
 
-The orchestrator's cloud realtime voice (it listens and speaks with the server's own models), push to talk from another app or inside a preview, desktop notifications, links opened by the server itself (`web.openUrl` opens in every tab and popup
+Push to talk from another app or inside a preview, desktop notifications, links opened by the server itself (`web.openUrl` opens in every tab and popup
 blockers usually stop it; links you click work), Reveal in file manager and Open logs folder, dropping files from your computer
 onto a prompt (use Attach file, which picks on the server), grid thumbnails of designs, auto-update
 (rebuild the image), telemetry and crash reports (nothing is started, asked or sent), and loopback dev
