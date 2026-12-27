@@ -137,3 +137,19 @@ prompts, except its questions and edits of protected paths.
 [ADR 0066](0066-renew-the-orchestrator-s-session-with-a-note.md): the one conversation is no longer one CLI session. When
 its context is large or its cache cold, oIDE goes on in a fresh session that starts from a note oIDE writes. The agent and
 the thread the person sees stay the same.
+
+## Amendment 2026-12-27: the orchestrator in web mode, by typing
+
+Decision 11 left web mode ([ADR 0025](0025-web-mode.md)) out of the first version. The orchestrator runs on the person's
+own CLI, which a server already runs for every other agent, so that ends: every `orchestrator.*` command answers on a
+server as on the desktop, and it starts with the server when the setting is on.
+
+- **One orchestrator per server, shared by every tab.** One conversation, one set of plans, one countdown: each tab shows
+  them live, and any tab can type, Stop, or answer the countdown with Cancel or Now. The first answer counts.
+- **Anyone who passes the proxy can use it**, and can turn on Bypass all permissions
+  ([ADR 0063](0063-the-orchestrator-can-skip-its-approvals-when-the.md)): "only the person changes it" means, on a server,
+  anyone the proxy lets in. It gives them nothing new, as they already control oIDE and can run commands on the server.
+  The orchestrator itself still cannot change that setting or answer oIDE's own dialogs (`web.dialogAnswer`).
+- **A countdown needs a connected tab.** With none it ends `denied-no-ui`, as with no window on the desktop.
+- **Voice is not there yet.** The server reports it unavailable, so the button offers no push to talk and Settings ›
+  Orchestrator says so in one line. The drive banner, with the person's own input pausing a drive, is also still to come.

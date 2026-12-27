@@ -25,7 +25,6 @@ import { connectArtifactOpenRequests, openArtifactAgent } from '../screens/Artif
 import { connectVideoTakeToasts } from '../screens/Artifacts/exportDesign';
 import { connectUiOpenRequests } from './uiOpen';
 import { connectOrchestrator, useOrchestrator } from '../stores/orchestrator';
-import { isWebMode } from './web/bridge';
 import { connectShortcutStatus } from './voice/shortcutStatus';
 import { connectVoiceSetup } from './voice/voiceSetup';
 
@@ -86,8 +85,7 @@ export function agentPromptOnScreen(agentId: string): boolean {
     scope: useScope.getState().scope,
     projectId: a?.projectId,
     ...(artifactId ? { artifactId } : {}),
-    // Its panel is desktop only: web mode never shows it, even with a pin kept in storage.
-    ...(a?.kind === 'orchestrator' ? { orchestratorPanel: !isWebMode() && useOrchestrator.getState().panel !== 'closed' } : {}),
+    ...(a?.kind === 'orchestrator' ? { orchestratorPanel: useOrchestrator.getState().panel !== 'closed' } : {}),
   });
 }
 
@@ -98,7 +96,7 @@ export function agentPromptOnScreen(agentId: string): boolean {
  */
 export function toastOpenFor(agentId: string): (() => void) | undefined {
   const a = useAgents.getState().byId[agentId];
-  if (a?.kind === 'orchestrator') return isWebMode() ? undefined : () => useOrchestrator.getState().openPanel();
+  if (a?.kind === 'orchestrator') return () => useOrchestrator.getState().openPanel();
   const artifactId = conversationArtifact(a);
   return artifactId ? () => openArtifactAgent(artifactId, agentId) : undefined;
 }

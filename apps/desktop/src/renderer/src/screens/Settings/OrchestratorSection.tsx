@@ -39,7 +39,7 @@ import { toast } from '../../stores/ui';
 import { chooseMicrophone, microphoneName, realMicrophones, type ListedMicrophone } from '../../lib/voice/chooseMicrophone';
 import { listMicrophones } from '../../lib/voice/microphone';
 import { useShortcutStatus } from '../../lib/voice/shortcutStatus';
-import { useVoiceSetup } from '../../lib/voice/voiceSetup';
+import { useVoiceAvailable, useVoiceSetup } from '../../lib/voice/voiceSetup';
 import { VoiceSetupHost } from '../../components/orchestrator/VoiceSetupLine';
 import { VoicePicker } from '../Artifacts/VoicePicker';
 import { ComboRecorder } from './ComboRecorder';
@@ -122,11 +122,13 @@ const realtimeNameOk = (v: string) => OrchestratorSettings.shape.realtimeModel.s
 /**
  * Settings › Orchestrator (ADR 0059, wiki orchestrator.md): the agent the person talks to. Every control saves its own
  * `orchestrator.*` key on change; the on/off switch also starts or stops the service, and a cloud voice mode needs its
- * key stored first (`orchestrator.setRealtimeKey`, `safeStorage` in main; the key never comes back).
+ * key stored first (`orchestrator.setRealtimeKey`, `safeStorage` in main; the key never comes back). Where main reports
+ * no voice (web mode for now), one line stands in for Voice mode, Listening and Speaking.
  */
 export function OrchestratorSection({ settings }: { settings: Settings }) {
   const o = settings.orchestrator;
   const status = useOrchestrator((s) => s.status);
+  const voice = useVoiceAvailable();
   const keys = status?.realtimeKeys ?? { 'openai-realtime': false, 'gemini-live': false };
   // A cloud mode picked without a stored key: shown (with its key field) but not saved until the key is.
   const [pending, setPending] = useState<OrchestratorRealtimeProvider | null>(null);
@@ -164,7 +166,7 @@ export function OrchestratorSection({ settings }: { settings: Settings }) {
     <>
       <H1>Orchestrator</H1>
       <Rd>
-        The orchestrator is the one agent you talk to, by voice or by typing, to run oIDE for you: it starts agents, opens designs, moves cards and answers for you{o.bypassApprovals ? ' without asking' : ' after a countdown you can cancel'}.
+        The orchestrator is the one agent you talk to, {voice ? 'by voice or by typing' : 'by typing'}, to run oIDE for you: it starts agents, opens designs, moves cards and answers for you{o.bypassApprovals ? ' without asking' : ' after a countdown you can cancel'}.
         It runs on your own agent CLI.
       </Rd>
 
@@ -227,88 +229,97 @@ export function OrchestratorSection({ settings }: { settings: Settings }) {
         {() => <Pills label="Drive speed" options={SPEEDS} value={o.driveSpeed} onChange={(v) => void save({ driveSpeed: v })} />}
       </Row>
 
-      <Sec>Voice mode</Sec>
-      <VoiceModeRadios value={shownMode} onChange={pickMode} />
-      {isCloud(shownMode) && (
-        <CloudVoice
-          provider={shownMode}
-          stored={keys[shownMode]}
-          o={o}
-          onKeySaved={() => {
-            setPending(null);
-            void save({ voiceMode: shownMode });
-          }}
-          onKeyRemoved={() => {
-            setPending(null);
-            if (o.voiceMode === shownMode) void save({ voiceMode: 'local' });
-          }}
-        />
-      )}
-
-      <Sec>Listening</Sec>
-      <PushToTalkRow value={o.pushToTalk} />
-      <Row
-        title="When I tap to talk, send"
-        desc={
-          o.tapSend === 'press'
-            ? `Pauses do not send: press the shortcut again to send, or Esc to cancel. It stops by itself after ${VOICE_DICTATION_QUIET_MS / 60_000} minutes without speech, or ${VOICE_MESSAGE_MAX_MS / 60_000} minutes in all.${isCloud(shownMode) ? ' What you say after a tap is turned into text on this computer, with the speech model below.' : ''} Holding the shortcut still sends when you let go.`
-            : 'A tapped request is sent at your first pause. Choose “When I press again” to think aloud or dictate for minutes. Holding the shortcut sends when you let go.'
-        }
-      >
-        {() => <Pills label="When I tap to talk, send" options={TAP_SENDS} value={o.tapSend} onChange={(v) => void save({ tapSend: v })} />}
-      </Row>
-      {shownMode === 'local' && o.tapSend === 'pause' && <TapPauseRow value={o.tapPauseMs} early={o.startOnPartial} />}
-      <Row title="Wake word" desc="Say “Hey oIDE” to start listening, without pressing a key. With voice on this computer only; it is heard there and nowhere else.">
-        {({ titleId, descId }) => <Toggle aria-labelledby={titleId} aria-describedby={descId} checked={o.wakeWord} onChange={(v) => void save({ wakeWord: v })} />}
-      </Row>
-      <MicrophoneRow id={o.microphoneId} label={o.microphoneLabel} />
-      {transcribesHere && (
-        <Row
-          title="Spoken language"
-          desc="The language you speak to it. English works best; quality differs between languages. Spoken replies, “Hey oIDE” and “cancel” stay in English."
-        >
-          {({ titleId, descId }) => (
-            <select aria-labelledby={titleId} aria-describedby={descId} className={inp} value={o.sttLanguage} onChange={(e) => void save({ sttLanguage: e.target.value })}>
-              {STT_LANGUAGES.map((l) => (
-                <option key={l.code} value={l.code}>
-                  {l.name}
-                </option>
-              ))}
-            </select>
+      {voice ? (
+        <>
+          <Sec>Voice mode</Sec>
+          <VoiceModeRadios value={shownMode} onChange={pickMode} />
+          {isCloud(shownMode) && (
+            <CloudVoice
+              provider={shownMode}
+              stored={keys[shownMode]}
+              o={o}
+              onKeySaved={() => {
+                setPending(null);
+                void save({ voiceMode: shownMode });
+              }}
+              onKeyRemoved={() => {
+                setPending(null);
+                if (o.voiceMode === shownMode) void save({ voiceMode: 'local' });
+              }}
+            />
           )}
-        </Row>
-      )}
-      {transcribesHere && (
-        <Row title="Speech model" desc="Smaller is faster, larger is more accurate. It downloads once and runs only on this computer.">
-          {({ titleId, descId }) => (
-            <select aria-labelledby={titleId} aria-describedby={descId} className={inp} value={o.sttModel} onChange={(e) => void save({ sttModel: e.target.value })}>
-              {STT_CHOICES.map((m) => (
-                <option key={m.value} value={m.value}>
-                  {m.label} ({m.size})
-                </option>
-              ))}
-            </select>
-          )}
-        </Row>
-      )}
-      {transcribesHere && <ModelStateRow model="stt" title="Speech model on this computer" />}
-      <Row title="Start working before I finish talking" desc="Sends a clearly complete request before your pause ends, so the answer comes sooner. It may sometimes start on half a sentence.">
-        {({ titleId, descId }) => <Toggle aria-labelledby={titleId} aria-describedby={descId} checked={o.startOnPartial} onChange={(v) => void save({ startOnPartial: v })} />}
-      </Row>
 
-      <Sec>Speaking</Sec>
-      <Row
-        title="Speak replies"
-        desc={`${shownMode === 'local' ? 'Off: replies are shown in its panel and not spoken.' : `Replies are spoken by ${ORCHESTRATOR_REALTIME_LABELS[shownMode]} in its own voice.`} The bell in the status bar pauses its voice for a while.`}
-      >
-        {({ titleId, descId }) => <Toggle aria-labelledby={titleId} aria-describedby={descId} checked={o.speakReplies} onChange={(v) => void save({ speakReplies: v })} />}
-      </Row>
-      {shownMode === 'local' && o.speakReplies && (
-        <div className="py-3.5 border-b border-line-6">
-          <VoicePicker value={o.voice ?? { id: DEFAULT_VIDEO_VOICE, speed: 1 }} onChange={(voice) => void save({ voice })} />
-        </div>
+          <Sec>Listening</Sec>
+          <PushToTalkRow value={o.pushToTalk} />
+          <Row
+            title="When I tap to talk, send"
+            desc={
+              o.tapSend === 'press'
+                ? `Pauses do not send: press the shortcut again to send, or Esc to cancel. It stops by itself after ${VOICE_DICTATION_QUIET_MS / 60_000} minutes without speech, or ${VOICE_MESSAGE_MAX_MS / 60_000} minutes in all.${isCloud(shownMode) ? ' What you say after a tap is turned into text on this computer, with the speech model below.' : ''} Holding the shortcut still sends when you let go.`
+                : 'A tapped request is sent at your first pause. Choose “When I press again” to think aloud or dictate for minutes. Holding the shortcut sends when you let go.'
+            }
+          >
+            {() => <Pills label="When I tap to talk, send" options={TAP_SENDS} value={o.tapSend} onChange={(v) => void save({ tapSend: v })} />}
+          </Row>
+          {shownMode === 'local' && o.tapSend === 'pause' && <TapPauseRow value={o.tapPauseMs} early={o.startOnPartial} />}
+          <Row title="Wake word" desc="Say “Hey oIDE” to start listening, without pressing a key. With voice on this computer only; it is heard there and nowhere else.">
+            {({ titleId, descId }) => <Toggle aria-labelledby={titleId} aria-describedby={descId} checked={o.wakeWord} onChange={(v) => void save({ wakeWord: v })} />}
+          </Row>
+          <MicrophoneRow id={o.microphoneId} label={o.microphoneLabel} />
+          {transcribesHere && (
+            <Row
+              title="Spoken language"
+              desc="The language you speak to it. English works best; quality differs between languages. Spoken replies, “Hey oIDE” and “cancel” stay in English."
+            >
+              {({ titleId, descId }) => (
+                <select aria-labelledby={titleId} aria-describedby={descId} className={inp} value={o.sttLanguage} onChange={(e) => void save({ sttLanguage: e.target.value })}>
+                  {STT_LANGUAGES.map((l) => (
+                    <option key={l.code} value={l.code}>
+                      {l.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </Row>
+          )}
+          {transcribesHere && (
+            <Row title="Speech model" desc="Smaller is faster, larger is more accurate. It downloads once and runs only on this computer.">
+              {({ titleId, descId }) => (
+                <select aria-labelledby={titleId} aria-describedby={descId} className={inp} value={o.sttModel} onChange={(e) => void save({ sttModel: e.target.value })}>
+                  {STT_CHOICES.map((m) => (
+                    <option key={m.value} value={m.value}>
+                      {m.label} ({m.size})
+                    </option>
+                  ))}
+                </select>
+              )}
+            </Row>
+          )}
+          {transcribesHere && <ModelStateRow model="stt" title="Speech model on this computer" />}
+          <Row title="Start working before I finish talking" desc="Sends a clearly complete request before your pause ends, so the answer comes sooner. It may sometimes start on half a sentence.">
+            {({ titleId, descId }) => <Toggle aria-labelledby={titleId} aria-describedby={descId} checked={o.startOnPartial} onChange={(v) => void save({ startOnPartial: v })} />}
+          </Row>
+
+          <Sec>Speaking</Sec>
+          <Row
+            title="Speak replies"
+            desc={`${shownMode === 'local' ? 'Off: replies are shown in its panel and not spoken.' : `Replies are spoken by ${ORCHESTRATOR_REALTIME_LABELS[shownMode]} in its own voice.`} The bell in the status bar pauses its voice for a while.`}
+          >
+            {({ titleId, descId }) => <Toggle aria-labelledby={titleId} aria-describedby={descId} checked={o.speakReplies} onChange={(v) => void save({ speakReplies: v })} />}
+          </Row>
+          {shownMode === 'local' && o.speakReplies && (
+            <div className="py-3.5 border-b border-line-6">
+              <VoicePicker value={o.voice ?? { id: DEFAULT_VIDEO_VOICE, speed: 1 }} onChange={(voice) => void save({ voice })} />
+            </div>
+          )}
+          {shownMode === 'local' && <ModelStateRow model="tts" title="Voice model on this computer" />}
+        </>
+      ) : (
+        <>
+          <Sec>Voice</Sec>
+          <Rd className="block mt-2">Voice is not available in the browser yet. Type to the orchestrator in its panel.</Rd>
+        </>
       )}
-      {shownMode === 'local' && <ModelStateRow model="tts" title="Voice model on this computer" />}
 
       <Sec id={settingsAnchorId('orchestrator-approvals')}>Approvals</Sec>
       <BypassRow on={o.bypassApprovals} />

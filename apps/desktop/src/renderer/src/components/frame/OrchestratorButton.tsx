@@ -5,7 +5,8 @@ import { OrchestratorOrb } from '../orchestrator/OrchestratorOrb';
 import { OrchestratorPanel } from '../orchestrator/OrchestratorPanel';
 import { orchestratorLook, useOrchestrator, type OrchestratorLook } from '../../stores/orchestrator';
 import { useSetting } from '../../stores/settings';
-import { isWebMode } from '../../lib/web/bridge';
+import { ORCHESTRATOR_UI } from '../../lib/drive';
+import { useVoiceAvailable } from '../../lib/voice/voiceSetup';
 
 /** Held this long, the button is push-to-talk instead of a click. */
 export const PUSH_TO_TALK_HOLD_MS = 300;
@@ -28,8 +29,8 @@ const LOOK_LABEL: Record<OrchestratorLook, string> = {
  * unlike every other header control: its label and tooltip name the state. The circle draws the look (idle, listening,
  * thinking, speaking, off); the button adds the ring while it drives (green) or is paused (dashed) and the badge while
  * it waits for a confirmation (amber) or stopped after an error (red). Only the drawing grows with the microphone, never
- * the click area. A click opens its panel under it; holding it is push-to-talk. Not in web mode (the orchestrator is
- * desktop only).
+ * the click area. A click opens its panel under it; holding it is push-to-talk, where voice is
+ * available (not in the browser yet: there a hold is a click, and nothing names the shortcut).
  */
 export function OrchestratorButton() {
   const panel = useOrchestrator((s) => s.panel);
@@ -37,16 +38,18 @@ export function OrchestratorButton() {
   const look = useOrchestrator(orchestratorLook);
   const plan = useOrchestrator((s) => activePlan(s.plans));
   const shortcut = useSetting((s) => s.orchestrator.pushToTalk, 'Ctrl+Space');
+  const voice = useVoiceAvailable();
   const wrapRef = useRef<HTMLDivElement>(null);
   const holdTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const holding = useRef(false);
   const swallowClick = useRef(false);
 
-  // Click outside closes the panel under the button (a pinned sidebar stays).
+  // Click outside closes the panel under the button (a pinned sidebar stays). Not a press on the countdown pill or the
+  // drive banner: the pill stands left of the open panel, and would move away before the click lands on Cancel.
   useEffect(() => {
     if (panel !== 'open') return;
     const onDown = (e: PointerEvent) => {
-      if (wrapRef.current && e.target instanceof Node && !wrapRef.current.contains(e.target)) useOrchestrator.getState().closePanel();
+      if (wrapRef.current && e.target instanceof Element && !wrapRef.current.contains(e.target) && !e.target.closest(ORCHESTRATOR_UI)) useOrchestrator.getState().closePanel();
     };
     document.addEventListener('pointerdown', onDown);
     return () => document.removeEventListener('pointerdown', onDown);
@@ -60,8 +63,6 @@ export function OrchestratorButton() {
     [],
   );
 
-  if (isWebMode()) return null;
-
   const release = () => {
     if (holdTimer.current) clearTimeout(holdTimer.current);
     holdTimer.current = null;
@@ -74,7 +75,7 @@ export function OrchestratorButton() {
   const ringed = look === 'driving' || look === 'paused';
   const label = `Orchestrator, ${LOOK_LABEL[look]}`;
   // The active plan and its step (wiki orchestrator.md › Plans).
-  const tip = `Orchestrator (${LOOK_LABEL[look]}).${plan ? ` Plan: ${planProgressLine(plan)}.` : ''} Click for its chat; hold to talk, or hold ${shortcut}.`;
+  const tip = `Orchestrator (${LOOK_LABEL[look]}).${plan ? ` Plan: ${planProgressLine(plan)}.` : ''} Click for its chat${voice ? `; hold to talk, or hold ${shortcut}` : ''}.`;
 
   return (
     <div ref={wrapRef} data-orchestrator-ui="" className="relative shrink-0">
@@ -84,11 +85,12 @@ export function OrchestratorButton() {
           aria-label={label}
           aria-haspopup="dialog"
           aria-expanded={panel !== 'closed'}
-          aria-keyshortcuts={shortcut.replace(/\s+/g, '')}
+          aria-keyshortcuts={voice ? shortcut.replace(/\s+/g, '') : undefined}
           data-look={look}
           onPointerDown={(e) => {
             if (e.button !== 0) return;
             swallowClick.current = false;
+            if (!voice) return;
             holdTimer.current = setTimeout(() => {
               holdTimer.current = null;
               holding.current = true;

@@ -17,6 +17,16 @@ vi.mock('../../lib/bridge', () => ({
   ipcErrorMessage: (e: unknown) => String(e),
 }));
 
+/** Web mode's event stream comes back after a drop. */
+const resumed = new Set<() => void>();
+vi.mock('../../lib/web/bridge', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../lib/web/bridge')>()),
+  onWebResumed: (fn: () => void) => {
+    resumed.add(fn);
+    return () => resumed.delete(fn);
+  },
+}));
+
 const { OrchestratorPanel, WAITING_MARK } = await import('./OrchestratorPanel');
 const { useOrchestrator } = await import('../../stores/orchestrator');
 const { useAgents } = await import('../../stores/agents');
@@ -308,6 +318,33 @@ describe('OrchestratorPanel: one continuous thread', () => {
     });
     expect(transcript().getAllByRole('listitem').map((li) => li.textContent).slice(0, 2)).toEqual(['You: Before', 'You: After']);
     expect(transcript().getAllByText('Before')).toHaveLength(1);
+  });
+
+  it('web mode: once a dropped event stream is back, what was missed shows, however much, also after a try that failed', async () => {
+    const line = (i: number) => person('o1', i, noon(0) + i, `line ${i}`);
+    stored = Array.from({ length: 400 }, (_, i) => line(i));
+    useAgents.setState({ events: { o1: stored.slice(-100) } });
+    render(<OrchestratorPanel variant="sidebar" />);
+    await settled();
+    expect(pages()).toBe(1);
+    const shown = () => transcript().getAllByRole('listitem').map((li) => /line (\d+)$/.exec(li.textContent)?.[1]).filter(Boolean).map(Number);
+    const upTo = (last: number) => Array.from({ length: last - 99 }, (_, i) => i + 100);
+    expect(shown()).toEqual(upTo(399));
+
+    // Down: more than two pages of events that never arrive. Back: the first try fails, and a live event comes.
+    stored = Array.from({ length: 1101 }, (_, i) => line(i));
+    vi.spyOn(console, 'warn').mockImplementationOnce(() => {});
+    invoke.mockRejectedValueOnce(new Error('unreachable'));
+    await act(async () => resumed.forEach((fn) => fn()));
+    act(() => useAgents.getState().applyBatch([line(1100)]));
+    expect(shown()).toEqual([...upTo(399), 1100]);
+
+    await act(async () => resumed.forEach((fn) => fn()));
+    await waitFor(() => expect(shown()).toEqual(upTo(1100)));
+    // Back to what it had, no further: pages down to 401, then the one that reaches 399.
+    expect(pages()).toBe(1 + 1 + 3);
+    cleanup();
+    expect(resumed.size).toBe(0);
   });
 
   it('a page that cannot be read says so, and Try again loads it', async () => {

@@ -89,7 +89,7 @@ function SpawnHost() {
 /** The orchestrator's panel pinned as a right sidebar, over every screen (its top bar button pins it). */
 function OrchestratorSidebar() {
   const pinned = useOrchestrator((s) => s.panel === 'pinned');
-  if (!pinned || isWebMode()) return null;
+  if (!pinned) return null;
   return <OrchestratorPanel variant="sidebar" />;
 }
 

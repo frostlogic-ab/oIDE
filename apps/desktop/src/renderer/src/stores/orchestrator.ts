@@ -11,8 +11,9 @@ import type { AgentSummary, OrchestratorDriveState, OrchestratorEvent, Orchestra
 import { pulseHighlight } from '../lib/drive';
 import { ipcErrorMessage, oide } from '../lib/bridge';
 import { trackOrchestratorPanel } from '../lib/telemetry';
-import { isWebMode } from '../lib/web/bridge';
+import { onWebResumed } from '../lib/web/bridge';
 import { voiceIn } from '../lib/voice/voiceIn';
+import { useAgents } from './agents';
 import { toast } from './ui';
 
 /** What the button shows, from the most to the least urgent (see `orchestratorLook`). */
@@ -97,7 +98,7 @@ export const useOrchestrator = create<OrchestratorState>()((set, get) => ({
     try {
       set({ plans: await oide.invoke('orchestrator.listPlans', undefined) });
     } catch {
-      // Web mode, or main without the service: no stepper.
+      // Main without the service: no stepper.
     }
   },
   switchPlan: async (id) => {
@@ -218,7 +219,7 @@ export const useOrchestrator = create<OrchestratorState>()((set, get) => ({
     try {
       get().setStatus(await oide.invoke('orchestrator.status', undefined));
     } catch {
-      // Web mode, or main without the service: no status, the button shows off.
+      // Main without the service: no status, the button shows off.
     }
   },
 }));
@@ -260,12 +261,38 @@ export function orchestratorAgentId(status: OrchestratorStatus | null, byId: Rec
   return newest?.id;
 }
 
-/** Subscribe to main's orchestrator pushes and load its status. Desktop only: web mode has no orchestrator. */
+/** How long after its last second a countdown whose end was missed is taken away. */
+const MISSED_END_GRACE_MS = 1_000;
+
+/**
+ * Subscribe to main's orchestrator pushes and load its status. In web mode it loads again each time a dropped event
+ * stream is back, with the agents list (its own waiting prompt); the open panel's thread does so itself (thread.ts).
+ */
 export function connectOrchestrator(): () => void {
-  if (isWebMode()) return () => {};
+  /** When each running countdown is over: its `confirm-ended` may be among the missed events. */
+  const endsAt = new Map<string, number>();
+  const timers = new Set<ReturnType<typeof setTimeout>>();
   const offs = [
-    oide.on('orchestrator.event', (e) => useOrchestrator.getState().apply(e)),
+    oide.on('orchestrator.event', (e) => {
+      if (e.kind === 'confirm') endsAt.set(e.id, Date.now() + e.seconds * 1000);
+      else if (e.kind === 'confirm-ended') endsAt.delete(e.id);
+      useOrchestrator.getState().apply(e);
+    }),
     oide.on('ui.open', () => useOrchestrator.getState().noteUiOpen()),
+    onWebResumed(() => {
+      void useOrchestrator.getState().refresh();
+      void useOrchestrator.getState().loadPlans();
+      void useAgents.getState().load();
+      for (const [id, at] of endsAt) {
+        const timer = setTimeout(() => {
+          timers.delete(timer);
+          endsAt.delete(id);
+          useOrchestrator.setState((s) => (s.confirms.includes(id) ? { confirms: s.confirms.filter((c) => c !== id) } : s));
+        }, Math.max(0, at - Date.now()) + MISSED_END_GRACE_MS);
+        timers.add(timer);
+      }
+    }),
+    () => timers.forEach(clearTimeout),
   ];
   void useOrchestrator.getState().refresh();
   void useOrchestrator.getState().loadPlans();

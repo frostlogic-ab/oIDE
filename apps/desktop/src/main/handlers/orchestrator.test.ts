@@ -10,31 +10,40 @@ const meta = { senderId: 1, frameUrl: 'file:///app/index.html' };
 
 const status: OrchestratorStatus = { state: 'idle', agentId: 'agt-1', voiceMode: 'local', presentation: 'drive', realtimeKeys: { 'openai-realtime': false, 'gemini-live': false } };
 
-function setup(web: boolean, secrets = new MemorySecretStore()) {
+function setup(web = false, secrets = new MemorySecretStore()) {
   const sent: Array<[string, string]> = [];
+  const interrupted: string[] = [];
   const orchestrator = {
     start: async () => status,
     stop: async () => ({ ...status, state: 'off' as const }),
     status: () => ({ ...status, realtimeKeys: { 'openai-realtime': secrets.has('voice:openai-realtime'), 'gemini-live': secrets.has('voice:gemini-live') } }),
     send: async (text: string, source: string) => void sent.push([text, source]),
+    interruptTurn: async (by: string) => void interrupted.push(by),
   };
+  const plans = { activeId: null, plans: [] };
+  const orchestratorPlans = { list: () => plans, switchPlan: () => plans, endPlan: () => plans };
+  const drove: string[] = [];
+  const drive = { pause: () => drove.push('pause'), resume: () => drove.push('resume'), stop: async () => void drove.push('stop') };
   const answered: Array<[string, string]> = [];
   const confirmations = { answer: (id: string, action: string) => id === 'confirm-1' && answered.push([id, action]) > 0 };
   const closed: string[] = [];
   const voice = { realtime: { closeAll: () => closed.push('closeAll'), keyChanged: (p: string) => closed.push(`keyChanged:${p}`) } };
   const router = new IpcRouter();
-  registerOrchestratorHandlers(router, { platform: { web }, orchestrator, confirmations, secrets, voice } as unknown as Services, {} as MainContext);
-  return { sent, answered, secrets, closed, call: (command: string, input: unknown) => router.dispatch({ command, input }, meta) };
+  registerOrchestratorHandlers(router, { platform: { web }, orchestrator, orchestratorPlans, drive, confirmations, secrets, voice } as unknown as Services, {} as MainContext);
+  return { sent, interrupted, drove, answered, secrets, closed, call: (command: string, input: unknown) => router.dispatch({ command, input }, meta) };
 }
 
-/** The orchestrator's commands (ADR 0059) on main's orchestrator service; `unavailable` in web mode. */
-describe('orchestrator handlers', () => {
+/** The orchestrator's commands (ADR 0059) on main's orchestrator service, the same on the desktop and in web mode (ADR 0025). */
+describe.each([
+  ['on the desktop', false],
+  ['in web mode', true],
+])('orchestrator handlers %s', (_where, web) => {
   it('cover every orchestrator.* command in the contract', () => {
     expect([...ORCHESTRATOR_COMMANDS].sort()).toEqual(Object.keys(Commands).filter((c) => c.startsWith('orchestrator.')).sort());
   });
 
   it('start, stop, status and send go to the service, after validating the input', async () => {
-    const { call, sent } = setup(false);
+    const { call, sent } = setup(web);
     expect(await call('orchestrator.start', undefined)).toMatchObject({ ok: true, value: { state: 'idle', agentId: 'agt-1' } });
     expect(await call('orchestrator.status', undefined)).toMatchObject({ ok: true, value: { state: 'idle' } });
     expect(await call('orchestrator.stop', undefined)).toMatchObject({ ok: true, value: { state: 'off' } });
@@ -44,7 +53,7 @@ describe('orchestrator handlers', () => {
   });
 
   it('"stop" (Esc twice, the Stop button) also closes the cloud realtime voice; other requests do not', async () => {
-    const { call, closed, sent } = setup(false);
+    const { call, closed, sent } = setup(web);
     await call('orchestrator.send', { text: 'Open the board', source: 'text' });
     expect(closed).toEqual([]);
     await call('orchestrator.send', { text: 'stop', source: 'text' });
@@ -53,7 +62,7 @@ describe('orchestrator handlers', () => {
   });
 
   it("setRealtimeKey stores the person's own key in the secrets store and Remove deletes it; the key never comes back", async () => {
-    const { call, secrets } = setup(false);
+    const { call, secrets } = setup(web);
     const saved = await call('orchestrator.setRealtimeKey', { provider: 'openai-realtime', key: ' sk-test-12345678 ' });
     expect(saved).toMatchObject({ ok: true, value: { realtimeKeys: { 'openai-realtime': true, 'gemini-live': false } } });
     expect(JSON.stringify(saved)).not.toContain('sk-test');
@@ -69,18 +78,17 @@ describe('orchestrator handlers', () => {
     secrets.set = () => {
       throw new Error('Secure storage is not available on this system; the secret was not saved.');
     };
-    const { call } = setup(false, secrets);
+    const { call } = setup(web, secrets);
     expect(await call('orchestrator.setRealtimeKey', { provider: 'gemini-live', key: 'AIza-test-12345678' })).toMatchObject({ ok: false, error: { code: 'unavailable' } });
     expect(secrets.has('voice:gemini-live')).toBe(false);
   });
 
   it("confirmAnswer passes the pill's Cancel or Now on for the exact running countdown only", async () => {
-    const { call, answered } = setup(false);
+    const { call, answered } = setup(web);
     expect(await call('orchestrator.confirmAnswer', { id: 'confirm-1', action: 'now' })).toMatchObject({ ok: true });
     expect(await call('orchestrator.confirmAnswer', { id: 'confirm-2', action: 'cancel' })).toMatchObject({ ok: false, error: { code: 'not_found' } });
     expect(await call('orchestrator.confirmAnswer', { id: 'confirm-1', action: 'allow' })).toMatchObject({ ok: false, error: { code: 'invalid_input' } });
     expect(answered).toEqual([['confirm-1', 'now']]);
-    expect(await setup(true).call('orchestrator.confirmAnswer', { id: 'confirm-1', action: 'now' })).toMatchObject({ ok: false, error: { code: 'unavailable' } });
   });
 
   describe('orchestrator.thread', () => {
@@ -100,16 +108,13 @@ describe('orchestrator handlers', () => {
       for (const ts of [15, 55, 90]) say('other', ts);
       store.database.db.prepare('UPDATE agents SET archived_at = 65 WHERE id = ?').run('o1');
       const router = new IpcRouter();
-      const services = (web: boolean) => ({ platform: { web }, orchestrator: {}, store }) as unknown as Services;
-      registerOrchestratorHandlers(router, services(false), {} as MainContext);
-      const web = new IpcRouter();
-      registerOrchestratorHandlers(web, services(true), {} as MainContext);
+      registerOrchestratorHandlers(router, { platform: { web }, orchestrator: {}, store } as unknown as Services, {} as MainContext);
       const page = async (limit: number, before?: string): Promise<OrchestratorThreadPage> => {
         const r = await router.dispatch({ command: 'orchestrator.thread', input: { limit, ...(before === undefined ? {} : { before }) } }, meta);
         if (!r.ok) throw new Error(r.error.code);
         return r.value as OrchestratorThreadPage;
       };
-      return { store, say, page, web };
+      return { store, say, page };
     }
     const texts = (p: OrchestratorThreadPage) => p.events.map((e) => (e.type === 'assistant-text' ? e.text : e.type));
     const NEWEST_FIRST = ['o2@80', 'o2@70', 'o2@60', 'o1@60', 'o2@50', 'o1@40', 'o1@28', 'o1@30', 'o1@20', 'o1@10'];
@@ -160,20 +165,16 @@ describe('orchestrator handlers', () => {
       expect(await page(100, forged)).toEqual({ events: [] });
       await expect(page(100, 'nonsense')).rejects.toThrow('invalid_input');
     });
-
-    it('answers unavailable in web mode', async () => {
-      expect(await threads().web.dispatch({ command: 'orchestrator.thread', input: { limit: 10 } }, meta)).toMatchObject({ ok: false, error: { code: 'unavailable' } });
-    });
   });
 
-  it('answer unavailable in web mode, after validating the input', async () => {
-    const { call, sent } = setup(true);
-    for (const name of ['orchestrator.start', 'orchestrator.stop', 'orchestrator.status']) {
-      expect(await call(name, undefined), name).toMatchObject({ ok: false, error: { code: 'unavailable' } });
-    }
-    expect(await call('orchestrator.send', { text: 'Create a design for this brief', source: 'voice' })).toMatchObject({ ok: false, error: { code: 'unavailable' } });
-    expect(await call('orchestrator.setRealtimeKey', { provider: 'openai-realtime', key: null })).toMatchObject({ ok: false, error: { code: 'unavailable' } });
-    expect(await call('orchestrator.send', { text: 'hi', source: 'agent' })).toMatchObject({ ok: false, error: { code: 'invalid_input' } });
-    expect(sent).toEqual([]);
+  it('Stop, the drive controls and the plans reach their services', async () => {
+    const { call, closed, interrupted, drove } = setup(web);
+    expect(await call('orchestrator.interrupt', { by: 'esc' })).toMatchObject({ ok: true });
+    expect(interrupted).toEqual(['esc']);
+    expect(closed).toEqual(['closeAll']);
+    for (const action of ['pause', 'resume', 'stop']) expect(await call('orchestrator.drive', { action }), action).toMatchObject({ ok: true });
+    expect(drove).toEqual(['pause', 'resume', 'stop']);
+    expect(await call('orchestrator.listPlans', undefined)).toMatchObject({ ok: true, value: { plans: [] } });
+    for (const name of ['orchestrator.switchPlan', 'orchestrator.endPlan']) expect(await call(name, { id: 'plan-12345678' }), name).toMatchObject({ ok: true, value: { plans: [] } });
   });
 });

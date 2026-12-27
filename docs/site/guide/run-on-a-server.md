@@ -71,7 +71,8 @@ Set these in `.env` next to `docker-compose.yml`.
   container. With auth off and `OIDE_WEB_ALLOWED_HOSTS` empty, only `localhost`, `127.0.0.1` and
   `[::1]` are accepted as host names. Set `OIDE_WEB_ALLOWED_HOSTS` to reach oIDE from another machine.
 - Anyone who signs in controls oIDE and can run commands in the container, as you can on your own
-  computer.
+  computer. That includes the orchestrator and its **Bypass all permissions**: anyone who signs in can
+  type to it and turn that on.
 - The pickers stay inside `OIDE_WEB_BROWSE_ROOT` (`/workspace` by default). Setting it to `/` opens
   the home folder, which holds the Claude Code sign-in.
 - Confirmations and pickers are answered in the browser. They guard against mistakes, not against a
@@ -88,8 +89,17 @@ answer wins. If no tab is open, or nobody answers within 15 minutes, the dialog 
 If the connection drops, a banner says so. The page never reloads by itself, so unsaved editor text
 is kept. When the server restarts, the banner offers **Reload**.
 
+## The orchestrator
+
+Turn it on in **Settings > Orchestrator**, then click its button in the top bar and type. A server has one
+orchestrator, shared by every tab: everyone sees the same conversation and the same countdowns, and anyone
+can press **Cancel** or **Now**. Keep a tab open while it works: with none, a step that needs a countdown is
+refused. It starts again with the server and goes on with the same conversation.
+
 ## Not available in web mode
 
+- Talking to the orchestrator by voice. Type to it instead.
+- The orchestrator's banner while it drives. Your own clicks do not pause it; press **Stop** in its panel.
 - Desktop notifications.
 - Reveal in file manager and Open logs folder.
 - Dropping files from your computer onto a prompt. Use Attach file, which picks a file on the server.

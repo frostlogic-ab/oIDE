@@ -103,3 +103,17 @@ the server**, the same engine as the desktop's hidden window.
 - The image grows by Chromium and its fonts. Build with `INSTALL_CHROMIUM=false` to leave it out.
 - The same renderer could later give web mode grid thumbnails and `artifact_capture`; this amendment
   does not turn them on.
+
+## Amendment (2026-12-27): the orchestrator runs on the server
+
+[ADR 0059](0059-an-orchestrator-agent-the-person-talks-to.md)'s orchestrator is no longer desktop only (its amendment of the
+same day). There is **one orchestrator per server**, shared by every tab, as the profile is. Its `oide_invoke` runs commands
+through the server's own router, the one the tabs use, as `ORCHESTRATOR_SENDER`.
+
+### Consequences
+- **Anyone who passes the proxy can use it**, read its whole conversation, answer its countdowns and turn on Bypass all
+  permissions, with which it merges, pushes and deletes without asking. They could already do all of that by hand.
+- Its countdowns are answered by renderer code, like the other confirmations here: they guard against mistakes, not against
+  a compromised renderer.
+- It uses the plan of the CLI signed in on the server, for everyone who types to it.
+- Voice and the drive banner stay desktop only for now.
