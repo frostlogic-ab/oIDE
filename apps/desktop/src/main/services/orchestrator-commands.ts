@@ -2,6 +2,7 @@ import type { ArtifactContext, OrchestratorCommandsBackend } from '@oide/mcp-ser
 import {
   BOARD_APPLY_APPROVES,
   boardApplyApproval,
+  boardApprovalLine,
   Commands,
   confirmationFor,
   driveDialogLabel,
@@ -19,6 +20,7 @@ import {
   type CommandListing,
   type CommandName,
   type CommandOutput,
+  type ConfirmNameOf,
   type IpcResult,
   type KanbanBoard,
   type OideCommandsInput,
@@ -39,7 +41,7 @@ import { PICKER_WINDOW_TAKEN_REFUSAL, type OrchestratorDriveService } from './or
  * - `oide_invoke` runs a command through `dispatch`, the window's own `IpcRouter.dispatch`: the same Zod input, the
  *   same handler, the same output or error, and the events it raises reach the window as usual. Bad input is
  *   answered by the router itself (the window's exact message) before any countdown. A command in `CONFIRM_COMMANDS`
- *   (for its input) runs only after the approval countdown; one in `ORCHESTRATOR_LEFT_OUT` is refused with its reason.
+ *   (for its input) runs only after the approval countdown, whose line names what it changes (`nameOf`); one in `ORCHESTRATOR_LEFT_OUT` is refused with its reason.
  *   An `artifacts.boardApply` batch that would approve a card (ADR 0037: into the queue column, or an approved card
  *   changed there) also waits for the countdown, checked on the board as it is now (`boardApplyApproval`).
  * - In a turn the person's words did not start, that batch and `artifacts.boardApprove` are refused, before any
@@ -59,6 +61,8 @@ export interface OrchestratorCommandsDeps {
   dispatch(request: { command: string; input?: unknown }): Promise<IpcResult<unknown>>;
   /** The approval countdown (`ConfirmationService.confirm` for a command). */
   confirm(label: string, signal?: AbortSignal): Promise<ConfirmResult>;
+  /** The title of the agent, artifact or project a command is about, for the countdown's line. May throw for an unknown id. */
+  nameOf?: ConfirmNameOf;
   /** Bypass all permissions is on: `oide_commands` marks no command with a countdown, as none runs. */
   bypass?(): boolean;
   /** Exports ask where to save in a native dialog (default true); false on a web server, where the browser downloads them. */
@@ -191,7 +195,7 @@ export class OrchestratorCommandsService implements OrchestratorCommandsBackend 
     const approves = await this.approvesWork(command, parsed.data);
     // The board may have changed while the drive rested.
     if (approves && !fromPerson) return this.notAsked(command);
-    const label = picker ?? approves ?? confirmationFor(command, parsed.data);
+    const label = picker ?? approves ?? confirmationFor(command, parsed.data, this.nameOf);
     if (label) {
       const result = await this.d.confirm(label, signal);
       if (result !== 'allowed') return this.done(command, { ok: false, error: { ...COUNTDOWN_REFUSALS[result] } });
@@ -225,8 +229,18 @@ export class OrchestratorCommandsService implements OrchestratorCommandsBackend 
     if (!this.d.board) return i.ops.some((o) => CARD_PLACING_OPS.has(o.op)) ? BOARD_APPLY_APPROVES : undefined;
     // An unreadable board: the router refuses the batch the same way, with its own message.
     const now = await this.d.board(i.id).catch(() => undefined);
-    return now ? boardApplyApproval(now.board, i, now.approved) : undefined;
+    const line = now && boardApplyApproval(now.board, i, now.approved);
+    return line && boardApprovalLine(line, i.id, this.nameOf);
   }
+
+  /** The title of what a command is about; an id nobody knows leaves the countdown's general line. */
+  private readonly nameOf: ConfirmNameOf = (target, id) => {
+    try {
+      return this.d.nameOf?.(target, id);
+    } catch {
+      return undefined;
+    }
+  };
 
   private notAsked(command: CommandName): IpcResult<unknown> {
     return this.done(command, { ok: false, error: { ...NOT_ASKED_INVOKE_REFUSAL } });
