@@ -6,7 +6,7 @@ import { useAgents } from '../stores/agents';
 import { useSettings } from '../stores/settings';
 import { useUi } from '../stores/ui';
 import { installFallbackBridge } from './bridge';
-import { canMergeFromLine, lineMergeBlock, mergeAgent, mergeFromLine, useLineMerges, type LineMergeBlock, type LineMergeFacts } from './mergeAgent';
+import { canMergeFromLine, landsItself, lineMergeBlock, mergeAgent, mergeFromLine, PR_OPENS_WITHIN_MS, prOverdueAt, useLineMerges, type LineMergeBlock, type LineMergeFacts, type OwnLandingFacts } from './mergeAgent';
 import { settings } from './mock/fixtures';
 import { lineAgents } from './mock/wall';
 
@@ -51,6 +51,77 @@ describe('canMergeFromLine', () => {
   it.each(NO)('says no to %s', (_, block, patch, more) => {
     expect(lineMergeBlock(agent('A', patch), facts(more))).toBe(block);
     expect(canMergeFromLine(agent('A', patch), facts(more))).toBe(false);
+  });
+});
+
+describe('landsItself', () => {
+  const queue = (patch: Partial<NonNullable<OwnLandingFacts['queue']>> = {}) => ({ projectId: 'oide', push: true, queued: ['A'], ...patch });
+  const lands = (patch: Partial<AgentSummary>, facts: Partial<OwnLandingFacts>) => landsItself(agent('A', patch), { landing: 'merge_main', trusted: true, prOverdue: false, ...facts });
+  const pull = (patch: Partial<NonNullable<AgentSummary['pr']>> = {}) => ({ pr: { number: 1, url: 'https://example.com/1', state: 'open' as const, ...patch } });
+
+  it.each<[LandingMode, boolean]>([
+    ['manual', false],
+    ['pull_request', true],
+    ['merge_main', true],
+  ])('verified work in a %s project: %s', (landing, expected) => {
+    expect(lands({}, { landing })).toBe(expected);
+    expect(lands(pull(), { landing })).toBe(expected);
+  });
+
+  const guarded = { count: 1, sample: [], submittedAt: 1 };
+  it.each<[string, Partial<AgentSummary>]>([
+    ['paths that need a person', { needsPerson: guarded }],
+    ['a gate that ends with a person', { verification: { ...verified.verification!, state: 'needs-person' } }],
+    ['no gate result', { verification: undefined }],
+    ['the project folder', { workIn: 'project-folder' }],
+    ['work pushed elsewhere', { pushedTo: { remote: 'origin', branch: 'fix', at: 1 } }],
+    ['conflicts with main', { baseConflict: { files: ['a.ts'] } as unknown as AgentSummary['baseConflict'] }],
+  ])('never %s', (_, patch) => {
+    for (const landing of ['manual', 'pull_request', 'merge_main'] as const) expect(lands(patch, { landing })).toBe(false);
+  });
+
+  it('not in a project that is not trusted', () => {
+    expect(lands({}, { trusted: false })).toBe(false);
+  });
+
+  it('merge queue: only what is in it, and not while it holds', () => {
+    expect(lands({}, { queue: queue() })).toBe(true);
+    expect(lands({}, { queue: queue({ queued: [], current: { agentId: 'A', step: 'merging' } }) })).toBe(true);
+    expect(lands({}, { queue: queue({ queued: [], batch: ['B', 'A'] }) })).toBe(true);
+    expect(lands({}, { queue: queue({ queued: ['B'] }) })).toBe(false);
+    for (const holding of ['paused', 'no_checks', 'push_refused'] as const) expect(lands({}, { queue: queue({ holding }) })).toBe(false);
+  });
+
+  it('pull requests: not when none can be opened, a person closed it, or it is a draft', () => {
+    expect(lands({}, { landing: 'pull_request', prAvailable: true })).toBe(true);
+    expect(lands({}, { landing: 'pull_request', prAvailable: false })).toBe(false);
+    for (const state of ['closed', 'merged', 'draft'] as const) expect(lands(pull({ state }), { landing: 'pull_request' })).toBe(false);
+  });
+
+  it('pull requests: Verified work without one only for as long as opening it takes', () => {
+    const finishedAt = 1_000_000;
+    expect(prOverdueAt(agent('A', { verification: { ...verified.verification!, finishedAt } }))).toBe(finishedAt + PR_OPENS_WITHIN_MS);
+    expect(prOverdueAt(agent('A', { verification: { ...verified.verification!, finishedAt: undefined } }))).toBeLessThan(finishedAt);
+    // The mode was switched on later, opening it failed, or gh came back later: nothing opens it any more.
+    expect(lands({}, { landing: 'pull_request', prAvailable: true, prOverdue: true })).toBe(false);
+    expect(lands(pull(), { landing: 'pull_request', prOverdue: true })).toBe(true);
+    // The merge queue is asked for as long as it takes.
+    expect(lands({}, { prOverdue: true, queue: queue() })).toBe(true);
+  });
+
+  it('pull requests: not an open one that is stuck, unless its agent is fixing it', () => {
+    const checks = (state: 'pending' | 'success' | 'failure') => ({ state, total: 2, completed: 2, failed: state === 'failure' ? 1 : 0 });
+    const prFix = { kind: 'ci' as const, pr: 1, headSha: 'c0ffee1', sentAt: 1, attempt: 1, submitted: true };
+    const byPr = (patch: Partial<AgentSummary>, facts: Partial<OwnLandingFacts> = {}) => lands(patch, { landing: 'pull_request', prOverdue: true, ...facts });
+    for (const state of ['pending', 'success'] as const) expect(byPr(pull({ checks: checks(state), mergeable: 'mergeable' }))).toBe(true);
+    expect(byPr(pull({ mergeable: 'unknown' }))).toBe(true);
+    for (const stuck of [pull({ checks: checks('failure') }), pull({ mergeable: 'conflicting' })]) {
+      expect(byPr(stuck)).toBe(false);
+      expect(byPr({ ...stuck, prFix })).toBe(true);
+    }
+    // The push of the Verified work failed.
+    expect(byPr(pull(), { unpushed: true })).toBe(false);
+    expect(byPr(pull(), { unpushed: true, prOverdue: false })).toBe(true);
   });
 });
 

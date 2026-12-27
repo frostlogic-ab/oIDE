@@ -784,7 +784,7 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
   const changedExt = () => ctx.emit('extensions.changed', installed);
   /** Card approvals by board id (main keeps them in its database, ADR 0037). */
   type MockTriage = { at: number; verdict?: 'ready' | 'needs_person'; note?: string; approvedVersion: number };
-  const boardApprovals = new Map<string, Record<string, { columnId: string; content: string; at: number; triage?: MockTriage }>>();
+  const boardApprovals = new Map<string, Record<string, { columnId: string; content: string; at: number; approvedVersion?: number; approvedHash?: string; triage?: MockTriage }>>();
   /** Comment pins by artifact id (main keeps them in its database's `ui_state`). */
   const artifactPins = new Map<string, ArtifactPin[]>();
   /** Artifact folders (ADR 0053), as main keeps them: Clients › Acme and Research, a doc and a design filed. */
@@ -961,7 +961,7 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
     a.versions = [ArtifactVersion.parse({ version: next, ts: Date.now(), author: 'user', note: 'Edited the board' }), ...a.versions];
     a.meta = { ...a.meta, version: next, updatedAt: Date.now() };
     const at = Date.now();
-    boardApprovals.set(TRIAGE_BOARD, Object.fromEntries(out.board.cards.filter((c) => c.column === queue).map((c) => [c.id, { columnId: queue, content: cardApprovalContent(c), at }])));
+    boardApprovals.set(TRIAGE_BOARD, Object.fromEntries(out.board.cards.filter((c) => c.column === queue).map((c) => [c.id, { columnId: queue, content: cardApprovalContent(c), at, approvedVersion: next, approvedHash: cardContentHash(c) }])));
     queueMicrotask(() => ctx.emit('artifacts.changed', { id: TRIAGE_BOARD, change: 'saved', version: next, author: 'user' }));
     const now = Date.now();
     triageAgentId = newId('a-triage');
@@ -1562,7 +1562,10 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
             return was ? seen?.[cid] === cardContentHash(was) : true;
           })
         : [];
-      for (const cid of approved) recs[cid] = { columnId: queue!, content: cardApprovalContent(out!.board.cards.find((c) => c.id === cid)!), at: Date.now() };
+      for (const cid of approved) {
+        const card = out!.board.cards.find((c) => c.id === cid)!;
+        recs[cid] = { columnId: queue!, content: cardApprovalContent(card), at: Date.now(), approvedVersion: next, approvedHash: cardContentHash(card) };
+      }
       boardApprovals.set(id, recs);
       ctx.emit('artifacts.changed', { id, change: 'saved', version: next, author: 'user' });
       return { meta: a.meta, board: out!.board, results: out!.results, ...(approved.length ? { approved } : {}) };
@@ -1610,10 +1613,10 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
       const b = parseBoard(a.content);
       const queue = resolveRoles(b).queue;
       if (id === TRIAGE_BOARD) seedTriage();
-      const cards: Record<string, { at: number; state: 'approved' | 'changed'; triage?: MockTriage }> = {};
+      const cards: Record<string, { at: number; state: 'approved' | 'changed'; approvedVersion?: number; approvedHash?: string; triage?: MockTriage }> = {};
       for (const [cardId, r] of Object.entries(boardApprovals.get(id) ?? {})) {
         const card = b.cards.find((c) => c.id === cardId);
-        if (card && queue && card.column === queue && r.columnId === queue) cards[cardId] = { at: r.at, state: r.content === cardApprovalContent(card) ? 'approved' : 'changed', ...(r.triage ? { triage: r.triage } : {}) };
+        if (card && queue && card.column === queue && r.columnId === queue) cards[cardId] = { at: r.at, state: r.content === cardApprovalContent(card) ? 'approved' : 'changed', ...(r.approvedVersion !== undefined && r.approvedHash ? { approvedVersion: r.approvedVersion, approvedHash: r.approvedHash } : {}), ...(r.triage ? { triage: r.triage } : {}) };
       }
       return { cards };
     },
@@ -1627,7 +1630,7 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
       const at = Date.now();
       // Approve as it is (ADR 0057): the person's own verdict ready, measured from this version.
       const triage = ready ? { triage: { at, verdict: 'ready' as const, approvedVersion: a.meta.version } } : {};
-      boardApprovals.set(id, { ...(boardApprovals.get(id) ?? {}), [cardId]: { columnId: queue!, content: cardApprovalContent(card!), at, ...triage } });
+      boardApprovals.set(id, { ...(boardApprovals.get(id) ?? {}), [cardId]: { columnId: queue!, content: cardApprovalContent(card!), at, approvedVersion: a.meta.version, approvedHash: seen, ...triage } });
       ctx.emit('artifacts.changed', { id, change: 'approval' });
       if (id === TRIAGE_BOARD) ctx.autopilotChanged?.();
       return { at };

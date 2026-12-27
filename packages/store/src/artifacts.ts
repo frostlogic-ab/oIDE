@@ -55,7 +55,7 @@ import { ArtifactPathError, foldPath, isTextBytes, isTextFile, kindOfEntry, pick
 import { fromJson, type Database } from './db.js';
 import { newId, num, pathKey, renameReplacing, type Row } from './util.js';
 import { DesignRulesPathError, resolveProjectFile } from './design-rules.js';
-import type { BoardApprovalRecord, BoardApprovals, BoardApprovalState, BoardTriageRecord, BoardTriageState, TriageVerdict } from './board-approvals.js';
+import type { BoardApprovalInfo, BoardApprovalRecord, BoardApprovals, BoardApprovalState, BoardTriageRecord, BoardTriageState, TriageVerdict } from './board-approvals.js';
 import { artifactPinsKey } from './artifact-pins.js';
 
 /**
@@ -1191,7 +1191,7 @@ export class ArtifactStore {
     if (kind === 'board' && this.approvals) {
       const bytes = plan.get(foldPath(entry))?.bytes;
       const text = bytes ? bytes.toString('utf8') : await readFile(await this.filePath(id, entry), 'utf8').catch(() => '');
-      this.pruneApprovals(id, text);
+      this.pruneApprovals(id, text, version);
     }
     this.onChange?.(id, { change: o.change ?? 'saved', version, author: o.author });
     return meta;
@@ -1787,16 +1787,17 @@ export class ArtifactStore {
     const approvals = this.approvals;
     if (!approvals) throw new ArtifactError('Card approvals are not available.', 'invalid_input');
     const record = await this.withLock(id, async () => {
-      const { board } = await this.readBoard(id);
+      const { meta, board } = await this.readBoard(id);
+      const version = meta.version;
       const card = board.cards.find((c) => c.id === cardId);
       if (!card) throw new ArtifactError(`No card with id ${cardId}: it may have been deleted.`, 'invalid_input');
       if (seen !== cardContentHash(card)) {
         throw new ArtifactError('The card changed while you were reading it. Read it again, then approve.', 'conflict');
       }
       try {
-        const record = approvals.approve(id, board, cardId);
+        const record = approvals.approve(id, board, cardId, version);
         if (!opts.ready) return record;
-        const triage = approvals.setTriage(id, board, cardId, 'ready', undefined, this.metaFromIndex(id).version);
+        const triage = approvals.setTriage(id, board, cardId, 'ready', undefined, version);
         return { ...record, triage };
       } catch (e) {
         throw new ArtifactError((e as Error).message, 'invalid_input');
@@ -1815,10 +1816,10 @@ export class ArtifactStore {
   }
 
   /** The approvals of a board's cards in the queue (cards without one are left out), with their triage (ADR 0057). */
-  async boardApprovals(id: string): Promise<Record<string, { at: number; state: 'approved' | 'changed'; triage?: BoardTriageRecord }>> {
+  async boardApprovals(id: string): Promise<Record<string, BoardApprovalInfo>> {
     if (!this.approvals) return {};
     const { board } = await this.readBoard(id);
-    const states: Record<string, { at: number; state: 'approved' | 'changed'; triage?: BoardTriageRecord }> = this.approvals.states(id, board);
+    const states = this.approvals.states(id, board);
     for (const [cardId, triage] of Object.entries(this.approvals.triages(id, board))) if (states[cardId]) states[cardId] = { ...states[cardId], triage };
     return states;
   }
@@ -1871,11 +1872,11 @@ export class ArtifactStore {
     return used;
   }
 
-  /** Drop the approvals of a board that no longer hold, given its current `board.json` text. */
-  private pruneApprovals(id: string, text: string): void {
+  /** Drop the approvals of a board that no longer hold, given its current `board.json` text (`version`: the version just written with it). */
+  private pruneApprovals(id: string, text: string, version?: number): void {
     if (!this.approvals) return;
     try {
-      this.approvals.prune(id, parseBoard(text));
+      this.approvals.prune(id, parseBoard(text), [], version);
     } catch {
       // Not a board any more (or unreadable): nothing on it can be approved.
       this.approvals.forget(id);

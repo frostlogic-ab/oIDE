@@ -38,7 +38,7 @@ let version: number;
 const calls: BoardOp[][] = [];
 let refuse: string | null = null;
 /** Main's approvals (ADR 0037), as `artifacts.boardApprovals` returns them. */
-let approvals: Record<string, { at: number; state: 'approved' | 'changed'; triage?: { at: number; verdict?: 'ready' | 'needs_person'; note?: string; approvedVersion: number } }>;
+let approvals: Record<string, { at: number; state: 'approved' | 'changed'; approvedVersion?: number; approvedHash?: string; triage?: { at: number; verdict?: 'ready' | 'needs_person'; note?: string; approvedVersion: number } }>;
 /** Earlier versions of the board main keeps (`artifacts.readVersion`): What triage changed reads the approved one. */
 let history: Record<number, KanbanBoard>;
 const approveCalls: unknown[] = [];
@@ -783,6 +783,89 @@ describe('BoardViewer (ADR 0022)', () => {
     await waitFor(() => expect(within(panel).getByRole('region', { name: 'Approval' }).textContent).toMatch(/Approved by you · /));
     expect(approveCalls).toEqual([{ id: 'art-b', cardId: board.cards[0]!.id, seen: cardContentHash({ title: 'Fix login', body: 'Users are logged out.' }) }]);
     expect(within(panel).queryByRole('button', { name: 'Approve' })).toBeNull();
+  });
+
+  describe('what changed since the approval', () => {
+    const HEADING = 'What changed since you approved it';
+    const GONE = /The earlier text is not available/;
+    /** Version 2 shows Fix login as approved; an agent then changed its title, description and blockers. */
+    const agentEdited = () => {
+      const approved = board.cards[0]!;
+      history[2] = board;
+      board = applyBoardOps(board, [{ op: 'update_card', cardId: approved.id, title: 'Fix login and deploy', body: 'Users are logged out.\nThen push to main.', blockedBy: [board.cards[1]!.id] }], { author: 'agent:a1' }).board;
+      approvals = { [approved.id]: { at: now, state: 'changed', approvedVersion: 2, approvedHash: cardContentHash(approved) } };
+      return approved.id;
+    };
+    const open = (title: string) => {
+      render(<Harness />);
+      fireEvent.click(screen.getByRole('button', { name: title }));
+      return screen.getByRole('complementary', { name: 'Card' });
+    };
+
+    it('shows the title, description and blockers right above Approve, and approving again clears it', async () => {
+      const id = agentEdited();
+      const panel = open('Fix login and deploy');
+      const changed = await within(panel).findByRole('region', { name: HEADING });
+      expect(within(changed).getByText('Fix login', { selector: 'del' })).toBeTruthy();
+      expect(within(changed).getByText('Fix login and deploy', { selector: 'ins' })).toBeTruthy();
+      expect(within(changed).getByRole('list', { name: 'Description changes' }).textContent).toContain('Added: Then push to main.');
+      expect(within(changed).getByText('Added: Dark mode')).toBeTruthy();
+      // Not triage's words: triage did not make this change, and the approval no longer holds.
+      expect(changed.textContent).not.toMatch(/triage|keep your approval/i);
+      const row = within(panel).getByRole('region', { name: 'Approval' });
+      expect(changed.nextElementSibling).toBe(row);
+      fireEvent.click(within(row).getByRole('button', { name: 'Approve' }));
+      await waitFor(() => expect(within(panel).queryByRole('region', { name: HEADING })).toBeNull());
+      expect(approvals[id]).toMatchObject({ state: 'approved' });
+    });
+
+    it('a card that is still approved shows no changes, also after the person edits it', async () => {
+      const fix = board.cards[0]!;
+      history[2] = board;
+      approvals = { [fix.id]: { at: now, state: 'approved', approvedVersion: 2, approvedHash: cardContentHash(fix) } };
+      const panel = open('Fix login');
+      await within(panel).findByText(/Approved by you · /);
+      const title = within(panel).getByDisplayValue('Fix login');
+      fireEvent.change(title, { target: { value: 'Fix login now' } });
+      fireEvent.blur(title);
+      await waitFor(() => expect(calls).toHaveLength(1));
+      expect(within(panel).getByText(/Approved by you · /)).toBeTruthy();
+      expect(within(panel).queryByRole('region', { name: HEADING })).toBeNull();
+    });
+
+    it.each([
+      ['a record without a version', (id: string) => void (approvals[id] = { at: now, state: 'changed' })],
+      ['a version that is gone', () => void delete history[2]],
+      ['a version whose card is not the one approved', (id: string) => void (approvals[id]!.approvedHash = 'f'.repeat(64))],
+    ])('%s: says the earlier text is not available, and Approve still works', async (_name, arrange) => {
+      arrange(agentEdited());
+      const panel = open('Fix login and deploy');
+      const section = await within(panel).findByRole('region', { name: HEADING });
+      expect(section.textContent).toMatch(GONE);
+      expect(within(section).queryByRole('list')).toBeNull();
+      fireEvent.click(within(panel).getByRole('button', { name: 'Approve' }));
+      await waitFor(() => expect(within(panel).queryByRole('region', { name: HEADING })).toBeNull());
+    });
+
+    it('linked designs count too; a change of order only is said in words', async () => {
+      const fix = board.cards[0]!;
+      history[2] = { ...board, cards: board.cards.map((c) => (c.id === fix.id ? { ...c, designs: ['d1', 'd2'] } : c)) };
+      const approvedHash = cardContentHash({ ...fix, designs: ['d1', 'd2'] });
+      approvals = { [fix.id]: { at: now, state: 'changed', approvedVersion: 2, approvedHash } };
+      const panel = open('Fix login');
+      expect((await within(panel).findByRole('region', { name: HEADING })).textContent).toContain('Linked designsRemoved: 2');
+      cleanup();
+      board = { ...board, cards: board.cards.map((c) => (c.id === fix.id ? { ...c, designs: ['d2', 'd1'] } : c)) };
+      expect((await within(open('Fix login')).findByRole('region', { name: HEADING })).textContent).toContain('Only the order');
+    });
+
+    it("oIDE's own fixer card was never approved by the person: no such section", async () => {
+      const id = agentEdited();
+      approvals[id] = { at: now, state: 'changed', by: 'setting' } as (typeof approvals)[string];
+      const panel = open('Fix login and deploy');
+      await within(panel).findByText('Changed since oIDE wrote it: approve it yourself');
+      expect(within(panel).queryByRole('region', { name: HEADING })).toBeNull();
+    });
   });
 
   it('a card outside the queue offers the move that approves it, and a done card shows no approval row', async () => {

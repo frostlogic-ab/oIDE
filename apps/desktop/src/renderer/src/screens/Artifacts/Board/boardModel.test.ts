@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { applyBoardOps, boardHasWorkRoles, CRITERIA_LINE, defaultBoard, FOUND_ON_THE_WAY_LINE, goalForCard } from '@oide/protocol';
-import { approvalsAfterUserMove, approvalText, blockerCandidates, cardChips, cardsByColumn, commentAuthorLabel, diffLines, dropIndex, filterCards, roleOfColumn, setRoleOp, triageChanges, triageStateOf, typeChangeLoss, withAcceptanceCriteria } from './boardModel';
+import { approvalsAfterUserMove, approvalText, blockerCandidates, cardChanges, cardChips, cardsByColumn, commentAuthorLabel, diffLines, dropIndex, filterCards, roleOfColumn, setRoleOp, triageStateOf, typeChangeLoss, withAcceptanceCriteria } from './boardModel';
 import { foldDiff } from './CardPanel';
 
 function sample() {
@@ -236,14 +236,14 @@ describe('triage on the board (ADR 0057)', () => {
     expect(foldDiff(one)[0]).toEqual({ kind: 'same', text: '1' });
   });
 
-  it('triageChanges lists title, body and blockers by title, or nothing when they are the same', () => {
+  it('cardChanges lists title, body and blockers by title, or nothing when they are the same', () => {
     let n = 0;
     const newId = (p: string) => `${p}_${++n}`;
     const b = applyBoardOps(defaultBoard(newId), [{ op: 'add_card', title: 'A', body: 'x' }, { op: 'add_card', title: 'Blocker' }], { author: 'user', newId }).board;
     const [a, blocker] = b.cards as [(typeof b.cards)[0], (typeof b.cards)[0]];
-    expect(triageChanges({ board: b, card: a }, { board: b, card: a })).toBeUndefined();
+    expect(cardChanges({ board: b, card: a }, { board: b, card: a })).toBeUndefined();
     const after = applyBoardOps(b, [{ op: 'update_card', cardId: a.id, title: 'A, triaged', body: 'x\ny', blockedBy: [blocker.id] }], { author: 'user' }).board;
-    expect(triageChanges({ board: b, card: a }, { board: after, card: after.cards[0]! })).toEqual({
+    expect(cardChanges({ board: b, card: a }, { board: after, card: after.cards[0]! })).toEqual({
       title: { before: 'A', after: 'A, triaged' },
       body: [{ kind: 'same', text: 'x' }, { kind: 'added', text: 'y' }],
       blockers: { added: ['Blocker'], removed: [] },

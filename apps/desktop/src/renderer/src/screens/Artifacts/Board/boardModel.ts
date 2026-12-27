@@ -161,7 +161,7 @@ export function setRoleOp(board: KanbanBoard, columnId: string, role: BoardRole 
  * board version that shows the card as the person approved it.
  */
 export type CardTriage = { at: number; verdict?: 'ready' | 'needs_person'; note?: string; approvedVersion: number };
-export type CardApproval = { at: number; state: 'approved' | 'changed'; by?: 'person' | 'setting'; triage?: CardTriage };
+export type CardApproval = { at: number; state: 'approved' | 'changed'; by?: 'person' | 'setting'; approvedVersion?: number; approvedHash?: string; triage?: CardTriage };
 
 /**
  * Where triage stands on a queue card while it gates dispatch (Autopilot on for the board and the setting on):
@@ -221,20 +221,24 @@ export function diffLines(before: string, after: string): DiffLine[] {
   return out;
 }
 
-/** What triage changed in a card the person approved: its title, description and blockers (by title), when they differ. */
-export interface TriageChanges {
+/**
+ * What changed in a card since the person approved it (by triage, or by anyone when the approval no longer holds): its
+ * title, description and blockers (by title), and how many linked designs came or went, when they differ.
+ */
+export interface CardChanges {
   title?: { before: string; after: string };
   body?: DiffLine[];
   blockers?: { added: string[]; removed: string[] };
+  designs?: { added: number; removed: number };
 }
 
 /**
  * The card as the person approved it (`before`, from the board version `approvedVersion`) against the card now:
- * undefined when the title, body and blockers are the same. Blockers are named by their title on the board now (or
+ * undefined when the title, body, blockers and designs are the same. Blockers are named by their title on the board now (or
  * then, for one that is gone), never by id.
  */
-export function triageChanges(before: { board: KanbanBoard; card: BoardCard }, after: { board: KanbanBoard; card: BoardCard }): TriageChanges | undefined {
-  const out: TriageChanges = {};
+export function cardChanges(before: { board: KanbanBoard; card: BoardCard }, after: { board: KanbanBoard; card: BoardCard }): CardChanges | undefined {
+  const out: CardChanges = {};
   if (before.card.title !== after.card.title) out.title = { before: before.card.title, after: after.card.title };
   if (before.card.body !== after.card.body) out.body = diffLines(before.card.body, after.card.body);
   const was = new Set(before.card.blockedBy ?? []);
@@ -243,7 +247,11 @@ export function triageChanges(before: { board: KanbanBoard; card: BoardCard }, a
   const added = [...now].filter((id) => !was.has(id)).map(name);
   const removed = [...was].filter((id) => !now.has(id)).map(name);
   if (added.length || removed.length) out.blockers = { added, removed };
-  return out.title || out.body || out.blockers ? out : undefined;
+  const designsWas = before.card.designs ?? [];
+  const designsNow = after.card.designs ?? [];
+  const designs = { added: designsNow.filter((id) => !designsWas.includes(id)).length, removed: designsWas.filter((id) => !designsNow.includes(id)).length };
+  if (designs.added || designs.removed) out.designs = designs;
+  return out.title || out.body || out.blockers || out.designs ? out : undefined;
 }
 
 /**
