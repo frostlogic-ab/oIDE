@@ -269,7 +269,7 @@ export function OrchestratorSection({ settings }: { settings: Settings }) {
           )}
           {web && microphoneNeedsHttps() && (
             <p role="note" className="m-0 mt-2 p-3 rounded-lg border border-warn-line bg-warn-bg text-[12.5px] leading-[1.45] text-ink-2">
-              {VOICE_PRESS_LINES['mic-needs-https']} Open oIDE that way to talk to it; typing works here.
+              {VOICE_PRESS_LINES['mic-needs-https']} Typing works here.
             </p>
           )}
           <PushToTalkRow value={o.pushToTalk} web={web} />

@@ -361,7 +361,9 @@ button with an animated circle of thin accent-coloured rings and no text, unlike
 slowly), listening (one open circle that grows with the microphone level), thinking (twists faster), speaking (ripples),
 driving (a green ring around it), paused (a dashed ring, still), an amber badge while a confirmation waits and a red one
 after an error. A click opens its panel under it; the panel's pin turns it into a right sidebar beside every screen
-(`AppFrame`'s `OrchestratorSidebar`, remembered in `localStorage`). Holding the button is push-to-talk, in web mode too. The status bar shows the
+(`AppFrame`'s `OrchestratorSidebar`, remembered in `localStorage`). Holding the button is push-to-talk, in web mode too. On touch devices the
+[microphone button](voice-in.md#the-microphone-button) stands left of it. In a window under 700 px the project switcher, the title and the actions
+slot shrink and scroll, so both buttons stay in view. The status bar shows the
 Session and Week plan meters of the account (`AccountChip` in `components/frame/AccountsUsage.tsx`, from
 main's per-account windows, see [claude-accounts](claude-accounts.md)); hovering lists each window with its
 reset time and countdown. Before main has a window it falls back to a single meter
