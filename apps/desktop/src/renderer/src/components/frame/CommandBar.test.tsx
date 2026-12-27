@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { stubMedia } from '../../lib/mediaTestHelper';
 import { commands, filterCommands } from '../../lib/commands';
 import { registerCoreCommands } from '../../lib/coreCommands';
@@ -201,6 +201,8 @@ describe('command bar: usability details', () => {
 });
 
 describe('command bar on a phone', () => {
+  // The browser-history entry of a closed sheet is settled in a task of its own (lib/backStep.ts): let it run while there is a window.
+  afterAll(() => new Promise<void>((done) => setTimeout(done, 0)));
   afterEach(() => vi.unstubAllGlobals());
 
   it('shows no key hints, and Close closes it', () => {

@@ -71,7 +71,7 @@ export function PhoneNav({ active }: { active: RailItemId }) {
               ref={moreRef}
               label="More"
               name={needs.length ? 'More: something in Status needs you' : 'More'}
-              icon={<Icon name="more" />}
+              icon={<Icon name="more" className="stroke-[3]" />}
               // The current screen is one of those in More: it is marked there as the page.
               active={inMore}
               current="true"

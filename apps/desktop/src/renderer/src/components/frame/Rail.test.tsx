@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AgentSummary, ExtensionManifest, InstalledExtension, type OideBridge } from '@oide/protocol';
 import { installFallbackBridge } from '../../lib/bridge';
 import { stubMedia } from '../../lib/mediaTestHelper';
@@ -79,6 +79,8 @@ describe('Rail: Autopilot', () => {
 });
 
 describe('PhoneNav: the rail of a phone', () => {
+  // The browser-history entry of a closed sheet is settled in a task of its own (lib/backStep.ts): let it run while there is a window.
+  afterAll(() => new Promise<void>((done) => setTimeout(done, 0)));
   const board = InstalledExtension.parse({
     id: 'planner',
     name: 'planner',

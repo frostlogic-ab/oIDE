@@ -127,15 +127,16 @@ test.describe('by touch', () => {
     for (const size of [PHONE, KEYBOARD]) {
       await page.setViewportSize(size);
       await expectFooterInView(spawn, size, 'Spawn an agent', 'Cancel');
-      // The full width, with small margins.
-      const box = (await spawn.boundingBox())!;
-      expect(box).toMatchObject({ x: 8, width: size.width - 16 });
+      // Spawn is the screen there (screen-spawn.md, On a phone).
+      expect(await spawn.boundingBox()).toMatchObject({ x: 0, width: size.width });
     }
     await spawn.getByRole('button', { name: 'Cancel' }).tap();
 
     await page.setViewportSize(PHONE);
     const dialog = await newArtifact(page);
     await expectInReach(dialog);
+    // The full width, with small margins.
+    expect(await dialog.boundingBox()).toMatchObject({ x: 8, width: PHONE.width - 16 });
     // The keyboard opens: the field that has the focus stays in view.
     const project = dialog.getByLabel('Project', { exact: true });
     await project.focus();

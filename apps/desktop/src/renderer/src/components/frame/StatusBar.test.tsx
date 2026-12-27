@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, renderHook, screen, within } from '@testing-library/react';
 import { Settings, TIP_IDS, type AccountUsage, type ChecksRun, type CliInfo, type OideBridge } from '@oide/protocol';
 import { installFallbackBridge } from '../../lib/bridge';
@@ -931,6 +931,8 @@ describe('StatusBar: one Agent CLIs chip, and what gives way on a narrow bar', (
 });
 
 describe('StatusSheet: the status bar of a phone, as text', () => {
+  // The browser-history entry of a closed sheet is settled in a task of its own (lib/backStep.ts): let it run while there is a window.
+  afterAll(() => new Promise<void>((done) => setTimeout(done, 0)));
   const now = Date.now();
   const onClose = vi.fn();
   const info = (over: Partial<CliInfo> = {}): CliInfo => ({ found: true, version: '2.1.325', inTestedRange: true, signedIn: 'yes', features: {}, ...over });
