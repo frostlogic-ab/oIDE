@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, renderHook, screen, within } from '@testing-library/react';
 import { Settings, TIP_IDS, type AccountUsage, type ChecksRun, type CliInfo, type OideBridge } from '@oide/protocol';
 import { installFallbackBridge } from '../../lib/bridge';
 import { formatResetTime } from '../../lib/format';
@@ -19,6 +19,7 @@ import { useTerminals } from '../../stores/terminals';
 import { resetTips } from '../../stores/tips';
 import { trackTipClosed } from '../../lib/telemetry';
 import { StatusBar } from './StatusBar';
+import { StatusSheet, useStatusNeeds } from './StatusSheet';
 
 vi.mock('../../lib/telemetry', async (orig) => ({ ...(await orig<typeof import('../../lib/telemetry')>()), trackTipClosed: vi.fn() }));
 
@@ -926,5 +927,102 @@ describe('StatusBar: one Agent CLIs chip, and what gives way on a narrow bar', (
     invoke.mockImplementationOnce(async () => ({ paused: true, projects: [{ projectId: 'p1', push: true, queued: [b!], holding: 'paused' }] }));
     await act(async () => fireEvent.click(pauseLanding));
     expect(within(screen.getByRole('group', { name: 'Landing' })).getByRole('button', { name: 'Resume landing' })).toBeTruthy();
+  });
+});
+
+describe('StatusSheet: the status bar of a phone, as text', () => {
+  // The browser-history entry of a closed sheet is settled in a task of its own (lib/backStep.ts): let it run while there is a window.
+  afterAll(() => new Promise<void>((done) => setTimeout(done, 0)));
+  const now = Date.now();
+  const onClose = vi.fn();
+  const info = (over: Partial<CliInfo> = {}): CliInfo => ({ found: true, version: '2.1.325', inTestedRange: true, signedIn: 'yes', features: {}, ...over });
+  const board = (over: object = {}) => ({ boardId: 'a', title: 'Backlog', projectId: 'oide', enabled: true, running: 1, eligible: 2, waiting: 0, unapproved: 0, startsToday: 0, ...over });
+  const part = (name: string) => screen.getByRole('region', { name });
+  const parts = () => screen.getAllByRole('region').map((r) => within(r).queryAllByRole('heading', { level: 3 })[0]?.textContent).filter(Boolean);
+  const needs = () => renderHook(() => useStatusNeeds()).result.current;
+
+  beforeEach(() => {
+    onClose.mockClear();
+    useCli.setState({ info: info(), detected: true });
+    useRouter.setState({ route: { screen: 'wall', params: {} }, back: [], forward: [] });
+  });
+  afterEach(() => {
+    useCli.setState({ info: null, detected: false });
+    useCodex.setState({ info: null, detected: false });
+  });
+
+  it('with nothing going on: the CLIs, plan usage, tokens, notifications and the counts; Autopilot and Landing only when they are on', () => {
+    render(<StatusSheet onClose={onClose} />);
+    expect(parts()).toEqual(['Agent CLIs', 'Plan usage', 'Tokens today', 'Notifications', 'Open now']);
+    expect(part('Agent CLIs').textContent).toContain('2.1.325');
+    expect(part('Agent CLIs').textContent).toContain('Connected');
+    expect(part('Tokens today').textContent).toContain('1.3M');
+    expect(needs()).toEqual([]);
+    fireEvent.click(within(part('Tokens today')).getByRole('button', { name: 'Open Usage' }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(useRouter.getState().route.screen).toBe('usage');
+  });
+
+  it('plan usage: every window of every account and of Codex, each with its percentage and reset time', () => {
+    const resetsAt = now + 2 * HOUR;
+    withAccounts(['Personal', 'Work'], [
+      { windows: [{ window: 'five_hour', status: 'allowed', utilization: 0.42, resetsAt, seenAt: now }, { window: 'seven_day', status: 'allowed', utilization: 0.71, resetsAt: resetsAt + HOUR, seenAt: now }] },
+      { signedIn: 'no' },
+    ]);
+    useCodex.setState({ detected: true, info: info({ provider: 'codex', planName: 'plus', usage: [{ usedPercent: 63, windowMinutes: 300, resetsAt }] } as Partial<CliInfo>) });
+    render(<StatusSheet onClose={onClose} />);
+    const personal = within(part('Plan usage')).getByRole('group', { name: 'Personal' });
+    expect(personal.textContent).toContain('42%');
+    expect(personal.textContent).toContain('71%');
+    expect(personal.textContent).toContain(`Resets ${formatResetTime(resetsAt, now)}`);
+    expect(personal.textContent).toContain(`Resets ${formatResetTime(resetsAt + HOUR, now)}`);
+    expect(within(part('Plan usage')).getByRole('group', { name: 'Work' }).textContent).toContain('Not signed in');
+    const codex = within(part('Plan usage')).getByRole('group', { name: 'Codex' });
+    expect(codex.textContent).toContain('63%');
+    expect(codex.textContent).toContain('Resets');
+    expect(needs()).toEqual(['Work: signed out']);
+  });
+
+  it('Autopilot: its line and boards, and Pause and Resume', async () => {
+    useAutopilot.setState({ paused: false, boards: { a: board() } });
+    render(<StatusSheet onClose={onClose} />);
+    expect(part('Autopilot').textContent).toContain('1 running');
+    expect(within(part('Autopilot')).getAllByTestId('autopilot-board')).toHaveLength(1);
+    invoke.mockImplementationOnce(async () => ({ paused: true, boards: [board()] }));
+    await act(async () => fireEvent.click(within(part('Autopilot')).getByRole('button', { name: 'Pause Autopilot' })));
+    expect(invoke).toHaveBeenCalledWith('autopilot.pause', { paused: true });
+    expect(within(part('Autopilot')).getByRole('button', { name: 'Resume Autopilot' })).toBeTruthy();
+    // A pause is the person's own choice: no dot for it.
+    expect(needs()).toEqual([]);
+  });
+
+  it('Landing: who lands and why it holds, and Pause', async () => {
+    const [a, b] = useAgents.getState().order;
+    useLanding.setState({ status: { paused: false, projects: [{ projectId: 'p1', push: false, queued: [a!, b!], holding: 'main_dirty', holdingDetail: { operation: 'merge', files: ['a.ts'] } }] } });
+    render(<StatusSheet onClose={onClose} />);
+    expect(part('Landing').textContent).toMatch(/^LandingPause/);
+    expect(needs()).toEqual(['Landing waits for you']);
+    invoke.mockImplementationOnce(async () => ({ paused: true, projects: [] }));
+    await act(async () => fireEvent.click(within(part('Landing')).getByRole('button', { name: 'Pause landing' })));
+    expect(invoke).toHaveBeenCalledWith('landing.pause', { paused: true });
+  });
+
+  it('Notifications: paused for 1 hour with one tap, then says until when and resumes', async () => {
+    render(<StatusSheet onClose={onClose} />);
+    await act(async () => fireEvent.click(within(part('Notifications')).getByRole('button', { name: 'Pause notifications for 1 hour' })));
+    const until = useSettings.getState().settings!.agents.notifications.snoozedUntil;
+    expect(until).toBeGreaterThan(Date.now() + HOUR - 60_000);
+    expect(part('Notifications').textContent).toContain(`until ${formatResetTime(until)}`);
+    await act(async () => fireEvent.click(within(part('Notifications')).getByRole('button', { name: 'Resume notifications' })));
+    expect(useSettings.getState().settings!.agents.notifications.snoozedUntil).toBe(0);
+    expect(within(part('Notifications')).getByRole('button', { name: 'Pause notifications for 4 hours' })).toBeTruthy();
+  });
+
+  it('a CLI that is signed out, and a reached plan limit, need the person', () => {
+    useCli.setState({ info: info({ signedIn: 'no' }), detected: true });
+    withAccounts(['Personal', 'Work'], [{ rateLimitedUntil: now + HOUR }, {}]);
+    expect(needs()).toEqual(['Claude Code: signed out', 'Rate limited']);
+    render(<StatusSheet onClose={onClose} />);
+    expect(part('Plan usage').textContent).toContain('Agents wait, they do not retry in a loop.');
   });
 });

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { stubMedia } from '../../lib/mediaTestHelper';
 import { commands, filterCommands } from '../../lib/commands';
 import { registerCoreCommands } from '../../lib/coreCommands';
 import { NewArtifactDialogHost } from '../../screens/Artifacts/NewArtifactDialogHost';
@@ -196,5 +197,30 @@ describe('command bar: usability details', () => {
     fireEvent.change(input(), { target: { value: 'retry' } });
     const file = await within(bar()).findByRole('option', { name: /retry\.ts/ });
     expect(file.getAttribute('title')).toBe('src/webhooks/retry.ts');
+  });
+});
+
+describe('command bar on a phone', () => {
+  // The browser-history entry of a closed sheet is settled in a task of its own (lib/backStep.ts): let it run while there is a window.
+  afterAll(() => new Promise<void>((done) => setTimeout(done, 0)));
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('shows no key hints, and Close closes it', () => {
+    const off = commands.register([{ id: 't.hint', title: 'Hinted command', group: 'Agents', hint: 'Ctrl+J', run: () => {} }]);
+    useUi.getState().openCommandBar('commands');
+    const { unmount } = render(<CommandBar />);
+    fireEvent.change(input(), { target: { value: '>hinted' } });
+    expect(bar().querySelectorAll('kbd').length).toBeGreaterThan(1);
+    expect(within(bar()).queryByRole('button', { name: 'Close' })).toBeNull();
+    unmount();
+
+    stubMedia({ phone: true, touch: true });
+    render(<CommandBar />);
+    fireEvent.change(input(), { target: { value: '>hinted' } });
+    expect(within(bar()).getByRole('option', { name: /Hinted command/ }).querySelector('kbd')).toBeNull();
+    expect(within(bar()).queryByText('Esc')).toBeNull();
+    fireEvent.click(within(bar()).getByRole('button', { name: 'Close' }));
+    expect(useUi.getState().commandBar.open).toBe(false);
+    off();
   });
 });

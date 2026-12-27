@@ -5,8 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { AGY_REPLAY, CODEX_REPLAY } from './app';
-import { gitIn, invoker, primaryNav, type Invoke } from './autopilot-setup';
-import { expectFieldText, expectFingerSize, expectInReach, phoneShot } from './phone';
+import { gitIn, invoker, type Invoke } from './autopilot-setup';
+import { expectFieldText, expectFingerSize, expectInReach, goToScreen, phoneShot } from './phone';
 import { launchWebApp, type LaunchedWebApp } from './web-app';
 
 /**
@@ -266,7 +266,7 @@ test('a schedule is made and saved, then changed in Settings', async () => {
   const saved = async () => ((await invoke('schedules.list', undefined)) as Array<{ rule: unknown; spec: { goal: string; mode: string } }>)[0];
   expect(await saved()).toMatchObject({ rule: { kind: 'weekdays', days: [1, 2, 3, 4], time: '06:30' }, spec: { mode: 'auto' } });
 
-  await primaryNav(page).getByRole('button', { name: 'Settings' }).tap();
+  await goToScreen(page, 'Settings');
   await page.getByRole('navigation', { name: 'Settings' }).getByRole('button', { name: 'Agents' }).tap();
   await page.getByRole('button', { name: 'Edit', exact: true }).tap();
   const edit = page.getByRole('dialog', { name: 'Edit schedule' });
@@ -284,7 +284,7 @@ test('a schedule is made and saved, then changed in Settings', async () => {
 test('Spawn agent starts the agent by a tap, also with the keyboard open', async () => {
   for (const [n, size] of [SMALL_PHONE, KEYBOARD, PHONE].entries()) {
     await resize(PHONE);
-    await primaryNav(page).getByRole('button', { name: 'Agents', exact: true }).tap();
+    await goToScreen(page, 'Agents');
     await openSpawn();
     await goal().tap();
     await resize(size);

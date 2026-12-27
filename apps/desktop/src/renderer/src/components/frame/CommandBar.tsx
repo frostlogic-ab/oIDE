@@ -1,9 +1,11 @@
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react';
-import { Icon, Kbd, StatusDot, agentStatusMeta, cn } from '@oide/ui';
+import { Icon, IconButton, Kbd, StatusDot, agentStatusMeta, cn } from '@oide/ui';
 import { isArtifactConversation, parseQuickOpenQuery, type AgentSummary } from '@oide/protocol';
 import { commands, fuzzyFilter } from '../../lib/commands';
 import { buildCommandBarRows, openQuickOpenResult, recentRows, useQuickOpenFiles, useQuickOpenRoots, type CommandBarRow } from '../../lib/quickOpen';
 import { trackCommand } from '../../lib/telemetry';
+import { useBackStep } from '../../lib/backStep';
+import { usePhone } from '../../lib/phone';
 import { useKeymapScope } from '../../lib/useKeymap';
 import { useFiles } from '../../screens/Files/filesStore';
 import { agentsInScope, useAgents } from '../../stores/agents';
@@ -18,7 +20,8 @@ type Row = CommandBarRow;
 /**
  * Ctrl/Cmd+K: quick open and command palette. Plain text finds files by name in the projects in
  * scope, mixed with commands and sessions in sections; `>` restricts to commands; `name:42` opens
- * at a line. "Jump to session" switches to an agent list.
+ * at a line. "Jump to session" switches to an agent list. On a phone it has the full width, a Close button in place of the key
+ * hints, and its results end above the keyboard.
  */
 export function CommandBar() {
   const { open, mode, query } = useUi((s) => s.commandBar);
@@ -47,7 +50,11 @@ function CommandBarPanel({ mode, query }: { mode: 'commands' | 'sessions'; query
   const found = useQuickOpenFiles(query, roots, mode === 'commands' && !commandOnly);
   const rootLabel = useMemo(() => new Map(roots.map((r) => [r.root, r.label])), [roots]);
 
+  const phone = usePhone();
+
   useKeymapScope('command-bar', {}, { modal: true });
+  // It covers a phone's screen: the browser's Back closes it.
+  useBackStep(phone, close);
 
   useEffect(() => {
     opener.current = document.activeElement as HTMLElement | null;
@@ -124,7 +131,7 @@ function CommandBarPanel({ mode, query }: { mode: 'commands' | 'sessions'; query
   });
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center pt-16 px-4 bg-scrim"
+      className="fixed inset-0 z-50 flex items-start justify-center pt-16 px-4 bg-scrim phone:top-(--app-top) phone:bottom-auto phone:h-(--app-height) phone:p-2"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) close();
       }}
@@ -133,9 +140,9 @@ function CommandBarPanel({ mode, query }: { mode: 'commands' | 'sessions'; query
         role="dialog"
         aria-modal="true"
         aria-label="Command bar"
-        className="w-[640px] max-w-full flex flex-col bg-card border border-line-3 rounded-2xl shadow-dialog overflow-hidden"
+        className="w-[640px] max-w-full phone:max-h-full flex flex-col bg-card border border-line-3 rounded-2xl shadow-dialog overflow-hidden"
       >
-        <div className="flex items-center gap-2 px-4 h-12 border-b border-line">
+        <div className="flex items-center gap-2 px-4 phone:pr-1 h-12 shrink-0 border-b border-line">
           <Icon name="search" className="text-ink-3" />
           {mode === 'sessions' && <span className="text-[12px] text-ink-3 whitespace-nowrap">Jump to session ›</span>}
           <input
@@ -149,12 +156,12 @@ function CommandBarPanel({ mode, query }: { mode: 'commands' | 'sessions'; query
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={onKeyDown}
-            placeholder={mode === 'sessions' ? 'Type an agent name' : 'Open a file, run a command (type > for commands only), or jump to a session'}
+            placeholder={mode === 'sessions' ? 'Type an agent name' : phone ? 'File, command or session' : 'Open a file, run a command (type > for commands only), or jump to a session'}
             className="flex-1 min-w-0 h-full border-0 outline-none bg-transparent text-ink text-[14px] placeholder:text-ink-3 focus-visible:outline-none"
           />
-          <Kbd>Esc</Kbd>
+          {phone ? <IconButton icon="close" aria-label="Close" className="min-w-11 min-h-11" onClick={close} /> : <Kbd>Esc</Kbd>}
         </div>
-        <div id={listId} role="listbox" aria-label="Results" className="max-h-[360px] overflow-y-auto py-1.5">
+        <div id={listId} role="listbox" aria-label="Results" className="max-h-[360px] phone:max-h-none phone:min-h-0 overflow-y-auto py-1.5">
           {rows.length === 0 && <div className="px-4 py-6 text-center text-ink-3 text-[12.5px]">{emptyText}</div>}
           {sections.map(({ group, start, end }) => (
             // One listbox group per run of rows under a heading, named by it (tests find "Files" by role, never by loose text).
@@ -174,12 +181,12 @@ function CommandBarPanel({ mode, query }: { mode: 'commands' | 'sessions'; query
                   title={row.kind === 'command' ? row.command.title : row.kind === 'file' ? row.match.path : row.agent.title}
                   onMouseMove={() => setActive(i)}
                   onClick={() => void runRow(row)}
-                  className={cn('mx-1.5 flex items-center gap-2.5 h-9 px-2.5 rounded-sm cursor-pointer text-[13px]', i === current ? 'bg-selected text-ink' : 'text-ink-2')}
+                  className={cn('mx-1.5 flex items-center gap-2.5 h-9 touch:h-11 px-2.5 rounded-sm cursor-pointer text-[13px]', i === current ? 'bg-selected text-ink' : 'text-ink-2')}
                 >
                   {row.kind === 'command' ? (
                     <>
                       <span className="flex-1 truncate">{row.command.title}</span>
-                      {row.command.hint && <Kbd>{row.command.hint}</Kbd>}
+                      {row.command.hint && !phone && <Kbd>{row.command.hint}</Kbd>}
                     </>
                   ) : row.kind === 'file' ? (
                     <FileRowContent match={row.match} label={rootLabel.get(row.match.root) ?? ''} line={row.line} />
@@ -198,7 +205,7 @@ function CommandBarPanel({ mode, query }: { mode: 'commands' | 'sessions'; query
             </div>
           ))}
         </div>
-        <div className="flex items-center gap-4 px-4 h-8 border-t border-line text-[11px] text-ink-3">
+        <div className="flex phone:hidden items-center gap-4 px-4 h-8 border-t border-line text-[11px] text-ink-3">
           <span className="flex items-center gap-1.5">
             <Kbd>↑</Kbd>
             <Kbd>↓</Kbd> to move

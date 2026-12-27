@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { followVisualViewport } from './viewport';
+import { act, cleanup, renderHook } from '@testing-library/react';
+import { followVisualViewport, useKeyboardOpen } from './viewport';
 
-const view = Object.assign(new EventTarget(), { height: 844, offsetTop: 0, scale: 1 });
+const view = Object.assign(new EventTarget(), { width: 390, height: 844, offsetTop: 0, scale: 1 });
 const touch = Object.assign(new EventTarget(), { matches: true });
 const root = document.documentElement.style;
 const appBox = () => [root.getPropertyValue('--app-height'), root.getPropertyValue('--app-top')];
@@ -14,7 +15,7 @@ function show(next: Partial<typeof view>) {
 }
 
 beforeEach(() => {
-  Object.assign(view, { height: 844, offsetTop: 0, scale: 1 });
+  Object.assign(view, { width: 390, height: 844, offsetTop: 0, scale: 1 });
   touch.matches = true;
   vi.stubGlobal('visualViewport', view);
   vi.stubGlobal('matchMedia', () => touch);
@@ -22,6 +23,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   stop();
+  cleanup();
   document.body.innerHTML = '';
   vi.unstubAllGlobals();
 });
@@ -63,5 +65,54 @@ describe('followVisualViewport', () => {
     stop = followVisualViewport();
     show({ height: 420 });
     expect(appBox()).toEqual(['', '']);
+  });
+});
+
+describe('useKeyboardOpen', () => {
+  const open = () => renderHook(() => useKeyboardOpen()).result;
+  const showing = (next: Partial<typeof view>) => act(() => show(next));
+  const focusField = () => {
+    document.body.innerHTML = '<input />';
+    const field = document.querySelector('input')!;
+    field.scrollIntoView = vi.fn();
+    field.focus();
+    return field;
+  };
+
+  it('is open while a field has the focus and the window lost the height of a keyboard', () => {
+    const field = focusField();
+    stop = followVisualViewport();
+    const keyboard = open();
+    expect(keyboard.current).toBe(false);
+    showing({ height: 420 });
+    expect(keyboard.current).toBe(true);
+    // Leaving the field does not move the layout yet: the keyboard is still there.
+    act(() => field.blur());
+    showing({ height: 430 });
+    expect(keyboard.current).toBe(true);
+    showing({ height: 844 });
+    expect(keyboard.current).toBe(false);
+  });
+
+  it('is not open in a low window without a field, or when only the browser bar comes back', () => {
+    stop = followVisualViewport();
+    const keyboard = open();
+    showing({ height: 420 });
+    expect(keyboard.current).toBe(false);
+    showing({ height: 844 });
+    focusField();
+    showing({ height: 780 });
+    expect(keyboard.current).toBe(false);
+  });
+
+  it('stays open when the phone is turned with it, and closes with the full height there', () => {
+    focusField();
+    stop = followVisualViewport();
+    const keyboard = open();
+    showing({ height: 420 });
+    showing({ width: 844, height: 190 });
+    expect(keyboard.current).toBe(true);
+    showing({ height: 390 });
+    expect(keyboard.current).toBe(false);
   });
 });
