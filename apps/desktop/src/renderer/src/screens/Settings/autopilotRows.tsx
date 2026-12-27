@@ -148,7 +148,7 @@ export function AutoFixPrsSetting({ settings, onSaved }: RowProps) {
               ['ci', 'Fix failing CI'],
             ] as const
           ).map(([key, label]) => (
-            <label key={key} className="flex gap-2 items-center cursor-pointer">
+            <label key={key} className="flex gap-2 items-center touch:min-h-11 cursor-pointer">
               <input type="checkbox" className="accent-accent" checked={fix[key]} onChange={(e) => save({ agents: { autoFixPrs: { [key]: e.target.checked } } }, onSaved)} />
               {label}
             </label>
@@ -290,7 +290,7 @@ export function ReviewerCliSetting({ settings, onSaved, found }: RowProps & { fo
       {({ titleId, descId }) => (
         <fieldset className="flex flex-col gap-2 m-0 p-0 border-0" aria-labelledby={titleId} aria-describedby={descId}>
           {options.map((o) => (
-            <label key={o.value} className={cn('flex gap-2 items-start', o.disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer')}>
+            <label key={o.value} className={cn('flex gap-2 items-start touch:min-h-11 touch:py-1.5 box-border', o.disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer')}>
               <input
                 type="radio"
                 name={`reviewer-cli-${name}`}

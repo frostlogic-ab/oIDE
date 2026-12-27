@@ -175,7 +175,7 @@ function PatternList({
               </span>
             )}
           </div>
-          <button type="button" aria-label={`Add to ${title}`} onClick={add} className="h-8 px-3 rounded-md border border-line-3 bg-transparent text-ink text-[12.5px] hover:bg-raised">
+          <button type="button" aria-label={`Add to ${title}`} onClick={add} className="h-8 touch:min-h-11 touch:min-w-11 px-3 rounded-md border border-line-3 bg-transparent text-ink text-[12.5px] hover:bg-raised">
             Add
           </button>
         </div>
