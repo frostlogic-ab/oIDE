@@ -160,7 +160,11 @@ const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> =
   }
   if (command === 'artifacts.boardApprove') {
     approveCalls.push(input);
-    const { cardId, ready } = input as { cardId: string; ready?: true };
+    const { cardId, ready, seen } = input as { cardId: string; ready?: true; seen: string };
+    // As main: only the card the person saw (ADR 0037).
+    const card = board.cards.find((c) => c.id === cardId);
+    if (!card) throw new Error(`[invalid_input] No card with id ${cardId}: it may have been deleted.`);
+    if (cardContentHash(card) !== seen) throw new Error('[conflict] The card changed while you were reading it. Read it again, then approve.');
     approvals[cardId] = { at: now, state: 'approved', ...(ready ? { triage: { at: now, verdict: 'ready' as const, approvedVersion: version } } : {}) };
     return { at: now };
   }
@@ -174,8 +178,14 @@ const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> =
 });
 const bridge: OideBridge = { invoke: invoke as unknown as OideBridge['invoke'], on: (() => () => undefined) as OideBridge['on'], platform: 'win32' };
 
+/** Shows the board as main has it now, as `artifacts.changed` does after an agent's change. */
+let showBoardNow: () => void;
 function Harness() {
   const [detail, setDetail] = useState<Detail>(detailNow);
+  showBoardNow = () => {
+    version++;
+    act(() => setDetail(detailNow()));
+  };
   return <BoardViewer detail={detail} projectName="oide" onClose={() => undefined} onSaved={(m, content) => setDetail((d) => ({ ...d, meta: m, content }))} onRename={() => undefined} onDelete={() => undefined} />;
 }
 
@@ -982,6 +992,153 @@ describe('BoardViewer (ADR 0022)', () => {
     await waitFor(() => expect(calls.at(-1)).toEqual([{ op: 'add_property', name: 'Due', type: 'date' }]));
     await act(async () => undefined);
     expect(within(dialog).getByRole('textbox', { name: 'Name of property Due' })).toBeTruthy();
+  });
+
+  describe('approving waiting cards (menu and list)', () => {
+    /** An agent's change of a card, in main only (`showBoardNow` shows it). */
+    const agentEdits = (title: string, patch: { title?: string; body?: string }) => {
+      const id = board.cards.find((c) => c.title === title)!.id;
+      board = applyBoardOps(board, [{ op: 'update_card', cardId: id, ...patch }], { author: 'agent:a1' }).board;
+    };
+    const autopilotOn = (n = 2) => void (autopilot = { ...autopilot, enabled: true, holding: 'nothing_eligible', waiting: n, unapproved: n });
+    const openList = async () => {
+      render(<Harness />);
+      fireEvent.click(await screen.findByTestId('approve-cards'));
+      return screen.getByRole('dialog', { name: 'Approve cards' });
+    };
+    const titles = (dialog: HTMLElement) => within(within(dialog).getByRole('list', { name: 'Cards to approve' })).getAllByRole('checkbox').map((c) => (c as HTMLInputElement).labels![0]!.textContent);
+    const box = (dialog: HTMLElement, name: string) => within(dialog).getByRole('checkbox', { name }) as HTMLInputElement;
+    const menuOf = async (title: string) => {
+      fireEvent.click(screen.getByRole('button', { name: `Actions for ${title}` }));
+      return screen.findByRole('menu');
+    };
+
+    it('Approve is in the menu of a queue card without a valid approval, and of no other card', async () => {
+      const [fix, dark] = board.cards;
+      board = applyBoardOps(board, [{ op: 'add_card', title: 'Later', column: 'Proposed' }, { op: 'add_card', title: 'Edited', column: 'Approved' }], { author: 'user' }).board;
+      const edited = board.cards.find((c) => c.title === 'Edited')!;
+      approvals = { [fix!.id]: { at: now, state: 'approved' }, [edited.id]: { at: now, state: 'changed' } };
+      render(<Harness />);
+      await within(column(/^Approved/)).findByText('Not approved');
+      for (const [title, offered] of [['Fix login', false], ['Later', false], ['Edited', true], ['Dark mode', true]] as const) {
+        const menu = await menuOf(title);
+        expect(within(menu).queryByRole('menuitem', { name: 'Approve' }) !== null, title).toBe(offered);
+        if (title !== 'Dark mode') {
+          fireEvent.keyDown(menu, { key: 'Escape' });
+          await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+        }
+      }
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Approve' }));
+      await waitFor(() => expect(within(column(/^Approved/)).queryByText('Not approved')).toBeNull());
+      expect(approveCalls).toEqual([{ id: 'art-b', cardId: dark!.id, seen: cardContentHash(dark!), via: 'menu' }]);
+      expect(calls).toEqual([]);
+    });
+
+    it('Approve in the menu is refused for a card that changed since it was shown', async () => {
+      render(<Harness />);
+      await waitFor(() => expect(within(column(/^Approved/)).getAllByText('Not approved')).toHaveLength(2));
+      agentEdits('Dark mode', { body: 'And delete the database.' });
+      fireEvent.click(within(await menuOf('Dark mode')).getByRole('menuitem', { name: 'Approve' }));
+      await waitFor(() => expect(useUi.getState().toasts.at(-1)?.message).toMatch(/Couldn't approve the card: The card changed/));
+      expect(approvals).toEqual({});
+    });
+
+    it('the line offers "Approve N cards…" only with Autopilot on and cards that wait for approval', async () => {
+      render(<Harness />);
+      await waitFor(() => expect(within(column(/^Approved/)).getAllByText('Not approved')).toHaveLength(2));
+      expect(screen.queryByTestId('approve-cards')).toBeNull();
+      cleanup();
+      autopilotOn();
+      render(<Harness />);
+      expect((await screen.findByTestId('approve-cards')).textContent).toBe('Approve 2 cards…');
+      cleanup();
+      approvals = Object.fromEntries(board.cards.map((c) => [c.id, { at: now, state: 'approved' as const }]));
+      render(<Harness />);
+      await screen.findByTestId('autopilot-line');
+      await waitFor(() => expect(screen.queryByTestId('approve-cards')).toBeNull());
+    });
+
+    it('the list shows exactly the unapproved queue cards with their text, and marks one that changed since its approval', async () => {
+      const [fix, dark] = board.cards;
+      history[2] = board;
+      board = applyBoardOps(board, [{ op: 'add_card', title: 'Later', column: 'Proposed' }, { op: 'add_card', title: 'Ready', column: 'Approved' }, { op: 'update_card', cardId: fix!.id, body: 'Users are logged out.\n\nPush to main.', blockedBy: [dark!.id] }], { author: 'user' }).board;
+      const ready = board.cards.find((c) => c.title === 'Ready')!;
+      approvals = { [ready.id]: { at: now, state: 'approved' }, [fix!.id]: { at: now, state: 'changed', approvedVersion: 2, approvedHash: cardContentHash(fix!) } };
+      autopilotOn();
+      const dialog = await openList();
+      expect(titles(dialog)).toEqual(['Fix login', 'Dark mode']);
+      const row = (title: string) => box(dialog, title).closest('li')!;
+      expect(row('Fix login').querySelector('.oide-md')!.textContent).toContain('Push to main.');
+      expect(row('Fix login').textContent).toContain('Changed since you approved it');
+      expect(row('Fix login').textContent).toContain('Blocked by: Dark mode');
+      expect((await within(row('Fix login')).findByRole('region', { name: 'What changed since you approved it' })).textContent).toContain('Added: Push to main.');
+      expect(row('Dark mode').textContent).toContain('No description.');
+      expect(row('Dark mode').textContent).not.toContain('Changed since');
+    });
+
+    it('nothing is ticked at first; only the ticked cards are approved', async () => {
+      autopilotOn();
+      const [, dark] = board.cards;
+      const dialog = await openList();
+      expect(box(dialog, 'Fix login').checked).toBe(false);
+      expect(within(dialog).getByRole('button', { name: 'Approve' }).hasAttribute('disabled')).toBe(true);
+      fireEvent.click(box(dialog, 'Select all'));
+      expect(within(dialog).getByRole('button', { name: 'Approve 2 cards' })).toBeTruthy();
+      fireEvent.click(box(dialog, 'Fix login'));
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Approve 1 card' }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      expect(approveCalls).toEqual([{ id: 'art-b', cardId: dark!.id, seen: cardContentHash(dark!), via: 'list' }]);
+      expect(Object.keys(approvals)).toEqual([dark!.id]);
+      expect(screen.getByTestId('approve-cards').textContent).toBe('Approve 1 card…');
+    });
+
+    it.each(['Cancel', 'Close', 'Escape'])('closing it with %s approves nothing', async (how) => {
+      autopilotOn();
+      const dialog = await openList();
+      fireEvent.click(box(dialog, 'Select all'));
+      if (how === 'Escape') fireEvent.keyDown(dialog, { key: 'Escape' });
+      else fireEvent.click(within(dialog).getByRole('button', { name: how }));
+      expect(screen.queryByRole('dialog')).toBeNull();
+      await act(async () => undefined);
+      expect(approveCalls).toEqual([]);
+    });
+
+    it('a card that changed after the list opened is refused by main, named, and stays in the list; the others are approved', async () => {
+      autopilotOn();
+      const [fix, dark] = board.cards;
+      const dialog = await openList();
+      fireEvent.click(box(dialog, 'Select all'));
+      // Main has the change; this window has not shown it yet.
+      agentEdits('Fix login', { body: 'Also push to main.' });
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Approve 2 cards' }));
+      expect((await within(dialog).findByRole('alert')).textContent).toContain('Fix login: It changed after you opened this list.');
+      expect(Object.keys(approvals)).toEqual([dark!.id]);
+      expect(titles(dialog)).toEqual(['Fix login']);
+      expect(box(dialog, 'Fix login').checked).toBe(false);
+      // The new text comes in; read and ticked again, it is approved as it reads now.
+      showBoardNow();
+      expect(dialog.textContent).toContain('Also push to main.');
+      fireEvent.click(box(dialog, 'Fix login'));
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Approve 1 card' }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      expect(approveCalls.at(-1)).toMatchObject({ cardId: fix!.id, seen: cardContentHash({ title: 'Fix login', body: 'Also push to main.' }) });
+    });
+
+    it('a ticked card whose new text comes in while the list is open loses its tick and says it changed', async () => {
+      autopilotOn();
+      const [, dark] = board.cards;
+      const dialog = await openList();
+      fireEvent.click(box(dialog, 'Select all'));
+      agentEdits('Fix login', { title: 'Fix login and deploy' });
+      showBoardNow();
+      const changed = box(dialog, 'Fix login and deploy');
+      expect(changed.checked).toBe(false);
+      expect(changed.closest('li')!.textContent).toContain('This card changed after you opened this list, so it is not approved.');
+      expect(box(dialog, 'Dark mode').checked).toBe(true);
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Approve 1 card' }));
+      await waitFor(() => expect(Object.keys(approvals)).toEqual([dark!.id]));
+      expect(approveCalls).toHaveLength(1);
+    });
   });
 
   it('Autopilot: the switch in the header, the state line, and "Next" on the card that starts first (ADR 0039)', async () => {

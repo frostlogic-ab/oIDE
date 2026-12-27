@@ -113,6 +113,8 @@ further click.
 
 - Only cards **you** approved start, and only while they read as you approved them. A card an agent
   moved into the queue, or whose text an agent changed, never starts until you approve it again.
+- To approve cards that wait in the queue, choose **Approve** in a card's menu, or click **Approve 3 cards…** beside
+  the Autopilot line: it lists them with their text, and approves only the ones you tick.
 - You can also ask the orchestrator (the agent you talk to, which runs oIDE for you) to approve cards:
   "approve the login card". It approves only the cards you ask for. A countdown names them first, and you
   can cancel it before anything is approved. With
