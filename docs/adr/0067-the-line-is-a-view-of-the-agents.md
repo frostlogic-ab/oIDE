@@ -25,6 +25,12 @@ What differs from the Mission Control wall:
 - **Y and D still answer** the focused row's own request, which its tooltip shows. They follow `allowedFromTile`: what
   must be read in full (starting an agent, a plan, a question) is allowed only in Focus. A focused row that a search or
   another project hides is never answered.
+- **One answer for several agents.** The cards along the lower edge group agents that wait for the same answer. A permission
+  answer is a security decision: a group holds only requests of one project with the same tool and exactly the same input,
+  each is answered on its own as allow once, and what `allowedFromTile` refuses is only opened in Focus.
+- **No Undo on Allow and Resume.** The design shows Undo on every answer. An answer already given to a CLI cannot be taken
+  back, so the toast only says what was done and which agents did not get it.
+- **Nothing about blocked work.** The design's "2 more wait behind them" is left out: only board cards record what they block.
 - **Reviewers have no row.** The builder they review stands for them, in Checking.
 
 ## Consequences

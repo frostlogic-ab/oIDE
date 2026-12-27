@@ -9,7 +9,10 @@ import { attachmentOnlyText } from '../../lib/attachments';
 import { ipcErrorCode, ipcErrorMessage, oide } from '../../lib/bridge';
 import { toast } from '../../stores/ui';
 
+import { useAgents } from '../../stores/agents';
 import { permissionAnswer, type PermissionChoice } from '../Focus/model/focus';
+import { requestKey, type AllowResult, type AskedRequest } from './line/asks';
+import { allowedFromTile } from './logic';
 
 export type { PermissionChoice };
 
@@ -27,6 +30,36 @@ async function run(fn: () => Promise<unknown>, failure: string): Promise<boolean
 export function answerPermission(agentId: string, req: Pick<PermissionRequest, 'requestId' | 'toolName'>, choice: PermissionChoice): Promise<boolean> {
   const answer = permissionAnswer(req, choice);
   return run(() => oide.invoke('agents.answerPermission', { agentId, answer }), 'Could not answer the permission prompt');
+}
+
+const NO_LONGER_ASKS = 'no longer asks this';
+
+/**
+ * Allow once for each of the requests the person saw, each with its own request id. One that was answered or changed since
+ * is skipped, and one that fails does not stop the others. Toasts nothing: the result says what happened.
+ */
+export async function allowAll(asked: readonly AskedRequest[]): Promise<AllowResult> {
+  const result: AllowResult = { allowed: [], missed: [] };
+  await Promise.all(
+    asked.map(async ({ agentId, request }) => {
+      const agent = useAgents.getState().byId[agentId];
+      const now = agent?.status === 'needs-permission' ? agent.pendingPermission : undefined;
+      const title = agent?.title ?? 'an agent that is gone';
+      if (!agent || now?.requestId !== request.requestId || !allowedFromTile(now) || requestKey(agent, now) !== requestKey(agent, request)) {
+        result.missed.push({ title, why: NO_LONGER_ASKS, failed: false });
+        return;
+      }
+      try {
+        await oide.invoke('agents.answerPermission', { agentId, answer: permissionAnswer(request, 'allow') });
+        result.allowed.push(agentId);
+      } catch (err) {
+        // Main no longer has the request: someone answered it a moment ago.
+        const gone = ipcErrorCode(err) === 'not_found';
+        result.missed.push({ title, why: gone ? NO_LONGER_ASKS : ipcErrorMessage(err), failed: !gone });
+      }
+    }),
+  );
+  return result;
 }
 
 export function sendReply(agentId: string, text: string, attachments: readonly MessageAttachment[] = []): Promise<boolean> {

@@ -77,7 +77,7 @@ describe('toasts', () => {
     const region = screen.getByTestId('toasts');
     expect(region.getAttribute('aria-live')).toBe('polite');
     expect(region.className).toMatch(/left-\[calc\(var\(--spacing-rail\)\+16px\)\]/);
-    expect(region.className).toMatch(/bottom-\[calc\(var\(--spacing-status\)\+12px\)\]/);
+    expect(region.className).toMatch(/bottom-\[calc\(var\(--spacing-status\)\+12px\+var\(--toast-lift,0px\)\)\]/);
     expect(region.className).not.toMatch(/\bright-/);
     expect(screen.getByRole('alert').textContent).toContain('Push failed');
     // Dark cards in the app palette; the level is named, not only coloured.
