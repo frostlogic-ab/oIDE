@@ -261,13 +261,18 @@ export interface PanelSheet {
   title: string;
 }
 
-type AsideProps = Omit<ComponentPropsWithoutRef<'aside'>, 'style'> & {
+type AsideProps = Omit<ComponentPropsWithoutRef<'aside'>, 'style' | 'part'> & {
   panel: PanelSpec;
   style?: CSSProperties;
   /** Extra classes for the handle (e.g. hide it with the sidebar at small widths). */
   handleClassName?: string;
   /** Pass it always or never: it adds a box around the content. Without it a phone shows the panel beside the main area. */
   sheet?: PanelSheet;
+  /**
+   * On a phone the panel is one of the screen's parts, seen one at a time (Review's Files / Diff / Summary): it fills the
+   * nearest positioned box while `shown`, else it is hidden and stays mounted. The screen draws the switch. Not with `sheet`.
+   */
+  part?: { shown: boolean };
 };
 
 /**
@@ -278,13 +283,15 @@ type AsideProps = Omit<ComponentPropsWithoutRef<'aside'>, 'style'> & {
  * With `sheet`, on a phone it is a full-width sheet over the screen instead, or hidden. The content is the same
  * mounted elements either way, so a draft in it survives closing the sheet and turning the phone.
  */
-export function ResizableAside({ panel: spec, style, handleClassName, id, children, sheet, className, onKeyDown, ...rest }: AsideProps) {
+export function ResizableAside({ panel: spec, style, handleClassName, id, children, sheet, part, className, onKeyDown, ...rest }: AsideProps) {
   const autoId = useId();
   const asideId = id ?? `panel-${autoId}`;
   const titleId = useId();
   const panel = usePanelWidth(spec, asideId);
   const ref = useRef<HTMLElement>(null);
-  const phone = usePhone() && sheet !== undefined;
+  const narrow = usePhone();
+  const phone = narrow && sheet !== undefined;
+  const asPart = narrow && part !== undefined;
   const over = phone && sheet.open;
   const onSheetKeyDown = useSheet(ref, over, () => sheet?.onClose());
   const aside = (
@@ -298,8 +305,9 @@ export function ResizableAside({ panel: spec, style, handleClassName, id, childr
         onKeyDown?.(e);
         onSheetKeyDown(e);
       }}
-      className={over ? 'absolute inset-0 z-30 flex flex-col bg-panel outline-none' : phone ? 'hidden' : className}
-      style={phone ? style : { ...style, flex: `0 1 ${panel.width}px`, width: panel.width, minWidth: spec.min }}
+      hidden={asPart && !part.shown}
+      className={over ? 'absolute inset-0 z-30 flex flex-col bg-panel outline-none' : phone ? 'hidden' : asPart ? cn(className, 'absolute inset-0 border-0!') : className}
+      style={phone || asPart ? style : { ...style, flex: `0 1 ${panel.width}px`, width: panel.width, minWidth: spec.min }}
     >
       {over && (
         <div className="shrink-0 flex items-center gap-2 pl-4 pr-1 py-0.5 border-b border-line">
@@ -313,7 +321,7 @@ export function ResizableAside({ panel: spec, style, handleClassName, id, childr
       {sheet ? <div className={phone ? cn(className, 'flex-1 min-h-0 border-0! overflow-y-auto!') : 'contents'}>{children}</div> : children}
     </aside>
   );
-  const handle = phone ? null : <ResizeHandle panel={panel} className={handleClassName} />;
+  const handle = phone || asPart ? null : <ResizeHandle panel={panel} className={handleClassName} />;
   return spec.side === 'left' ? (
     <>
       {aside}

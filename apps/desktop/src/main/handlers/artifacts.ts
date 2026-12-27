@@ -1,7 +1,8 @@
-import { homedir } from 'node:os';
-import { isAbsolute, resolve } from 'node:path';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { homedir, tmpdir } from 'node:os';
+import { basename, isAbsolute, join, resolve } from 'node:path';
 import { pathKey } from '@oide/git';
-import { classifyDesignLink, type ArtifactMeta } from '@oide/protocol';
+import { classifyDesignLink, type ArtifactMeta, type ArtifactUploads } from '@oide/protocol';
 import { ArtifactFolderError, type BoardApprovalInfo } from '@oide/store';
 import type { MainContext } from '../context.js';
 import { IpcError, type IpcRouter } from '../ipc/router.js';
@@ -31,6 +32,26 @@ function wrap<T>(p: Promise<T>): Promise<T> {
     const reason = (err as unknown as { reason?: unknown }).reason;
     throw new IpcError(err.message, typeof code === 'string' && !/^E[A-Z]+$/.test(code) ? code : 'artifact_failed', typeof reason === 'string' ? reason : undefined);
   });
+}
+
+/**
+ * Files the page sent, as files in a private folder while `use` imports them: they then pass every check a picked file
+ * does. The folder is always removed. `ArtifactUploads` has made each name a plain, safe file name.
+ */
+async function withUploads<T>(uploads: ArtifactUploads, use: (paths: string[]) => Promise<T>): Promise<T> {
+  if (!uploads.length) return use([]);
+  const dir = await mkdtemp(join(tmpdir(), 'oide-upload-'));
+  try {
+    const paths: string[] = [];
+    for (const f of uploads) {
+      const path = join(dir, f.name);
+      await writeFile(path, Buffer.from(f.dataBase64, 'base64'), { flag: 'wx', mode: 0o600 });
+      paths.push(path);
+    }
+    return await use(paths);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 }
 
 /** artifacts.* (and the preview URL scheme served by services/electron-platform.ts) */
@@ -549,24 +570,29 @@ export function registerArtifactHandlers(router: IpcRouter, s: Services, ctx: Ma
     metaOf(id);
     return designSourceInfo({ readFile: (x, p, v) => a.readFile(x, p, v) }, { id, src, ...(version !== undefined ? { version } : {}) });
   });
-  // Only paths picked (dialog.pickArtifactFiles, dialog.pickFile) or dropped in this session.
-  router.register('artifacts.importFiles', async ({ filePaths, folderPath, entry, url, title, kind, projectId, location }) => {
+  // Only paths picked (dialog.pickArtifactFiles, dialog.pickFile) or dropped in this session, and files the page sent.
+  router.register('artifacts.importFiles', async ({ filePaths, folderPath, uploads = [], entry, url, title, kind, projectId, location }) => {
     if (projectId) s.projects.require(projectId);
     needsRepoProject(location, projectId);
-    if (folderPath && filePaths.length) throw new IpcError('Pick files or a folder, not both.', 'invalid_input');
+    if (folderPath && (filePaths.length || uploads.length)) throw new IpcError('Pick files or a folder, not both.', 'invalid_input');
     for (const p of [...filePaths, ...(folderPath ? [folderPath] : [])]) {
       if (!wasPicked(s, p)) throw new IpcError('Pick the files with the file dialog, or drop them, first.', 'forbidden_path');
     }
-    const meta = await wrap(
-      a.importFiles({
-        ...(folderPath ? { folderPath } : { filePaths }),
-        ...(entry ? { entry } : {}),
-        ...(url ? { url } : {}),
-        ...(title ? { title } : {}),
-        ...(kind ? { kind } : {}),
-        ...(projectId ? { projectId } : {}),
-        location,
-      }),
+    const names = new Set(uploads.map((f) => f.name.toLowerCase()));
+    const twice = filePaths.map((p) => basename(p)).find((n) => names.has(n.toLowerCase()));
+    if (twice) throw new IpcError(`Two of the files are named ${twice}.`, 'invalid_input', 'bad_path');
+    const meta = await withUploads(uploads, (sent) =>
+      wrap(
+        a.importFiles({
+          ...(folderPath ? { folderPath } : { filePaths: [...filePaths, ...sent] }),
+          ...(entry ? { entry } : {}),
+          ...(url ? { url } : {}),
+          ...(title ? { title } : {}),
+          ...(kind ? { kind } : {}),
+          ...(projectId ? { projectId } : {}),
+          location,
+        }),
+      ),
     );
     registerRoot(meta);
     return meta;

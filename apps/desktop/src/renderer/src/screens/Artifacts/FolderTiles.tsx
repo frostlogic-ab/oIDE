@@ -70,7 +70,7 @@ export function FolderBreadcrumb({
                       },
                     }
                   : {})}
-                className={cn('max-w-[220px] truncate h-6 px-1.5 rounded-md border-0 bg-transparent', last ? 'text-ink font-medium' : 'text-ink-3 hover:text-ink hover:bg-raised', drop?.over && cn(DROP_OVER, 'text-ink bg-raised'))}
+                className={cn('max-w-[220px] truncate h-6 touch:h-11 touch:min-w-11 px-1.5 rounded-md border-0 bg-transparent', last ? 'text-ink font-medium' : 'text-ink-3 hover:text-ink hover:bg-raised', drop?.over && cn(DROP_OVER, 'text-ink bg-raised'))}
               >
                 {s.name}
               </button>
@@ -104,15 +104,19 @@ interface FolderTileProps {
   drag?: DragSourceProps;
   /** The tile as a drop target. */
   drop?: DropTarget;
+  /** Touch and phone: room at the right end for the "…" button or the check the grid lays over it. */
+  roomRight?: boolean;
+  /** Select (touch) is on: a click or Enter picks the tile, and nothing opens it. */
+  selecting?: boolean;
 }
 
-const TILE = 'flex items-center gap-3 h-[60px] px-3 rounded-xl border text-left text-ink box-border';
+const TILE = 'flex items-center gap-3 h-[60px] touch:h-auto touch:min-h-[60px] px-3 rounded-xl border text-left text-ink box-border';
 
 /**
  * A folder: double-click or Enter opens it; a click selects it (Ctrl/Cmd and Shift select several); F2 renames, Delete
- * asks to delete, right-click has the rest.
+ * asks to delete, right-click has the rest. On touch a tap opens it (`onSelect` of index.tsx decides).
  */
-export function FolderTile({ folder, count, selected, renaming, onSelect, onOpen, onRename, onCancelRename, menu, onRenameKey, onDeleteKey, drag, drop }: FolderTileProps) {
+export function FolderTile({ folder, count, selected, renaming, onSelect, onOpen, onRename, onCancelRename, menu, onRenameKey, onDeleteKey, drag, drop, roomRight, selecting }: FolderTileProps) {
   const ref = useRef<HTMLButtonElement>(null);
   // Back on the tile once a rename ends, so the keyboard stays where it was.
   const wasRenaming = useRef(renaming);
@@ -135,7 +139,7 @@ export function FolderTile({ folder, count, selected, renaming, onSelect, onOpen
 
   if (renaming) {
     return (
-      <div className={cn(TILE, 'border-accent bg-card')} data-folder-id={folder.id}>
+      <div className={cn(TILE, 'border-accent bg-card touch:py-2')} data-folder-id={folder.id}>
         <Icon name="folder" size={22} className="text-ink-3 shrink-0" />
         <FolderNameField name={folder.name} onSave={onRename} onCancel={onCancelRename} />
       </div>
@@ -150,7 +154,7 @@ export function FolderTile({ folder, count, selected, renaming, onSelect, onOpen
       aria-label={`${folder.name}, folder, ${artifactCount(count)}`}
       data-folder-id={folder.id}
       onClick={(e) => onSelect(e)}
-      onDoubleClick={onOpen}
+      onDoubleClick={selecting ? undefined : onOpen}
       onContextMenu={(e) => {
         // The grid's own menu (New artifact…, New folder) is for empty space only.
         e.stopPropagation();
@@ -158,7 +162,7 @@ export function FolderTile({ folder, count, selected, renaming, onSelect, onOpen
         menu?.onContextMenu(e);
       }}
       onKeyDown={(e) => {
-        const run = e.key === 'Enter' ? onOpen : e.key === 'F2' ? onRenameKey : e.key === 'Delete' ? onDeleteKey : undefined;
+        const run = e.key === 'Enter' && !selecting ? onOpen : e.key === 'F2' ? onRenameKey : e.key === 'Delete' ? onDeleteKey : undefined;
         if (run) {
           e.preventDefault();
           e.stopPropagation();
@@ -173,7 +177,7 @@ export function FolderTile({ folder, count, selected, renaming, onSelect, onOpen
       }}
       {...drag}
       {...drop?.props}
-      className={cn(TILE, selected ? 'border-accent bg-selected' : 'border-line-2 bg-card hover:border-line-hover', drop?.over && DROP_OVER)}
+      className={cn(TILE, 'min-w-0', roomRight && 'pr-12', selected ? 'border-accent bg-selected' : 'border-line-2 bg-card hover:border-line-hover', drop?.over && DROP_OVER)}
     >
       {label}
     </button>
@@ -236,14 +240,14 @@ function FolderNameField({ name, onSave, onCancel }: { name: string; onSave: (na
           if (value.trim()) void save();
           else onCancel();
         }}
-        className="h-6 w-full min-w-0 px-1.5 rounded-md border border-line-3 bg-ground text-ink text-[13px] font-semibold outline-none focus:border-accent"
+        className="h-6 touch:h-11 w-full min-w-0 px-1.5 rounded-md border border-line-3 bg-ground text-ink text-[13px] font-semibold outline-none focus:border-accent"
       />
       {error ? (
         <span id={errorId} role="alert" className="text-[11.5px] text-bad truncate" title={error}>
           {error}
         </span>
       ) : (
-        <span className="text-[11.5px] text-ink-3">Enter to save, Esc to cancel</span>
+        <span className="text-[11.5px] text-ink-3 touch:hidden">Enter to save, Esc to cancel</span>
       )}
     </span>
   );

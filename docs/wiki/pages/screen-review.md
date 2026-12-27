@@ -32,6 +32,34 @@ Design: [../raw/design/Review.dc.html](../raw/design/Review.dc.html). Route `rev
   feedback list (click → jump to file/line), Send feedback to agent, then Open pull request and Merge
   into main, the one that lands the work first ([The main button](#the-main-button)). Under the agent's checks sits **Checks oIDE ran** (below).
 
+## On a phone
+
+Under 700px ([phone](phone.md)) Review shows one part at a time, with a switch on top (`PartSwitch` in `phone.tsx`):
+**Files** with the number of changed files, **Diff**, **Summary** with the number of comments. Choosing a file, or a comment in
+Summary, goes to Diff. All three parts stay mounted (`ResizableAside`'s `part`, [phone › Parts](phone.md#parts-one-at-a-time)), so
+the place in the diff, a half-written comment and an open check output are there when you come back.
+
+- **Diff** is always unified. Split is not offered; the saved choice is kept for a wide window. Long lines wrap, so nothing
+  scrolls sideways.
+- **The comment box** stands under the diff, not in it, so it stays above the keyboard: box and buttons fit in a window 420px
+  high, with their line in view. Viewed, Open in editor and the step buttons make room while it is open.
+- **Summary** scrolls; Send feedback, Open pull request and Merge stay at its bottom (group "Decide", 60% of the height at most).
+- **A check's output** scrolls inside itself, 40% of the visible height at most. **The merge dialog** keeps its buttons in view and
+  scrolls its body; file names in it wrap.
+- **Compare with design** puts the design under the screenshot ("One above the other"), or over it with the slider.
+- The breadcrumb leaves the project's name out.
+
+By touch, at any width: diff rows are 32px high at least, and these are shown because their other ways need a mouse or keys:
+
+- **Step buttons** under the diff (`StepBar`): previous and next file, previous and next change, with "File 3/3" and "Change 1/3".
+- **···** on each file ("More for <path>") opens its right-click menu (`useContextMenu().openFrom`).
+- **Edit** (pencil) on an unsent comment of yours opens it in the box again; saving sends `review.updateComment { commentId, body }`.
+  Main refuses a comment that was sent or deleted meanwhile (`not_found`), and a reviewer's.
+- **Cancel** on a comment with text asks first ("Throw this comment away?", Keep writing / Throw away). With a mouse Cancel
+  discards at once, as before.
+
+Telemetry: no new event; the ··· menu counts as `context_menu_opened`. Not checked on a real phone.
+
 ## The card
 
 Work that came from a board card shows what was asked for above the agent's summary (`CardBlock.tsx`, a region
@@ -69,6 +97,7 @@ Telemetry: `agent_card_opened { from: review | focus }` ([telemetry](telemetry.m
   draft shows a small accent dot and its button reads "Comment on line N (draft)". Esc closes the
   box and keeps the draft (a reflexive Esc loses nothing); Cancel discards it, a successful add clears it; drafts reset when the agent changes and are not
   kept after leaving Review.
+- Another file opens at its top.
 - Existing comments render inline under their line (sent / not sent yet, delete while unsent →
   `review.deleteComment`).
 - Over 400 rows the list is virtualized (`@tanstack/react-virtual`, measured rows).
@@ -464,7 +493,9 @@ gate will check on its next submit:
 ## Keys
 
 `review.nextFile` J, `review.prevFile` K, `review.nextHunk` `]`, `review.prevHunk` `[` (defined with
-`keymap.define`, rebindable). Past the last hunk, `]` moves to the next file.
+`keymap.define`, rebindable). Past the last hunk, `]` moves to the
+first change of the next file, and `[` before the first one to the last change of the previous file; files without hunks (binary) are
+passed over. The step buttons [on a phone](#on-a-phone) do the same.
 
 ## Tests
 
@@ -474,6 +505,10 @@ and archived" state with Open in Focus versus "gone" for an unknown one; `MergeD
 successful merge goes to Source control once the agent is archived and stays when it is still live,
 `review.addComment` arguments (with `side`), removed-line threads, Send feedback, Viewed toggle; the design
 verdict under the reviewer verdict (each result, its findings, Send feedback for a mismatch, sent once).
+
+`e2e/phone-review.spec.ts` does all of [On a phone](#on-a-phone) by tapping on the built web app, up to the pull request (a stand-in
+`gh`) and the merge, and takes the pictures at 390 × 844 and 360 × 800. The web server takes no screenshots, so its design compare
+gets drawn images; `design-compare.spec.ts` has real ones.
 
 ## Comment side
 

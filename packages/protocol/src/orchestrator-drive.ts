@@ -56,6 +56,7 @@ const CARD_OPS: ReadonlySet<string> = new Set(['update_card', 'move_card', 'add_
 /** Review and merge commands on an agent's branch: Review opens on it. */
 const REVIEW_COMMANDS: ReadonlySet<string> = new Set([
   'review.addComment',
+  'review.updateComment',
   'review.deleteComment',
   'review.sendFeedback',
   'review.requestReview',
