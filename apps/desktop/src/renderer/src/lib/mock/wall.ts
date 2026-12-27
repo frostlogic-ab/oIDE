@@ -193,7 +193,12 @@ const asks = (title: string, askedAgo: number, command: string): LineSample => (
   status: 'needs-permission',
   pendingPermission: { requestId: `perm-${title}`, agentId: '', toolName: 'Bash', input: { command }, summary: `Run ${command}`, createdAt: ago(askedAgo) },
 });
-const runs = (title: string, now: string): LineSample => ({ title, status: 'running', activity: [now] });
+const runs = (title: string, now: string, subagents: string[] = []): LineSample => ({
+  title,
+  status: 'running',
+  activity: [now],
+  subagents: subagents.map((name, i) => ({ id: `${title}-${i}`, agentId: '', name, task: name, tier: 'standard', model: 'sonnet', status: 'running', startedAt: ago(3) })),
+});
 
 /** `?wall=line`: the design's sample work, in every state an agent on the line can have (landed work is archived). */
 const LINE_SAMPLES: LineSample[] = [
@@ -214,8 +219,8 @@ const LINE_SAMPLES: LineSample[] = [
   { title: 'Rewrite the slow report', status: 'rate-limited', activity: ['Comparing query plans'], rateLimitResetAt: now + 61 * MIN },
   { title: 'Set up the emulator in CI', status: 'waiting-on-job', activity: ['Bash docker buildx build --push'], jobWaitSince: ago(4) },
   { title: 'Load Monaco later', status: 'starting' },
-  runs('Retry a stalled upload', 'Editing release-upload.mjs'),
-  runs('Sign the macOS build', 'Reading notarize.ts'),
+  runs('Retry a stalled upload', 'Editing release-upload.mjs', ['Upload tests', 'Read the API docs']),
+  runs('Sign the macOS build', 'Reading notarize.ts', ['Find the signing steps', 'Notary log']),
   runs('Show Codex weekly usage', 'Editing CodexUsage.tsx'),
   runs('Apple Pay button', 'Editing WalletButton.tsx'),
   runs('Replace the UUID helper', 'Editing ids.ts'),
@@ -258,6 +263,7 @@ export function lineAgents(held = false): AgentSummary[] {
       ...sample,
       ...(sample.pendingPermission && { pendingPermission: { ...sample.pendingPermission, agentId: id } }),
       ...(sample.review && { review: { ...sample.review, agentId: id } }),
+      ...(sample.subagents && { subagents: sample.subagents.map((x) => ({ ...x, agentId: id })) }),
     });
   });
 }

@@ -1,7 +1,7 @@
 /**
  * Focus: one agent in depth (docs/wiki/raw/design/Focus.dc.html, docs/wiki/pages/screen-focus.md).
  *
- *   [Agents list 216] [Session: header · transcript · permission prompt · composer] [Inspector 300–340]
+ *   [Agents on the line 216] [Session: header · transcript · permission prompt · composer] [Inspector 300–340]
  *
  * The transcript is the agent's full event log (`agents.events`, paged backwards) plus the live
  * tail, virtualized. Selecting a subagent (route param `subagentId`) shows its own transcript:
@@ -25,13 +25,14 @@ import { copyTranscript, renameAgent, runAgain, stopSubagent, worktreeAction } f
 import { CardChangeNote, StoppedForNote } from '../../components/CardChangeNote';
 import { WorktreeRecreatedNote, archivedResumeNote } from '../../components/WorktreeRecreatedNote';
 import { BudgetNote } from '../../components/BudgetNote';
-import { AgentList } from './components/AgentList';
+import { AgentList, type AgentListGroup } from './components/AgentList';
 import { AutoBlockedBanner } from './components/AutoBlockedBanner';
 import { CompactDialog } from './components/CompactDialog';
 import { Composer } from './components/Composer';
 import { Inspector, type InspectorTab } from './components/Inspector';
 import { BackgroundCommandView, StopCommandDialog, type CommandStopState } from './components/BackgroundCommand';
 import { commandLabel, commandsByToolUse } from '../../lib/background';
+import { lineGroups } from '../../lib/line';
 import { PermissionPrompt } from './components/PermissionPrompt';
 import { QueuedGoal } from './components/QueuedGoal';
 import type { RowContext, ViewRow } from './components/rows';
@@ -40,8 +41,9 @@ import { Streaming } from './components/Streaming';
 import { SuggestedActions } from './components/SuggestedActions';
 import { isVideoExport, VIDEO_REPLY_PLACEHOLDER } from '../Wall/logic';
 import { useArchiveAgent } from '../Wall/components/VideoTakes';
+import { useWall } from '../Wall/wallState';
 import { Transcript } from './components/Transcript';
-import { DEFAULT_SLASH_COMMANDS, modeChoices, nextMode, sortAgentList, type ModeChoice } from './model/focus';
+import { DEFAULT_SLASH_COMMANDS, modeChoices, nextMode, type ModeChoice } from './model/focus';
 import { loadOlder, useFocusHistory, useTranscriptHistory } from './model/history';
 import { buildRows, eventsFor, groupByParent, reportedSlashCommands } from './model/transcript';
 
@@ -82,11 +84,13 @@ export default function FocusScreen() {
   const unknownCommand = !!agent && !!commandId && !agent.backgroundCommands.some((c) => c.id === commandId);
   const scope = useScope((s) => s.scope);
   const inScope = useAgentsInScope(scope);
-  const list = useMemo(() => {
-    const sorted = sortAgentList(inScope);
-    // The agent on screen stays listed even when it is outside the project scope.
-    return agent && !sorted.some((a) => a.id === agent.id) ? [agent, ...sorted] : sorted;
+  const groups = useMemo<AgentListGroup[]>(() => {
+    // The agent on screen stays listed even when it is outside the project scope, or not on the line (a reviewer, an archived one).
+    const onLine = lineGroups(agent && !inScope.some((a) => a.id === agent.id) ? [...inScope, agent] : inScope);
+    return agent && !onLine.some((g) => g.agents.some((a) => a.id === agent.id)) ? [{ agents: [agent] }, ...onLine] : onLine;
   }, [inScope, agent]);
+  /** What J, K and N walk: the list from top to bottom. */
+  const list = useMemo(() => groups.flatMap((g) => g.agents), [groups]);
   const projects = useProjects((s) => s.list);
   const projectName = useCallback((id: string) => nameOf(projects, id), [projects]);
   const warnAt = useSetting((s) => s.agents.contextWarnAt, undefined);
@@ -99,6 +103,10 @@ export default function FocusScreen() {
   const hasAuto = agy || codex ? true : claudeHasAuto;
   const cliLabel = agy ? 'Antigravity' : codex ? 'Codex' : 'Claude Code';
   const { replace, navigate } = useRouter.getState();
+  // The Agents screen keeps its view while Focus is open, so Back returns to the one the person left.
+  const backLabel = useWall((s) => (s.view === 'line' ? 'The line' : 'Back to wall'));
+  const back = useCallback(() => navigate('wall'), [navigate]);
+  const stops = useStops(agent);
 
   useEffect(() => {
     if ((unknownSub || unknownCommand) && agentId) replace('focus', { agentId });
@@ -112,7 +120,8 @@ export default function FocusScreen() {
     mode: useShortcutLabel('agent.cycleMode'),
   };
 
-  const go = useCallback((a: AgentSummary | undefined) => a && replace('focus', { agentId: a.id }), [replace]);
+  const selectAgent = useCallback((id: string) => replace('focus', { agentId: id }), [replace]);
+  const go = (a: AgentSummary | undefined) => a && selectAgent(a.id);
   const selectSub = useCallback((id: string | undefined) => agentId && replace('focus', id ? { agentId, subagentId: id } : { agentId }), [agentId, replace]);
   const selectCommand = useCallback((id: string) => agentId && replace('focus', { agentId, commandId: id }), [agentId, replace]);
 
@@ -135,7 +144,7 @@ export default function FocusScreen() {
     'agent.next': () => go(stepAgent(list, agentId, 1)),
     'agent.prev': () => go(stepAgent(list, agentId, -1)),
     'agent.nextNeedsYou': () => go(nextNeedsYou(list, agentId)),
-    'view.back': () => navigate('wall'),
+    'view.back': back,
     // Shift+Tab cycles the mode only when nothing has focus; otherwise it moves focus back as usual.
     // In the composer it is handled by the composer itself (as in the CLI).
     'agent.cycleMode': () => {
@@ -153,8 +162,8 @@ export default function FocusScreen() {
         title={agentId ? 'This agent is gone' : 'No agent selected'}
         description="Pick an agent on the wall to see it in depth."
         action={
-          <Button variant="primary" size={32} onClick={() => navigate('wall')}>
-            Back to wall
+          <Button variant="primary" size={32} onClick={back}>
+            {backLabel}
           </Button>
         }
         className="flex-1"
@@ -162,38 +171,124 @@ export default function FocusScreen() {
     );
   }
 
+  const openSub = unknownSub || commandId ? undefined : subagentId;
+  const openCommand = unknownCommand ? undefined : commandId;
   return (
-    <FocusBody
-      key={agent.id}
-      agent={agent}
-      subagentId={unknownSub || commandId ? undefined : subagentId}
-      commandId={unknownCommand ? undefined : commandId}
-      list={list}
-      projectName={projectName}
-      warnAt={warnAt}
-      dangerAt={dangerAt}
-      labels={labels}
-      onSelectAgent={(id) => replace('focus', { agentId: id })}
-      onSelectSub={selectSub}
-      onSelectCommand={selectCommand}
-      onBack={() => navigate('wall')}
-      onCycleMode={cycleMode}
-      modes={modes}
-      onSetMode={setMode}
-    />
+    <>
+      {/* Outside the body, which starts afresh per agent: the list keeps its scroll position and its keyboard focus. */}
+      <AgentList
+        groups={groups}
+        currentId={agent.id}
+        subagentId={openSub}
+        commandId={openCommand}
+        backLabel={backLabel}
+        onBack={back}
+        onSelect={selectAgent}
+        onSelectSubagent={selectSub}
+        onStopSubagent={stops.stopSub}
+        stopRequested={stops.stopRequested}
+        onSelectCommand={selectCommand}
+        onStopCommand={stops.askStopCommand}
+        labels={labels}
+      />
+      <FocusBody
+        key={agent.id}
+        agent={agent}
+        subagentId={openSub}
+        commandId={openCommand}
+        stops={stops}
+        projectName={projectName}
+        warnAt={warnAt}
+        dangerAt={dangerAt}
+        labels={labels}
+        onSelectSub={selectSub}
+        onSelectCommand={selectCommand}
+        onBack={back}
+        onCycleMode={cycleMode}
+        modes={modes}
+        onSetMode={setMode}
+      />
+    </>
   );
+}
+
+/** Stops of the open agent's subagents and background commands (ADR 0054), asked from the list, the headers or the Inspector. */
+interface Stops {
+  /** Subagents a stop was already sent to. */
+  stopRequested: ReadonlySet<string>;
+  stopSub(subagentId: string): void;
+  /** The command waiting on "Stop this command?", and each Stop's state. */
+  confirmStop: string | null;
+  commandStops: Readonly<Record<string, CommandStopState>>;
+  askStopCommand(commandId: string): void;
+  cancelStopCommand(): void;
+  stopCommand(): void;
+}
+
+const NO_STOPS = { stopRequested: new Set<string>(), confirmStop: null, commandStops: {} } satisfies Pick<Stops, 'stopRequested' | 'confirmStop' | 'commandStops'>;
+
+function useStops(agent: AgentSummary | undefined): Stops {
+  const [state, setState] = useState<Pick<Stops, 'stopRequested' | 'confirmStop' | 'commandStops'>>(NO_STOPS);
+  const agentId = agent?.id;
+  // Another agent starts afresh; reset while rendering, so its first paint never shows the last one's dialog.
+  const [of, setOf] = useState(agentId);
+  if (of !== agentId) {
+    setOf(agentId);
+    setState(NO_STOPS);
+  }
+
+  const stopSub = (id: string) => {
+    if (!agent) return;
+    setState((s) => ({ ...s, stopRequested: new Set([...s.stopRequested, id]) }));
+    void stopSubagent(agent.id, { id, name: agent.subagents.find((x) => x.id === id)?.name }).then((ok) => {
+      if (!ok) setState((s) => ({ ...s, stopRequested: new Set([...s.stopRequested].filter((x) => x !== id)) }));
+    });
+  };
+
+  const stopCommand = () => {
+    const id = state.confirmStop;
+    setState((s) => ({ ...s, confirmStop: null }));
+    if (!id || !agent) return;
+    const name = commandLabel(agent.backgroundCommands.find((c) => c.id === id) ?? { command: 'the command' });
+    const done = (stop: CommandStopState) => setState((s) => ({ ...s, commandStops: { ...s.commandStops, [id]: stop } }));
+    done({ pending: true });
+    oide.invoke('agents.stopBackgroundCommand', { agentId: agent.id, commandId: id }).then(
+      (r) => {
+        if (r.outcome === 'failed') {
+          const error = r.message ?? 'The CLI did not stop it; it is still running.';
+          done({ error });
+          toast(`Could not stop ${name}: ${error}`, 'error');
+        } else {
+          done({});
+          toast(r.outcome === 'already_ended' ? `${name} had already ended.` : `Stopped ${name}. The agent keeps running.`, 'info');
+        }
+      },
+      (err: unknown) => {
+        const error = ipcErrorMessage(err);
+        done({ error });
+        toast(`Could not stop ${name}: ${error}`, 'error');
+      },
+    );
+  };
+
+  return {
+    ...state,
+    stopSub,
+    stopCommand,
+    askStopCommand: (confirmStop) => setState((s) => ({ ...s, confirmStop })),
+    cancelStopCommand: () => setState((s) => ({ ...s, confirmStop: null })),
+  };
 }
 
 interface BodyProps {
   agent: AgentSummary;
   subagentId?: string;
   commandId?: string;
-  list: AgentSummary[];
+  stops: Stops;
   projectName(id: string): string;
   warnAt?: number;
   dangerAt?: number;
   labels: { next: string; prev: string; needs: string; back: string; mode: string };
-  onSelectAgent(id: string): void;
   onSelectSub(id: string | undefined): void;
   onSelectCommand(id: string): void;
   onBack(): void;
@@ -202,7 +297,7 @@ interface BodyProps {
   onSetMode(mode: PermissionMode): void;
 }
 
-function FocusBody({ agent, subagentId, commandId, list, projectName, warnAt, dangerAt, labels, onSelectAgent, onSelectSub, onSelectCommand, onBack, onCycleMode, modes, onSetMode }: BodyProps) {
+function FocusBody({ agent, subagentId, commandId, stops, projectName, warnAt, dangerAt, labels, onSelectSub, onSelectCommand, onBack, onCycleMode, modes, onSetMode }: BodyProps) {
   useTranscriptHistory(agent.id);
   const projectTrusted = useProjects((s) => s.list.find((p) => p.id === agent.projectId)?.trusted);
   const events = useFocusHistory((s) => s.events);
@@ -213,10 +308,7 @@ function FocusBody({ agent, subagentId, commandId, list, projectName, warnAt, da
   const [compactOpen, setCompactOpen] = useState(false);
   // A video export session asks before it closes and says where its takes stay (ADR 0052).
   const { archive: archiveVideoOrAgent, dialog: archiveDialog } = useArchiveAgent(agent);
-  const [stopRequested, setStopRequested] = useState<ReadonlySet<string>>(new Set());
-  // Background commands (ADR 0054): the one waiting on "Stop this command?", and each Stop's state.
-  const [confirmStop, setConfirmStop] = useState<string | null>(null);
-  const [commandStops, setCommandStops] = useState<Readonly<Record<string, CommandStopState>>>({});
+  const { stopRequested, stopSub, confirmStop, commandStops } = stops;
   const command = commandId ? agent.backgroundCommands.find((c) => c.id === commandId) : undefined;
   const commandStarter = command?.subagentId ? agent.subagents.find((s) => s.id === command.subagentId) : undefined;
   // Only the launch ids matter to the transcript rows: a new output tail must not re-render them.
@@ -283,39 +375,6 @@ function FocusBody({ agent, subagentId, commandId, list, projectName, warnAt, da
     );
   };
   const act = (cmd: 'agents.pause' | 'agents.resume' | 'agents.stop') => oide.invoke(cmd, { agentId: agent.id }).catch((err: unknown) => toast(ipcErrorMessage(err), 'error'));
-  const stopSub = (id: string) => {
-    setStopRequested((s) => new Set([...s, id]));
-    void stopSubagent(agent.id, { id, name: subs[id]?.name }).then((ok) => {
-      if (!ok) setStopRequested((s) => new Set([...s].filter((x) => x !== id)));
-    });
-  };
-
-  const doStopCommand = () => {
-    const id = confirmStop;
-    setConfirmStop(null);
-    if (!id) return;
-    const name = commandLabel(agent.backgroundCommands.find((c) => c.id === id) ?? { command: 'the command' });
-    const done = (state: CommandStopState) => setCommandStops((s) => ({ ...s, [id]: state }));
-    done({ pending: true });
-    oide.invoke('agents.stopBackgroundCommand', { agentId: agent.id, commandId: id }).then(
-      (r) => {
-        if (r.outcome === 'failed') {
-          const error = r.message ?? 'The CLI did not stop it; it is still running.';
-          done({ error });
-          toast(`Could not stop ${name}: ${error}`, 'error');
-        } else {
-          done({});
-          toast(r.outcome === 'already_ended' ? `${name} had already ended.` : `Stopped ${name}. The agent keeps running.`, 'info');
-        }
-      },
-      (err: unknown) => {
-        const error = ipcErrorMessage(err);
-        done({ error });
-        toast(`Could not stop ${name}: ${error}`, 'error');
-      },
-    );
-  };
-
   const readOnly = Boolean(agent.archived);
   const pendingSub = pending?.subagentId ? subs[pending.subagentId] : undefined;
   const queued = agent.status === 'queued';
@@ -324,26 +383,10 @@ function FocusBody({ agent, subagentId, commandId, list, projectName, warnAt, da
 
   return (
     <>
-      <AgentList
-        agents={list}
-        currentId={agent.id}
-        subagentId={sub ? sub.id : undefined}
-        commandId={command?.id}
-        projectName={projectName}
-        warnAt={warnAt}
-        dangerAt={dangerAt}
-        onBack={onBack}
-        onSelect={onSelectAgent}
-        onSelectSubagent={onSelectSub}
-        onStopSubagent={stopSub}
-        stopRequested={stopRequested}
-        onSelectCommand={onSelectCommand}
-        labels={labels}
-      />
       {/* A size container: the header and the permission prompt adapt to the session width. */}
       <main className="@container flex-1 min-w-[360px] min-h-0 flex flex-col" aria-label={command ? `Background command ${commandLabel(command)}` : sub ? `Subagent ${sub.name}` : agent.title}>
         {command ? (
-          <BackgroundCommandView agent={agent} command={command} startedBy={commandStarter} stop={commandStops[command.id]} onLead={() => onSelectSub(undefined)} onStop={() => setConfirmStop(command.id)} />
+          <BackgroundCommandView agent={agent} command={command} startedBy={commandStarter} stop={commandStops[command.id]} onLead={() => onSelectSub(undefined)} onStop={() => stops.askStopCommand(command.id)} />
         ) : sub ? (
           <SubagentHeader agent={agent} sub={sub} now={now} onLead={() => onSelectSub(undefined)} onStop={() => stopSub(sub.id)} stopRequested={stopRequested.has(sub.id)} />
         ) : (
@@ -446,9 +489,9 @@ function FocusBody({ agent, subagentId, commandId, list, projectName, warnAt, da
         onStopSubagent={stopSub}
         commandStops={commandStops}
         onOpenCommand={onSelectCommand}
-        onStopCommand={(id) => setConfirmStop(id)}
+        onStopCommand={stops.askStopCommand}
       />
-      <StopCommandDialog command={confirmStop ? agent.backgroundCommands.find((c) => c.id === confirmStop) : undefined} onCancel={() => setConfirmStop(null)} onConfirm={doStopCommand} />
+      <StopCommandDialog command={confirmStop ? agent.backgroundCommands.find((c) => c.id === confirmStop) : undefined} onCancel={stops.cancelStopCommand} onConfirm={stops.stopCommand} />
       {archiveDialog}
       <CompactDialog open={compactOpen} agentName={agent.title} used={used} warnAt={warnAt} dangerAt={dangerAt} onCancel={() => setCompactOpen(false)} onConfirm={doCompact} />
     </>

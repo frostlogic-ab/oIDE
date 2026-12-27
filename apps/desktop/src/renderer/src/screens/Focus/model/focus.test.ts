@@ -1,10 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { AgentEvent, AgentSummary, type AgentEventDraft } from '@oide/protocol';
-import { agentListLine, agentRank, composeMessage, modeChoices, nextMode, permissionCopy, sortAgentList, subagentStatusText, subagentSummary, subagentTokenShare, timeline, toolCallTarget, worktreeRelativePath } from './focus';
+import { AgentEvent, type AgentEventDraft } from '@oide/protocol';
+import { composeMessage, modeChoices, nextMode, permissionCopy, subagentStatusText, subagentSummary, subagentTokenShare, timeline, toolCallTarget, worktreeRelativePath } from './focus';
 import { mergeOlder, mergeTail } from './history';
-
-const agent = (over: Partial<AgentSummary> & { id: string }) =>
-  AgentSummary.parse({ projectId: 'p', title: over.id, status: 'running', mode: 'auto', model: 'opus', createdAt: 0, updatedAt: 0, ...over });
 
 describe('composer → UserMessage shapes', () => {
   it('sends plain text', () => {
@@ -71,35 +68,6 @@ describe('mode menu (modeChoices)', () => {
   });
   it('drops Auto when the CLI lacks it', () => {
     expect(modeChoices({ hasAuto: false }).map((c) => c.mode)).not.toContain('auto');
-  });
-});
-
-describe('agent list', () => {
-  it('puts permission prompts first, then other needs-you, review, running', () => {
-    const list = sortAgentList([
-      agent({ id: 'run' }),
-      agent({ id: 'review', status: 'ready-for-review' }),
-      agent({ id: 'ended', status: 'turn-ended' }),
-      agent({ id: 'question', status: 'has-question' }),
-      agent({ id: 'perm', status: 'needs-permission' }),
-      agent({ id: 'stopped', status: 'stopped' }),
-    ]);
-    expect(list.map((a) => a.id)).toEqual(['perm', 'question', 'review', 'ended', 'run', 'stopped']);
-  });
-  it('describes each agent in one line', () => {
-    expect(agentListLine(agent({ id: 'q', status: 'has-question' }))).toMatchObject({ text: 'Has a question', tone: 'warn' });
-    expect(agentListLine(agent({ id: 'e', status: 'turn-ended' }))).toMatchObject({ text: 'Turn ended', tone: 'dim' });
-    const running = agent({ id: 'r', activity: ['Bash pnpm build', '⎿ built 48 pages'], subagents: [{ id: 's', agentId: 'r', name: 'x', task: 't', status: 'running' }] });
-    expect(agentListLine(running)).toMatchObject({ text: 'Bash pnpm build · 1 sub', mono: true });
-  });
-  it('names the job an agent waits on, in the dim tone, and ranks it with the running ones', () => {
-    const command = { id: 'c', agentId: 'j', toolUseId: 't', command: 'pnpm publish', startedAt: 0 };
-    const job = agent({ id: 'j', status: 'waiting-on-job', backgroundCommands: [{ ...command, id: 'old', description: 'Lint', status: 'done' }, { ...command, description: 'Publish the emulator image', status: 'running' }] });
-    expect(agentListLine(job)).toEqual({ text: 'Waiting on Publish the emulator image', tone: 'dim', mono: false });
-    // The tracker did not see what started it: how long it has waited instead of a name.
-    const unnamed = agent({ id: 'u', status: 'waiting-on-job', jobWaitSince: 1_000 });
-    expect(agentListLine(unnamed, 71_000)).toEqual({ text: 'Waiting on a background job · 1m 10s', tone: 'dim', mono: false });
-    expect(agentRank(job)).toBe(agentRank(agent({ id: 'r', status: 'running' })));
   });
 });
 
