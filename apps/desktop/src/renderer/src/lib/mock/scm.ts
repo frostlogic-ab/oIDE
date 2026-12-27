@@ -916,6 +916,12 @@ export function createScmHandlers({ agents, emit, fallbackDiffs = {}, archived, 
       state.comments.push(c);
       return c;
     },
+    'review.updateComment': ({ commentId, body }) => {
+      const c = state.comments.find((x) => x.id === commentId && !x.sent && x.author !== 'reviewer');
+      if (!c) throw new Error('[not_found] This comment was already sent or deleted.');
+      c.body = body;
+      return { ...c };
+    },
     'review.deleteComment': ({ commentId }) => {
       state.comments = state.comments.filter((c) => c.id !== commentId);
       return { ok: true as const };

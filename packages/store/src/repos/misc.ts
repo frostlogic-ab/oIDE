@@ -208,6 +208,12 @@ export class ReviewRepo {
     return this.d.transaction(() => findings.map((f, i) => this.addComment({ agentId, ...f, author: 'reviewer' }, now + i)));
   }
 
+  /** The person rewords a comment of theirs that is not sent yet; undefined when there is no such comment. */
+  updateComment(id: string, body: string): ReviewComment | undefined {
+    const row = this.d.db.prepare("UPDATE review_comments SET body = ? WHERE id = ? AND sent = 0 AND author != 'reviewer' RETURNING *").get(body, id) as Row | undefined;
+    return row && toComment(row);
+  }
+
   deleteComment(id: string): boolean {
     return this.d.db.prepare('DELETE FROM review_comments WHERE id = ?').run(id).changes > 0;
   }

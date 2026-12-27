@@ -289,6 +289,45 @@ describe('ResizableAside', () => {
   });
 });
 
+describe('ResizableAside with `part`', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('on a phone it fills the screen while shown, else it is hidden and stays mounted; elsewhere it is the panel it was', () => {
+    let phone = true;
+    const listeners = new Set<() => void>();
+    vi.stubGlobal('matchMedia', () => ({
+      get matches() {
+        return phone;
+      },
+      addEventListener: (_: string, fn: () => void) => listeners.add(fn),
+      removeEventListener: (_: string, fn: () => void) => listeners.delete(fn),
+    }));
+    const ui = (shown: boolean) => (
+      <ResizableAside panel={right} aria-label="Inspector" className="p-4" part={{ shown }}>
+        <textarea aria-label="Draft" />
+      </ResizableAside>
+    );
+    const { rerender } = render(ui(true));
+    const aside = screen.getByRole('complementary', { name: 'Inspector' });
+    const draft = screen.getByLabelText('Draft');
+    expect(aside.className).toContain('absolute inset-0');
+    expect(aside.style.width).toBe('');
+    expect(screen.queryByRole('separator')).toBeNull();
+    rerender(ui(false));
+    expect(screen.queryByRole('complementary')).toBeNull();
+    expect(draft.isConnected).toBe(true);
+    act(() => {
+      phone = false;
+      listeners.forEach((fn) => fn());
+    });
+    expect(screen.getByRole('complementary', { name: 'Inspector' })).toBe(aside);
+    expect(aside.className).toBe('p-4');
+    expect(aside.style.width).not.toBe('');
+    expect(screen.getByRole('separator')).toBeTruthy();
+    expect(screen.getByLabelText('Draft')).toBe(draft);
+  });
+});
+
 describe('ResizableAside with `sheet`', () => {
   let phone = true;
   const listeners = new Set<() => void>();

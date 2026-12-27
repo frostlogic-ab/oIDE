@@ -751,3 +751,25 @@ describe('SummaryPanel: work pushed to a pull request opened before the agent', 
     expect(screen.queryByRole('button', { name: /^Merge into / })).toBeNull();
   });
 });
+
+describe('SummaryPanel on a phone', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('keeps Send feedback, Open pull request and Merge outside the part that scrolls', async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} }));
+    await setupMockApp();
+    const agent = useAgents.getState().byId['a-webhook']!;
+    const props = { agent, comments: [comment('c1')], onSendFeedback: async () => {}, onJump: () => {} };
+    const { rerender } = render(<SummaryPanel {...props} />);
+    const actions = screen.getByRole('group', { name: 'Decide' });
+    expect(within(actions).getAllByRole('button').map((b) => b.textContent).sort()).toEqual(['Merge into main', 'Open pull request', 'Send 1 comment to agent']);
+    const scrolls = actions.previousElementSibling!;
+    expect(scrolls.className).toContain('phone:overflow-y-auto');
+    expect(scrolls.contains(screen.getByText('Tests · 18 passed'))).toBe(true);
+    expect(scrolls.contains(screen.getByRole('heading', { name: 'Your feedback · 1 comment' }))).toBe(true);
+    // Another part of Review shows: hidden, and still mounted.
+    rerender(<SummaryPanel {...props} shown={false} />);
+    expect(screen.queryByRole('group', { name: 'Decide' })).toBeNull();
+    expect(actions.isConnected).toBe(true);
+  });
+});

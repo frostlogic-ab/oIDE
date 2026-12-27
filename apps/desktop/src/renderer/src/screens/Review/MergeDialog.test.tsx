@@ -287,3 +287,32 @@ describe('merge confirmation: work that is not Verified', () => {
     await waitFor(() => expect(within(none).getByRole('note', { name: 'Checks' }).textContent).toBe('This project has no checks.'));
   });
 });
+
+describe('merge dialog on a phone', () => {
+  it('conflicted files wrap instead of being cut off, in a list that scrolls inside itself', () => {
+    const files = ['apps/desktop/src/renderer/src/screens/Review/a-file-with-a-very-long-name.test.tsx'];
+    render(
+      <MergeDialog
+        state={{ step: 'confirm', conflicts: [] }}
+        agentTitle="Retry"
+        branch="oide/retry"
+        target="main"
+        prediction={prediction({ status: 'conflicts', files })}
+        predicting={false}
+        resolving={false}
+        sensitiveFiles={[]}
+        gate={{ verification: verification({}), checksRun: undefined, projectChecks: 'declared', changedSinceVerified: false }}
+        onClose={() => {}}
+        onMerge={() => {}}
+        onAsk={() => {}}
+        onHandOff={() => {}}
+      />,
+    );
+    const list = screen.getByRole('list', { name: 'Conflicted files' });
+    expect(list.className).toContain('overflow-auto');
+    expect(within(list).getByText(files[0]!).className).toContain('phone:whitespace-normal');
+    // The actions are the dialog's footer, which never scrolls away.
+    const body = list.closest('.overflow-y-auto')!;
+    for (const name of ['Cancel', 'Merge anyway', 'Ask agent to resolve']) expect(body.contains(screen.getByRole('button', { name }))).toBe(false);
+  });
+});

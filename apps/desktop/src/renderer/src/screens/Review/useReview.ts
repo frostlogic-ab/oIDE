@@ -58,6 +58,11 @@ export function useReview(agentId: string | undefined) {
     [agentId],
   );
 
+  const updateComment = useCallback(async (commentId: string, body: string) => {
+    const c = await oide.invoke('review.updateComment', { commentId, body });
+    setComments((prev) => prev.map((x) => (x.id === c.id ? c : x)));
+  }, []);
+
   const deleteComment = useCallback(async (commentId: string) => {
     await oide.invoke('review.deleteComment', { commentId });
     setComments((prev) => prev.filter((c) => c.id !== commentId));
@@ -87,5 +92,5 @@ export function useReview(agentId: string | undefined) {
     setComments((prev) => prev.map((c) => ({ ...c, sent: true })));
   }, [agentId]);
 
-  return { files, comments, viewed, loading, loadedFor, error, reload, addComment, deleteComment, toggleViewed, sendFeedback };
+  return { files, comments, viewed, loading, loadedFor, error, reload, addComment, updateComment, deleteComment, toggleViewed, sendFeedback };
 }

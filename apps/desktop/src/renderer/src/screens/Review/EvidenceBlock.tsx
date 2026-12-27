@@ -108,7 +108,7 @@ export function EvidenceBlock({ agent }: { agent: AgentSummary }) {
                   type="button"
                   aria-label={`Compare with design: ${name}`}
                   onClick={() => setComparing(i)}
-                  className="self-start inline-flex items-center h-[24px] px-2 rounded-[6px] border border-line-3 bg-transparent text-[11.5px] text-ink-2 hover:bg-raised hover:text-ink"
+                  className="self-start inline-flex items-center h-[24px] px-2 rounded-[6px] border border-line-3 bg-transparent text-[11.5px] text-ink-2 hover:bg-raised hover:text-ink touch:min-h-11"
                 >
                   Compare with design
                 </button>
