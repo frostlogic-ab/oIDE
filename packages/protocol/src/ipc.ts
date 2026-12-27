@@ -1225,10 +1225,11 @@ export const Commands = {
    * card is in the queue). `seen` is the `cardContentHash` of the card as the user read it: `conflict`
    * when it changed since. Sends `artifacts.changed` with `change: 'approval'`. `ready` (Approve as it is, ADR 0057):
    * on a card triage sent back to the person, the person approves it as it is and gives it the verdict `ready`, so
-   * Autopilot may start it without another triage round.
+   * Autopilot may start it without another triage round. `via`: where the person approved it (the card's panel, its menu
+   * or the Approve cards list), for telemetry only.
    */
   'artifacts.boardApprove': cmd(
-    z.object({ id: Id, cardId: z.string().min(1).max(64), seen: ContentHash, ready: z.literal(true).optional() }),
+    z.object({ id: Id, cardId: z.string().min(1).max(64), seen: ContentHash, ready: z.literal(true).optional(), via: z.enum(['button', 'menu', 'list']).optional() }),
     z.object({ at: z.number() }),
   ),
   /**
