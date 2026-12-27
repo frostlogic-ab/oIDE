@@ -242,6 +242,26 @@ stopped for its card, worktree recreated, queued goal) stay above it.
 its box when it is disabled), unless the person already moved on. Y and D pressed outside the card leave the focus where it
 is: N and J then still go on to the next agent instead of typing into the field. Telemetry: `focus_ask_answered { ask, agents }`.
 
+## Writing and answering on a phone
+
+In a window under 700px ([phone](phone.md)) and by touch. With a mouse in a wide window nothing differs.
+
+- **The message box** goes from one edge of the session to the other: the text on a row of its own (at least 300px wide at
+  360px, up to 30% of the visible height, then it scrolls), then Attach file, Photo from this device (web mode), Sketch,
+  Attach artifact and Send. These are the same two rows as the Artifacts panel's `compact` composer. It is `sticky` at the
+  lower edge, so when the keyboard leaves too little room the session scrolls under it and Send stays in view.
+- **Enter on touch adds a line** and Send sends (`lib/enterKey.ts` `enterSends`; the Artifacts panel too). It follows the
+  pointer, not the width: with a mouse Enter sends in a narrow window as well. On a phone with a keyboard connected,
+  Ctrl/Cmd+Enter sends.
+- **What it asks** (`components/phoneDock.ts` `usePhoneDock`) is scrolled into view right above the message box when it comes
+  and when the keyboard opens or closes. A long command, goal or plan scrolls inside the card (20% or 30% of the visible
+  height), so the buttons stay in view; Deny sits beside Allow once and Always goes under them. A question form scrolls
+  above its Skip and Send answer; the options and Other are 44px high. Toasts sit above the ask and the message box
+  (`--toast-lift`).
+- **The `/` menu and the artifact picker** take the width of the session and only the height above the message box
+  (`lib/roomAbove.ts` `useRoomAbove`); rows are 44px. By touch the picker does not put the focus in its filter: that would
+  open the keyboard over the list.
+
 ## Header extras
 
 Added 2026-11-29 (`screens/Focus/actions.ts`, `model/exportMarkdown.ts`):
@@ -444,6 +464,10 @@ Focus composer, Wall question reply and Spawn's goal share `components/Attachmen
   (paperclip): `dialog.pickFiles`, the native multi-file picker. **Sketch** (pencil, next to it): draw in an
   Excalidraw canvas and attach the drawing as `sketch.png`; its tray chip has **Edit sketch** to reopen
   the drawing (see [Sketch](screen-artifacts.md#sketch)).
+- **Photo from this device** (web mode only, beside Attach file wherever that is): a real file input for PNG, JPEG, GIF and
+  WebP, the phone's camera included. Attach file shows the server's files there. The images take the way of a pasted one
+  (`addFiles(files, 'photos')`), with its limits; anything else is refused with the reason, never sent through preload.
+  The input names the four types, so an iPhone is asked for JPEG instead of HEIC.
 - Chips: thumbnail (images) or file icon, name (truncated; full name and path in the tooltip), size, remove
   button. Clicking an image's thumbnail opens it at full size in `ImagePreviewDialog` (portaled; Esc closes only
   the preview, so the Spawn dialog under it stays open). The same dialog opens sent images in the transcript. Limits, checked here and again in main: images at most 5 MB each and 20 MB together, files at most
@@ -540,7 +564,8 @@ menu, and a right-click over selected text left to the native menu; `model/focus
 pick, and gives the focus back to its button; Esc leaves Focus only after that; nothing opens in a wide window; Y and D under an open panel; the shell's focus and F6.
 
 Slash menu and attachments: `lib/slash.test.ts` (grouping, labels, scoring, filter order),
-`components/Attachments.test.tsx` (pending image preview from the tray and the Spawn context row),
+`components/Attachments.test.tsx` (pending image preview from the tray and the Spawn context row; Photo from this device: web
+mode only, types, refusals),
 `components/SlashMenu.test.tsx` (~100 commands, rows, ARIA, filter and count, arrows/Page/Home/End with scroll
 into view, Enter/Tab insert, Esc, hover and click), `Focus.test.tsx` (pasted screenshot sent as an image
 attachment, 5 MB refusal, Attach file), `main/services/attachments.test.ts` (picked or worktree paths only, image
@@ -548,6 +573,11 @@ sniffing and limits, copies and `info/exclude`), agent-core `messages.test.ts` (
 `supervisor.test.ts` (images through fake-claude, Spawn files materialized, stored spec without attachments),
 `e2e/attachments.spec.ts` (paste in the real app: fake-claude's stdin has the image block; thumbnail and dialog
 in the transcript).
+
+On a phone: `e2e/phone-focus.spec.ts` (built web server, 390 and 360px, touch, and 420px high for the keyboard): the message
+box and Enter, a photo that reaches the CLI and two refused files, Sketch drawn with a finger, the `/` menu and the picker, a
+permission with a long command and a question with four options and Other. `Composer.test.tsx`, `ArtifactPicker.test.tsx`,
+`SlashMenu.test.tsx`, `SketchDialog.test.tsx` and `QuestionPrompt.test.tsx` have the same by unit (`lib/mediaTestHelper.ts`).
 
 The Details tab: `components/Inspector.test.tsx` (sections and tabs in order, an agent with and without a card, the
 Board row opening the card, a board that cannot be read or is deleted, the other CLIs' names, unknown context, to-do

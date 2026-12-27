@@ -635,7 +635,7 @@ function ReplyBox({ agent, children }: { agent: AgentSummary; children?: ReactNo
         onPaste={atts.onPaste}
         placeholder={atts.dragging ? 'Drop to attach' : isVideoExport(agent) ? VIDEO_REPLY_PLACEHOLDER : 'Reply…'}
         autoComplete="off"
-        className={`flex-1 min-w-0 h-7 px-2.5 rounded-sm border bg-chrome text-ink text-[12px] outline-none placeholder:text-ink-3 ${amber ? 'focus:border-warn' : 'focus:border-accent'} ${atts.dragging ? (amber ? 'border-warn' : 'border-accent') : amber ? 'border-warn-line' : 'border-line-3'}`}
+        className={`flex-1 phone:basis-full min-w-0 h-7 touch:h-11 px-2.5 rounded-sm border bg-chrome text-ink text-[12px] outline-none placeholder:text-ink-3 ${amber ? 'focus:border-warn' : 'focus:border-accent'} ${atts.dragging ? (amber ? 'border-warn' : 'border-accent') : amber ? 'border-warn-line' : 'border-line-3'}`}
       />
       <AttachFileButton state={atts} size={28} />
       <SketchButton state={atts} surface="wall" size={28} />

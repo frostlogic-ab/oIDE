@@ -114,7 +114,7 @@ function ToolPermissionPrompt({ agentId, request, projectName, subagentName, onV
           {subagentName ? (
             <>
               Subagent{' '}
-              <button type="button" onClick={onViewSubagent} className="border-0 bg-transparent p-0 text-warn font-semibold text-[13px] underline">
+              <button type="button" onClick={onViewSubagent} className="border-0 bg-transparent p-0 text-warn font-semibold text-[13px] underline touch:relative touch:after:absolute touch:after:-inset-3.5">
                 {subagentName}
               </button>{' '}
               {verb}
@@ -126,7 +126,7 @@ function ToolPermissionPrompt({ agentId, request, projectName, subagentName, onV
         {plan ? (
           planText !== undefined && (
             // The whole plan, scrollable: what is approved is what was shown.
-            <div tabIndex={0} aria-label="Plan" className="mt-1 max-h-64 overflow-auto rounded-md border border-warn-line bg-card px-3 py-2 text-[12.5px] text-ink">
+            <div tabIndex={0} aria-label="Plan" className="mt-1 max-h-64 phone:max-h-[calc(var(--app-height)*0.3)] overflow-auto rounded-md border border-warn-line bg-card px-3 py-2 text-[12.5px] text-ink">
               <Markdown text={planText} />
             </div>
           )
@@ -142,14 +142,14 @@ function ToolPermissionPrompt({ agentId, request, projectName, subagentName, onV
             </dl>
             {body !== undefined && (
               // The whole text (an agent's goal can be long): scroll, never cut, so what is allowed is what was shown.
-              <pre tabIndex={0} aria-label="Goal" className="m-0 mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-md border border-warn-line bg-card px-2 py-1.5 font-mono text-[12px] text-ink">
+              <pre tabIndex={0} aria-label="Goal" className="m-0 mt-1 max-h-40 phone:max-h-[calc(var(--app-height)*0.2)] overflow-auto whitespace-pre-wrap break-words rounded-md border border-warn-line bg-card px-2 py-1.5 font-mono text-[12px] text-ink">
                 {body}
               </pre>
             )}
           </>
         ) : (
           // All of it, line breaks included: scroll, never cut, so what is allowed is what was shown.
-          <code tabIndex={0} aria-label="What it asks for" className="block max-h-40 overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere] font-mono text-[12px] text-warn">
+          <code tabIndex={0} aria-label="What it asks for" className="block max-h-40 phone:max-h-[calc(var(--app-height)*0.2)] overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere] font-mono text-[12px] text-warn">
             {everyone?.target ?? detail}
           </code>
         )}
@@ -195,13 +195,15 @@ function ToolPermissionPrompt({ agentId, request, projectName, subagentName, onV
           size={32}
           disabled={busy || !request.suggestedRule}
           onClick={() => answer('always')}
+          // On a phone Deny sits beside Allow once and this one under them; a long project name is cut, never the button.
+          className="max-w-full phone:order-last"
           title={
             request.suggestedRule
               ? `Allows it now and from now on: saves the rule ${request.suggestedRule} to .oide/permissions.json`
               : 'No rule can be saved for this request: allow it once or deny it'
           }
         >
-          Always in {projectName}
+          <span className="min-w-0 truncate">Always in {projectName}</span>
         </Button>
       )}
       <Button variant="warn-outline" size={32} kbd={denyKey || undefined} disabled={busy} onClick={() => answer('deny')}>

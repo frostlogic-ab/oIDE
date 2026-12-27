@@ -2,7 +2,7 @@ import { ATTACHMENT_LIMITS, base64Bytes, IMAGE_MEDIA_TYPES, type ImageAttachment
 
 /**
  * Attachments on prompt inputs (Focus composer, Wall reply, Spawn goal): pasted or dropped images
- * are read here (base64, never written to disk); other dropped files go through preload's
+ * and photos from the device (web mode) are read here (base64, never written to disk); other dropped files go through preload's
  * `attachDropped` (main registers their paths); Attach file uses `dialog.pickFiles`. Main checks
  * everything again on send. Limits: `ATTACHMENT_LIMITS` (images 5 MB, files 25 MB, 10 per message).
  */
@@ -44,14 +44,17 @@ export function blobBase64(blob: Blob): Promise<string> {
 
 let pasteCount = 0;
 
-/** A pasted or dropped image as an attachment. Throws with a message for the user. */
-export async function readImage(file: Blob & { name?: string }): Promise<ImageAttachment> {
+/**
+ * A pasted or dropped image, or a photo from the device, as an attachment (`what` names one without a name of its own).
+ * Throws with a message for the user.
+ */
+export async function readImage(file: Blob & { name?: string }, what: 'Pasted image' | 'Photo' = 'Pasted image'): Promise<ImageAttachment> {
   const mediaType = file.type;
   if (!isImageType(mediaType)) throw new Error(`${file.name || 'That image'}: only PNG, JPEG, GIF and WebP images can be attached.`);
-  if (file.size > ATTACHMENT_LIMITS.imageBytes) throw new Error(`${file.name || 'Pasted image'}: images can be at most ${formatSize(ATTACHMENT_LIMITS.imageBytes)} (this one is ${formatSize(file.size)}).`);
+  if (file.size > ATTACHMENT_LIMITS.imageBytes) throw new Error(`${file.name || what}: images can be at most ${formatSize(ATTACHMENT_LIMITS.imageBytes)} (this one is ${formatSize(file.size)}).`);
   const dataBase64 = await blobBase64(file);
-  // Screenshots paste as "image.png"; give them a name the chips and transcript can tell apart.
-  const name = !file.name || /^image\.(png|jpe?g|gif|webp)$/i.test(file.name) ? `Pasted image ${++pasteCount}.${mediaType.split('/')[1]!.replace('jpeg', 'jpg')}` : file.name;
+  // Screenshots paste as "image.png", an iPhone's camera gives "image.jpg"; give them a name the chips and transcript can tell apart.
+  const name = !file.name || /^image\.(png|jpe?g|gif|webp)$/i.test(file.name) ? `${what} ${++pasteCount}.${mediaType.split('/')[1]!.replace('jpeg', 'jpg')}` : file.name;
   return { kind: 'image', mediaType, dataBase64, name };
 }
 
