@@ -21,7 +21,7 @@ export const Toggle = forwardRef<HTMLButtonElement, ToggleProps>(function Toggle
       aria-checked={checked}
       disabled={disabled}
       onClick={() => onChange(!checked)}
-      className={cn('inline-flex items-center gap-2.5 border-0 bg-transparent p-0 text-[13px] text-ink disabled:opacity-50', className)}
+      className={cn('inline-flex items-center gap-2.5 border-0 bg-transparent p-0 text-[13px] text-ink disabled:opacity-50 touch:min-h-11', className)}
       {...rest}
     >
       <span
@@ -59,7 +59,7 @@ export const Checkbox = forwardRef<HTMLInputElement, CheckboxProps>(function Che
     <label
       htmlFor={inputId}
       className={cn(
-        'inline-flex gap-2 text-ink cursor-pointer',
+        'inline-flex gap-2 text-ink cursor-pointer touch:min-h-11',
         description ? 'items-start' : 'items-center',
         variant === 'pill' && 'h-[30px] px-2.5 rounded-md bg-selected text-[12.5px] gap-1.5',
         className,

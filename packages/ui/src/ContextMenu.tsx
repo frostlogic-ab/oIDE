@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { cn } from './cn.js';
 import { Icon } from './Icon.js';
 import type { MenuItem } from './Menu.js';
+import { isTouch } from './touch.js';
 
 /** A context menu entry: an item, or a divider between groups. */
 export type ContextMenuEntry = MenuItem | { id: string; separator: true };
@@ -13,7 +14,7 @@ export interface ContextMenuProps {
   items: ReadonlyArray<ContextMenuEntry>;
   /** Accessible name of the menu ("Actions for index.ts"). */
   label: string;
-  /** Called when the menu closes (after a pick, Esc, Tab, a click outside, scroll or resize). */
+  /** Called when the menu closes (after a pick, Esc, Tab, a click outside; with a mouse also after a scroll or resize). */
   onClose: () => void;
 }
 
@@ -36,14 +37,17 @@ export function ContextMenu({ at, items, label, onClose }: ContextMenuProps) {
   if (!opener.current && typeof document !== 'undefined') opener.current = document.activeElement as HTMLElement | null;
 
   // Keep the menu inside the window (open upwards / leftwards near the edges).
-  useLayoutEffect(() => {
+  const place = () => {
     const el = list.current;
     if (!el) return;
     const r = el.getBoundingClientRect();
     const left = Math.max(MARGIN, Math.min(at.x, window.innerWidth - r.width - MARGIN));
     const top = at.y + r.height + MARGIN > window.innerHeight ? Math.max(MARGIN, at.y - r.height) : at.y;
     setPos({ left, top });
-  }, [at.x, at.y, items.length]);
+  };
+  const placeRef = useRef(place);
+  placeRef.current = place;
+  useLayoutEffect(() => placeRef.current(), [at.x, at.y, items.length]);
 
   useEffect(() => {
     itemRefs.current[active]?.focus();
@@ -53,18 +57,28 @@ export function ContextMenu({ at, items, label, onClose }: ContextMenuProps) {
   closeRef.current = onClose;
   useEffect(() => {
     const close = () => closeRef.current();
-    const onDown = (e: MouseEvent) => {
+    const onDown = (e: Event) => {
       if (!list.current?.contains(e.target as Node)) close();
     };
+    // By touch, opening the menu itself resizes and scrolls the page: it takes the focus from a field, so the keyboard
+    // goes away. The menu stays then, and closes when a finger goes down outside it (the start of any scroll too).
+    const touch = isTouch();
+    const onResize = () => (touch ? placeRef.current() : close());
+    const onScroll = (e: Event) => {
+      // A menu taller than the window scrolls itself.
+      if (!touch && !(e.target instanceof Node && list.current?.contains(e.target))) close();
+    };
     document.addEventListener('mousedown', onDown, true);
-    window.addEventListener('resize', close);
+    document.addEventListener('touchstart', onDown, { capture: true, passive: true });
+    window.addEventListener('resize', onResize);
     window.addEventListener('blur', close);
-    window.addEventListener('scroll', close, true);
+    window.addEventListener('scroll', onScroll, true);
     return () => {
       document.removeEventListener('mousedown', onDown, true);
-      window.removeEventListener('resize', close);
+      document.removeEventListener('touchstart', onDown, true);
+      window.removeEventListener('resize', onResize);
       window.removeEventListener('blur', close);
-      window.removeEventListener('scroll', close, true);
+      window.removeEventListener('scroll', onScroll, true);
     };
   }, []);
 
@@ -99,7 +113,7 @@ export function ContextMenu({ at, items, label, onClose }: ContextMenuProps) {
       onKeyDown={onKey}
       onContextMenu={(e) => e.preventDefault()}
       style={{ left: pos.left, top: pos.top }}
-      className="fixed z-50 min-w-[200px] py-1 rounded-md border border-line-3 bg-card shadow-dialog"
+      className="fixed z-50 min-w-[200px] max-w-[calc(100vw-8px)] max-h-[calc(var(--app-height)-8px)] overflow-y-auto py-1 rounded-md border border-line-3 bg-card shadow-dialog"
     >
       {items.map((it, i) =>
         isSep(it) ? (
@@ -121,7 +135,7 @@ export function ContextMenu({ at, items, label, onClose }: ContextMenuProps) {
               it.onSelect();
             }}
             className={cn(
-              'w-full flex items-center gap-2 h-7 px-3 border-0 text-left text-[12.5px] cursor-pointer disabled:opacity-50 disabled:cursor-default outline-none',
+              'w-full flex items-center gap-2 h-7 px-3 border-0 text-left text-[12.5px] cursor-pointer disabled:opacity-50 disabled:cursor-default outline-none touch:h-auto touch:min-h-11',
               i === active ? 'bg-selected' : 'bg-transparent',
               it.danger ? 'text-bad' : 'text-ink',
             )}
