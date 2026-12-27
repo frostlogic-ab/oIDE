@@ -88,6 +88,18 @@ export function driveDialogLabel(command: string): string | undefined {
   return Object.hasOwn(DRIVE_DIALOG_COMMANDS, command) ? DRIVE_DIALOG_COMMANDS[command] : undefined;
 }
 
+/**
+ * True for an export that asks the person where to save it in a native dialog. It is no picker of the list above: it runs
+ * in either mode with no countdown, but not over what the person does once they took the window from a drive. A copied
+ * image asks nothing, nor does a PNG or PDF without a save dialog (`saveDialog` false: a browser downloads it).
+ */
+export function exportOpensDialog(command: string, input: unknown, saveDialog: boolean): boolean {
+  if (command === 'artifacts.exportVideo') return true;
+  if (command !== 'artifacts.export') return false;
+  const { format } = input as { format?: string };
+  return format === 'files' || (saveDialog && format !== 'clipboard');
+}
+
 /** True for a `settings.update` patch that names `orchestrator.bypassApprovals`, whatever its value and whatever else it changes. */
 function patchesBypassApprovals(i: Record<string, unknown>): boolean {
   const orchestrator = i.patch && typeof i.patch === 'object' ? (i.patch as Record<string, unknown>).orchestrator : undefined;

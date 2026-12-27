@@ -612,8 +612,10 @@ results arrive as transcript lines and spoken one-liners.
   - The window stops at once: a pulse under way ends, and a `ui.open` already on its way is dropped (`lib/uiOpen.ts`).
   - The orchestrator is told (`DriveNotice` `oide-notice`, `DRIVE_PAUSED_TEXT`): finish in the background, without checking
     with the person. `ui_open` answers `WINDOW_TAKEN_UI_OPEN_REASON`.
-  - Only a native picker is refused (`{ code: 'window-taken' }`, `PICKER_WINDOW_TAKEN_REFUSAL`), also when the person took the
-    window during its countdown: it would open over what they do.
+  - Only a command that opens a native file or folder dialog is refused (`{ code: 'window-taken' }`,
+    `PICKER_WINDOW_TAKEN_REFUSAL`), as it would open over what they do: a picker, also when the person took the window during
+    its countdown, and an export that asks where to save (`exportOpensDialog`: `artifacts.exportVideo`, `artifacts.export` but
+    not to the clipboard, nor a PNG or PDF a browser downloads), also when they took it while the window rested.
   - It lasts until **Show me again** (`resume`: the rest of the request drives, and the orchestrator is told) or the person's
     next request. The banner goes when the turn ends, but a later turn of the same request does not move the window either.
   - **Stop** or **Esc twice** (within 800 ms; `stop`) ends the drive and the running turn

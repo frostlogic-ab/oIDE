@@ -1100,6 +1100,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       // The registered command name and the outcome only: never the input or output.
       track: (props) => void ctx.telemetry?.service.track('orchestrator_invoke', props),
       drive,
+      saveDialog: () => platform.pickSavePath !== undefined,
       // A boardApply batch that would approve a card waits for the countdown (ADR 0037): checked on the board as it is.
       board: async (id) => {
         const { board } = await artifacts.readBoard(id);

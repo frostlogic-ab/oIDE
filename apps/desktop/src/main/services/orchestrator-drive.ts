@@ -15,8 +15,8 @@ import {
  * speed, and after the command ran what changed pulses. The person's input wins: after their own click, key or scroll in
  * the window (`orchestrator.drive { action: 'pause' }`) the window is theirs. It stops moving at once, the orchestrator is
  * told, and the request goes on in the background, a command that waited for the window included, until they press Show
- * me again (`resume`) or make their next request. Only a native picker is refused meanwhile: it would open over what
- * they do. Stop (or Esc twice) ends the drive and the running turn. Background mode never moves the window.
+ * me again (`resume`) or make their next request. Only a native file or folder dialog is refused meanwhile: it would open
+ * over what they do. Stop (or Esc twice) ends the drive and the running turn. Background mode never moves the window.
  *
  * In web mode one browser tab is driven for the whole drive (`hold`, drive-window.ts). When it disconnects the drive
  * ends, and the rest of the person's request runs in the background. Each request drives the tab it was asked in.
@@ -50,11 +50,11 @@ export interface DriveDeps {
   track?(props: { action: 'pause' | 'resume' | 'stop' }): void;
 }
 
-/** What a native picker is told while the person has the window: the one thing that does not go on in the background. */
+/** What a native picker or an export's save dialog is told while the person has the window: the one thing that does not go on in the background. */
 export const PICKER_WINDOW_TAKEN_REFUSAL = {
   code: 'window-taken',
   message:
-    'The picker did not open: the person is using the window, and it would open over what they do. Do the rest of their request, then say what they need to pick. It can open once they press Show me again or make a new request.',
+    'It did not run: it opens a file or folder dialog, and the person is using the window. Do the rest of their request, then say what they need to choose. It can open once they press Show me again or make a new request.',
 } as const;
 
 /** What `ui_open` answers while the person has the window. */
@@ -146,13 +146,12 @@ export class OrchestratorDriveService {
 
   /**
    * A native picker in drive mode (`DRIVE_DIALOG_COMMANDS`): the window comes forward so the person sees it and picks.
-   * Refused while the person has the window.
+   * Nothing while the person has the window: the caller refuses it (`personHasWindow`).
    */
-  dialog(): typeof PICKER_WINDOW_TAKEN_REFUSAL | undefined {
-    if (this.taken) return PICKER_WINDOW_TAKEN_REFUSAL;
+  dialog(): void {
+    if (this.taken) return;
     this.start();
     this.d.focus();
-    return undefined;
   }
 
   /** `ui_open` in `mode`: the reason the window stays (its tab is gone, the person has it, or background), else it moves. */

@@ -36,7 +36,7 @@ const windowMeta = { senderId: 1, frameUrl: 'file:///app/index.html' };
  * window's own), with the real store and artifact store; git is a stand-in that records merges. The countdown is the
  * real ConfirmationService: tests answer its pill (Cancel / Now) the way the person would.
  */
-function setup(opts: { presentation?: OrchestratorPresentation; window?: boolean } = {}) {
+function setup(opts: { presentation?: OrchestratorPresentation; window?: boolean; saveDialog?: boolean } = {}) {
   const db = openStore(':memory:');
   const project = db.projects.open(tempDir('oide-orch-repo-'), { name: 'oide' });
   const sent: Array<{ event: string; payload: unknown }> = [];
@@ -125,6 +125,7 @@ function setup(opts: { presentation?: OrchestratorPresentation; window?: boolean
     },
     confirm: (label, signal) => confirmations.confirm({ for: 'command', label, ...(signal ? { signal } : {}) }),
     bypass: () => db.settings.get().orchestrator.bypassApprovals,
+    ...(opts.saveDialog === undefined ? {} : { saveDialog: () => opts.saveDialog! }),
     track: (p) => tracked.push(p),
     ...(drive ? { drive } : {}),
     // As in core: the board as it is, and the cards a person approved.
@@ -807,6 +808,45 @@ describe('drive or background', () => {
     expect(t.dispatched).toEqual([]);
     // What is never shown to the person stays refused with its own reason.
     expect(await pick('dialog.pickCli')).toMatchObject({ ok: false, error: { code: 'forbidden' } });
+  });
+
+  it('an export that asks where to save does not run once the person has the window, before the call or while it rests', async () => {
+    const exports = [
+      { command: 'artifacts.export', input: { format: 'pdf' } },
+      { command: 'artifacts.export', input: { format: 'png' } },
+      { command: 'artifacts.export', input: { format: 'files' } },
+      { command: 'artifacts.exportVideo', input: { options: { goal: 'Show the page' } } },
+    ];
+    for (const when of ['before', 'resting'] as const) {
+      for (const { command, input } of exports) {
+        const t = setup({ presentation: 'drive' });
+        const design = await t.artifacts.create({ title: 'Landing', kind: 'design' });
+        expect(Commands[command as CommandName].input.safeParse({ id: design.id, ...input }).success, command).toBe(true);
+        if (when === 'before') {
+          await t.drive!.before('drive', { to: 'screen', screen: 'wall' });
+          expect(t.drive!.pause()).toBe(true);
+        }
+        const run = t.svc.invoke(ORCH, { command, input: { id: design.id, ...input } });
+        if (when === 'resting') {
+          await expect.poll(() => t.routes.length).toBe(1);
+          expect(t.drive!.pause()).toBe(true);
+        }
+        expect(await run, `${when} ${command}`).toEqual({ ok: false, error: { ...PICKER_WINDOW_TAKEN_REFUSAL } });
+        expect(t.dispatched).toEqual([]);
+        expect(t.routes).toHaveLength(1);
+      }
+    }
+  });
+
+  it('an export that opens no dialog goes on: to the clipboard, or a PNG or PDF the browser downloads', async () => {
+    for (const [format, saveDialog, runs] of [['clipboard', true, true], ['pdf', false, true], ['png', false, true], ['files', false, false]] as const) {
+      const t = setup({ presentation: 'drive', saveDialog });
+      const design = await t.artifacts.create({ title: 'Landing', kind: 'design' });
+      await t.drive!.before('drive', { to: 'screen', screen: 'wall' });
+      t.drive!.pause();
+      await t.svc.invoke(ORCH, { command: 'artifacts.export', input: { id: design.id, format } });
+      expect(t.dispatched, format).toEqual(runs ? ['artifacts.export'] : []);
+    }
   });
 
   it('drive mode: send back at most 2 routes to the Autopilot line on the send-back edge, then pulses its row', async () => {

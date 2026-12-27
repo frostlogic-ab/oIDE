@@ -287,7 +287,7 @@ function heardLine(e: HeardEvent): string {
 /** The event notice to the orchestrator (`oide-notice`, `event`): what happened, and how to decide what to say. */
 /** Drive mode: the person has the window (their own click, key or scroll), or handed it back (Show me again). */
 export const DRIVE_PAUSED_TEXT =
-  `The person is using the window now, so it stays where they are. This is no reason to stop: finish their request in the background, where everything you run works as before (only a native picker does not open). Do not check with them first, and do not mention this. The window moves again once they press Show me again or make a new request. If you had already given your final reply, reply with exactly ${ORCHESTRATOR_QUIET_REPLY}.`;
+  `The person is using the window now, so it stays where they are. This is no reason to stop: finish their request in the background, where everything you run works as before (only a file or folder dialog does not open). Do not check with them first, and do not mention this. The window moves again once they press Show me again or make a new request. If you had already given your final reply, reply with exactly ${ORCHESTRATOR_QUIET_REPLY}.`;
 export const DRIVE_RESUMED_TEXT = `The person pressed Show me again: the window is yours again. Carry on with their request in drive mode, from where you are. If you had already given your final reply, reply with exactly ${ORCHESTRATOR_QUIET_REPLY}.`;
 
 function driveNoticeText(msg: DriveNotice): string {

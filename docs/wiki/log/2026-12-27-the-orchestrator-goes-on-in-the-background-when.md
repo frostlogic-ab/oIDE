@@ -7,7 +7,8 @@ times in one request. Now the window is the person's at once and the request goe
 - A command that waited for the window runs instead of being refused, `cards_approve` too. Countdowns still ask.
 - The banner says "You have the window. It goes on in the background.", with Show me again and Stop. It goes when the turn
   ends; the window stays put until Show me again or the next request, also in a later turn of the same request.
-- A native picker is refused meanwhile (`window-taken`), also when the click came during its countdown.
+- A native file or folder dialog is refused meanwhile (`window-taken`): a picker, also when the click came during its
+  countdown, and a design or video export that asks where to save.
 - In the window, a pulse under way ends and a `ui.open` already on its way is dropped, so nothing moves after the click.
 - Telemetry: `orchestrator_cards_approve` no longer has the outcome `paused`.
 

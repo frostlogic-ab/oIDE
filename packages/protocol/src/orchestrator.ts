@@ -184,8 +184,8 @@ export const ORCHESTRATOR_REALTIME_LABELS: Record<OrchestratorRealtimeProvider, 
 
 /**
  * `drive`: it takes over the window, routes to where the person would act, highlights each change, and the
- * person's own input pauses it. `background`: it works without moving the window. The person can pick per
- * request ("show me", "in the background").
+ * person's own input makes the window theirs while the request goes on in the background. `background`: it works without
+ * moving the window. The person can pick per request ("show me", "in the background").
  */
 export const OrchestratorPresentation = z.enum(['drive', 'background']);
 export type OrchestratorPresentation = z.infer<typeof OrchestratorPresentation>;

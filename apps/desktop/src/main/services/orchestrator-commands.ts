@@ -7,6 +7,7 @@ import {
   driveDialogLabel,
   driveHighlightAfter,
   drivePlanFor,
+  exportOpensDialog,
   hasShortAnswer,
   listOrchestratorCommands,
   orchestratorLeftOut,
@@ -60,6 +61,8 @@ export interface OrchestratorCommandsDeps {
   confirm(label: string, signal?: AbortSignal): Promise<ConfirmResult>;
   /** Bypass all permissions is on: `oide_commands` marks no command with a countdown, as none runs. */
   bypass?(): boolean;
+  /** Exports ask where to save in a native dialog (default true); false on a web server, where the browser downloads them. */
+  saveDialog?(): boolean;
   /** Each command's description; defaults to the JSDoc of the bundled ipc.ts. */
   docs?(): Readonly<Record<string, string>>;
   /** A command started or wrote to this agent: the orchestrator hears every event of it (OrchestratorHandedOff). */
@@ -178,10 +181,12 @@ export class OrchestratorCommandsService implements OrchestratorCommandsBackend 
     const plan = drive ? drivePlanFor(command, parsed.data) : undefined;
     // Only a call that would just open a picker (`projects.open` with a path is an ordinary command).
     const picker = pickers && orchestratorLeftOut(command, parsed.data ?? {}) ? driveDialogLabel(command) : undefined;
-    if (picker) {
-      const taken = this.d.drive?.dialog();
-      if (taken) return this.done(command, { ok: false, error: { ...taken } });
-    } else await this.d.drive?.before(mode, plan?.route);
+    if (picker) this.d.drive?.dialog();
+    else await this.d.drive?.before(mode, plan?.route);
+    // An export's save dialog neither: checked after the rest, as the person may have taken the window meanwhile.
+    const dialog = picker !== undefined || exportOpensDialog(command, parsed.data, this.d.saveDialog?.() ?? true);
+    const taken = () => dialog && this.d.drive?.personHasWindow === true;
+    if (taken()) return this.done(command, { ok: false, error: { ...PICKER_WINDOW_TAKEN_REFUSAL } });
     // A native picker in drive mode opens only after the person's countdown: the orchestrator chose to show it.
     const approves = await this.approvesWork(command, parsed.data);
     // The board may have changed while the drive rested.
@@ -191,7 +196,7 @@ export class OrchestratorCommandsService implements OrchestratorCommandsBackend 
       const result = await this.d.confirm(label, signal);
       if (result !== 'allowed') return this.done(command, { ok: false, error: { ...COUNTDOWN_REFUSALS[result] } });
       // The person went on working in the window while the countdown ran: no picker over that.
-      if (picker && this.d.drive?.personHasWindow) return this.done(command, { ok: false, error: { ...PICKER_WINDOW_TAKEN_REFUSAL } });
+      if (taken()) return this.done(command, { ok: false, error: { ...PICKER_WINDOW_TAKEN_REFUSAL } });
     }
     const result = await this.d.dispatch({ command, input: input.input });
     if (result.ok) for (const id of handedOffBy(command, parsed.data, result.value)) this.d.handedOff?.(id);
