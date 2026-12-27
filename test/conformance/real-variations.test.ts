@@ -71,6 +71,7 @@ async function start(userData: string): Promise<H> {
     agentEvents: createAgentEventBatcher(emit),
     roots: new AllowedRoots(),
     getWindow: () => null,
+    hasWindow: () => false,
     log: { debug: () => undefined, warn: (...a) => note('warn', a.map(String).join(' ')), error: (...a) => note('error', a.map(String).join(' ')) },
     onQuit: () => undefined,
   };

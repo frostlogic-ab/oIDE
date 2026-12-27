@@ -98,6 +98,14 @@ Chromium (an AppArmor profile with `userns`, or Chrome's own `chrome-sandbox` se
   frame responses have no CORP header because a sandboxed frame's own files are cross-origin to it; artifact frames carry that artifact's CSP, `artifactCsp` from `ArtifactNetwork`, with the sites the user allowed, ADR 0032), `/__oide/net.js`, `/__oide/picker.js`, `/__oide/react-runtime.js`, `/_oide/health`, static files.
   Only `artifacts.previewUrl` and `extensions.uiUrl` outputs are rewritten (`oide-artifact://x` →
   `/_frame/<key>/artifact/x`).
+- Browser tabs: each page load makes a random tab id (`lib/web/bridge.ts`) and sends it with the event stream
+  (`/_oide/events?…&tab=<id>`) and, when the tab gets focus or the person's input (input at most every 5 s), with
+  `POST /_oide/tab` (header `x-oide-tab`; token and same-origin checks as for invoke). `http.ts` keeps the id per
+  stream and when each id was last used, so `activeTarget()` is the connected tab used last: when it disconnects, the
+  most recently used one still connected takes over, and a tab that reconnects with the same id keeps its place. A
+  missing or malformed id (not 8 to 64 of `A-Z a-z 0-9 _ -`) only means the tab ranks after the used ones.
+  `ctx.emit` reaches every tab; `ctx.emitActive` (events for one window) reaches only that tab and returns false when
+  none is connected. `ctx.hasWindow()` is true while a tab is connected; `ctx.getWindow()` is always null here.
 - `server/dialogs.ts` (`WebDialogBroker`): `web.dialog` to every tab, first valid `web.dialogAnswer`
   wins, `web.dialogClosed` to the rest. No tab, 15 minutes without an answer, or quitting = Cancel.
   `setConfirmOverride` routes every `confirmNative` (already sanitized, SEC-31) through it.

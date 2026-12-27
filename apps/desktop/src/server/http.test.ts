@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { IPC_EVENT_CHANNEL, type ArtifactMeta } from '@oide/protocol';
 import type { ArtifactStore } from '@oide/store';
+import { createEmitter } from '../main/ipc/emit.js';
 import { IpcRouter } from '../main/ipc/router.js';
 import { appCsp, createWebServer, frameCsp, isSameOrigin, webFrameUrl, webIndexHtml, webOutput, type WebServer } from './http.js';
 
@@ -299,6 +300,122 @@ describe('web server: /_oide/events', () => {
       await reader.cancel().catch(() => undefined);
     }
     await expect.poll(() => web!.clientCount()).toBe(0);
+  });
+});
+
+describe('web server: browser tabs', () => {
+  const TAB_A = 'tab-aaaaaaaa';
+  const TAB_B = 'tab-bbbbbbbb';
+
+  /** A connected tab: the urls of the `web.openUrl` events it received, and how to close it. */
+  async function connect(query: string): Promise<{ urls: string[]; close: () => Promise<void> }> {
+    const before = web!.clientCount();
+    const ac = new AbortController();
+    const res = await fetch(`${base}/_oide/events?token=${TOKEN}${query}`, { signal: ac.signal });
+    expect(res.status).toBe(200);
+    const urls: string[] = [];
+    void (async () => {
+      const decoder = new TextDecoder();
+      let text = '';
+      for await (const chunk of res.body!) {
+        text += decoder.decode(chunk as Uint8Array, { stream: true });
+        const parts = text.split('\n\n');
+        text = parts.pop()!;
+        for (const p of parts) if (p.startsWith('data: ')) urls.push((JSON.parse(p.slice(6)) as { payload: { url: string } }).payload.url);
+      }
+    })().catch(() => undefined);
+    await expect.poll(() => web!.clientCount()).toBe(before + 1);
+    return {
+      urls,
+      close: async () => {
+        const open = web!.clientCount();
+        ac.abort();
+        await expect.poll(() => web!.clientCount()).toBe(open - 1);
+      },
+    };
+  }
+
+  const used = (tab?: string, headers: Record<string, string> = {}) => raw('POST', '/_oide/tab', { 'x-oide-token': TOKEN, ...(tab === undefined ? {} : { 'x-oide-tab': tab }), ...headers });
+  /** The server's two emitters, as server/index.ts builds them. */
+  const emitters = () => {
+    const emit = createEmitter(() => web!.targets());
+    const emitActive = createEmitter(() => [web!.activeTarget()].filter((t) => t !== null));
+    return {
+      all: (n: string) => emit('web.openUrl', { url: `https://example.com/${n}` }),
+      active: (n: string) => emitActive('web.openUrl', { url: `https://example.com/${n}` }),
+    };
+  };
+  const names = (t: { urls: string[] }) => t.urls.map((u) => u.split('/').pop());
+
+  it('sends an active-only event to the tab used last, then to the other one, then to nobody', async () => {
+    await start();
+    const send = emitters();
+    expect(send.active('early')).toBe(false);
+    const a = await connect(`&tab=${TAB_A}`);
+    const b = await connect(`&tab=${TAB_B}`);
+    expect((await used(TAB_B)).status).toBe(204);
+    expect((await used(TAB_A)).status).toBe(204);
+
+    expect(send.active('one')).toBe(true);
+    // Ordinary events still reach every tab (and show here that `one` did not reach b).
+    expect(send.all('two')).toBe(true);
+    await expect.poll(() => names(a)).toEqual(['one', 'two']);
+    await expect.poll(() => names(b)).toEqual(['two']);
+
+    await a.close();
+    expect(send.active('three')).toBe(true);
+    await expect.poll(() => names(b)).toEqual(['two', 'three']);
+
+    await b.close();
+    expect(web!.activeTarget()).toBeNull();
+    expect(send.active('four')).toBe(false);
+  });
+
+  it('a tab that reconnects with the same id keeps its place', async () => {
+    await start();
+    const send = emitters();
+    const b = await connect(`&tab=${TAB_B}`);
+    const a = await connect(`&tab=${TAB_A}`);
+    await used(TAB_B);
+    await used(TAB_A);
+    await a.close();
+    const again = await connect(`&tab=${TAB_A}`);
+    send.active('back');
+    await expect.poll(() => names(again)).toEqual(['back']);
+    // The less recently used one does not move up by reconnecting.
+    await b.close();
+    const bAgain = await connect(`&tab=${TAB_B}`);
+    send.active('still');
+    send.all('end');
+    await expect.poll(() => names(again)).toEqual(['back', 'still', 'end']);
+    await expect.poll(() => names(bAgain)).toEqual(['end']);
+  });
+
+  it('handles a missing, malformed or unknown tab id without an error', async () => {
+    await start();
+    const send = emitters();
+    const known = await connect(`&tab=${TAB_A}`);
+    await used(TAB_A);
+    const bad = ['', '&tab=', '&tab=short', `&tab=${'x'.repeat(65)}`, '&tab=has%20space%0Aand%3Cb%3E'];
+    const others: Array<Awaited<ReturnType<typeof connect>>> = [];
+    for (const q of bad) others.push(await connect(q));
+    for (const id of [undefined, '', 'short', 'x'.repeat(65), 'has space <b>', 'unknown-tab-1']) expect((await used(id)).status, String(id)).toBe(204);
+
+    send.active('known');
+    send.all('all');
+    await expect.poll(() => names(known)).toEqual(['known', 'all']);
+    for (const o of others) await expect.poll(() => names(o)).toEqual(['all']);
+    // A tab without an id is still a window: it gets the event when no other is left.
+    await known.close();
+    expect(send.active('left')).toBe(true);
+    await expect.poll(() => names(others.at(-1)!)).toEqual(['all', 'left']);
+  });
+
+  it('takes a use only as a same-origin POST with the token', async () => {
+    await start();
+    expect((await used(TAB_A, { 'x-oide-token': 'wrong' })).status).toBe(403);
+    expect((await used(TAB_A, { origin: 'http://evil.example' })).status).toBe(403);
+    expect((await raw('GET', '/_oide/tab', { 'x-oide-token': TOKEN, 'x-oide-tab': TAB_A })).status).toBe(405);
   });
 });
 

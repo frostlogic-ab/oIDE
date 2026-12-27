@@ -21,7 +21,8 @@ export interface MainContext {
   emit: Emit;
   /**
    * The same, sent only to the window the user used last: for events that open something in one
-   * window (an extension panel), not state every window mirrors. Absent in plain-Node tests.
+   * window (an extension panel), not state every window mirrors. On the web server: the connected
+   * browser tab used last; false when none is. Absent in plain-Node tests.
    */
   emitActive?: Emit;
   /** Push normalized agent events here; they leave as one `agents.batch` per ~16 ms. */
@@ -30,6 +31,11 @@ export interface MainContext {
   roots: AllowedRoots;
   /** The window the user used last (dialogs, notification clicks), or null when none is open. */
   getWindow(): BrowserWindow | null;
+  /**
+   * Someone can see oIDE now: a desktop window is open or, on the web server (where `getWindow` is always null), a
+   * browser tab is connected.
+   */
+  hasWindow(): boolean;
   /** Opens another window on the same profile (main/windows.ts). Absent in plain-Node tests. */
   openWindow?(trigger: WindowOpenTrigger): void;
   log: Logger;

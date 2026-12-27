@@ -6,6 +6,9 @@ import { Commands, Events, type IpcResult, type OideBridge } from '@oide/protoco
  * EventSource (/_oide/events). The session token comes from the page the server rendered
  * (`<meta name="oide-web">`); another site cannot read it, so it cannot call the server.
  *
+ * Each page load has a random tab id, sent with the event stream and (POST /_oide/tab) when the tab gets
+ * focus or the person's input: the server sends events meant for one window to the tab used last.
+ *
  * What the browser does itself: `shell.openExternal` and the server's `web.openUrl` open a new tab;
  * `app.newWindow` opens this page again. Connection trouble is reported (`onState`), never answered
  * with an automatic reload. Open dialogs are kept for a listener that subscribes late.
@@ -30,6 +33,14 @@ export function readWebMarker(doc: Document = document): WebMarker | null {
 const HEALTH_POLL_MS = 2_000;
 /** Dialogs main is waiting on: kept until closed, and given to a listener that subscribes late. */
 const STICKY_EVENT = 'web.dialog';
+
+/** While the person keeps using this tab, tell the server at most this often. */
+const TAB_USED_MS = 5_000;
+
+/** A random id for this page load. `crypto.randomUUID` needs HTTPS or localhost; `getRandomValues` does not. */
+function newTabId(): string {
+  return [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
 
 type Listener = (payload: unknown) => void;
 
@@ -103,7 +114,22 @@ export function createWebBridge(marker: WebMarker, opts: { fetch?: typeof fetch;
     };
     setTimeout(tick, HEALTH_POLL_MS);
   };
-  const source = new ES(`/_oide/events?token=${encodeURIComponent(marker.token)}`);
+  const tabId = newTabId();
+  const source = new ES(`/_oide/events?token=${encodeURIComponent(marker.token)}&tab=${tabId}`);
+
+  let reportedAt = -Infinity;
+  const reportUse = () => {
+    reportedAt = performance.now();
+    // Only a hint: a lost report is made good by the next one.
+    doFetch('/_oide/tab', { method: 'POST', headers: { 'x-oide-token': marker.token, 'x-oide-tab': tabId }, credentials: 'same-origin', cache: 'no-store' }).catch(() => undefined);
+  };
+  const onInput = () => {
+    if (performance.now() - reportedAt >= TAB_USED_MS) reportUse();
+  };
+  // Getting focus is always told: another tab may have been used since this one's last report.
+  window.addEventListener('focus', reportUse);
+  for (const type of ['pointerdown', 'keydown', 'wheel']) window.addEventListener(type, onInput, { capture: true, passive: true });
+
   source.addEventListener('hello', (e) => {
     // Dialogs that were answered (in another tab) or timed out while this tab was away are closed
     // here; the server re-sends the ones still open right after this hello.
@@ -118,6 +144,8 @@ export function createWebBridge(marker: WebMarker, opts: { fetch?: typeof fetch;
     }
     setState(connected && state !== 'live' ? 'resumed' : 'live');
     connected = true;
+    // A page that opened with focus gets no focus event.
+    if (document.hasFocus()) reportUse();
   });
   source.addEventListener('message', (e) => {
     let message: unknown;

@@ -43,10 +43,14 @@ function setup(fetchImpl: (url: string, init: RequestInit) => Promise<Response> 
   return { bridge, fetchMock, states, es: FakeEventSource.last! };
 }
 
+const tabOf = (es: FakeEventSource) => new URL(es.url, 'http://localhost').searchParams.get('tab');
+
 let openSpy: ReturnType<typeof vi.spyOn>;
 
 beforeEach(() => {
   FakeEventSource.last = null;
+  // A tab in the background, unless a test says otherwise (jsdom's own answer depends on earlier tests).
+  vi.spyOn(document, 'hasFocus').mockReturnValue(false);
   openSpy = vi.spyOn(window, 'open').mockImplementation(() => null);
 });
 
@@ -80,10 +84,62 @@ describe('readWebMarker', () => {
 });
 
 describe('createWebBridge', () => {
-  it('opens the event stream with the URL-encoded token and exposes the platform', () => {
+  it('opens the event stream with the URL-encoded token and a tab id, and exposes the platform', () => {
     const { bridge, es } = setup();
-    expect(es.url).toBe(`/_oide/events?token=${encodeURIComponent(marker.token)}`);
+    expect(es.url.startsWith(`/_oide/events?token=${encodeURIComponent(marker.token)}&tab=`)).toBe(true);
+    expect(tabOf(es)).toMatch(/^[0-9a-f]{32}$/);
     expect(bridge.platform).toBe('linux');
+  });
+
+  describe('tells the server when this tab is used', () => {
+    const uses = (m: { mock: { calls: Array<[string, RequestInit]> } }) => m.mock.calls.filter(([url]) => url === '/_oide/tab');
+
+    it('makes a new id per page load', () => {
+      expect(tabOf(setup().es)).not.toBe(tabOf(setup().es));
+    });
+
+    it('reports focus with the id of its event stream, every time', () => {
+      const { es, fetchMock } = setup();
+      expect(uses(fetchMock)).toHaveLength(0);
+      window.dispatchEvent(new Event('focus'));
+      window.dispatchEvent(new Event('focus'));
+      expect(uses(fetchMock)).toHaveLength(2);
+      const init = uses(fetchMock)[0]![1];
+      expect(init.method).toBe('POST');
+      expect(init.headers).toEqual({ 'x-oide-token': marker.token, 'x-oide-tab': tabOf(es) });
+    });
+
+    it('reports input at most once every 5 seconds', () => {
+      vi.useFakeTimers();
+      const { fetchMock } = setup();
+      for (let i = 0; i < 20; i++) window.dispatchEvent(new Event(i % 2 ? 'keydown' : 'pointerdown'));
+      expect(uses(fetchMock)).toHaveLength(1);
+      vi.advanceTimersByTime(4_900);
+      window.dispatchEvent(new Event('keydown'));
+      expect(uses(fetchMock)).toHaveLength(1);
+      vi.advanceTimersByTime(100);
+      window.dispatchEvent(new Event('keydown'));
+      expect(uses(fetchMock)).toHaveLength(2);
+    });
+
+    it('reports a page that opened with focus once it is connected, and not one in the background', () => {
+      const focus = vi.mocked(document.hasFocus);
+      const { es, fetchMock } = setup();
+      es.hello('one');
+      expect(uses(fetchMock)).toHaveLength(0);
+      focus.mockReturnValue(true);
+      es.hello('one');
+      expect(uses(fetchMock)).toHaveLength(1);
+    });
+
+    it('ignores a report that did not get through', async () => {
+      const { fetchMock } = setup(async () => {
+        throw new TypeError('Failed to fetch');
+      });
+      window.dispatchEvent(new Event('focus'));
+      await Promise.resolve();
+      expect(uses(fetchMock)).toHaveLength(1);
+    });
   });
 
   describe('invoke', () => {

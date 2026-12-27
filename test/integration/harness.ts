@@ -121,6 +121,7 @@ export async function startHarness(opts: HarnessOptions = {}): Promise<Harness> 
     agentEvents: createAgentEventBatcher(emit),
     roots: new AllowedRoots(),
     getWindow: () => null,
+    hasWindow: () => ctx.getWindow() !== null,
     log: quiet,
     onQuit: (fn) => quitHooks.push(fn),
   };
