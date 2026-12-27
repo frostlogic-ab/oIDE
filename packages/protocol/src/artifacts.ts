@@ -180,6 +180,29 @@ export const ArtifactFileContent = z.object({ encoding: z.enum(['utf8', 'base64'
 export type ArtifactFileContent = z.infer<typeof ArtifactFileContent>;
 
 /**
+ * Files sent with New artifact › Import in web mode, from the device the browser runs on. One call carries them all, and
+ * the web server takes 48 MB at once: `totalBytes` keeps them under it as base64.
+ */
+export const ARTIFACT_UPLOAD_LIMITS = { totalBytes: 32 * 1024 * 1024 } as const;
+
+const base64Length = (bytes: number) => Math.ceil(bytes / 3) * 4;
+export const ArtifactUploads = z
+  .array(
+    z.object({
+      /** A plain file name: it goes at the top of the artifact. */
+      name: ArtifactPath.refine((n) => !n.includes('/'), 'Expected a file name, not a path'),
+      dataBase64: z
+        .string()
+        .regex(/^[A-Za-z0-9+/]*={0,2}$/, 'Expected base64')
+        .max(base64Length(ARTIFACT_LIMITS.fileBytes), 'The file is larger than 10 MB.'),
+    }),
+  )
+  .max(ARTIFACT_LIMITS.files)
+  .refine((l) => l.reduce((n, f) => n + f.dataBase64.length, 0) <= base64Length(ARTIFACT_UPLOAD_LIMITS.totalBytes) + 4 * l.length, 'Files from this device can be at most 32 MB together.')
+  .refine((l) => new Set(l.map((f) => f.name.toLowerCase())).size === l.length, 'Two of the files have the same name.');
+export type ArtifactUploads = z.infer<typeof ArtifactUploads>;
+
+/**
  * Retrieval of a linked artifact by an agent (ADR 0014). oIDE never downloads claude.ai content: it
  * starts an agent (the user's own `claude` CLI) that reads the link with the claude.ai tools the CLI
  * has and hands the files back through oIDE's MCP tools. A finished retrieval becomes a new version.

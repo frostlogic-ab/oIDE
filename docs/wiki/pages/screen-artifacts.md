@@ -177,6 +177,10 @@ Artifacts" is found by boards and kanban too.
     checked like the link field). **Import**. Reasons: "Choose or drop files first.", "Fix the link
     it came from, or clear it.", and for dropped images alone "Add a page or another file too, or use
     Choose files… for images: a drop doesn't give oIDE an image's file path."
+    In **web mode** the buttons are **Files from this device…** (the browser's own file picker, several files, images
+    too; `deviceFiles.ts`), **Files on the server…** and **Server folder…**. A device file that cannot go is refused at once
+    with its reason: over 10 MB, over 32 MB together, more files than an artifact can have, a name an artifact cannot hold or
+    one already chosen. Files of both kinds can go into one import. On a phone the fields are in one column.
   - Shared, at the bottom: Project and "Where it lives" ("In the project's repo", `.oide/artifacts/`,
     needs a project; or "Personal"). Default: the repo for a new artifact with a project, Personal
     for an import, until the user picks.
@@ -1561,6 +1565,29 @@ Filing or deleting a dozen artifacts at once (`index.tsx`, pure model in `select
   one picked card carries the whole selection, a bulk Delete skips a busy artifact and names it, Esc and an empty-space
   click clear, a kind tab change clears).
 
+### On a phone
+
+By touch there is no double click, no right button and no Ctrl key, so the grid works another way (`useTouch()`, `usePhone()`,
+[phone](phone.md)). With a mouse in a wide window nothing below applies: a click selects and a double click opens.
+
+- **Tap** opens a card or a folder. A narrow window with a mouse still selects with a click.
+- **"…"** on every card and folder tile (`corner()` in `index.tsx`, `useContextMenu().openFrom`) opens the whole
+  [right-click menu](#context-menus), plus **Details** on a card. It shows by touch and on a phone.
+- **Details** is the detail pane as a [sheet](phone.md#side-panels-are-sheets) on a phone (`detailsFor`), with the history,
+  rename, delete and Give to an agent. The browser's Back closes it.
+- **Select** starts picking: a tap picks or drops a card or folder, each shows a tick (`PickMark`), and a bar at the lower
+  edge (`SelectionBar`) says how many are picked and has **Move to folder…**, **Move to parent folder** (inside a folder),
+  **Delete…** and **Done**. A long press opens no menu meanwhile. Back, Done, a finished move or delete, and
+  another folder end it. Toasts sit above the bar (`--toast-lift`). Picking leaves the route as it is, so search results from
+  different folders can be picked together; on a tablet the detail pane is away meanwhile, as it would show another artifact.
+- **Moving** is by Move to folder… in the menu or the bar; dragging needs a mouse.
+- **Layout**: Select and + New artifact come first, then the search field (in the page, not the header), the kind tabs in one
+  row that scrolls sideways, the selects, New folder and Research…. Everything is 44px high and fits 360px.
+- **Import** has files of the phone itself in web mode ([New artifact dialog](#layout-as-designed), *Import from files*).
+- An open artifact's own layout on a phone is not part of this.
+- **Tests**: `Artifacts.test.tsx` › "On a phone", `Dialogs.test.tsx` › "files from this device (web mode)", and
+  `apps/desktop/e2e/phone-artifacts.spec.ts` (390 × 844 and 360 × 800 with touch, and a mouse at 1280px).
+
 ### Drag and drop
 
 Filing by dragging (`useGridDrag.ts`, pure rules in `dragMove.ts`):
@@ -1826,7 +1853,8 @@ recording shows Auto mode leaving an action to the person yet, so that case is n
 `cancelRetrieval`, `files`, `readFile`, `writeFiles`, `importFiles`, `dialog.pickArtifactFiles`,
 `retrieval` / `fileCount` on `ArtifactMeta` (version 0 allowed) and change `retrieval` on
 `artifacts.changed`; the screen uses all of them and needed no further contract change.
-`artifacts.import` and `dialog.pickFile` are no longer used by this screen. Designs on cards added
+`artifacts.importFiles` takes `uploads` (`ArtifactUploads`, `ARTIFACT_UPLOAD_LIMITS`): files of the device the browser runs
+on, in web mode. `artifacts.import` and `dialog.pickFile` are no longer used by this screen. Designs on cards added
 `artifacts.designCards` and `cardId` on the artifacts route. The Canvas added an optional `page` on
 `artifacts.previewUrl`. Starting a design added `artifacts.figmaConnector` (`FigmaConnectorStatus`, ADR 0047
 amendment). The artifact agent
