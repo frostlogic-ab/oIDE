@@ -19,6 +19,7 @@ export * as remote from './remote.js';
 export { fetch as gitFetch, pull as gitPull, pullDiverged as gitPullDiverged, push as gitPush, pushRemote, isPushRejected, mergeRemoteBranch, PUSH_REJECTED, type DivergedPullResult, type DivergedStrategy, type RemoteResult } from './remote.js';
 export * from './gh.js';
 export * from './commit.js';
+export * from './identity.js';
 export * from './fingerprint.js';
 export * from './base-merge.js';
 export * from './clone.js';

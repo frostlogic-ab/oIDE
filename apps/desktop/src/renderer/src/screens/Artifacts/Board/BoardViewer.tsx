@@ -24,7 +24,7 @@ import { useArtifactFeedback } from '../feedbackStore';
 import { authorLabel, relativeTime } from '../model';
 import { ApproveCardsDialog } from './ApproveCardsDialog';
 import { AutopilotBar } from './AutopilotBar';
-import { LandingHoldBar } from './LandingHoldBar';
+import { LandingHoldBar, LandingHoldRow } from './LandingHoldBar';
 import { approvalsAfterUserMove, cardsToApprove, filterCards, liveProposedTriage, type CardApproval } from './boardModel';
 import { BoardSettings } from './BoardSettings';
 import { BoardView } from './BoardView';
@@ -395,6 +395,7 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
           )
         }
       />
+      {meta.projectId && <LandingHoldRow projectId={meta.projectId} />}
       <div role="status" aria-live="polite" className="sr-only">
         {message}
       </div>

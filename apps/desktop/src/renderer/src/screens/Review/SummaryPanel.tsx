@@ -7,7 +7,7 @@ import { targetName, useMergePrediction, useMergePredictions } from '../../store
 import { navigate, useRouter } from '../../stores/router';
 import { isVerifying, useAgents } from '../../stores/agents';
 import { toast } from '../../stores/ui';
-import { useLandingBatchLine } from '../../stores/landing';
+import { useLanding, useLandingBatchLine } from '../../stores/landing';
 import { useSettings } from '../../stores/settings';
 import { hasPendingForPr, useGit, useProjectGit } from '../SourceControl/gitStore';
 import { localChangesLabel, shortBranch, syncView } from '../SourceControl/model';
@@ -31,6 +31,8 @@ import { useProjectChecks } from './ProjectChecks';
 import { KeptBothNote } from './KeptBothNote';
 import { EvidenceBlock } from './EvidenceBlock';
 import { AUTO_MERGE_BY_OIDE, OPENED_BY_OIDE, openPrPage } from '../../components/PrLink';
+import { LandingHoldFix } from '../../components/LandingHoldFix';
+import { landingWaits } from '../../lib/landingWaits';
 import { LandingHoldActions, useLandingHold } from '../Artifacts/Board/LandingHoldBar';
 
 /**
@@ -474,6 +476,7 @@ export function LandingNote({ agent, base, action }: { agent: AgentSummary; base
   const hold = useLandingHold(agent.projectId);
   const together = useLandingBatchLine(agent);
   const onItsOwn = useLandsWithoutClick(agent);
+  const queue = useLanding((s) => s.status);
   const text = mode === 'merge_main' && together ? together : landingNoteText(mode, agent, base);
   if (!text) return null;
   // Queued behind a hold of the project's merge queue: why it waits, not a bare "will merge".
@@ -482,6 +485,16 @@ export function LandingNote({ agent, base, action }: { agent: AgentSummary; base
       <span className="text-[11.5px] text-warn leading-[1.45]" data-testid="landing-note">
         {hold.line}
         <LandingHoldActions projectId={agent.projectId} reason={hold.reason} className="text-[11.5px]" />
+        <LandingHoldFix reason={hold.reason} />
+      </span>
+    );
+  }
+  // Out of the queue until its next try, or for good: the last error, and what comes next.
+  const wait = mode === 'merge_main' ? landingWaits(queue.projects.find((p) => p.projectId === agent.projectId), queue.paused).find((w) => w.agentId === agent.id) : undefined;
+  if (wait) {
+    return (
+      <span className="text-[11.5px] text-warn leading-[1.45] break-words" data-testid="landing-note">
+        {wait.text}
       </span>
     );
   }

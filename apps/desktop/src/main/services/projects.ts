@@ -2,7 +2,7 @@ import { existsSync, statSync } from 'node:fs';
 import { lstat, mkdir, readdir, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
-import { Git, GitError, GitNotFoundError, adoptInstalledGit, cloneRepo, pathKey, removeTree, samePath, type GhCli } from '@oide/git';
+import { Git, GitError, GitNotFoundError, adoptInstalledGit, cloneRepo, isMissingIdentity, pathKey, removeTree, samePath, type GhCli } from '@oide/git';
 import { folderNameProblem, type CloneProgress, type GithubRepo, type Project } from '@oide/protocol';
 import type { Store } from '@oide/store';
 import type { MainContext } from '../context.js';
@@ -278,8 +278,7 @@ export class ProjectsService {
 
   private gitFailure(err: unknown): IpcError {
     if (err instanceof IpcError) return err;
-    const stderr = err instanceof GitError ? err.stderr : '';
-    if (/Please tell me who you are|Author identity unknown|empty ident/i.test(stderr)) {
+    if (isMissingIdentity(err)) {
       return new IpcError('Git needs your name and email for the first commit (`git config --global user.name` and `user.email`).', 'unavailable', 'no_identity');
     }
     return new IpcError((err as Error)?.message ?? String(err), 'internal');
