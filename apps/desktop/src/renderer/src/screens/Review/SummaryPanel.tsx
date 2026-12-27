@@ -436,7 +436,7 @@ export function landingNoteText(mode: LandingMode, agent: Pick<AgentSummary, 've
   return agent.verification?.state === 'verified' ? 'Will land as a pull request' : 'Will land as a pull request once Verified';
 }
 
-function LandingNote({ agent, base }: { agent: AgentSummary; base: string }) {
+export function LandingNote({ agent, base }: { agent: AgentSummary; base: string }) {
   const mode = useSettings((s) => (s.settings ? landingModeOf(s.settings, agent.projectId) : 'manual'));
   const hold = useLandingHold(agent.projectId);
   const together = useLandingBatchLine(agent);

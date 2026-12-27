@@ -173,7 +173,7 @@ export function permissionCopy(req: PermissionRequest): { verb: string; detail: 
     case 'Bash':
     case 'PowerShell':
     case 'run_command':
-      return { verb: 'wants to run a command', detail: typeof cmd === 'string' ? cmd : req.summary };
+      return { verb: 'wants to run', detail: typeof cmd === 'string' ? cmd : req.summary };
     case 'Edit':
     case 'MultiEdit':
     case 'NotebookEdit':
@@ -216,7 +216,7 @@ export function permissionCopy(req: PermissionRequest): { verb: string; detail: 
 export function toolCallTarget(toolName: string, input: unknown): { command?: string; path?: string } {
   const { verb, detail } = permissionCopy({ requestId: '', agentId: '', toolName, input, summary: '', createdAt: 0 });
   if (!detail) return {};
-  if (verb === 'wants to run a command') return { command: detail };
+  if (verb === 'wants to run') return { command: detail };
   if (/^wants to (read|edit|write) a file$/.test(verb)) return { path: detail };
   return {};
 }
