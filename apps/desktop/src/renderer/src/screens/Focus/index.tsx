@@ -1,7 +1,7 @@
 /**
  * Focus: one agent in depth (docs/wiki/raw/design/Focus.dc.html, docs/wiki/pages/screen-focus.md).
  *
- *   [Agents on the line 216] [Session: header · transcript · permission prompt · composer] [Inspector 300–340]
+ *   [Agents on the line 216] [Session: header · transcript · what it asks · composer] [Inspector 300–340]
  *
  * The transcript is the agent's full event log (`agents.events`, paged backwards) plus the live
  * tail, virtualized. Selecting a subagent (route param `subagentId`) shows its own transcript:
@@ -28,18 +28,17 @@ import { BudgetNote } from '../../components/BudgetNote';
 import { AgentList, type AgentListGroup } from './components/AgentList';
 import { AutoBlockedBanner } from './components/AutoBlockedBanner';
 import { CompactDialog } from './components/CompactDialog';
-import { Composer } from './components/Composer';
+import { AskCard } from './components/AskCard';
+import { Composer, type ComposerHandle } from './components/Composer';
 import { Inspector, type InspectorTab } from './components/Inspector';
 import { BackgroundCommandView, StopCommandDialog, type CommandStopState } from './components/BackgroundCommand';
 import { commandLabel, commandsByToolUse } from '../../lib/background';
 import { lineGroups, placeOf, type LineMark } from '../../lib/line';
 import { trackFocusNextNeedsYou } from '../../lib/telemetry';
-import { PermissionPrompt } from './components/PermissionPrompt';
 import { QueuedGoal } from './components/QueuedGoal';
 import type { RowContext, ViewRow } from './components/rows';
 import { LeadHeader, SubagentHeader, type NeedsYouNext } from './components/SessionHeader';
 import { Streaming } from './components/Streaming';
-import { SuggestedActions } from './components/SuggestedActions';
 import { isVideoExport, VIDEO_REPLY_PLACEHOLDER } from '../Wall/logic';
 import { useArchiveAgent } from '../Wall/components/VideoTakes';
 import { useWall } from '../Wall/wallState';
@@ -401,6 +400,15 @@ function FocusBody({ agent, subagentId, commandId, stops, projectName, warnAt, d
   };
   const act = (cmd: 'agents.pause' | 'agents.resume' | 'agents.stop') => oide.invoke(cmd, { agentId: agent.id }).catch((err: unknown) => toast(ipcErrorMessage(err), 'error'));
   const readOnly = Boolean(agent.archived);
+  const merged = agent.archived?.reason === 'merged';
+  const askRef = useRef<HTMLDivElement>(null);
+  const composerRef = useRef<ComposerHandle>(null);
+  // The answered card goes away with its button. The keyboard focus then goes to the message field, unless the person
+  // already moved on to something else.
+  const onAnswered = useCallback(() => {
+    const at = document.activeElement;
+    if (!at || at === document.body || askRef.current?.contains(at)) composerRef.current?.focus();
+  }, []);
   const pendingSub = pending?.subagentId ? subs[pending.subagentId] : undefined;
   const queued = agent.status === 'queued';
   const placeholder = sub ? `Message the lead agent about ${sub.name}` : isVideoExport(agent) ? VIDEO_REPLY_PLACEHOLDER : 'Steer this agent, or type / for commands';
@@ -456,16 +464,6 @@ function FocusBody({ agent, subagentId, commandId, stops, projectName, warnAt, d
         </div>
         <div className="px-5 pb-4 pt-1">
           <div className="max-w-[860px] mx-auto flex flex-col gap-2.5">
-            {pending && (
-              <PermissionPrompt
-                agentId={agent.id}
-                request={pending}
-                projectName={projectName(agent.projectId)}
-                subagentName={pendingSub?.name}
-                onViewSubagent={pendingSub ? () => onSelectSub(pendingSub.id) : undefined}
-                onCommentPlan={() => setTab('plan')}
-              />
-            )}
             {!pending && agent.interruptedPermission && (
               <div role="note" aria-label="Unanswered permission prompt" className="flex flex-col gap-1 px-3.5 py-2.5 rounded-lg border border-warn-line bg-card text-[12.5px] leading-normal">
                 <span className="text-warn">{INTERRUPTED_PERMISSION_NOTE}</span>
@@ -481,21 +479,34 @@ function FocusBody({ agent, subagentId, commandId, stops, projectName, warnAt, d
             {!readOnly && !sub && <BudgetNote agent={agent} compact />}
             {!readOnly && !sub && <CardChangeNote agent={agent} />}
             {!readOnly && !sub && goalEditable(agent) && <QueuedGoal key={agent.id} agent={agent} />}
-            {!readOnly && !sub && !pending && <SuggestedActions agent={agent} />}
-            {readOnly ? (
-              <div role="note" className="flex items-center gap-3 px-3.5 py-2.5 rounded-lg border border-line bg-card text-[12.5px] text-ink-3">
-                <span className="flex-1">
-                  This agent is archived; its transcript is read-only. {archivedResumeNote(agent, projectTrusted)}
-                </span>
+            {!readOnly && (
+              <div ref={askRef} className="empty:hidden">
+                <AskCard
+                  agent={agent}
+                  inSubagent={!!sub}
+                  projectName={projectName(agent.projectId)}
+                  subagentName={pendingSub?.name}
+                  onViewSubagent={pendingSub ? () => onSelectSub(pendingSub.id) : undefined}
+                  onCommentPlan={() => setTab('plan')}
+                  onAnswered={onAnswered}
+                />
               </div>
-            ) : (
+            )}
+            {readOnly && (
+              <div role="note" className="px-3.5 py-2.5 rounded-lg border border-line bg-card text-[12.5px] text-ink-3">
+                {merged ? '' : 'This agent is archived; its transcript is read-only. '}
+                {archivedResumeNote(agent, projectTrusted)}
+              </div>
+            )}
+            {(!readOnly || merged) && (
             <Composer
+              ref={composerRef}
               agentId={agent.id}
               projectId={agent.projectId}
               placeholder={placeholder}
               commands={commands}
               subagentName={sub?.name}
-              disabledReason={queued ? 'Queued: messages open once this agent gets a free slot' : undefined}
+              disabledReason={merged ? 'Merged. This session is read-only.' : queued ? 'It can take messages once it starts' : undefined}
               onCompact={() => setCompactOpen(true)}
               onCycleMode={sub ? undefined : onCycleMode}
             />

@@ -457,6 +457,12 @@ export function trackFocusNextNeedsYou(via: 'button' | 'key', sameKind: boolean)
   send({ type: 'event', name: 'focus_next_needs_you', props: { via, same_kind: sameKind } });
 }
 
+/** Focus › the card above the message field: answered for every agent that asks the same, resumed after an error, or merged. */
+export function trackFocusAskAnswered(ask: 'allow-all' | 'resume' | 'merge', agents: number): void {
+  if (!usageOn()) return;
+  send({ type: 'event', name: 'focus_ask_answered', props: { ask, agents: countBucket(agents) } });
+}
+
 export type WorktreeAction = 'copy-branch' | 'copy-path' | 'reveal' | 'open-files';
 
 /** Focus header › worktree menu: which action only. */

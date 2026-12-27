@@ -45,6 +45,11 @@ export const WORKSPACE_EVENTS = {
     question: 'Is Find in transcript used in Focus, and does it find anything?',
     props: z.object({ results: CountBucket }),
   }),
+  focus_ask_answered: def({
+    from: 'renderer',
+    question: 'Do people answer every agent that asks the same from Focus, resume after an error and merge from the card above the message field, and how many agents does one Allow for all cover?',
+    props: z.object({ ask: z.enum(['allow-all', 'resume', 'merge']), agents: CountBucket }),
+  }),
   focus_next_needs_you: def({
     from: 'renderer',
     question: 'Do people go from one agent that needs them to the next inside Focus, with the button or the key, and is the next one the same kind of need?',
