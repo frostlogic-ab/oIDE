@@ -125,6 +125,18 @@ describe('Settings › Orchestrator', () => {
     expect(section).toBe(s!.id);
   });
 
+  it('the hints say when another CLI, model or effort applies', async () => {
+    await open();
+    const hint = (name: string) => document.getElementById(screen.getByRole('combobox', { name }).getAttribute('aria-describedby')!)!.textContent;
+    expect(hint('CLI')).toMatch(/Another CLI starts a new session once the running turn ends; your messages stay on screen/);
+    expect(hint('Model')).toMatch(/A new model applies from your next request/);
+    expect(hint('Effort')).toMatch(/A new effort applies from your next request/);
+    expect(screen.queryByText(/next time it starts/)).toBeNull();
+    // oIDE passes the effort to Claude Code only.
+    fireEvent.change(screen.getByRole('combobox', { name: 'CLI' }), { target: { value: 'codex' } });
+    await waitFor(() => expect(hint('Effort')).toBe('Only Claude Code takes this. Codex uses its own effort.'));
+  });
+
   it('each control saves its own key', async () => {
     await open();
     expect(screen.getByText('The orchestrator does not count toward Max running, but the agents it starts do.')).toBeTruthy();
