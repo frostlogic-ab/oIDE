@@ -152,4 +152,14 @@ describe('takes in the Focus transcript (ADR 0052)', () => {
     expect(container.querySelector('video')).toBeNull();
     expect(screen.getAllByRole('note').map((n) => n.textContent)).toEqual(['This take is no longer in /videos/Site video.', 'This take is no longer in /videos/Site video.']);
   });
+
+  it('the buttons under a take wrap; on a phone the take line has a row of its own', () => {
+    renderTranscript(TRANSCRIPT);
+    const line = screen.getByText('Take 1 · 1 h ago · First cut');
+    expect(line.className).toContain('phone:basis-full');
+    const row = line.parentElement!;
+    expect(row.className).toContain('flex-wrap');
+    expect(within(row).getByRole('button', { name: 'Show take 1 in folder' })).toBeTruthy();
+    expect(within(row).getByRole('button', { name: 'Open take 1 large' })).toBeTruthy();
+  });
 });

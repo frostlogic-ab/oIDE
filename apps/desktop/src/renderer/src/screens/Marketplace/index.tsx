@@ -2,9 +2,10 @@
  * Extension marketplace (docs/wiki/raw/design/Marketplace.dc.html): categories, search and sort,
  * the extension list (index entries, installed extensions and custom MCP servers), a detail pane
  * with the tools each gives agents and their risk, install with consent, enable per project,
- * updates (re-consent when tools or capabilities grow), and Add custom. See screen-marketplace.md.
+ * updates (re-consent when tools or capabilities grow), and Add custom. On a phone the categories are a select above the
+ * list and the detail pane is a sheet with its actions at the lower edge. See screen-marketplace.md.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { MARKETPLACE_CATEGORIES, type CustomServer, type ExtensionUpdate, type InstalledExtension, type MarketplaceEntry, type Project } from '@oide/protocol';
 import { Badge, Button, Dialog, EmptyState, Icon, Spinner, cn, isPhone } from '@oide/ui';
 import { invokeOr, ipcErrorMessage, oide } from '../../lib/bridge';
@@ -12,11 +13,13 @@ import { useProjects } from '../../stores/projects';
 import { useRouter } from '../../stores/router';
 import { toast } from '../../stores/ui';
 import { AddCustomDialog, Capabilities, type AddCustomTab } from './AddCustomDialog';
-import { CheckButton, Monogram, RiskPill } from './parts';
-import { RISK_COLOR, RISK_LABEL, YOURS, buildItems, categoryLabel, customSource, filterItems, inCategory, matchesElsewhere, isCustomLike, type CategoryId, type ListItem, type SortId } from './model';
+import { CHECK_LABEL, CheckButton, Monogram, RiskLabel, RiskPill, TOOL_ROW, TOOL_TEXT, WRAPS } from './parts';
+import { YOURS, buildItems, categoryLabel, customSource, filterItems, inCategory, matchesElsewhere, isCustomLike, type CategoryId, type ListItem, type SortId } from './model';
 import { LoadFailed } from '../Settings/ui';
 import { ResizableAside } from '../../components/ResizableAside';
-import { PANELS } from '../../lib/panels';
+import { MAIN_MIN_CLASS, PANELS } from '../../lib/panels';
+import { usePhone } from '../../lib/phone';
+import { onResize } from '../../lib/roomAbove';
 import { OnceTip } from '../../components/OnceTip';
 
 interface Data {
@@ -115,6 +118,7 @@ export default function MarketplaceScreen() {
   const [busy, setBusy] = useState(false);
   /** On a phone, where the details are a sheet: whether it shows. */
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const phone = usePhone();
 
   const items = useMemo(() => buildItems(data.index, data.installed, data.custom, data.updates), [data]);
   const visible = useMemo(() => filterItems(items, cat, query, sort), [items, cat, query, sort]);
@@ -174,6 +178,8 @@ export default function MarketplaceScreen() {
       if (item.custom) await oide.invoke('custom.remove', { id: item.custom.id });
       else if (item.installed) await oide.invoke('extensions.uninstall', { id: item.installed.id });
       setConfirmRemove(null);
+      // It leaves the list: the sheet would show another extension. One of the index stays, and can be installed again.
+      if (item.kind !== 'entry') setDetailsOpen(false);
       await reload();
     }, `Removed ${item.displayName}.`);
 
@@ -198,45 +204,44 @@ export default function MarketplaceScreen() {
 
   return (
     <div className="flex-1 min-w-0 flex min-h-0">
-      {/* Categories */}
-      <ResizableAside panel={PANELS.marketplaceCategories} aria-label="Categories" className="flex flex-col gap-0.5 px-2.5 py-3.5 bg-panel border-r border-line box-border overflow-auto">
-        <h2 className="m-0 px-2.5 pb-1.5 text-[11px] font-semibold tracking-[0.08em] uppercase text-ink-3">Browse</h2>
-        <nav aria-label="Browse categories" className="flex flex-col gap-0.5">
-          {MARKETPLACE_CATEGORIES.map((c) => (
-            <CategoryButton key={c.id} current={cat === c.id} onClick={() => setCat(c.id)} label={c.label} meta={c.id === 'agent-tools' ? 'MCP' : undefined} />
-          ))}
-        </nav>
-        <h2 className="m-0 px-2.5 pt-4 pb-1.5 text-[11px] font-semibold tracking-[0.08em] uppercase text-ink-3">Yours</h2>
-        <nav aria-label="Your extensions" className="flex flex-col gap-0.5">
-          {YOURS.map((c) => (
-            <CategoryButton key={c.id} current={cat === c.id} onClick={() => setCat(c.id)} label={c.label} meta={String(counts[c.id as 'installed' | 'custom' | 'updates'])} />
-          ))}
-        </nav>
-        <button
-          ref={addCustomRef}
-          type="button"
-          onClick={() => setDialog({})}
-          className="mt-2 h-8 rounded-md border border-dashed border-line-hover bg-transparent text-ink text-[12.5px] hover:bg-raised"
-        >
-          + Add custom
-        </button>
-        <OnceTip id="marketplace.add-custom" anchorRef={addCustomRef} placement="right" title="Not in the list?">
-          Add custom adds any MCP server by its URL, command or JSON config, or an extension from a folder or git, and
-          offers its tools to your agents.
-        </OnceTip>
-        <div className="flex-1" />
-        <p className="m-0 mt-4 p-2.5 rounded-lg border border-line-2 text-[12px] text-ink-3 leading-[1.5]">
-          Extensions are open source and declare exactly which tools they hand to agents.
-        </p>
-      </ResizableAside>
+      {/* Categories. On a phone a select above the list (below) has them. */}
+      {!phone && (
+        <ResizableAside panel={PANELS.marketplaceCategories} aria-label="Categories" className="flex flex-col gap-0.5 px-2.5 py-3.5 bg-panel border-r border-line box-border overflow-auto">
+          <h2 className="m-0 px-2.5 pb-1.5 text-[11px] font-semibold tracking-[0.08em] uppercase text-ink-3">Browse</h2>
+          <nav aria-label="Browse categories" className="flex flex-col gap-0.5">
+            {MARKETPLACE_CATEGORIES.map((c) => (
+              <CategoryButton key={c.id} current={cat === c.id} onClick={() => setCat(c.id)} label={c.label} meta={c.id === 'agent-tools' ? 'MCP' : undefined} />
+            ))}
+          </nav>
+          <h2 className="m-0 px-2.5 pt-4 pb-1.5 text-[11px] font-semibold tracking-[0.08em] uppercase text-ink-3">Yours</h2>
+          <nav aria-label="Your extensions" className="flex flex-col gap-0.5">
+            {YOURS.map((c) => (
+              <CategoryButton key={c.id} current={cat === c.id} onClick={() => setCat(c.id)} label={c.label} meta={String(counts[c.id as 'installed' | 'custom' | 'updates'])} />
+            ))}
+          </nav>
+          <button
+            ref={addCustomRef}
+            type="button"
+            onClick={() => setDialog({})}
+            className="mt-2 h-8 rounded-md border border-dashed border-line-hover bg-transparent text-ink text-[12.5px] hover:bg-raised"
+          >
+            + Add custom
+          </button>
+          <AddCustomTip anchorRef={addCustomRef} />
+          <div className="flex-1" />
+          <p className="m-0 mt-4 p-2.5 rounded-lg border border-line-2 text-[12px] text-ink-3 leading-[1.5]">
+            Extensions are open source and declare exactly which tools they hand to agents.
+          </p>
+        </ResizableAside>
+      )}
 
       {/* List */}
-      <main className="flex-1 min-w-[360px] flex flex-col gap-3.5 px-5 py-[18px] box-border overflow-auto">
+      <main className={cn('flex-1 flex flex-col gap-3.5 px-5 py-[18px] phone:px-3 phone:py-3 box-border overflow-auto', MAIN_MIN_CLASS)}>
         <div className="flex items-center gap-2.5 flex-wrap">
           <label htmlFor="msearch" className="sr-only">
             Search extensions
           </label>
-          <div className="flex-1 min-w-[240px] flex items-center gap-2 h-9 px-3 rounded-lg border border-line-3 bg-card text-ink-3 focus-within:border-accent">
+          <div className="flex-1 min-w-[240px] phone:min-w-0 phone:basis-[60%] flex items-center gap-2 h-9 touch:h-[46px] px-3 rounded-lg border border-line-3 bg-card text-ink-3 focus-within:border-accent">
             <Icon name="search" />
             <input
               id="msearch"
@@ -244,27 +249,47 @@ export default function MarketplaceScreen() {
               placeholder="Search agent tools, views, themes"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              className="flex-1 min-w-0 border-0 outline-none bg-transparent text-ink text-[13px] placeholder:text-ink-3"
+              className="flex-1 min-w-0 touch:self-stretch border-0 outline-none bg-transparent text-ink text-[13px] placeholder:text-ink-3"
             />
           </div>
-          <label htmlFor="msort" className="text-[12px] text-ink-3">
+          {phone && (
+            <select aria-label="Category" value={cat} onChange={(e) => setCat(e.target.value as CategoryId)} className={cn(SELECT, 'order-1 flex-[1_1_40%]')}>
+              <optgroup label="Browse">
+                {MARKETPLACE_CATEGORIES.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.label}
+                  </option>
+                ))}
+              </optgroup>
+              <optgroup label="Yours">
+                {YOURS.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.label} · {counts[c.id as 'installed' | 'custom' | 'updates']}
+                  </option>
+                ))}
+              </optgroup>
+            </select>
+          )}
+          <label htmlFor="msort" className="text-[12px] text-ink-3 phone:sr-only">
             Sort
           </label>
           <select
             id="msort"
             value={sort}
             onChange={(e) => setSort(e.target.value as SortId)}
-            className="h-9 px-2 rounded-md border border-line-3 bg-card text-ink text-[12.5px] outline-none focus:border-accent"
+            className={cn(SELECT, 'phone:order-1 phone:flex-[1_1_40%]')}
           >
             <option value="installs">Most installed</option>
             <option value="updated">Recently updated</option>
             <option value="name">Name</option>
           </select>
-          <Button size={36} variant="primary" onClick={() => setDialog({})}>
-            + Add custom
+          <Button ref={phone ? addCustomRef : undefined} size={36} variant="primary" className="phone:shrink-0" onClick={() => setDialog({})} aria-label={phone ? '+ Add custom' : undefined}>
+            {phone ? '+ Add' : '+ Add custom'}
           </Button>
+          {phone && <AddCustomTip anchorRef={addCustomRef} />}
         </div>
-        <h1 className="m-0 text-[16px] font-semibold">{categoryLabel(cat)}</h1>
+        {/* On a phone the select above it says the same. */}
+        <h1 className="m-0 text-[16px] font-semibold phone:sr-only">{categoryLabel(cat)}</h1>
         {/* Always mounted so screen readers announce the line when a search falls back to other categories. */}
         <p role="status" className="m-0 text-[12.5px] text-ink-2 empty:hidden">
           {elsewhere.length > 0
@@ -322,7 +347,7 @@ export default function MarketplaceScreen() {
       </main>
 
       {/* Detail */}
-      <ResizableAside panel={PANELS.marketplaceDetails} sheet={{ open: detailsOpen, onClose: () => setDetailsOpen(false), title: 'Extension details' }} aria-label="Extension details" className="flex flex-col gap-4 px-4 py-[18px] bg-panel border-l border-line box-border overflow-auto">
+      <ResizableAside panel={PANELS.marketplaceDetails} sheet={{ open: detailsOpen, onClose: () => setDetailsOpen(false), title: 'Extension details' }} aria-label="Extension details" className="flex flex-col gap-4 px-4 py-[18px] phone:pb-0 bg-panel border-l border-line box-border overflow-auto">
         {selected ? (
           <Detail
             item={selected}
@@ -350,7 +375,8 @@ export default function MarketplaceScreen() {
           initialTab={dialog.tab}
           onClose={() => setDialog(null)}
           onSaved={({ servers, extension }) => {
-            void reload();
+            // On a phone its details show what was added, as they do beside the list elsewhere: once the list has it.
+            void reload().then(() => isPhone() && setDetailsOpen(true));
             if (servers?.[0]) replace('marketplace', { extension: `c:${servers[0].id}` });
             else if (extension) replace('marketplace', { extension: data.index.some((e) => e.name === extension.name) ? `e:${extension.name}` : `x:${extension.id}` });
           }}
@@ -382,6 +408,18 @@ export default function MarketplaceScreen() {
         }
       />
     </div>
+  );
+}
+
+const SELECT = 'h-9 touch:min-h-11 min-w-0 px-2 rounded-md border border-line-3 bg-card text-ink text-[12.5px] outline-none focus:border-accent';
+
+function AddCustomTip({ anchorRef }: { anchorRef: RefObject<HTMLElement | null> }) {
+  const phone = usePhone();
+  return (
+    <OnceTip id="marketplace.add-custom" anchorRef={anchorRef} placement={phone ? 'bottom' : 'right'} title="Not in the list?">
+      Add custom adds any MCP server by its URL, command or JSON config, or an extension from a folder or git, and
+      offers its tools to your agents.
+    </OnceTip>
   );
 }
 
@@ -421,6 +459,23 @@ interface DetailProps {
 function Detail({ item, busy, projects, answers, onRetryAnswers, onInstall, onUpdate, onRemove, onEdit, onSaveCustom, onSetEnabled, onSetToolEnabled }: DetailProps) {
   const custom = item.custom;
   const ext = item.installed;
+  const phone = usePhone();
+  const actions = useRef<HTMLDivElement>(null);
+  // On a phone toasts stand above the actions, not on them. A closed sheet has no height.
+  useLayoutEffect(() => {
+    if (!phone) return;
+    const root = document.documentElement.style;
+    const stop = onResize([actions.current], () => root.setProperty('--toast-lift', `${actions.current?.offsetHeight ?? 0}px`));
+    return () => {
+      stop();
+      root.removeProperty('--toast-lift');
+    };
+  }, [phone]);
+  // The sheet keeps its place while closed: another extension starts at the top. Beside the list this box does not scroll.
+  useLayoutEffect(() => {
+    const body = actions.current?.parentElement;
+    if (body) body.scrollTop = 0;
+  }, [item.key]);
   /** Whether the extension is on for the project; undefined while main has not said (or could not). */
   const extOn = (id: string, projectId: string): boolean | undefined => {
     const a = answers[projectId];
@@ -442,11 +497,16 @@ function Detail({ item, busy, projects, answers, onRetryAnswers, onInstall, onUp
 
   // shrink-0: the pane is a scrolling flex column, which would squash a button before it scrolls.
   const mainButton = (() => {
-    if (item.state === 'builtin') return <Button size={36} disabled className="w-full shrink-0">Built in</Button>;
-    if (custom) return <Button size={36} className="w-full shrink-0" onClick={onRemove} disabled={busy}>Remove</Button>;
-    if (ext) return <Button size={36} className="w-full shrink-0" onClick={onRemove} disabled={busy}>Uninstall</Button>;
-    return <Button size={36} variant="primary" className="w-full shrink-0" onClick={onInstall} disabled={busy}>Install</Button>;
+    if (item.state === 'builtin') return <Button size={36} disabled className="w-full shrink-0 phone:w-auto phone:flex-1">Built in</Button>;
+    if (custom) return <Button size={36} className="w-full shrink-0 phone:w-auto phone:flex-1" onClick={onRemove} disabled={busy}>Remove</Button>;
+    if (ext) return <Button size={36} className="w-full shrink-0 phone:w-auto phone:flex-1" onClick={onRemove} disabled={busy}>Uninstall</Button>;
+    return <Button size={36} variant="primary" className="w-full shrink-0 phone:w-auto phone:flex-1" onClick={onInstall} disabled={busy}>Install</Button>;
   })();
+  const updateButton = item.update && (
+    <Button size={32} variant="review" className="phone:flex-1" onClick={onUpdate} disabled={busy}>
+      Update to {item.update.to}
+    </Button>
+  );
 
   return (
     <>
@@ -467,12 +527,17 @@ function Detail({ item, busy, projects, answers, onRetryAnswers, onInstall, onUp
             Version {item.update.to} is available (you have {item.update.from}).
             {item.update.needsConsent ? ' It adds tools or capabilities, so oIDE asks again.' : ''}
           </span>
-          <Button size={32} variant="review" onClick={onUpdate} disabled={busy}>
-            Update to {item.update.to}
-          </Button>
+          {!phone && updateButton}
         </div>
       )}
-      {mainButton}
+      {/* On a phone a bar at the lower edge of the sheet, in view wherever its text is scrolled to. */}
+      <div
+        ref={actions}
+        className="contents phone:order-last phone:sticky phone:bottom-0 phone:z-10 phone:mt-auto phone:shrink-0 phone:flex phone:gap-2 phone:-mx-4 phone:px-4 phone:py-2 phone:border-t phone:border-line phone:bg-panel"
+      >
+        {phone && updateButton}
+        {mainButton}
+      </div>
 
       <section aria-labelledby="mk-tools" className="flex flex-col gap-2">
         <h3 id="mk-tools" className="m-0 text-[11px] font-semibold tracking-[0.08em] uppercase text-ink-3">
@@ -481,7 +546,7 @@ function Detail({ item, busy, projects, answers, onRetryAnswers, onInstall, onUp
         {item.tools.length === 0 && <span className="text-[12px] text-ink-3">No agent tools. It adds UI or settings only.</span>}
         <ul className="m-0 p-0 list-none flex flex-col gap-2">
           {item.tools.map((t, i) => (
-            <li key={`${t.server ?? ''}:${t.name}`} className="flex items-center justify-between gap-2 px-2.5 py-[7px] rounded-[7px] bg-card border border-line-2 font-mono text-[12px]">
+            <li key={`${t.server ?? ''}:${t.name}`} className="flex items-center justify-between gap-2 phone:flex-wrap phone:gap-y-1 px-2.5 py-[7px] rounded-[7px] bg-card border border-line-2 font-mono text-[12px] touch:min-h-11">
               {custom ? (
                 <CheckButton
                   checked={t.enabled !== false}
@@ -491,28 +556,28 @@ function Detail({ item, busy, projects, answers, onRetryAnswers, onInstall, onUp
               ) : ext && item.state !== 'install' ? (
                 <CheckButton checked={t.enabled !== false} label={`Allow ${t.name}`} onChange={(v) => onSetToolEnabled(ext, t, v)} />
               ) : null}
-              <span className={cn('flex-1 min-w-0 truncate', t.enabled === false ? 'text-ink-3' : 'text-ink')} title={t.description}>
+              <span className={cn('flex-1 min-w-0 truncate', WRAPS, t.enabled === false ? 'text-ink-3' : 'text-ink')} title={t.description}>
                 {t.name}
               </span>
-              <span className="font-sans whitespace-nowrap" style={{ color: RISK_COLOR[t.risk] }}>
-                {RISK_LABEL[t.risk]}
-              </span>
+              {/* Elsewhere the name's tooltip has it. */}
+              {phone && t.description && <span className={cn('font-sans text-ink-3', TOOL_TEXT)}>{t.description}</span>}
+              <RiskLabel risk={t.risk} toolName={t.name} className="font-sans whitespace-nowrap" />
             </li>
           ))}
         </ul>
       </section>
 
       {(ext || custom) && projects.length > 0 && (
-        <fieldset className="m-0 p-0 border-0 flex flex-col gap-2">
+        <fieldset className="m-0 p-0 border-0 flex flex-col gap-2 touch:gap-0">
           <legend className="p-0 mb-2 text-[11px] font-semibold tracking-[0.08em] uppercase text-ink-3">Enabled for</legend>
           {ext && item.state !== 'builtin' ? (
-            <label className="flex items-center gap-2 cursor-pointer">
+            <label className={cn('flex items-center gap-2 cursor-pointer', CHECK_LABEL)}>
               <input type="checkbox" className="accent-accent" checked={ext.enabledGlobally} onChange={(e) => onSetEnabled(ext, undefined, e.target.checked)} />
               All projects
             </label>
           ) : null}
           {custom ? (
-            <label className="flex items-center gap-2 cursor-pointer">
+            <label className={cn('flex items-center gap-2 cursor-pointer', CHECK_LABEL)}>
               <input type="checkbox" className="accent-accent" checked={custom.allProjects} onChange={(e) => onSaveCustom({ ...custom, allProjects: e.target.checked })} />
               All projects
             </label>
@@ -520,7 +585,7 @@ function Detail({ item, busy, projects, answers, onRetryAnswers, onInstall, onUp
           {projects.map((p) => {
             const on = ext ? extOn(ext.id, p.id) : custom ? custom.allProjects || custom.projects.includes(p.id) : false;
             return (
-              <label key={p.id} className={cn('flex items-center gap-2', on === undefined ? 'text-ink-3' : 'cursor-pointer')}>
+              <label key={p.id} className={cn('flex items-center gap-2', CHECK_LABEL, on === undefined ? 'text-ink-3' : 'cursor-pointer')}>
                 <input
                   type="checkbox"
                   className="accent-accent"
@@ -576,6 +641,8 @@ function Detail({ item, busy, projects, answers, onRetryAnswers, onInstall, onUp
 function ConsentDialog({ consent, busy, onClose, onConfirm }: { consent: Consent; busy: boolean; onClose(): void; onConfirm(): void }) {
   const { item } = consent;
   const isUpdate = consent.kind === 'update';
+  // By touch the risk labels in the text are buttons, and the first of them would take the focus.
+  const cancel = useRef<HTMLButtonElement>(null);
   // An install in flight keeps running if the dialog goes (its result is a toast), so Cancel becomes
   // Hide rather than pretending to cancel it; a stray scrim click does not hide it.
   return (
@@ -583,12 +650,13 @@ function ConsentDialog({ consent, busy, onClose, onConfirm }: { consent: Consent
       open
       onClose={onClose}
       dismissOnScrim={!busy}
+      initialFocus={cancel}
       width={520}
       title={isUpdate ? `Update ${item.displayName} to ${consent.update.to}?` : `Install ${item.displayName}?`}
       description={isUpdate ? 'This update gives agents more than before. Check what is new.' : `${item.publisher} · ${item.entry?.versions[0]?.version ? `v${item.entry.versions[0].version}` : ''}`}
       footer={
         <>
-          <Button size={32} onClick={onClose} title={busy ? `The ${isUpdate ? 'update' : 'install'} carries on; a message says when it is done` : undefined}>
+          <Button ref={cancel} size={32} onClick={onClose} title={busy ? `The ${isUpdate ? 'update' : 'install'} carries on; a message says when it is done` : undefined}>
             {busy ? 'Hide' : 'Cancel'}
           </Button>
           <Button size={32} variant="primary" onClick={onConfirm} disabled={busy} aria-busy={busy || undefined}>
@@ -628,10 +696,10 @@ function ConsentDialog({ consent, busy, onClose, onConfirm }: { consent: Consent
               {item.tools.length === 0 && <span className="text-[12px] text-ink-3">None.</span>}
               <ul className="m-0 p-0 list-none flex flex-col gap-1.5">
                 {item.tools.map((t) => (
-                  <li key={t.name} className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md bg-panel border border-line">
-                    <span className="font-mono text-[12px]">{t.name}</span>
+                  <li key={t.name} className={cn(TOOL_ROW, 'justify-between gap-2')}>
+                    <span className="font-mono text-[12px] phone:flex-1 phone:min-w-0 phone:wrap-anywhere">{t.name}</span>
                     {t.description && (
-                      <span className="flex-1 text-[11.5px] text-ink-3 truncate" title={t.description}>
+                      <span className={cn('flex-1 text-[11.5px] text-ink-3 truncate', TOOL_TEXT)} title={t.description}>
                         {t.description}
                       </span>
                     )}

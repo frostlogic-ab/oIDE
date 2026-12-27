@@ -11,7 +11,7 @@ Back leaves the screen; choosing a range or a starter pushes it, so Back restore
 Back shows the line without it and Forward selects it again; see [Runs](#runs)). It has
 no design screen in [raw/design](../raw/design/); it follows the [design system](design-system.md).
 
-Code: `apps/desktop/src/renderer/src/screens/Autopilot/` (`index.tsx`, `BoardStates.tsx`, `LineGraph.tsx`, `Inspector.tsx`, `RunsTab.tsx`, pure layout
+Code: `apps/desktop/src/renderer/src/screens/Autopilot/` (`index.tsx`, `BoardStates.tsx`, `LineGraph.tsx`, `LineColumn.tsx` (the line on a phone), `Inspector.tsx`, `RunsTab.tsx`, pure layout
 and edge routing in `graph.ts`, past runs and live agents in `runs.ts`). The model is `lineGraph(settings, { projectId, checksCount, humanPathsCount })` from
 `packages/protocol/src/autopilot-line.ts` ([autopilot › The line as a graph](autopilot.md#the-line-as-a-graph)).
 
@@ -234,6 +234,29 @@ Build, Checks and Landing, so nothing there can be switched on; Needs you shows 
 does. With All projects each part says "Pick a project to change this", with a picker that sets the same scope as the
 header's switcher.
 
+## On a phone
+
+Below 700px ([phone](phone.md)) the line is one column, read by scrolling down only, and the inspector is a sheet over it.
+The route and what is loaded are the same; at 700px and wider nothing changes.
+
+- **The line** (`LineColumn.tsx`): every stage a full-width block in flow order, with the text of the drawing's block
+  (`StageText`, shared, uncut), the time fill, dashed when off, and the gate as a box around Checks and Review. The heading scrolls with it.
+- **The arrows**: one to the next block stands between the two with its count ("3 runs"). Every other one is a line of text on the
+  stage it leaves (`edgeLine` in `runs.ts`): "Sends back to Build, 3 times · at most 3 rounds", "Hands over to Needs you, 1 time",
+  "Sends back to Build, 8 times · step not recorded", "Ends in Closed · discarded or archived". It has the number *and* the settings' label, where
+  the drawing has room for one. While a change is compared it reads "7 → 2 times", while a run is traced "2 times by this run".
+  A tap does what a click does on the drawing: a send-back opens its details, another counted arrow the runs that took it.
+- **The sheet** (`ResizableAside`'s `sheet`): a tap on a stage or a send-back opens it on Overview, whatever tab was used last; its header
+  names what it shows. **Runs and changes**, under the range, opens the two lists without a stage. A stage, a tab or a
+  run that comes with the route opens it too (Back from Settings, the orchestrator); a change of range, or a window made narrow, does not (`useInspectorSheet`).
+- **Agents**: a stage counts its agents ("2 agents here", a dot each). Its sheet lists them under **Agents here** with title and status,
+  since a finger gets no tooltip; a tap opens one in Focus.
+- **Show on the line**, in a selected run and in a comparison, closes the sheet, which covers what they change. A run on the line is named above
+  it, with **Show all runs**; a comparison keeps its banner. Its too-few-runs note is in the sheet as well.
+- **Why it waits** stands under each board's line in full, instead of in a tooltip; so the empty state does not say it again.
+- Main and the sheet's content are `phone:relative`: text for screen readers is absolute, and without a positioned box around it the whole
+  app could be scrolled away.
+
 ## Drawing
 
 HTML blocks laid out by CSS grid (a lane column on the left sized by `laneRoom`, the main column, a gap, the side
@@ -297,6 +320,11 @@ switch; a board's Autopilot switch calls `autopilot.setEnabled { boardId, enable
 Checks lists the commands read only and Accept calls `checks.accept`; Setup words the lockfile install as the
 readiness panel does; with All projects Landing asks to pick a project; an untrusted project's Approved, Checks and
 Landing show Trust this project… and no switch, radio or select.
+
+Each of the four screen tests has a part on a phone (the column's order and arrow texts, the sheet opening and closing, agents in the sheet,
+a setting saved, a run and a comparison shown on the line). `apps/desktop/e2e/phone-autopilot.spec.ts` does [On a phone](#on-a-phone) by tapping only at
+390 × 844 and 360 × 800, on the built web app, and takes the pictures. Its past runs are its own, so that every arrow has a number; it reads each
+arrow's text at 1280px and finds the same numbers and notes on the phone.
 
 The Playwright e2e `apps/desktop/e2e/autopilot-screen.spec.ts` runs one card through the line with tools/fake-claude
 (the same setup as `autopilot-line.spec.ts`, shared in `e2e/autopilot-setup.ts`: the check fails once, the agent

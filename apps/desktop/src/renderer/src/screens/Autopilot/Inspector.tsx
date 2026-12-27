@@ -8,7 +8,7 @@ import { flowDuration, plural } from '../../lib/format';
 import { LINE_DESCRIPTIONS, LINE_ICONS, LINE_SETTINGS, SEND_BACK_SETTINGS, edgeSentence, type SettingsTarget } from './graph';
 import { LINE_SETTING_NODES, LineSettings } from './LineSettings';
 import { PROJECT_SETTING_NODES, ProjectSettings, type ProjectPart } from './ProjectSettings';
-import { LINE_MILESTONES, shareText, waitGroups, waitText, type NodeStat } from './runs';
+import { LINE_MILESTONES, shareText, waitGroups, waitText, type LiveMarker, type NodeStat } from './runs';
 
 /** The selected stage's past runs in the range: its numbers and the loops that leave it. */
 export interface PastRuns {
@@ -27,7 +27,7 @@ export interface PastRuns {
 export type InspectorTab = NonNullable<ScreenParams['autopilot']['tab']>;
 
 const ID = 'autopilot-inspector';
-const LINK = 'p-0 bg-transparent border-0 font-[inherit] text-[inherit] text-link underline-offset-2 hover:underline cursor-pointer tabular-nums';
+const LINK = 'touch:relative touch:after:absolute touch:after:-inset-3.5 p-0 bg-transparent border-0 font-[inherit] text-[inherit] text-link underline-offset-2 hover:underline cursor-pointer tabular-nums';
 const SECTION_LABEL = 'm-0 text-[11px] font-semibold tracking-[0.08em] uppercase text-ink-3';
 
 /** Why a stage is off, in the words of the setting that turned it off. */
@@ -44,7 +44,8 @@ export function openSettings(target: SettingsTarget, projectId: string | undefin
 
 /**
  * The right side panel: Overview (the selected stage, or an introduction to the line) and Runs (`runs`, the RunsTab;
- * a placeholder without it). Resizable; its width is kept in `settings.ui.panelWidths`.
+ * a placeholder without it). Resizable; its width is kept in `settings.ui.panelWidths`. On a phone it is a sheet over the
+ * line (`sheet`), whose header names what it shows, so the content does not repeat it there.
  */
 export function Inspector({
   node,
@@ -57,6 +58,9 @@ export function Inspector({
   onClear,
   runs,
   changes,
+  sheet,
+  agents,
+  onOpenAgent,
 }: {
   node: LineGraphNode | undefined;
   /** A selected send-back edge, instead of a stage. */
@@ -72,9 +76,20 @@ export function Inspector({
   runs?: ReactNode;
   /** The Changes tab's content (Before and after). */
   changes?: ReactNode;
+  /** Whether the sheet is open, on a phone. */
+  sheet: { open: boolean; onClose: () => void };
+  /** The agents on the selected stage, listed on a phone (the drawing has a marker for each). */
+  agents?: readonly LiveMarker[] | undefined;
+  onOpenAgent?: (agentId: string) => void;
 }) {
+  const title = tab === 'runs' ? 'Runs' : tab === 'changes' ? 'Changes' : edge ? sendBackTitle(edge, nodes) : (node?.title ?? INTRO_TITLE);
   return (
-    <ResizableAside panel={PANELS.autopilotInspector} aria-label="Inspector" className="flex flex-col bg-panel border-l border-line box-border min-h-0">
+    <ResizableAside
+      panel={PANELS.autopilotInspector}
+      aria-label="Inspector"
+      className="flex flex-col bg-panel border-l border-line box-border min-h-0"
+      sheet={{ ...sheet, title }}
+    >
       <div className="px-2 pt-2 border-b border-line">
         <Tabs
           tabs={[
@@ -88,7 +103,7 @@ export function Inspector({
           idPrefix={ID}
         />
       </div>
-      <div {...tabPanelProps(ID, tab)} className="flex-1 min-h-0 overflow-auto px-4 py-4 flex flex-col gap-3 outline-none">
+      <div {...tabPanelProps(ID, tab)} className="flex-1 min-h-0 overflow-auto phone:relative px-4 py-4 flex flex-col gap-3 outline-none">
         {tab === 'changes' ? (
           (changes ?? <p className="m-0 text-[12.5px] text-ink-3 leading-normal">Open a project to see the line’s setting changes.</p>)
         ) : tab === 'runs' ? (
@@ -100,7 +115,7 @@ export function Inspector({
         ) : edge ? (
           <EdgeOverview edge={edge} nodes={nodes} projectId={projectId} onClear={onClear} />
         ) : node ? (
-          <NodeOverview node={node} projectId={projectId} past={past} onClear={onClear} />
+          <NodeOverview node={node} projectId={projectId} past={past} onClear={onClear} agents={agents} onOpenAgent={onOpenAgent} />
         ) : (
           <Intro />
         )}
@@ -109,10 +124,17 @@ export function Inspector({
   );
 }
 
+const INTRO_TITLE = 'The Autopilot line';
+
+const sendBackTitle = (edge: LineGraphEdge, nodes: readonly LineGraphNode[]) => {
+  const name = (id: LineNode) => nodes.find((n) => n.id === id)?.title ?? id;
+  return `${name(edge.from)} sends back to ${name(edge.to)}`;
+};
+
 function Intro() {
   return (
     <>
-      <h2 className="m-0 text-[15px] font-semibold text-ink">The Autopilot line</h2>
+      <h2 className="phone:hidden m-0 text-[15px] font-semibold text-ink">{INTRO_TITLE}</h2>
       <p className="m-0 text-[12.5px] text-ink-2 leading-normal">
         The stages a card goes through once you approve it, from Dispatch to a merge. Solid arrows are the way work goes when nothing goes wrong; dashed ones
         go back to the builder: a failed gate, your answer, or a conflict when landing.
@@ -124,11 +146,25 @@ function Intro() {
   );
 }
 
-function NodeOverview({ node, projectId, past, onClear }: { node: LineGraphNode; projectId: string | undefined; past: PastRuns | undefined; onClear: () => void }) {
+function NodeOverview({
+  node,
+  projectId,
+  past,
+  onClear,
+  agents,
+  onOpenAgent,
+}: {
+  node: LineGraphNode;
+  projectId: string | undefined;
+  past: PastRuns | undefined;
+  onClear: () => void;
+  agents: readonly LiveMarker[] | undefined;
+  onOpenAgent: ((agentId: string) => void) | undefined;
+}) {
   const target = LINE_SETTINGS[node.id];
   return (
     <>
-      <div className="flex items-center gap-2">
+      <div className="phone:hidden flex items-center gap-2">
         <Icon name={LINE_ICONS[node.id]} size={16} className="text-ink-3" />
         <h2 className="m-0 text-[15px] font-semibold text-ink flex-1 min-w-0 truncate">{node.title}</h2>
         <IconButton icon="close" aria-label="Show the introduction" onClick={onClear} />
@@ -139,6 +175,31 @@ function NodeOverview({ node, projectId, past, onClear }: { node: LineGraphNode;
         </p>
       )}
       <p className="m-0 text-[12.5px] text-ink-2 leading-normal">{LINE_DESCRIPTIONS[node.id]}</p>
+
+      {agents && agents.length > 0 && (
+        <>
+          <h3 className={SECTION_LABEL}>Agents here</h3>
+          <ul aria-label={`Agents in ${node.title}`} className="m-0 p-0 list-none flex flex-col gap-1.5">
+            {agents.map((a) => (
+              <li key={a.agentId}>
+                <button
+                  type="button"
+                  data-agent={a.agentId}
+                  onClick={() => onOpenAgent?.(a.agentId)}
+                  className="w-full min-h-11 box-border px-3 py-1.5 flex items-center gap-2.5 text-left rounded-lg border border-line-2 bg-card cursor-pointer font-[inherit]"
+                >
+                  <span aria-hidden="true" className="shrink-0 w-2 h-2 rounded-full" style={{ background: a.color }} />
+                  <span className="flex-1 min-w-0 flex flex-col">
+                    <span className="text-[13px] text-ink wrap-anywhere">{a.title}</span>
+                    <span className="text-[12px] text-ink-3">{a.status}</span>
+                  </span>
+                  <Icon name="chevron-right" size={14} className="shrink-0 text-ink-3" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
 
       <h3 className={SECTION_LABEL}>Run by</h3>
       <p className="m-0 text-[12.5px] text-ink">{node.runBy}</p>
@@ -197,13 +258,12 @@ function NodeOverview({ node, projectId, past, onClear }: { node: LineGraphNode;
 /** A send-back edge: the gate sends failures back to the builder, at most so many rounds in a row. */
 function EdgeOverview({ edge, nodes, projectId, onClear }: { edge: LineGraphEdge; nodes: readonly LineGraphNode[]; projectId: string | undefined; onClear: () => void }) {
   const from = nodes.find((n) => n.id === edge.from)?.title ?? edge.from;
-  const to = nodes.find((n) => n.id === edge.to)?.title ?? edge.to;
   return (
     <>
-      <div className="flex items-center gap-2">
+      <div className="phone:hidden flex items-center gap-2">
         <Icon name="arrow-up" size={16} className="text-ink-3" />
         <h2 className="m-0 text-[15px] font-semibold text-ink flex-1 min-w-0 truncate">
-          {from} sends back to {to}
+          {sendBackTitle(edge, nodes)}
         </h2>
         <IconButton icon="close" aria-label="Show the introduction" onClick={onClear} />
       </div>
@@ -308,7 +368,7 @@ function PastRunsBlock({ node, past }: { node: LineGraphNode; past: PastRuns }) 
                   type="button"
                   onClick={() => past.onLoop!(l.id)}
                   aria-label={`${l.text}: list these runs`}
-                  className="px-2 py-[3px] rounded-[6px] border border-line-2 bg-transparent text-[12px] text-ink-2 tabular-nums cursor-pointer font-[inherit] hover:border-line-3 hover:text-ink"
+                  className="touch:min-h-11 px-2 py-[3px] rounded-[6px] border border-line-2 bg-transparent text-[12px] text-ink-2 tabular-nums cursor-pointer font-[inherit] hover:border-line-3 hover:text-ink"
                 >
                   {l.text}
                 </button>

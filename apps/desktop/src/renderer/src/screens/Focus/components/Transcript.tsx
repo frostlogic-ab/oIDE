@@ -1,8 +1,14 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { Icon, Spinner } from '@oide/ui';
+import { Icon, Spinner, cn } from '@oide/ui';
 import { RowLiveContext, RowView, type RowContext, type RowLive, type StableRowContext, type ViewRow } from './rows';
 import { FindBar, useFindHighlights, useTranscriptFind } from './TranscriptFind';
+
+/** What the header asks of the transcript. */
+export interface TranscriptHandle {
+  /** Opens Find in transcript, or goes back to its field. */
+  find(): void;
+}
 
 /**
  * Virtualized transcript (@tanstack/react-virtual, measured rows). Sticks to the bottom while the
@@ -11,6 +17,7 @@ import { FindBar, useFindHighlights, useTranscriptFind } from './TranscriptFind'
  * in transcript (TranscriptFind.tsx); going to a match pauses the tail-following like a scroll-up.
  */
 export interface TranscriptProps {
+  ref?: Ref<TranscriptHandle>;
   rows: ViewRow[];
   ctx: RowContext;
   /** Changing it (another agent or subagent) jumps back to the bottom. */
@@ -27,7 +34,7 @@ const ESTIMATE: Partial<Record<ViewRow['kind'], number>> = { user: 64, assistant
 const STICK_PX = 48;
 const TOP_PX = 400;
 
-export function Transcript({ rows, ctx, resetKey, hasMore, loading, onLoadOlder, footer, label }: TranscriptProps) {
+export function Transcript({ ref, rows, ctx, resetKey, hasMore, loading, onLoadOlder, footer, label }: TranscriptProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
@@ -89,6 +96,8 @@ export function Transcript({ rows, ctx, resetKey, hasMore, loading, onLoadOlder,
   const fallbackFocus = useCallback(() => scrollRef.current?.focus(), []);
   const find = useTranscriptFind({ rows, scrollToRow, firstVisibleRow, fallbackFocus });
   useFindHighlights(scrollRef, rows, find);
+  const { show: showFind } = find;
+  useImperativeHandle(ref, () => ({ find: showFind }), [showFind]);
   const releaseHold = () => {
     findHold.current = false;
   };
@@ -140,7 +149,7 @@ export function Transcript({ rows, ctx, resetKey, hasMore, loading, onLoadOlder,
 
   return (
     // One column: the session scrolls when it is too low for its parts, and the transcript keeps some room.
-    <div className="relative flex-1 min-h-0 flex flex-col @max-[705px]/focus:min-h-[120px]">
+    <div className={cn('relative flex-1 min-h-0 flex flex-col', find.open ? '@max-[705px]/focus:min-h-[200px]' : '@max-[705px]/focus:min-h-[120px]')}>
       <div
         ref={scrollRef}
         onScroll={onScroll}
@@ -155,13 +164,13 @@ export function Transcript({ rows, ctx, resetKey, hasMore, loading, onLoadOlder,
       >
         <div ref={contentRef} className="max-w-[860px] w-full mx-auto px-5 pt-[18px] pb-1 box-border">
           {(hasMore || loading) && (
-            <div className="flex items-center justify-center gap-2 h-7 mb-2 text-[11.5px] text-ink-3">
+            <div className="flex items-center justify-center gap-2 h-7 touch:h-11 mb-2 text-[11.5px] text-ink-3">
               {loading ? (
                 <>
                   <Spinner size={12} label="Loading earlier events" /> Loading earlier events…
                 </>
               ) : (
-                <button type="button" onClick={onLoadOlder} className="border-0 bg-transparent p-0 text-link text-[11.5px] hover:text-link-hover">
+                <button type="button" onClick={onLoadOlder} className="border-0 bg-transparent p-0 touch:min-h-11 touch:px-3 text-link text-[11.5px] hover:text-link-hover">
                   Load earlier events
                 </button>
               )}
@@ -203,7 +212,7 @@ export function Transcript({ rows, ctx, resetKey, hasMore, loading, onLoadOlder,
             setAtBottom(true);
             toBottom();
           }}
-          className="absolute bottom-3 left-1/2 -translate-x-1/2 h-7 px-3 flex items-center gap-1.5 rounded-full border border-line-3 bg-card text-ink text-[12px] shadow-dialog hover:bg-raised"
+          className="absolute bottom-3 left-1/2 -translate-x-1/2 h-7 touch:h-11 px-3 flex items-center gap-1.5 rounded-full border border-line-3 bg-card text-ink text-[12px] shadow-dialog hover:bg-raised"
         >
           <Icon name="chevron-down" size={14} />
           Jump to latest

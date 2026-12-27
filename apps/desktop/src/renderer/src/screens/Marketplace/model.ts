@@ -82,6 +82,8 @@ export function riskFromHints(t: { readOnlyHint?: boolean; destructiveHint?: boo
 }
 
 export const RISK_LABEL: Record<ToolRisk, string> = { read: 'read only', ask: 'asks first' };
+/** What a label means for the person, said on a tap. */
+export const RISK_MEANING: Record<ToolRisk, string> = { read: 'Runs without asking.', ask: "Always shows a permission prompt on the agent's tile." };
 export const RISK_COLOR: Record<ToolRisk, string> = { read: '#7FC8A9', ask: '#F2C078' };
 
 /** Server names allowed by the CustomServer schema. */

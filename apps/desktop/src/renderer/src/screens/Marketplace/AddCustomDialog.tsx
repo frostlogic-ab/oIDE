@@ -11,7 +11,7 @@ import type { CommandOutput, CustomServer, InstalledExtension, Project } from '@
 import { Badge, Button, Icon, IconButton, Spinner, cn } from '@oide/ui';
 import { ipcErrorMessage, oide } from '../../lib/bridge';
 import { toast } from '../../stores/ui';
-import { CheckButton, ModalShell, SaveFields, ToolRows, inputClass, type EditableTool, type SavedTo } from './parts';
+import { CHECK_LABEL, CheckButton, ModalShell, SaveFields, ToolRows, WRAPS, inputClass, type EditableTool, type SavedTo } from './parts';
 import { parsePastedJson, riskFromHints, sanitizeServerName, splitCommandLine } from './model';
 
 export type AddCustomTab = 'url' | 'found' | 'cmd' | 'ext';
@@ -390,7 +390,7 @@ export function AddCustomDialog({ onClose, projects, onSaved, editing, initialTa
   const tabsEl = editing ? (
     <div className="border-b border-line-2" />
   ) : (
-    <div role="tablist" aria-label="How to add" className="flex gap-0.5 px-4 border-b border-line-2 flex-wrap">
+    <div role="tablist" aria-label="How to add" className="flex gap-0.5 px-4 phone:px-1.5 border-b border-line-2 flex-wrap phone:flex-nowrap phone:overflow-x-auto phone:shrink-0">
       {methods.map((m, i) => {
         const sel = tab === m.id;
         return (
@@ -402,7 +402,11 @@ export function AddCustomDialog({ onClose, projects, onSaved, editing, initialTa
             aria-selected={sel}
             aria-controls={`addcustom-panel-${m.id}`}
             tabIndex={sel ? 0 : -1}
-            onClick={() => pickTab(m.id)}
+            onClick={(e) => {
+              pickTab(m.id);
+              // On a phone the row scrolls, and the tab can be half out of it.
+              e.currentTarget.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+            }}
             onKeyDown={(e) => {
               if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
               e.preventDefault();
@@ -411,7 +415,7 @@ export function AddCustomDialog({ onClose, projects, onSaved, editing, initialTa
               document.getElementById(`addcustom-tab-${next.id}`)?.focus();
             }}
             className={cn(
-              'h-9 px-2.5 border-0 border-b-2 bg-transparent text-[12.5px]',
+              'h-9 px-2.5 border-0 border-b-2 bg-transparent text-[12.5px] phone:whitespace-nowrap phone:shrink-0 touch:min-h-11',
               sel ? 'border-accent text-ink font-semibold' : 'border-transparent text-ink-3 hover:text-ink-2',
             )}
           >
@@ -425,11 +429,11 @@ export function AddCustomDialog({ onClose, projects, onSaved, editing, initialTa
   const footer = (
     <>
       {/* One line, as drawn: the "not reviewed" badge lives on the detail and in the review step. */}
-      <span className="flex-1 min-w-0 text-[12px] text-ink-3">Custom tools aren't reviewed by the marketplace. Only add ones you trust.</span>
-      <Button size={36} variant="secondary" onClick={close}>
+      <span className="flex-1 min-w-0 phone:basis-full text-[12px] text-ink-3">Custom tools aren't reviewed by the marketplace. Only add ones you trust.</span>
+      <Button size={36} variant="secondary" className="phone:flex-1" onClick={close}>
         Cancel
       </Button>
-      <Button size={36} variant="primary" disabled={primary.disabled || busy} onClick={() => void runPrimary()}>
+      <Button size={36} variant="primary" className="phone:flex-1" disabled={primary.disabled || busy} onClick={() => void runPrimary()}>
         {primary.label}
       </Button>
     </>
@@ -464,12 +468,12 @@ export function AddCustomDialog({ onClose, projects, onSaved, editing, initialTa
                 <label htmlFor={urlId} className="text-[12px] text-ink-2">
                   MCP server URL
                 </label>
-                <div className="flex gap-2">
+                <div className="flex phone:flex-wrap gap-2">
                   <input
                     id={urlId}
                     data-autofocus
                     type="url"
-                    className={cn(inputClass, 'flex-1')}
+                    className={cn(inputClass, 'flex-1 phone:basis-full')}
                     placeholder="https://mcp.example.com/mcp"
                     value={url}
                     aria-describedby={`${urlId}-hint`}
@@ -482,7 +486,7 @@ export function AddCustomDialog({ onClose, projects, onSaved, editing, initialTa
                       if (e.key === 'Enter') void connect();
                     }}
                   />
-                  <Button size={36} variant="primary" className="h-[34px]" onClick={() => void connect()} disabled={probing || !url.trim()}>
+                  <Button size={36} variant="primary" className="h-[34px] phone:flex-1" onClick={() => void connect()} disabled={probing || !url.trim()}>
                     {probing ? 'Connecting…' : probe ? 'Check again' : 'Connect'}
                   </Button>
                 </div>
@@ -534,7 +538,7 @@ export function AddCustomDialog({ onClose, projects, onSaved, editing, initialTa
                     </div>
                     {probe.needsAuth && auth !== 'signed' && (
                       <div className="flex flex-col gap-2">
-                        <button type="button" className="self-start border-0 bg-transparent p-0 text-link text-[12px]" aria-expanded={useToken} onClick={() => setUseToken(!useToken)}>
+                        <button type="button" className="self-start border-0 bg-transparent p-0 text-link text-[12px] touch:min-h-11 touch:text-[13px]" aria-expanded={useToken} onClick={() => setUseToken(!useToken)}>
                           {useToken ? 'Use browser sign-in instead' : 'Use a token instead'}
                         </button>
                         {useToken && (
@@ -578,21 +582,21 @@ export function AddCustomDialog({ onClose, projects, onSaved, editing, initialTa
                     const key = scanKey(s);
                     const on = picked.includes(key);
                     return (
-                      <li key={key} className="flex items-center gap-2.5 px-2.5 py-2 rounded-md bg-panel border border-line">
+                      <li key={key} className="flex items-center gap-2.5 phone:flex-wrap phone:gap-y-1 px-2.5 py-2 rounded-md bg-panel border border-line touch:min-h-11">
                         <CheckButton
                           checked={on && !s.alreadyAdded}
                           disabled={s.alreadyAdded}
                           label={`Import ${s.name}`}
                           onChange={(v) => setPicked(v ? [...picked, key] : picked.filter((k) => k !== key))}
                         />
-                        <span className="flex-1 min-w-0 flex flex-col gap-0.5">
-                          <span className="font-semibold">{s.name}</span>
-                          <span className="font-mono text-[11px] text-ink-3 truncate" title={s.display}>
+                        <span className="flex-1 phone:basis-[calc(100%-40px)] min-w-0 flex flex-col gap-0.5">
+                          <span className="font-semibold phone:wrap-anywhere">{s.name}</span>
+                          <span className={cn('font-mono text-[11px] text-ink-3 truncate', WRAPS)} title={s.display}>
                             {s.display ?? ''}
                           </span>
                         </span>
-                        <span className="text-[11.5px] text-ink-3 text-right">{s.source}</span>
-                        <span className="text-[11.5px] text-ink-3 w-[110px] text-right">{s.alreadyAdded ? 'already added' : s.kind === 'http' ? 'remote' : ''}</span>
+                        <span className="text-[11.5px] text-ink-3 text-right phone:flex-1 phone:min-w-0 phone:pl-7 phone:text-left phone:wrap-anywhere">{s.source}</span>
+                        <span className="text-[11.5px] text-ink-3 w-[110px] phone:w-auto text-right">{s.alreadyAdded ? 'already added' : s.kind === 'http' ? 'remote' : ''}</span>
                       </li>
                     );
                   })}
@@ -634,7 +638,7 @@ export function AddCustomDialog({ onClose, projects, onSaved, editing, initialTa
                       setCmdMode(m);
                       setCmdProbe(null);
                     }}
-                    className={cn('h-[26px] px-2.5 border-0 rounded-sm text-[12px] text-ink', cmdMode === m ? 'bg-selected' : 'bg-transparent')}
+                    className={cn('h-[26px] px-2.5 touch:min-h-11 touch:px-4 border-0 rounded-sm text-[12px] text-ink', cmdMode === m ? 'bg-selected' : 'bg-transparent')}
                   >
                     {m === 'form' ? 'Fill in' : 'Paste JSON'}
                   </button>
@@ -668,10 +672,10 @@ export function AddCustomDialog({ onClose, projects, onSaved, editing, initialTa
                   <fieldset ref={envRef} className="m-0 p-0 border-0 flex flex-col gap-1.5">
                     <legend className="text-[12px] text-ink-2 p-0 mb-1.5">Environment variables</legend>
                     {env.map((row, i) => (
-                      <div key={i} className="flex gap-2">
+                      <div key={i} className="flex gap-2 phone:flex-wrap phone:pb-1.5">
                         <input
                           aria-label={`Variable ${i + 1} name`}
-                          className={cn(inputClass, 'flex-1 font-mono text-[12px]')}
+                          className={cn(inputClass, 'flex-1 phone:basis-[60%] font-mono text-[12px]')}
                           placeholder="SEARCH_API_KEY"
                           value={row.key}
                           onChange={(e) => setEnv(env.map((r, j) => (j === i ? { ...r, key: e.target.value } : r)))}
@@ -680,7 +684,7 @@ export function AddCustomDialog({ onClose, projects, onSaved, editing, initialTa
                           aria-label={`Variable ${i + 1} value`}
                           type="password"
                           autoComplete="off"
-                          className={cn(inputClass, 'flex-[1.4] font-mono text-[12px]')}
+                          className={cn(inputClass, 'flex-[1.4] phone:order-last phone:basis-full font-mono text-[12px]')}
                           placeholder="stored in your keychain"
                           value={row.value}
                           onChange={(e) => setEnv(env.map((r, j) => (j === i ? { ...r, value: e.target.value } : r)))}
@@ -697,7 +701,7 @@ export function AddCustomDialog({ onClose, projects, onSaved, editing, initialTa
                         />
                       </div>
                     ))}
-                    <button type="button" className="self-start border-0 bg-transparent p-0 text-link text-[12px]" onClick={() => setEnv([...env, { key: '', value: '' }])}>
+                    <button type="button" className="self-start border-0 bg-transparent p-0 text-link text-[12px] touch:min-h-11 touch:text-[13px]" onClick={() => setEnv([...env, { key: '', value: '' }])}>
                       + Add variable
                     </button>
                   </fieldset>
@@ -764,7 +768,7 @@ export function AddCustomDialog({ onClose, projects, onSaved, editing, initialTa
                 instead of silently opening the picker.
               */}
               <div
-                className="flex flex-col items-center gap-2 p-[22px] rounded-xl border-[1.5px] border-dashed border-line-hover text-center text-ink-2"
+                className="flex flex-col items-center gap-2 p-[22px] phone:p-3.5 rounded-xl border-[1.5px] border-dashed border-line-hover text-center text-ink-2"
                 onDragOver={(e) => {
                   // Refuse the drop (no "copy" cursor) and say why while something is dragged over.
                   e.preventDefault();
@@ -790,11 +794,11 @@ export function AddCustomDialog({ onClose, projects, onSaved, editing, initialTa
                 <label htmlFor={gitId} className="text-[12px] text-ink-2">
                   Or a git repository
                 </label>
-                <div className="flex gap-2">
+                <div className="flex phone:flex-wrap gap-2">
                   <input
                     id={gitId}
                     type="url"
-                    className={cn(inputClass, 'flex-1 font-mono text-[12.5px]')}
+                    className={cn(inputClass, 'flex-1 phone:basis-full font-mono text-[12.5px]')}
                     placeholder="https://github.com/you/your-extension"
                     value={gitUrl}
                     onChange={(e) => setGitUrl(e.target.value)}
@@ -802,12 +806,12 @@ export function AddCustomDialog({ onClose, projects, onSaved, editing, initialTa
                       if (e.key === 'Enter') void loadGit();
                     }}
                   />
-                  <Button size={36} className="h-[34px]" onClick={() => void loadGit()} disabled={busy || !gitUrl.trim()}>
+                  <Button size={36} className="h-[34px] phone:flex-1" onClick={() => void loadGit()} disabled={busy || !gitUrl.trim()}>
                     {busy ? 'Fetching…' : 'Fetch'}
                   </Button>
                 </div>
               </div>
-              <label className="flex items-center gap-2 text-[12.5px] cursor-pointer">
+              <label className={cn('flex items-center gap-2 text-[12.5px] cursor-pointer', CHECK_LABEL)}>
                 <input type="checkbox" className="accent-accent" checked={devMode} onChange={(e) => setDevMode(e.target.checked)} />
                 Developer mode: reload when its files change
               </label>
@@ -833,9 +837,9 @@ export function AddCustomDialog({ onClose, projects, onSaved, editing, initialTa
               {ext && (
                 <fieldset className="m-0 p-0 border-0 flex flex-col gap-1.5">
                   <legend className="text-[12px] text-ink-2 mb-1.5 p-0">Turn on for</legend>
-                  <div className="flex gap-3.5 flex-wrap">
+                  <div className="flex gap-3.5 touch:gap-y-0 flex-wrap">
                     {projects.map((p) => (
-                      <label key={p.id} className="flex items-center gap-1.5 cursor-pointer">
+                      <label key={p.id} className={cn('flex items-center gap-1.5 cursor-pointer', CHECK_LABEL)}>
                         <input
                           type="checkbox"
                           className="accent-accent"

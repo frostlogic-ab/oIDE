@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { InstalledExtension, OideBridge, Project } from '@oide/protocol';
 import { installFallbackBridge } from '../../lib/bridge';
+import { stubMedia } from '../../lib/mediaTestHelper';
 import { createMockBridge } from '../../lib/mock';
 import { useProjects } from '../../stores/projects';
 import { useRouter } from '../../stores/router';
@@ -17,7 +18,10 @@ beforeEach(() => {
   installFallbackBridge({ ...mock, invoke, on: () => () => {} } as unknown as OideBridge);
 });
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 describe('Marketplace detail › per-tool on/off', () => {
   it('turns one tool of an installed extension off with extensions.setToolEnabled and shows it off', async () => {
@@ -167,5 +171,93 @@ describe('Marketplace search', () => {
     const list = await screen.findByRole('list', { name: 'Agent tools extensions' });
     expect(within(list).getAllByRole('listitem').length).toBeGreaterThan(0);
     expect(screen.getByRole('status').textContent).toBe('');
+  });
+});
+
+describe('Marketplace on a phone', () => {
+  beforeEach(() => {
+    stubMedia({ phone: true, touch: true });
+    useRouter.getState().replace('marketplace', {});
+  });
+
+  const open = async (name: RegExp) => {
+    render(<MarketplaceScreen />);
+    fireEvent.click(await screen.findByRole('button', { name }));
+    return screen.findByRole('dialog', { name: 'Extension details' });
+  };
+
+  it('has the categories in a select above the list, with the counts of yours', async () => {
+    render(<MarketplaceScreen />);
+    await screen.findByRole('list', { name: 'Agent tools extensions' });
+    expect(screen.queryByRole('complementary', { name: 'Categories' })).toBeNull();
+    const category = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Category' });
+    expect([...category.options].map((o) => o.text)).toEqual([
+      'Agent tools', 'Review & testing', 'Deploy targets', 'Artifact types', 'Views & panels', 'Themes', 'Languages', 'Installed · 5', 'Custom · 1', 'Updates · 1',
+    ]);
+
+    fireEvent.change(category, { target: { value: 'updates' } });
+    const list = await screen.findByRole('list', { name: 'Updates extensions' });
+    expect(within(list).getAllByRole('listitem')).toHaveLength(1);
+    expect(within(list).getByText('Playwright runner')).toBeTruthy();
+  });
+
+  it('opens the details as a sheet, whose bar has Update beside Uninstall, once each', async () => {
+    render(<MarketplaceScreen />);
+    fireEvent.change(await screen.findByRole('combobox', { name: 'Category' }), { target: { value: 'updates' } });
+    fireEvent.click(await screen.findByRole('button', { name: /Playwright runner/ }));
+    const sheet = await screen.findByRole('dialog', { name: 'Extension details' });
+    const update = within(sheet).getByRole('button', { name: 'Update to 1.3.0' });
+    const bar = within(sheet).getByRole('button', { name: 'Uninstall' }).parentElement!;
+    expect(bar.contains(update)).toBe(true);
+    expect(bar.className).toMatch(/phone:sticky.*phone:bottom-0/);
+  });
+
+  it('says what a risk label means after a tap, until the next one', async () => {
+    const sheet = await open(/Preview deploys/);
+    const label = within(sheet).getByRole('button', { name: 'deploy.preview: asks first' });
+    const tip = () => document.getElementById(label.getAttribute('aria-describedby')!)!;
+    expect(tip().textContent).toBe("Always shows a permission prompt on the agent's tile.");
+    expect(tip().hasAttribute('data-open')).toBe(false);
+    fireEvent.click(label);
+    expect(tip().hasAttribute('data-open')).toBe(true);
+    fireEvent.pointerDown(sheet);
+    expect(tip().hasAttribute('data-open')).toBe(false);
+  });
+
+  it('shows all of what it asks before Install, descriptions uncut, with the focus on Cancel', async () => {
+    const sheet = await open(/Preview deploys/);
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Install' }));
+    const consent = await screen.findByRole('dialog', { name: 'Install Preview deploys?' });
+    expect(within(consent).getByText('Create a preview deployment').className).toContain('phone:whitespace-normal');
+    for (const text of ['deploy.preview', 'deploy.logs', 'Network: api.vercel.com', 'Network: api.netlify.com', 'Starts processes on this computer', /not verified by the marketplace/]) expect(within(consent).getByText(text)).toBeTruthy();
+    await waitFor(() => expect(document.activeElement).toBe(within(consent).getByRole('button', { name: 'Cancel' })));
+    expect(invoke).not.toHaveBeenCalledWith('extensions.install', expect.anything());
+    fireEvent.click(within(consent).getByRole('button', { name: 'Install' }));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('extensions.install', { name: 'oide-preview-deploys' }));
+  });
+
+  it('closes the sheet of a removed custom server, and keeps that of an uninstalled extension, which can come back', async () => {
+    const sheet = await open(/Team wiki/);
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Remove' }));
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Remove Team wiki?' })).getByRole('button', { name: 'Remove' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Extension details' })).toBeNull());
+
+    fireEvent.change(screen.getByRole('combobox', { name: 'Category' }), { target: { value: 'installed' } });
+    fireEvent.click(await screen.findByRole('button', { name: /Playwright runner/ }));
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Extension details' })).getByRole('button', { name: 'Uninstall' }));
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Uninstall Playwright runner?' })).getByRole('button', { name: 'Uninstall' }));
+    expect(await within(await screen.findByRole('dialog', { name: 'Extension details' })).findByRole('button', { name: 'Install' })).toBeTruthy();
+  });
+
+  it('is the three columns with plain risk text without a phone and a finger', async () => {
+    stubMedia({});
+    render(<MarketplaceScreen />);
+    fireEvent.click(await screen.findByRole('button', { name: /Preview deploys/ }));
+    expect(screen.getByRole('complementary', { name: 'Categories' })).toBeTruthy();
+    expect(screen.queryByRole('combobox', { name: 'Category' })).toBeNull();
+    const details = screen.getByRole('complementary', { name: 'Extension details' });
+    expect(within(details).getByText('asks first').tagName).toBe('SPAN');
+    // The description stays in the name's tooltip.
+    expect(within(details).queryByText('Create a preview deployment')).toBeNull();
   });
 });

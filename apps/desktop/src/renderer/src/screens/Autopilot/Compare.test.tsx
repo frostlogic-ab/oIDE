@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { AutopilotRuns, Settings, type LineChange, type OideBridge } from '@oide/protocol';
+import { PHONE_QUERY } from '@oide/ui';
 import { installFallbackBridge } from '../../lib/bridge';
 import { settings as fxSettings } from '../../lib/mock/fixtures';
 import { useRouter } from '../../stores/router';
@@ -46,6 +47,9 @@ function mock(before: AutopilotRuns, after: AutopilotRuns) {
   return invoke;
 }
 
+/** A phone's window: `usePhone` and `isPhone` say yes. */
+const onPhone = () => vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === PHONE_QUERY, addEventListener: () => {}, removeEventListener: () => {} }));
+
 const graph = () => screen.getByTestId('line-graph');
 const nodeButton = (title: string) => within(graph()).getByRole('button', { name: new RegExp(`^${title},`) });
 const edgeItem = (start: RegExp) => within(screen.getByRole('list', { name: 'Edges' })).getByText(start);
@@ -58,6 +62,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
   delete (window as { oide?: unknown }).oide;
 });
@@ -116,5 +121,33 @@ describe('Autopilot screen, before and after a change', () => {
     const note = await screen.findByTestId('compare-too-few');
     expect(note.textContent).toContain('Too few runs to compare: 3 before and 8 after');
     expect(nodeButton('Build').textContent).toContain('median 40m → 20m');
+  });
+});
+
+describe('Autopilot screen, before and after a change on a phone', () => {
+  // A sheet's entry in the browser's history goes a moment after it (lib/backStep.ts).
+  afterEach(async () => {
+    cleanup();
+    await new Promise((r) => setTimeout(r, 0));
+    await waitFor(() => expect(window.history.state?.oideBackSteps ?? 0).toBe(0));
+  });
+
+  it('says the result and too few runs in the sheet, then before → after on the line', async () => {
+    onPhone();
+    mock(side(3, 40, 7), side(8, 20, 2));
+    render(<AutopilotScreen />);
+    const sheet = within(screen.getByRole('dialog', { name: 'Changes' }));
+    fireEvent.click(await sheet.findByRole('button', { name: /^Send back at most 3 → 2/ }));
+    expect((await sheet.findByTestId('compare-too-few')).textContent).toContain('3 before and 8 after');
+    expect(sheet.getByText('Runs', { selector: 'dt' }).nextElementSibling?.textContent).toBe('3 → 8');
+    fireEvent.click(sheet.getByRole('button', { name: 'Show on the line' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    const line = screen.getByTestId('line-column');
+    expect(line.querySelector('[data-edge="checks-build"]')!.textContent).toBe('Sends back to Build, 7 → 2 times');
+    expect(line.querySelector('[data-edge="build-checks"]')!.textContent).toContain('3 → 8 runs');
+    expect(line.querySelector('[data-node="build"]')!.textContent).toContain('median 40m → 20m');
+    expect(line.querySelector('[data-node="checks"]')!.getAttribute('data-changed')).toBe('true');
+    fireEvent.click(screen.getByRole('button', { name: 'Stop comparing' }));
+    await waitFor(() => expect(line.querySelector('[data-edge="checks-build"]')!.textContent).toContain('4 times'));
   });
 });

@@ -4,6 +4,9 @@
  * them all in one `plan-feedback` message. While the agent waits for plan approval, main answers
  * that prompt with the comments (deny, "keep planning"); otherwise they go as a normal message.
  *
+ * By touch there is no mouseup to wait for: the selection grows with its handles, so the button follows
+ * `selectionchange`. It sits at the lower edge of the panel, away from the phone's own menu at the selection.
+ *
  * Commented passages are painted with the CSS Custom Highlight API (no changes to the plan's DOM).
  */
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
@@ -11,6 +14,7 @@ import type { AgentSummary } from '@oide/protocol';
 import { Button, Icon, IconButton } from '@oide/ui';
 import { ipcErrorMessage, oide } from '../../../lib/bridge';
 import { isImeComposing } from '../../../lib/ime';
+import { useTouch } from '../../../lib/phone';
 import { toast } from '../../../stores/ui';
 import { passageOf, rangeAt, type PlanSelection } from '../model/planSelection';
 import { useAgentPlanComments, usePlanComments, type PlanComment } from '../planComments';
@@ -28,6 +32,12 @@ function highlightApi(): { registry: HighlightRegistry; Highlight: HighlightCtor
   const Highlight = (globalThis as { Highlight?: HighlightCtor }).Highlight;
   return registry && Highlight ? { registry, Highlight } : null;
 }
+
+/**
+ * How long a touch selection has to stay the same (ms). Also why a tap on Comment counts: it can clear the selection
+ * before its click arrives.
+ */
+const SETTLE_MS = 250;
 
 /** Where the Comment button or the form goes, in the plan box's coordinates. */
 interface Spot {
@@ -61,6 +71,7 @@ export function PlanWithComments({ agent, plan }: PlanWithCommentsProps) {
   const box = useRef<HTMLDivElement>(null);
   const view = useRef<HTMLDivElement>(null);
   const comments = useAgentPlanComments(agentId);
+  const touch = useTouch();
   /** A passage selected right now: the floating Comment button. */
   const [picked, setPicked] = useState<(PlanSelection & { at: Spot }) | null>(null);
   /** The passage being commented on: the form. */
@@ -85,15 +96,27 @@ export function PlanWithComments({ agent, plan }: PlanWithCommentsProps) {
     setPicked(passage ? { ...passage, at: spotBelow(b, range) } : null);
   }, []);
 
-  // The selection went away (a click elsewhere, Esc): so does the Comment button.
+  // The selection went away (a click elsewhere, Esc): so does the Comment button. By touch this also brings it.
   useEffect(() => {
+    if (touch) {
+      let settle: ReturnType<typeof setTimeout> | undefined;
+      const onSettled = () => {
+        clearTimeout(settle);
+        settle = setTimeout(readSelection, SETTLE_MS);
+      };
+      document.addEventListener('selectionchange', onSettled);
+      return () => {
+        clearTimeout(settle);
+        document.removeEventListener('selectionchange', onSettled);
+      };
+    }
     const onChange = () => {
       const sel = window.getSelection();
       if (!sel || sel.isCollapsed || !view.current || !sel.rangeCount || !sel.getRangeAt(0).intersectsNode(view.current)) setPicked(null);
     };
     document.addEventListener('selectionchange', onChange);
     return () => document.removeEventListener('selectionchange', onChange);
-  }, []);
+  }, [touch, readSelection]);
 
   const openForm = () => {
     if (!picked) return;
@@ -144,7 +167,7 @@ export function PlanWithComments({ agent, plan }: PlanWithCommentsProps) {
 
   return (
     <>
-      <div ref={box} className="relative px-4 pb-3 text-[12.5px]" onMouseUp={() => setTimeout(readSelection, 0)} onKeyUp={(e) => e.shiftKey && readSelection()}>
+      <div ref={box} className="relative px-4 pb-3 text-[12.5px]" onMouseUp={touch ? undefined : () => setTimeout(readSelection, 0)} onKeyUp={(e) => e.shiftKey && readSelection()}>
         <div ref={view}>
           <Markdown text={plan} />
         </div>
@@ -154,10 +177,17 @@ export function PlanWithComments({ agent, plan }: PlanWithCommentsProps) {
         </OnceTip>
         {!draft && (
           <p className="m-0 mt-1 text-[11.5px] text-ink-3" id={`${agentId}-plan-hint`}>
-            Select text in the plan to comment on it.
+            {touch ? 'Press and hold text in the plan to comment on it.' : 'Select text in the plan to comment on it.'}
           </p>
         )}
-        {picked && (
+        {picked && touch && (
+          <div className="sticky bottom-0 z-20 -mx-4 mt-2 px-4 py-2 border-t border-line bg-panel">
+            <Button variant="primary" icon="comment" className="w-full" onMouseDown={(e) => e.preventDefault()} onClick={openForm}>
+              Comment
+            </Button>
+          </div>
+        )}
+        {picked && !touch && (
           <button
             type="button"
             style={buttonStyle}
@@ -290,7 +320,7 @@ function CommentList({ agent, plan, comments, onShow }: { agent: AgentSummary; p
               <>
                 <div className="flex items-start gap-1">
                   {c.plan === plan ? (
-                    <button type="button" onClick={() => onShow(c)} title="Show in the plan" className={`${QUOTE} flex-1 min-w-0 text-left bg-transparent border-y-0 border-r-0 cursor-pointer hover:text-ink-2 line-clamp-3`}>
+                    <button type="button" onClick={() => onShow(c)} title="Show in the plan" className={`${QUOTE} flex-1 min-w-0 touch:min-h-11 text-left bg-transparent border-y-0 border-r-0 cursor-pointer hover:text-ink-2 line-clamp-3`}>
                       {quoteSnippet(c.quote)}
                     </button>
                   ) : (

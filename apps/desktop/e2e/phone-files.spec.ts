@@ -98,6 +98,12 @@ async function resize(size: { width: number; height: number }): Promise<void> {
   await expect.poll(() => page.locator('#root').evaluate((el) => el.getBoundingClientRect().height)).toBe(size.height);
 }
 
+/** The phone's own Back. What is open has its entry in the browser's history a moment after it opened (lib/backStep.ts); before that Back leaves oIDE. */
+async function phoneBack(steps = 1): Promise<void> {
+  await expect.poll(() => page.evaluate(() => (history.state as { oideBackSteps?: number } | null)?.oideBackSteps ?? 0)).toBe(steps);
+  await page.goBack();
+}
+
 /** The same picture at both phone sizes; every control in `scope` can be reached in both. */
 async function shots(name: string, scope: Page | Locator = page): Promise<void> {
   for (const size of [SMALL_PHONE, PHONE]) {
@@ -217,7 +223,7 @@ test('Back keeps the place and the open folders, also from the search and from a
   // The phone's own Back closes the editor, not oIDE.
   await target.tap();
   await expect(tab('page-30.txt')).toBeVisible();
-  await page.goBack();
+  await phoneBack();
   await expect(target).toBeInViewport();
   expect(await treePlace()).toBe(place);
 
@@ -295,7 +301,7 @@ test('search and replace: one match, one file and all, with the changed part of 
   await expect(search()).toHaveCount(0);
   await page.getByRole('button', { name: 'Back to the search results' }).tap();
   await expect(search().getByText('1 result in 1 file')).toBeVisible();
-  await page.goBack();
+  await phoneBack();
   await expect(panel()).toBeVisible();
 });
 
@@ -372,7 +378,8 @@ test('history and problems open as a sheet from the tab bar', async () => {
 
   await button.tap();
   await expect(sheet).toBeVisible();
-  await page.goBack();
+  // The editor is the first step, the sheet over it the second.
+  await phoneBack(2);
   await expect(sheet).toHaveCount(0);
   await expect(tab('broken.json')).toBeVisible();
 });

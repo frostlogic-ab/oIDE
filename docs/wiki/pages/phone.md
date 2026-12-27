@@ -109,6 +109,7 @@ const select = (item) => { …; if (isPhone()) setDetailsOpen(true); };
 - **A panel that is what people come for is no sheet.** [Source control](screen-source-control.md#on-a-phone) puts its panel above
   main in one scrolling column: a flex box around both that is `phone:flex-col phone:overflow-y-auto`, `phone:flex-none!
   phone:w-full! phone:min-w-0!` on the panel (they beat its own width), `handleClassName="phone:hidden"`.
+- Something that scrolls and holds `sr-only` text needs `relative`: that text is absolute, and otherwise makes the app itself scrollable.
 - Focus goes to the sheet, Tab stays in it, and it returns to what opened it (`lib/useSheet.ts`).
 
 ### Parts, one at a time
@@ -138,7 +139,7 @@ and the other is dropped.
   opens nothing.
 - Fields, Monaco (`.monaco-editor`) and Excalidraw (`.excalidraw`) keep their own long press.
 - A long press is invisible: whatever only a right-click menu offers also needs a visible way in (`···`):
-  `useContextMenu().openFrom(button, target)` opens the same menu under a button (the Artifacts grid).
+  `useContextMenu().openFrom(button, target)` opens the same menu under a button (the Artifacts grid, a message in Focus).
 - By touch a menu stays open when the page scrolls or resizes (opening it closes the keyboard, which does both); a finger
   that goes down outside closes it. `Menu` and `ContextMenu` stay inside the window and scroll when they are taller.
 - Telemetry: `context_menu_opened` has `via: touch`.
@@ -175,6 +176,10 @@ toasts and the banner.
 `phone-source-control.spec.ts` covers [Source control](screen-source-control.md#on-a-phone), `phone-review.spec.ts`
 [Review](screen-review.md#on-a-phone).
 `phone-spawn.spec.ts` covers [Spawn and Save as schedule](screen-spawn.md#on-a-phone).
+`phone-marketplace.spec.ts` covers the [Marketplace](screen-marketplace.md#on-a-phone) and Add custom.
 `phone-artifacts.spec.ts` covers the Artifacts grid ([screen-artifacts](screen-artifacts.md#on-a-phone)).
 `phone-settings.spec.ts` covers [Settings](screen-settings.md#on-a-phone).
 `phone-files.spec.ts` covers the tree, search, tabs and activity of [Files](screen-files.md#on-a-phone).
+`phone-autopilot.spec.ts` covers [Autopilot](screen-autopilot.md#on-a-phone).
+`phone-focus.spec.ts` and `phone-focus-read.spec.ts` cover Focus: [writing and answering](screen-focus.md#writing-and-answering-on-a-phone),
+[reading and steering](screen-focus.md#reading-and-steering-on-a-phone).

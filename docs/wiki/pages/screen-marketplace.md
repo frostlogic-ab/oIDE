@@ -9,11 +9,11 @@ flow, Add custom services, loopback proxy) are on [marketplace.md](marketplace.m
 
 | File | What |
 | --- | --- |
-| `index.tsx` | Screen: categories aside, list, detail aside (on a phone a [sheet](phone.md#side-panels-are-sheets) that a tap on an extension opens), consent dialog (install / update), remove confirm |
+| `index.tsx` | Screen: categories aside, list, detail aside ([on a phone](#on-a-phone) a select and a sheet), consent dialog (install / update), remove confirm |
 | `AddCustomDialog.tsx` | The Add custom dialog (four routes plus an Edit mode for an existing custom server); `Capabilities` block |
-| `parts.tsx` | `CheckButton` (the design's 18px checkbox), `RiskPill`, `ToolRows` (editable tool list), `Monogram`, `SaveFields` (Name / Save it in / Turn on for), `ModalShell` (accessible 720px dialog) |
+| `parts.tsx` | `CheckButton` (the design's 18px checkbox), `RiskPill` (a button where the risk can be changed), `RiskLabel` (one that cannot; by touch a tap explains it), `ToolRows` (editable tool list), `Monogram`, `SaveFields` (Name / Save it in / Turn on for), `ModalShell` (accessible 720px dialog), and the classes tool rows and checkbox labels share (`TOOL_ROW`, `TOOL_TEXT`, `WRAPS`, `CHECK_LABEL`) |
 | `model.ts` | Pure helpers: `buildItems` (index + installed + custom → one `ListItem`), `filterItems` (category or `'all'`, search, sort), `matchesQuery`, `matchesElsewhere` (matches a category-scoped search hides), `riskFromHints`, `monogram`/`tintFor`, `qualifiedToolName`, `splitCommandLine`, `parsePastedJson` |
-| `*.test.ts(x)` | `model.test.ts` (pure helpers), `AddCustomDialog.test.tsx` (URL probe flow, risk label editing, header token never rendered, scrim press closes only a pristine form and never one that started inside the dialog, env row removal, the drop box opens nothing and says so), `Marketplace.test.tsx` (per-tool on/off, the per-project boxes, search matches words in any order and falls back to matches in other categories) |
+| `*.test.ts(x)` | `model.test.ts` (pure helpers), `AddCustomDialog.test.tsx` (URL probe flow, risk label editing, header token never rendered, scrim press closes only a pristine form and never one that started inside the dialog, env row removal, the drop box opens nothing and says so), `Marketplace.test.tsx` (per-tool on/off, the per-project boxes, search matches words in any order and falls back to matches in other categories; on a phone the select, the sheet's bar, the explained risk label, consent). `e2e/phone-marketplace.spec.ts` does it all by touch at 390 and 360px and in a window 420px high, on the mock library's extensions (`e2e/marketplace-mock.ts`), and adds a real folder through the server's picker |
 
 ## Layout (as designed)
 
@@ -37,6 +37,29 @@ flow, Add custom services, loopback proxy) are on [marketplace.md](marketplace.m
   `#F2C078`; custom servers and installed extensions get a per-tool on/off; extensions save it with `extensions.setToolEnabled({ id, tool, server, enabled })`, which fills `disabledTools`), "Enabled for" (All projects + one checkbox per open
   project), "Declared capabilities", the custom box (source line, explanation, Edit, Publish to
   marketplace), and "Tools marked "asks first" always show a permission prompt on the agent's tile."
+
+## On a phone
+
+In a window narrower than 700px ([phone](phone.md)) the list has the whole width. With a mouse at 1280px nothing differs.
+
+- **Toolbar**: search and "+ Add" (named "+ Add custom"), below them a **Category** select (Browse, Yours with the counts) in place of the
+  categories aside, and Sort. The `h1` is for screen readers only. The `marketplace.add-custom` tip points at "+ Add".
+- **Details**: a tap on an extension opens them as a [sheet](phone.md#side-panels-are-sheets). Install, Uninstall, Remove or
+  Built in stands in a bar at the lower edge, always in view, with "Update to x" beside it when there is one. The bar is last in the
+  scrolling column (`order-last`, `sticky`), and its height is `--toast-lift`, so a toast stands above it. What was added with
+  Add custom opens in the sheet; removing something that leaves the list closes it.
+- **Nothing is cut off**: tool names and commands wrap, and a tool's description, which a tooltip holds on the desktop, is a line in its row.
+- **Risk labels**: where a label cannot be changed (details, install consent, a loaded extension), a tap says what it means
+  (`RISK_MEANING`). In Add custom and Edit a tap changes it, so an info button beside the heading explains both.
+- **Consent**: the kit's `Dialog`. The text scrolls, Cancel and Install stay in view, and Cancel has the focus. It asks what it asks on
+  the desktop.
+- **Add custom and Edit** (`ModalShell`): the full width, 8px from the edges, inside the visible window, so above the keyboard. Header,
+  tabs (one row that scrolls sideways) and footer always show, the body scrolls; below 500px of height the description goes. The
+  footer's note has its own line above Cancel and the main button. Fields take the full width: Connect and Fetch go below their
+  field, a variable's value below its name, a found server's source below its command. By touch no field takes the focus at the start (it
+  would open the keyboard), and the browser's Back closes the dialog as Cancel does.
+- **For a finger** (`touch:`, a tablet too): 44px fields, rows, tabs and checkbox labels; the 18px `CheckButton` and the 28px risk marks have
+  a hit area of 44px.
 
 ## Data flow
 
