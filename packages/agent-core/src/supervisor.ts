@@ -1525,6 +1525,17 @@ export class Supervisor {
     await this.relaunchIfIdle(rec);
   }
 
+  /**
+   * Start an agent that is in `error` again, always in a new process: a CLI that is signed out reports that and stays up,
+   * and `resume` leaves a live process as it is. Messages that are held (their launch failed) go out in the new one.
+   */
+  async restartErrored(agentId: string): Promise<void> {
+    const rec = this.require(agentId);
+    if (rec.reducer.summary.status !== 'error' || !rec.handle?.alive) return this.resume(agentId);
+    if (rec.launching || rec.restarting) return;
+    await this.restartProcess(rec, { errored: true });
+  }
+
   /** True while its process is ended only to be started again (a restart, a new session): that exit is no crash. */
   isRestarting(agentId: string): boolean {
     return this.agents.get(agentId)?.restarting === true;
@@ -1641,10 +1652,12 @@ export class Supervisor {
   }
 
   /** End an idle process and resume its session in a new one; messages sent meanwhile go to the new one. */
-  private async restartProcess(rec: AgentRecord): Promise<void> {
-    rec.idleStatus = rec.reducer.summary.status;
+  private async restartProcess(rec: AgentRecord, opts: { errored?: boolean } = {}): Promise<void> {
+    // `errored`: it goes back to what its last turn left, not to `error`; that turn is over, so nothing is interrupted
+    // (the CLI would write an interrupt of the user's into the session).
+    rec.idleStatus = opts.errored ? undefined : rec.reducer.summary.status;
     rec.restarting = true;
-    await this.endProcess(rec);
+    await this.endProcess(rec, !opts.errored);
     rec.restarting = false;
     // Stopped, archived, removed or quit meanwhile: it stays down.
     if (this.closed || rec.leaving || this.agents.get(rec.id) !== rec || rec.reducer.summary.status === 'stopped') return;
@@ -1652,11 +1665,11 @@ export class Supervisor {
   }
 
   /** End an agent's process so that another can start. Never throws. */
-  private async endProcess(rec: AgentRecord): Promise<void> {
+  private async endProcess(rec: AgentRecord, interrupt = true): Promise<void> {
     if (!rec.handle) return;
     try {
       const drained = rec.consuming;
-      await this.killProcess(rec);
+      await this.killProcess(rec, interrupt);
       // Its exit is taken in before the new process starts (bounded: a process that will not end must not hold it).
       await Promise.race([drained, new Promise((r) => setTimeout(r, 5000).unref())]);
     } catch (err) {
@@ -1664,10 +1677,10 @@ export class Supervisor {
     }
   }
 
-  private async killProcess(rec: AgentRecord): Promise<void> {
+  private async killProcess(rec: AgentRecord, interrupt = true): Promise<void> {
     const h = rec.handle;
     if (!h?.alive) return;
-    await h.interrupt();
+    if (interrupt) await h.interrupt();
     await h.dispose();
   }
 

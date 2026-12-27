@@ -30,7 +30,8 @@ function decodeCursor(cursor: string): ThreadPosition[] {
  * secrets store (`safeStorage`, `voice:<provider>`); the key never comes back over IPC, only whether one is stored.
  */
 export function registerOrchestratorHandlers(router: IpcRouter, s: Services, _ctx: MainContext): void {
-  router.register('orchestrator.start', () => s.orchestrator.start());
+  // The person's Start again, or the switch in Settings: also one its plan limit stopped goes on.
+  router.register('orchestrator.start', () => s.orchestrator.start({ byPerson: true }));
   router.register('orchestrator.stop', () => s.orchestrator.stop());
   router.register('orchestrator.send', async ({ text, source }, { tab }) => {
     // "stop" (Esc twice, the panel's Stop): the cloud realtime voice stops talking and closes too.
