@@ -13,6 +13,8 @@ import { isImeComposing } from '../../../lib/ime';
 import { cardChips, cardStyle, cardsToApprove, chipStyle, COLOR_LABEL, dropIndex, laneStyle, triageStateOf, type CardApproval } from './boardModel';
 import { OnceTip } from '../../../components/OnceTip';
 import { trackBoardColumnCollapsed, trackContextMenuOpened } from '../../../lib/telemetry';
+import { AgentStateText } from './AgentStateText';
+import { cardAgentState } from './agentState';
 import { DeleteCardDialog } from './DeleteCardDialog';
 import { useCollapsedColumns, useCollapsedOf } from './collapsedColumns';
 import { TIP_TRIGGER, TipLines } from '../../../components/TipLines';
@@ -666,7 +668,7 @@ function CardTile({ board, card, column, selected, dragging, draggable, pending,
           </ul>
         )}
         {(card.comments.length > 0 || card.agents.length > 0 || designs > 0) && (
-          <div className="flex items-center gap-2.5 text-[11.5px] text-ink-3 min-w-0">
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11.5px] text-ink-3 min-w-0">
             {designs > 0 && (
               // Linked designs (kanban-boards.md › Designs): an icon and the count.
               <span className="inline-flex items-center gap-1 shrink-0" title={plural(designs, 'linked design')}>
@@ -676,12 +678,19 @@ function CardTile({ board, card, column, selected, dragging, draggable, pending,
               </span>
             )}
             {card.comments.length > 0 && <span>{plural(card.comments.length, 'comment')}</span>}
-            {linked.slice(-2).map((a) => (
-              <span key={a.id} className="inline-flex items-center gap-1 min-w-0" title={`${a.title}: ${a.status}`}>
-                <StatusDot status={a.status} size={6} />
-                <span className="truncate max-w-[120px]">{a.title}</span>
-              </span>
-            ))}
+            {linked.slice(-2).map((a, i, shown) => {
+              const state = cardAgentState(a);
+              return (
+                <span key={a.id} className="inline-flex items-center gap-1 min-w-0 max-w-full">
+                  <StatusDot color={state.color} size={6} />
+                  {/* The newest agent's state in words; an older one keeps its dot and hover title. */}
+                  {i === shown.length - 1 && <AgentStateText state={state} />}
+                  <span className="truncate max-w-[120px]" title={`${a.title}: ${state.label}`}>
+                    {a.title}
+                  </span>
+                </span>
+              );
+            })}
             {card.agents.length > linked.length && linked.length === 0 && <span>{plural(card.agents.length, 'agent')} (archived)</span>}
           </div>
         )}
