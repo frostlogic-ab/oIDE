@@ -1,6 +1,7 @@
 import { Button, Icon, IconButton, cn } from '@oide/ui';
 import { formatModelSize, VOICE_PRESS_LINES, type VoiceSetupStatus } from '@oide/protocol';
 import { comboLabel, keymap } from '../../lib/keymap';
+import { useTouch } from '../../lib/phone';
 import { microphoneNeedsHttps } from '../../lib/voice/microphone';
 import { useVoiceSetup } from '../../lib/voice/voiceSetup';
 import { isWebMode } from '../../lib/web/bridge';
@@ -26,6 +27,8 @@ export interface VoiceSetupLineProps {
   web?: boolean;
   /** This page may not use the microphone (web mode on a plain HTTP address): the ready line says so. */
   needsHttps?: boolean;
+  /** A touch device has the microphone button, not the shortcut. */
+  touch?: boolean;
   onSetUp(): void;
   onNotNow(): void;
   onCancel(): void;
@@ -57,6 +60,7 @@ export function VoiceSetupLine({
   shortcut,
   web = false,
   needsHttps = false,
+  touch = false,
   onSetUp,
   onNotNow,
   onCancel,
@@ -110,7 +114,7 @@ export function VoiceSetupLine({
       return (
         <div role="status" aria-label="Voice setup" className={cn(box, 'border-line-2 bg-card')}>
           <Icon name="check" size={14} className="shrink-0 text-ok" />
-          <span className="min-w-0 flex-1">Voice is ready. {needsHttps ? VOICE_PRESS_LINES['mic-needs-https'] : `Hold ${shortcut} to talk.`}</span>
+          <span className="min-w-0 flex-1">Voice is ready. {needsHttps ? VOICE_PRESS_LINES['mic-needs-https'] : touch ? 'Press the microphone button to talk.' : `Hold ${shortcut} to talk.`}</span>
           <IconButton
             icon="close"
             size={28}
@@ -150,6 +154,7 @@ export function VoiceSetupHost({ offer = true, className }: { offer?: boolean; c
   const status = useVoiceSetup((s) => s.status);
   const pushToTalk = useSettings((s) => s.settings?.orchestrator.pushToTalk ?? 'Ctrl+Space');
   const on = useSettings((s) => s.settings?.orchestrator.enabled ?? false);
+  const touch = useTouch();
   if (!status) return null;
   const v = useVoiceSetup.getState();
   const web = isWebMode();
@@ -160,6 +165,7 @@ export function VoiceSetupHost({ offer = true, className }: { offer?: boolean; c
       offer={offer}
       shortcut={comboLabel(pushToTalk, keymap.mac)}
       web={web}
+      touch={touch}
       needsHttps={web && microphoneNeedsHttps()}
       onSetUp={() => void v.start()}
       onNotNow={() => void v.dismiss('offer')}

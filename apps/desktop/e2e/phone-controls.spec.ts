@@ -147,7 +147,7 @@ test.describe('by touch', () => {
     await dialog.getByRole('button', { name: 'Close' }).tap();
   });
 
-  test('a dialog with a minimum size of its own still fits (Sketch)', async () => {
+  test('Sketch, which has a minimum size of its own, covers the window', async () => {
     await page.getByRole('button', { name: /Spawn agent/ }).first().tap();
     const spawn = page.getByRole('dialog', { name: 'Spawn an agent' });
     await spawn.getByRole('button', { name: 'Sketch', exact: true }).tap();
@@ -155,10 +155,7 @@ test.describe('by touch', () => {
     await expect(sketch.locator('canvas').first()).toBeVisible({ timeout: 20_000 });
     for (const size of [PHONE, KEYBOARD]) {
       await page.setViewportSize(size);
-      await expect.poll(() => sketch.boundingBox()).toMatchObject({ x: 8, width: size.width - 16 });
-      const box = (await sketch.boundingBox())!;
-      expect(box.y).toBeGreaterThanOrEqual(8);
-      expect(box.y + box.height).toBeLessThanOrEqual(size.height - 8);
+      await expect.poll(() => sketch.boundingBox()).toEqual({ x: 0, y: 0, ...size });
       for (const name of ['Close', 'Cancel', /^Attach sketch/]) await expect(sketch.getByRole('button', { name, ...(typeof name === 'string' ? { exact: true } : {}) })).toBeInViewport({ ratio: 1 });
       await phoneShot(page, AREA, 'sketch');
     }

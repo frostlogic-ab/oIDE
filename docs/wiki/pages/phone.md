@@ -9,7 +9,7 @@ which did the shared parts (`@oide/ui`); each screen's own layout is its own car
 | Question | Class variant | In code | Decides |
 | --- | --- | --- | --- |
 | Is the window narrower than 700px? | `phone:` | `usePhone()` (`renderer/src/lib/phone.ts`), `isPhone()` | size and layout |
-| Is the main pointer a finger (`pointer: coarse`)? | `touch:` | `isTouch()` | hit areas, press handling |
+| Is the main pointer a finger (`pointer: coarse`)? | `touch:` | `useTouch()` (`renderer/src/lib/phone.ts`), `isTouch()` | hit areas, press handling |
 
 Do not mix them up: a tablet has a finger and a wide window, a narrow desktop window has a mouse. The variants are in
 `packages/ui/src/tokens.css`, the same queries for code in `packages/ui/src/touch.ts` (`test/phone-rules.test.ts` keeps
@@ -45,8 +45,11 @@ may change: with a mouse at 1280px every size stays as it is on the canvas.
 it sets both variables, which size the app's root, and brings the focused field into view when the room shrinks. It ignores
 two-finger zoom, and does nothing without touch. Do not listen to `visualViewport` anywhere else.
 
+**Popups that stand on a field** (the `/` menu, the artifact picker) take `useRoomAbove` (`renderer/src/lib/roomAbove.ts`):
+the height left above them, so their list scrolls instead of leaving the window.
+
 **Dialogs.** `Dialog` fits the visible window: title and footer always show, the body scrolls. On `phone:` it takes the full
-width, 8px from the edges, whatever its `width` or its minimum size (Sketch has one). Put the actions in `footer`, not at the end of the body.
+width, 8px from the edges, whatever its `width` or its minimum size. Sketch covers the whole visible window. Put the actions in `footer`, not at the end of the body.
 
 ## Side panels are sheets
 

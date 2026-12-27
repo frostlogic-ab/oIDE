@@ -531,6 +531,12 @@ export function trackLineRestShown(what: 'cards' | 'rows', count: number): void 
   send({ type: 'event', name: 'wall_line_rest_shown', props: { what, count: countBucket(count) } });
 }
 
+/** The way to Max running was clicked, from the Queued column of the line or a queued tile. */
+export function trackWallLimitOpened(from: 'line' | 'tiles'): void {
+  if (!usageOn()) return;
+  send({ type: 'event', name: 'wall_limit_opened', props: { from } });
+}
+
 /** The orchestrator's top bar button (ADR 0059): its panel opened, pinned or unpinned, Stop, an action line followed (`fix-link`: a failed one), held to talk, or scrolled back to older messages. */
 export function trackOrchestratorPanel(action: 'open' | 'pin' | 'unpin' | 'stop' | 'link' | 'fix-link' | 'push-to-talk' | 'plan-step' | 'older' | 'start-again'): void {
   if (!usageOn()) return;

@@ -66,13 +66,13 @@ export function QuestionPrompt({ agentId, request, questions, subagentName, onVi
     <form
       aria-label={questions.length > 1 ? 'Questions from the agent' : 'Question from the agent'}
       onSubmit={submit}
-      className={`${ASK_FRAME.warn} gap-3! max-h-[60vh] overflow-auto`}
+      className={`${ASK_FRAME.warn} gap-3! max-h-[calc(var(--app-height)*0.6)] phone:max-h-[calc(var(--app-height)*0.55)] overflow-auto phone:pb-0 phone:scroll-pb-18`}
     >
       <span className={ASK_TITLE}>
         {subagentName ? (
           <>
             Subagent{' '}
-            <button type="button" onClick={onViewSubagent} className="border-0 bg-transparent p-0 text-warn font-semibold text-[13px] underline">
+            <button type="button" onClick={onViewSubagent} className="border-0 bg-transparent p-0 text-warn font-semibold text-[13px] underline touch:relative touch:after:absolute touch:after:-inset-3.5">
               {subagentName}
             </button>{' '}
             {questions.length > 1 ? 'has questions for you' : 'has a question for you'}
@@ -86,7 +86,8 @@ export function QuestionPrompt({ agentId, request, questions, subagentName, onVi
       {questions.map((q, i) => (
         <QuestionField key={`${request.requestId}-${i}`} question={q} choice={choices[i] ?? EMPTY_CHOICE} disabled={busy} onChange={(fn) => update(i, fn)} />
       ))}
-      <div className="flex items-center justify-end gap-3">
+      {/* On a phone the questions scroll under the answers' buttons. */}
+      <div className="flex items-center justify-end gap-3 phone:sticky phone:bottom-0 phone:py-2.5 phone:-mt-2.5 phone:bg-warn-bg">
         <Button variant="warn-outline" size={32} disabled={busy} onClick={() => send({ behavior: 'deny', message: SKIPPED_QUESTIONS })}>
           Skip
         </Button>
@@ -117,14 +118,14 @@ function QuestionField({ question: q, choice, disabled, onChange }: { question: 
         {q.multiSelect && <span className="text-[11.5px] text-ink-3">Pick any</span>}
       </legend>
       {q.options.map((o) => (
-        <label key={o.label} className="flex items-start gap-2 text-[12.5px] cursor-pointer min-w-0">
+        <label key={o.label} className="flex items-start gap-2 touch:gap-3 touch:items-center touch:min-h-11 text-[12.5px] cursor-pointer min-w-0">
           <input
             type={type}
             name={name}
             value={o.label}
             checked={choice.picked.includes(o.label)}
             onChange={() => onChange((c) => toggleOption(q, c, o.label))}
-            className="accent-warn mt-[3px] shrink-0"
+            className="accent-warn mt-[3px] touch:mt-0 touch:w-5 touch:h-5 shrink-0"
           />
           <span className="flex flex-col gap-0.5 min-w-0">
             <span className="text-ink break-words">{o.label}</span>
@@ -147,7 +148,7 @@ function QuestionField({ question: q, choice, disabled, onChange }: { question: 
           placeholder="Type your own answer"
           autoComplete="off"
           maxLength={QUESTION_LIMITS.answer}
-          className="flex-1 min-w-0 h-7 px-2.5 rounded-sm border border-warn-line bg-chrome text-ink text-[12.5px] outline-none focus:border-warn placeholder:text-ink-3"
+          className="flex-1 min-w-0 h-7 touch:h-11 px-2.5 rounded-sm border border-warn-line bg-chrome text-ink text-[12.5px] outline-none focus:border-warn placeholder:text-ink-3"
         />
       </div>
     </fieldset>

@@ -56,7 +56,7 @@ shows as an amber banner at the top of every section, and per project under Proj
 
 **Opening on a block.** The route `settings { section, anchor?, projectId? }` scrolls to and focuses one
 block once it is drawn, then drops the anchor (Autopilot readiness' actions, [autopilot › Setup](autopilot.md#setup-readiness)):
-`project-<id>`, `checks-<id>`, `setup-<id>` (Setup command), `landing-<id>` (How work lands), `keep-both-<id>`, `leftovers-<id>` (Projects, each opens its project's panel), `verify`, `autopilot` (Agents),
+`project-<id>`, `checks-<id>`, `setup-<id>` (Setup command), `landing-<id>` (How work lands), `keep-both-<id>`, `leftovers-<id>` (Projects, each opens its project's panel), `verify`, `autopilot`, `agent-landing`, `max-running` (the Max running row, opened from [queued agents](screen-wall.md#the-line)) (Agents),
 `human-paths` (Permissions, with `projectId` picking the project in "Rules for"). `settingsAnchorId` in
 `stores/router.ts` makes the DOM ids.
 

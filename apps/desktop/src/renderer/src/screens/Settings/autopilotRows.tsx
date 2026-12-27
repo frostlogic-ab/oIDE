@@ -43,6 +43,7 @@ export function useCliFound(): Record<AgentProvider, boolean> {
  * `validate` returns an error message or undefined.
  */
 export function NumberSetting({
+  id,
   setting,
   title,
   desc,
@@ -53,6 +54,8 @@ export function NumberSetting({
   min,
   max,
 }: {
+  /** The row's anchor (`settingsAnchorId`). */
+  id?: string;
   /** The row's `data-setting`: its settings path (drive mode pulses it). */
   setting?: string;
   title: string;
@@ -80,7 +83,7 @@ export function NumberSetting({
   };
 
   return (
-    <Row setting={setting} title={title} desc={desc} error={error}>
+    <Row id={id} setting={setting} title={title} desc={desc} error={error}>
       {({ titleId, descId, errorId }) => (
         <span className="flex items-center gap-2">
           <input

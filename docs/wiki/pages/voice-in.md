@@ -14,10 +14,11 @@ Related: [orchestrator](orchestrator.md), [telemetry](telemetry.md#voice-eventsv
 
 | Piece | Where | What it does |
 | --- | --- | --- |
-| Microphone | `renderer/src/lib/voice/microphone.ts` | `openMicrophone({ deviceId? })`: `getUserMedia` (audio only), an `AudioContext` at 16 kHz (the default rate and `resample` where the browser refuses that, as Firefox can) and a `ScriptProcessorNode`; **one stream out** of 16 kHz mono chunks (`onAudio`), a `level`, `onEnded` (the device went away), `close()` that stops every track, as a failed opening does; a suspended `AudioContext` is resumed. The cloud realtime card sends the same stream to its provider. |
+| Microphone | `renderer/src/lib/voice/microphone.ts` | `openMicrophone({ deviceId? })`: `getUserMedia` (audio only), an `AudioContext` at 16 kHz (the default rate and `resample` where the browser refuses that, as Firefox can) and a `ScriptProcessorNode`; **one stream out** of 16 kHz mono chunks (`onAudio`), a `level`, `onEnded` (the device went away), `close()` that stops every track, as a failed opening does; a suspended or interrupted `AudioContext` is resumed. `prepareAudio` makes that context in the press itself in web mode ([on an iPhone](#on-an-iphone)). The cloud realtime card sends the same stream to its provider. |
 | Which microphone | `renderer/src/lib/voice/chooseMicrophone.ts` | `chooseMicrophone` (pure) picks the device from the saved id and name; `openChosenMicrophone` opens it, or a connected one once ([below](#which-microphone)). Settings uses the same function. |
-| Controller | `renderer/src/lib/voice/voiceIn.ts` | `VoiceInController`: push-to-talk keys, the global shortcut's `toggle`, Esc, the wake word's session, the model prompt; `useVoiceIn` is the view state (state, partial, level, model). `voiceIn.push(down)` for keys, `voiceIn.hold(down)` for the orchestrator button. |
-| Pill | `renderer/src/components/orchestrator/VoicePill.tsx` | The line at the bottom of the window: "Opening the microphone…", what was heard so far, why a press does not listen, the model download offer and its progress, "Listening for “Hey oIDE”" while the wake word keeps the microphone open. It also drives the top bar button's listening look and level ring (`useOrchestrator.setVoice`). |
+| Controller | `renderer/src/lib/voice/voiceIn.ts` | `VoiceInController`: push-to-talk keys, the global shortcut's `toggle`, Esc, the wake word's session, the model prompt; `useVoiceIn` is the view state (state, partial, level, model). `voiceIn.push(down)` for keys, `voiceIn.hold(down)` for the orchestrator button, `voiceIn.tap()` for the microphone button, `send()` and `cancel()` for the pill's buttons. |
+| Microphone button | `renderer/src/components/orchestrator/MicButton.tsx` | Talk with one press, no hold and no key: [the microphone button](#the-microphone-button). |
+| Pill | `renderer/src/components/orchestrator/VoicePill.tsx` | The line at the bottom of the window: "Opening the microphone…" with Cancel, what was heard so far with Send and Cancel, why a press does not listen, the model download offer and its progress, "Listening for “Hey oIDE”" while the wake word keeps the microphone open. It also drives the top bar button's listening look and level ring (`useOrchestrator.setVoice`). |
 | Voice service | `main/voice/voice-in.ts` | `VoiceInService`: sessions, the voice activity detector, partials, the pieces of a long message ([below](#long-messages)), `startOnPartial`, the wake word match; sends each utterance **once**. |
 | Activity detector | `main/voice/vad.ts` | `EnergyVad`: 30 ms frames, an adaptive noise floor; speech after 90 ms of loud frames, how long it has been quiet since (a pause is 900 ms, or the person's choice after a tap: [pause before sending](#pause-before-sending)). Speech starting in a listening session (or "Hey oIDE" heard) calls `speechStarted`: [voice out](voice-out.md)'s barge-in. |
 | Engine | `main/voice/sherpa.ts`, `stt-worker.ts`, `stt-engine.ts` | Whisper through `sherpa-onnx-node` in its own utility process (`out/main/stt-worker.js`), one model loaded, stopped after 5 idle minutes. On the web server it is a Node child process instead ([web mode](web-mode.md#speech-and-voice-helpers)). |
@@ -62,6 +63,36 @@ as before. A cloud voice reports no `transcribing`, so there a press during the 
 Esc drops what a push or toggle heard (`voice.close { cancel: true }`), also while it is still transcribed after the key
 was let go. A request after the wake word is at most 28 s (Whisper hears 30 s); a push or a tap can be longer
 ([long messages](#long-messages)). Whisper's noise tags (`[BLANK_AUDIO]`, `(music)`) are removed; an empty result sends nothing.
+
+### The microphone button
+
+"Talk to the orchestrator" (`MicButton`), for a phone, which has no shortcut: left of the orchestrator's button in the top
+bar on touch devices (`useTouch`, [phone](phone.md)), on every screen, and in the orchestrator panel's message row
+everywhere. It is not there where voice is not available (`useVoiceAvailable`). For a finger it is 44 × 44 px.
+
+- **One press listens** (`VoiceInController.tap`, a `toggle` session, source `button`). A pause sends it, or with "When I press
+  again" only the next press, as for a tapped shortcut.
+- **While it listens the button is a filled Stop, "Stop and send"**; while the microphone opens it is dashed and a press gives up.
+  `useVoiceIn.pressed` tells what a press started from the wake word's request, which these buttons do not act on.
+- **The line has Send and Cancel** (Cancel alone while the microphone opens and while the words are worked out). Send never starts
+  to listen, also when the request just ended at a pause. Both show at once (`transcribing`, `idle`), before the server answers.
+  The buttons stand outside the line's `role="status"`, which is one element from "Opening the microphone…" to the end: a screen
+  reader hears each change, and not the buttons again with every word.
+- **On a touch device the line names no key.** The lines for a missing switch or model (`off`, `needs-model`, `not-set-up`) have
+  Open Settings, which goes to Settings › Orchestrator; the first press with no model still gets the offer with Download.
+- **Leaving the page on a touch device** (another app, a locked phone: `visibilitychange`) closes the microphone at once
+  (`leave`). What was being said is dropped, and on return the line says so (`LEFT_THE_PAGE`). A request that had already ended at
+  its pause is still sent. The wake word stops too, says nothing, and listens again on return (`comeBack`).
+- The project switcher, the title and each screen's own buttons in the top bar shrink and scroll in a narrow window, so the button stays in
+  view from 360 px.
+
+#### On an iPhone
+
+Safari starts an `AudioContext` only while a press is handled or while the page already records, and the permission question comes
+between the press and the stream. In web mode the context is therefore made in the press, before `getUserMedia`
+(`prepareAudio`, `VoiceInDeps.prepareAudio`), and handed to the microphone that opens; when none opens, it is closed. With a
+microphone chosen in Settings the devices are listed first, which does not change that. **Not tried on a real iPhone or Android phone** (2026-12-27): only
+in Chromium with a phone's window and touch. The [manual checks](#on-a-phone) say what to look at.
 
 ### Long messages
 
@@ -230,7 +261,7 @@ The controller (`voiceIn.ts`) never waits for a microphone without an end, and s
 | What happens | What the pill says | The microphone |
 | --- | --- | --- |
 | It does not open within 8 s (`MIC_OPEN_MS`) | "The microphone did not open. Check that it is connected, or pick another in Settings › Orchestrator." | A stream that comes later is closed, never used. The next press asks again. |
-| A held key is let go before it listens | "The microphone was still opening. Hold the key until you see Listening." | Closed as soon as it opens, unless another session (the wake word) uses it. |
+| A held key is let go before it listens | "The microphone was still opening. Hold until you see Listening." | Closed as soon as it opens, unless another session (the wake word) uses it. |
 | Esc, or a second tap, before it opened | nothing | The same. |
 | A tap before it opened | nothing: it keeps waiting, then listens | Stays open for the tap. |
 | It goes away (the track's `ended` event) | "The microphone was disconnected." | The session ends and what was heard is dropped, since it may be half a request. The next press opens a new stream. |
@@ -362,14 +393,16 @@ voice setup work as here, with these differences:
   connects and gets the focus; the server refuses it with `conflict` while the tab used last listens, or while someone talks in
   another tab, and the refused tab closes its microphone and says nothing. Before `voice.open` the bridge waits until its event
   stream is up and the server has heard of its focus; a tab that gets the focus while it is being refused asks once more
-  (`wakeAgain`).
+  (`wakeAgain`), and so does one that is replaced within 2 s of getting the focus (`WAKE_FOCUS_MS`): the other tab's request had
+  reached the server first.
 - **One microphone per server**: a press takes over from any other tab, which says "Another oIDE tab started listening, so what
   you said here was not sent."
 - **Answers and events cross.** They come on different connections, so an answer never replaces a model or setup status from an
   event that came while it was under way (`ask` in `voiceSetup.ts`, `askModel`): Cancel's answer would bring the progress back.
 - **HTTPS.** A page on plain HTTP that is not localhost has no `navigator.mediaDevices` (`microphoneNeedsHttps`). A press then
-  says so (`mic-needs-https`), and so do Settings and voice setup's last line. A refused permission points to the browser's site settings
+  says so (`mic-needs-https`), and so do Settings and voice setup's last line. The line says to open oIDE at an https:// address. A refused permission points to the browser's site settings
   (`VOICE_PRESS_LINES_WEB`).
+- **A phone** has [the microphone button](#the-microphone-button) instead of the shortcut.
 - **The shortcut** and its label follow the browser's OS (`keymap.mac`). There is no "from another app", and keys pressed inside a
   preview or an extension panel are not heard.
 - **A cloud voice** is heard only in the tab that talked, and its connection closes with that tab
@@ -395,7 +428,7 @@ Turning the orchestrator on is the only setup step (`main/voice/voice-setup.ts`,
 - **When it ends**, both engines load (`VoiceInService.prewarm`, `VoiceOutService.prewarm`) and the voice makes
   a very short piece of audio that is not played (`VoiceOutService.check`, the picked voice and speed; skipped with no
   voice picked): loading can succeed on a computer where making audio fails. Then the line says "Voice is ready. Hold
-  Ctrl Space to talk." and, when Speak replies is on, it is said aloud (`VOICE_READY_LINE`, unless a held reply is
+  Ctrl Space to talk." (on a touch device "Press the microphone button to talk.") and, when Speak replies is on, it is said aloud (`VOICE_READY_LINE`, unless a held reply is
   already being spoken). When the check fails, the line says "Voice is downloaded, but it could not speak on this
   computer. Typing to the orchestrator still works." (`VOICE_CHECK_FAILED_MESSAGE`; the engine's reason goes to the log
   only) with Retry, which downloads nothing and loads and checks again.
@@ -484,7 +517,9 @@ Event `voice.event`: `state` (idle, spotting, listening, transcribing), `partial
   settings and `voice.status` comes first; a press while the last
   request is transcribed; a microphone that never opens, opens
   late, or is let go of, cancelled or tapped before it opens; a disconnect, and its single reopen for the wake word.
-  `microphone.test.ts`: the ended track and the suspended context, on fake browser audio. `voiceIn.keyboard.test.ts` (jsdom)
+  "the microphone button" (tap, Send, Cancel while it opens) and "a touch device leaves the page" are there too; the button itself is in
+  `OrchestratorButton.test.tsx` and `OrchestratorPanel.test.tsx`, and at phone size in `e2e/web-voice.spec.ts`.
+  `microphone.test.ts`: the ended track, the suspended context and the one made in the press, on fake browser audio. `voiceIn.keyboard.test.ts` (jsdom)
   drives the same keys with real `KeyboardEvent`s: their key and modifier fields are prototype getters, so the
   controller copies them one by one; spreading the event drops them (the shortcut threw on every key).
 - `main/voice/push-to-talk-shortcut.test.ts`: registered only without focus, the first look, the second look after a blur, a
@@ -609,3 +644,29 @@ Run before a release that touches voice, on Windows and on macOS, from a package
 18. A slow microphone (a Bluetooth headset that has to switch profile): hold the shortcut for about half a second and
     let go before "Listening…" shows. The pill says the microphone was still opening, and the system's microphone mark
     goes away. A quick tap instead starts listening once it is open.
+
+### On a phone
+
+Open oIDE at its https:// address, with the orchestrator on and the speech model downloaded. For the first two steps the
+site's microphone permission must be unanswered (iPhone: Settings › Apps › Safari › Microphone, or the page menu › Website
+Settings; Android: Chrome's page info › Permissions › Reset).
+
+**iPhone (Safari)**
+
+1. Tap the microphone in the top bar. Safari asks; the line says "Opening the microphone…" with Cancel.
+2. Allow it and speak **without touching the screen again**: the level moves and the words show. If the level stays still until
+   a second tap, the context did not start (`prepareAudio`): write that down here.
+3. Pause: the request goes out once, and Safari's microphone sign goes off.
+4. Tap, speak, then Send. Tap, speak, then the Stop button. Each request arrives once.
+5. Tap, speak, then Cancel: nothing arrives.
+6. Tap, speak, then go to the Home Screen; do it again and lock the phone. The microphone sign goes off, nothing arrives, and on
+   return the line says that it stopped listening.
+7. Turn the ringer switch to silent and do step 3 again. Take a phone call while it listens: it ends, and the next tap works.
+8. Refuse the permission: the line points to the browser's site settings.
+9. With VoiceOver on: the button is read as "Talk to the orchestrator", then "Stop and send", and "Listening…" is read.
+
+**Android (Chrome)**
+
+1. Steps 1 to 6, 8 and 9 above (TalkBack for VoiceOver).
+2. With a Bluetooth headset connected, tap and speak.
+3. Open `http://<server>:8080`: a tap says that it needs an https:// address.
