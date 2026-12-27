@@ -318,8 +318,10 @@ export class VoiceOutService {
       // Settings may change between sentences: each uses the voice and speed of the moment.
       const v = this.d.settings().voice ?? voice;
       const out = await synth.synthesize(sentences[i]!, KOKORO_SPEAKER_IDS[v.id], v.speed);
-      if (gen !== this.gen || this.disposed || line.tabGone) return;
-      if (i === 0 && !(await this.takeTab(line, gen))) return;
+      const over = () => gen !== this.gen || this.disposed || line.tabGone;
+      if (over()) return;
+      // A stop can come while it waits for its tab.
+      if (i === 0 && (!(await this.takeTab(line, gen)) || over())) return;
       const last = i === sentences.length - 1;
       if (i === 0) {
         line.firstAudioAt = this.now();
