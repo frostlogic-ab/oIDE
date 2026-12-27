@@ -28,8 +28,8 @@ const STOPS: ReadonlyArray<[offset: number, className: string]> = [
 
 /** The layers inside Working, drawn in this order: each lies on the one before, so its agents are counted in that one too. */
 const LAYERS: ReadonlyArray<{ marks: readonly LineMark[]; fill?: string; className?: string }> = [
-  { marks: ['failing', 'permission', 'question', 'stopped', 'limit'], className: 'fill-river-stuck' },
-  { marks: ['permission', 'question', 'stopped', 'limit'], fill: 'url(#river-needs)' },
+  { marks: ['failing', 'permission', 'question', 'stopped', 'limit', 'failed'], className: 'fill-river-stuck' },
+  { marks: ['permission', 'question', 'stopped', 'limit', 'failed'], fill: 'url(#river-needs)' },
   { marks: ['stopped'], className: 'fill-bad' },
 ];
 
