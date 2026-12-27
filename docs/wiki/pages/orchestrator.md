@@ -781,7 +781,7 @@ Freefall pattern; ADR 0059 decision 8). Contract: `packages/protocol/src/orchest
   approving cards (`artifacts.boardApprove`, and an `artifacts.boardApply` batch that would approve one: the person's
   path approves a card it adds into the queue column, or moves there with a matching `seen` hash, and keeps an
   approved card's approval through an edit, ADR 0037; main simulates the batch on the board as it is,
-  `boardApplyApproval`, and the pill reads "Approve a card for work" or "Change a card approved for work"; both are
+  `boardApplyApproval`, and the pill reads "Approve a card for work on the board Backlog" or "Change a card approved for work on the board Backlog"; both are
   refused with no countdown in a turn the person did not start, [below](#every-command-oide_commands-and-oide_invoke)), merging, pushing, reverting a landing, discarding changes, a project's permission rules, trusting a
   project (`projects.trust` with `trusted: true`: it turns on the repository's `.oide/setup`, allow rules and project
   MCP servers; untrusting runs at once), the other writes to a project's `.oide/` files (`settings.saveProjectConfig`,
@@ -794,9 +794,21 @@ Freefall pattern; ADR 0059 decision 8). Contract: `packages/protocol/src/orchest
   stopping a terminal, updates). A test checks
   every name is registered, and the confirmation-coverage test fails when a handler that opens a native confirmation
   is not listed.
+- **The line says exactly what will happen** (`confirmationFor(command, input, nameOf)`). A rule's `about` names the
+  agent, artifact (a board is one) or project the call is for, and the input key with its id; main looks its title up
+  when the countdown starts (`OrchestratorCommandsDeps.nameOf`; an archived agent's too): "Merge Fix login into main",
+  "Delete Landing page", "Delete the project oide". Titles are free text: made one line without control or invisible
+  characters and cut at 80 (`plainText`). An unknown id keeps the rule's general `label` ("Merge work"), which is also
+  what `oide_commands` lists. `settings.update` names each setting and its new value
+  (`packages/protocol/src/settings-change-text.ts`, with the Autopilot line's own labels): "Change Max running to 5",
+  "Turn on Reviewer", "Reset Max running to default", "Change How work lands in oide to merge into main", "Change 3
+  settings: Max running: 5, …" ("and 4 more" past 300 characters). A text value shows only for a setting listed there
+  with `text`; any other (extra CLI flags, custom models, allow rules, a key it does not know) may hold a secret and
+  shows its name, or how many entries, alone. **A new setting** gets its name in that list.
 - **The pill** `renderer/src/components/orchestrator/ApprovalPill.tsx` (`ApprovalPillHost`, mounted once in `App.tsx`):
   under the top bar, warn border, the line, a ring counting down from `seconds` (a `progressbar` with the seconds
-  left), Cancel (Esc) and Now. It shows the newest countdown; main decides when one ends.
+  left), Cancel (Esc) and Now. The line wraps and is never cut: 120 characters take two lines, a longer one or a narrow
+  window more. It shows the newest countdown; main decides when one ends.
 
 Tests: `apps/desktop/src/main/services/orchestrator-approvals.test.ts` (an allow goes ahead only after the countdown;
 Cancel or a spoken "stop" denies; Now at once; no window denies; deny goes straight through; gone; questions),

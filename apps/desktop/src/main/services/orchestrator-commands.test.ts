@@ -29,6 +29,8 @@ afterAll(() => {
 
 const ORCH = { agentId: 'agt-orch' };
 const OTHER = { agentId: 'agt-builder' };
+/** The agents the countdown can name. */
+const AGENT_TITLES: Record<string, string> = { 'agt-verified': 'Fix login' };
 const windowMeta = { senderId: 1, frameUrl: 'file:///app/index.html' };
 
 /**
@@ -131,6 +133,8 @@ function setup(opts: { presentation?: OrchestratorPresentation; window?: boolean
       return router.dispatch(request, ORCHESTRATOR_SENDER);
     },
     confirm: (label, signal) => confirmations.confirm({ for: 'command', label, ...(signal ? { signal } : {}) }),
+    // As in core: an unknown artifact throws, an unknown agent or project has no title.
+    nameOf: (target, id) => (target === 'artifact' ? artifacts.metaOf(id).title : target === 'project' ? db.projects.get(id)?.name : AGENT_TITLES[id]),
     bypass: () => db.settings.get().orchestrator.bypassApprovals,
     ...(opts.saveDialog === undefined ? {} : { saveDialog: () => opts.saveDialog! }),
     track: (p) => tracked.push(p),
@@ -351,7 +355,7 @@ describe('oide_invoke: the same router as the window', () => {
     const { svc, db, answer, tracked } = setup();
     const run = svc.invoke(ORCH, { command: 'settings.update', input: { patch: { orchestrator: { confirmSeconds: 9 } } } });
     const pill = await answer('now');
-    expect(pill).toMatchObject({ for: 'command', label: 'Change settings', seconds: 15 });
+    expect(pill).toMatchObject({ for: 'command', label: 'Change Countdown to 9 seconds', seconds: 15 });
     const r = await run;
     expect(r.ok).toBe(true);
     expect(r.ok && (r.value as { orchestrator: { confirmSeconds: number } }).orchestrator.confirmSeconds).toBe(9);
@@ -368,7 +372,7 @@ describe('oide_invoke: the same router as the window', () => {
       return r;
     });
     const pill = await answer('cancel');
-    expect(pill.label).toBe('Delete an artifact');
+    expect(pill.label).toBe('Delete Old draft');
     expect(await run).toEqual({ ok: false, error: { code: 'cancelled', message: expect.stringMatching(/cancelled it, so it did not run\. Do not try again/) } });
     expect(settled).toBe(true);
     expect(artifacts.metaOf(art.id)).toBeTruthy();
@@ -389,6 +393,21 @@ describe('oide_invoke: the same router as the window', () => {
       { command: 'artifacts.delete', ok: false },
       { command: 'artifacts.delete', ok: true },
     ]);
+  });
+
+  it('the countdown names the project, and an id nobody knows keeps the general line', async () => {
+    const { svc, project, answer, merged } = setup();
+    const label = async (command: CommandName, input: unknown) => {
+      const run = svc.invoke(ORCH, { command, input });
+      const pill = await answer('cancel');
+      expect(await run).toMatchObject({ ok: false, error: { code: 'cancelled' } });
+      return pill.label;
+    };
+    expect(await label('projects.delete', { projectId: project.id, confirmName: 'oide' })).toBe('Delete the project oide');
+    expect(await label('projects.delete', { projectId: 'gone', confirmName: 'x' })).toBe('Delete a project');
+    expect(await label('artifacts.delete', { id: 'gone' })).toBe('Delete an artifact');
+    expect(await label('git.mergeLocal', { agentId: 'gone' })).toBe('Merge work');
+    expect(merged).toEqual([]);
   });
 
   it('with no window and no voice session, a countdown command does not run', async () => {
@@ -441,7 +460,7 @@ describe('oide_invoke: the same router as the window', () => {
     const queue = resolveRoles((await artifacts.readBoard(board.id)).board).queue!;
     // Adding a card into the queue column through boardApply approves it (the person's path, ADR 0037): a countdown.
     const adding = svc.invoke(ORCH, { command: 'artifacts.boardApply', input: { id: board.id, ops: [{ op: 'add_card', title: 'Fix header', column: queue }] } });
-    expect((await answer('now')).label).toBe('Approve a card for work');
+    expect((await answer('now')).label).toBe('Approve a card for work on the board Backlog');
     const added = await adding;
     const cardId = (added.ok && (added.value as { results: Array<{ cardId?: string }> }).results[0]?.cardId) as string;
     expect(await artifacts.boardApprovals(board.id)).toMatchObject({ [cardId]: { state: 'approved' } });
@@ -450,13 +469,13 @@ describe('oide_invoke: the same router as the window', () => {
     const card = (await artifacts.readBoard(board.id)).board.cards.find((c) => c.id === cardId)!;
 
     const approving = svc.invoke(ORCH, { command: 'artifacts.boardApprove', input: { id: board.id, cardId, seen: cardContentHash(card) } });
-    expect((await answer('now')).label).toBe('Approve a card for work');
+    expect((await answer('now')).label).toBe('Approve a card for work on the board Backlog');
     expect(await approving).toEqual({ ok: true, value: { at: expect.any(Number) } });
     expect(await artifacts.boardApprovals(board.id)).toMatchObject({ [cardId]: { state: 'approved' } });
 
     const merging = svc.invoke(ORCH, { command: 'git.mergeLocal', input: { agentId: 'agt-verified' } });
     expect(merged).toEqual([]);
-    expect((await answer('now')).label).toBe('Merge work');
+    expect((await answer('now')).label).toBe('Merge Fix login into main');
     expect(await merging).toEqual({ ok: true, value: { ok: true, conflicts: [] } });
     expect(merged).toEqual(['agt-verified']);
   });
@@ -470,12 +489,12 @@ describe('oide_invoke: the same router as the window', () => {
     const card = now.cards.find((c) => c.id === cardId)!;
     // Adding into the queue: cancelled, nothing changes.
     const adding = svc.invoke(ORCH, { command: 'artifacts.boardApply', input: { id: board.id, ops: [{ op: 'add_card', title: 'Drop the database', column: queue }] } });
-    expect((await answer('cancel')).label).toBe('Approve a card for work');
+    expect((await answer('cancel')).label).toBe('Approve a card for work on the board Backlog');
     expect(await adding).toMatchObject({ ok: false, error: { code: 'cancelled' } });
     expect((await artifacts.readBoard(board.id)).board.cards.map((c) => c.id)).toEqual([cardId]);
     // Moving into the queue with the seen hash (what approves it): cancelled, it stays where it was, unapproved.
     const moving = svc.invoke(ORCH, { command: 'artifacts.boardApply', input: { id: board.id, ops: [{ op: 'move_card', cardId, column: queue }], seen: { [cardId]: cardContentHash(card) } } });
-    expect((await answer('cancel')).label).toBe('Approve a card for work');
+    expect((await answer('cancel')).label).toBe('Approve a card for work on the board Backlog');
     expect(await moving).toMatchObject({ ok: false, error: { code: 'cancelled' } });
     expect((await artifacts.readBoard(board.id)).board.cards.find((c) => c.id === cardId)!.column).toBe(card.column);
     expect(await artifacts.boardApprovals(board.id)).toEqual({});
@@ -676,13 +695,13 @@ describe("oide_invoke in a turn the person did not start: it approves no work", 
     for (const bypass of [false, true]) {
       const t = await approvals({ bypass });
       const approving = t.approve(t.waiting);
-      if (!bypass) expect((await t.answer('now')).label).toBe('Approve a card for work');
+      if (!bypass) expect((await t.answer('now')).label).toBe('Approve a card for work on the board Backlog');
       expect(await approving).toMatchObject({ ok: true });
       const adding = t.apply([{ op: 'add_card', title: 'Asked for', column: t.queue }]);
-      if (!bypass) expect((await t.answer('now')).label).toBe('Approve a card for work');
+      if (!bypass) expect((await t.answer('now')).label).toBe('Approve a card for work on the board Backlog');
       expect(await adding).toMatchObject({ ok: true });
       const changing = t.apply([{ op: 'update_card', cardId: t.approved, body: 'As the person said' }]);
-      if (!bypass) expect((await t.answer('now')).label).toBe('Change a card approved for work');
+      if (!bypass) expect((await t.answer('now')).label).toBe('Change a card approved for work on the board Backlog');
       expect(await changing).toMatchObject({ ok: true });
       expect(t.pills).toEqual([]);
       expect(await t.approvedNow()).toHaveLength(3);
@@ -702,7 +721,7 @@ describe("oide_invoke in a turn the person did not start: it approves no work", 
     const t = setup();
     t.turn.person = false;
     const merging = t.svc.invoke(ORCH, { command: 'git.mergeLocal', input: { agentId: 'agt-verified' } });
-    expect((await t.answer('now')).label).toBe('Merge work');
+    expect((await t.answer('now')).label).toBe('Merge Fix login into main');
     expect(await merging).toMatchObject({ ok: true });
   });
 });
