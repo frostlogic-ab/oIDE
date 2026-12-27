@@ -112,6 +112,18 @@ describe('Orchestrator top bar button', () => {
     expect(ring?.className.match(/border-(ok|dashed)/)?.[0]).toBe(look === 'driving' ? 'border-ok' : look === 'paused' ? 'border-dashed' : undefined);
   });
 
+  it("a plan limit is named in the label and the tooltip, never as an error; an error still is one", async () => {
+    useOrchestrator.setState({ status: { ...status('error'), stopKind: 'plan-limit' } });
+    render(<OrchestratorButton />);
+    expect(button().getAttribute('aria-label')).toBe("Orchestrator, stopped by your plan's limit");
+    fireEvent.focus(button());
+    const tip = (await screen.findByRole('tooltip')).textContent;
+    expect(tip).toContain("Orchestrator (stopped by your plan's limit).");
+    expect(tip).not.toMatch(/error/);
+    act(() => useOrchestrator.setState({ status: { ...status('error'), stopKind: 'error' } }));
+    expect(button().getAttribute('aria-label')).toBe('Orchestrator, stopped after an error');
+  });
+
   it('gives the microphone level to the circle and keeps its own size', () => {
     useOrchestrator.setState({ status: status('idle'), voice: 'listening', level: 1 });
     render(<OrchestratorButton />);

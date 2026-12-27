@@ -81,6 +81,92 @@ describe('OrchestratorPanel: words that wait for the running turn', () => {
   });
 });
 
+describe('OrchestratorPanel: why it stopped', () => {
+  const stop = (patch: Partial<OrchestratorStatus>, variant: 'popover' | 'sidebar' = 'sidebar') => {
+    useOrchestrator.setState({ status: status({ state: 'error', ...patch }), panel: variant === 'popover' ? 'open' : 'pinned' });
+    return render(<OrchestratorPanel variant={variant} />);
+  };
+  const again = () => screen.getByRole('button', { name: 'Start again' });
+  const box = () => screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Message the orchestrator' });
+
+  it('an error shows its reason, told to screen readers; Start again starts it, keeps the draft and takes the message away', async () => {
+    stop({ stopKind: 'error', error: 'Claude Code CLI exited with code 1' });
+    expect(screen.getByRole('alert').textContent).toBe('It stopped: Claude Code CLI exited with code 1');
+    expect(screen.queryByRole('button', { name: 'Show details' })).toBeNull();
+    expect(box().placeholder).toBe('Type to start it again with a message…');
+    fireEvent.change(box(), { target: { value: 'Half a thought' } });
+    invoke.mockImplementationOnce(async () => status({ state: 'starting' }));
+    again().focus();
+    fireEvent.click(again());
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+    expect(invoke.mock.calls.filter(([c]) => String(c) === 'orchestrator.start')).toHaveLength(1);
+    expect(invoke.mock.calls.filter(([c]) => String(c) === 'orchestrator.send')).toHaveLength(0);
+    expect(screen.queryByRole('button', { name: 'Start again' })).toBeNull();
+    expect(box().value).toBe('Half a thought');
+    // The button is gone: the keyboard goes on in the text box.
+    expect(document.activeElement).toBe(box());
+  });
+
+  it('a start that fails keeps the message and the draft, and can be tried again', async () => {
+    stop({ stopKind: 'error', error: 'No' });
+    fireEvent.change(box(), { target: { value: 'Half a thought' } });
+    invoke.mockRejectedValueOnce(new Error('still broken'));
+    fireEvent.click(again());
+    expect(again()).toHaveProperty('disabled', true);
+    await waitFor(() => expect(again()).toHaveProperty('disabled', false));
+    expect(screen.getByRole('alert')).toBeTruthy();
+    expect(box().value).toBe('Half a thought');
+  });
+
+  it('a plan limit says so with its reset time, or without one, never "error", and starts nothing by itself', () => {
+    const at = Date.now() + 60 * 60_000;
+    const { container } = stop({ stopKind: 'plan-limit', limitResetAt: at, error: 'API Error: 429' });
+    expect(screen.getByRole('alert').textContent).toBe(`Your plan's limit is reached. It resets at ${formatResetTime(at)}.`);
+    expect(screen.getByText('Plan limit reached')).toBeTruthy();
+    expect(container.textContent).not.toMatch(/error/i);
+    expect(again()).toBeTruthy();
+    act(() => useOrchestrator.getState().setStatus(status({ state: 'error', stopKind: 'plan-limit' })));
+    expect(screen.getByRole('alert').textContent).toBe("Your plan's limit is reached.");
+    act(() => useOrchestrator.getState().setStatus(status({ state: 'error', stopKind: 'plan-limit', limitResetAt: Date.now() - 60_000 })));
+    expect(screen.getByRole('alert').textContent).toMatch(/^Your plan's limit was reached\. It reset at /);
+    expect(invoke.mock.calls.some(([c]) => String(c) === 'orchestrator.start')).toBe(false);
+  });
+
+  it('goes away once it works', () => {
+    stop({ stopKind: 'plan-limit' });
+    act(() => useOrchestrator.getState().setStatus(status({ state: 'working' })));
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(box().placeholder).toBe('Ask the orchestrator…');
+  });
+
+  it('a long reason is cut, as plain text, with the whole of it on demand', () => {
+    const error = `<b>Broken</b>\n${'x'.repeat(500)}`;
+    const { container } = stop({ stopKind: 'error', error });
+    expect(screen.getByRole('alert').textContent).toMatch(/^It stopped: <b>Broken<\/b> x+…$/);
+    expect(screen.getByRole('alert').textContent!.length).toBeLessThan(200);
+    expect(container.querySelector('b')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Show details' }));
+    const hide = screen.getByRole('button', { name: 'Hide details' });
+    expect(document.getElementById(hide.getAttribute('aria-controls')!)!.textContent).toBe(error);
+    fireEvent.click(hide);
+    expect(screen.queryByText(/x{500}/)).toBeNull();
+  });
+
+  it.each([
+    ['cli-missing', 'claude', 'The Claude Code CLI was not found. Install it or set its path, then start again.', 'Claude Code settings', 'cli'],
+    ['signed-out', 'codex', 'The Codex CLI is signed out. Sign in, then start again.', 'Codex settings', 'codex'],
+    ['signed-out', 'antigravity', 'The Antigravity CLI is signed out. Sign in, then start again.', 'Antigravity settings', 'antigravity'],
+  ] as const)('%s on %s links to the settings of that CLI', (stopKind, provider, text, link, section) => {
+    // The CLI it runs on, whatever Settings › Orchestrator says for the next one.
+    useAgents.setState({ byId: { o1: { ...structuredClone(agents[0]!), id: 'o1', kind: 'orchestrator', provider } } });
+    stop({ stopKind, error: 'raw words' }, 'popover');
+    expect(screen.getByRole('alert').textContent).toBe(text);
+    fireEvent.click(screen.getByRole('button', { name: link }));
+    expect(useRouter.getState().route).toMatchObject({ screen: 'settings', params: { section } });
+    expect(useOrchestrator.getState().panel).toBe('closed');
+  });
+});
+
 describe('OrchestratorPanel: a step that failed', () => {
   const step = (name: string, input: unknown, content: string, isError = true) =>
     useAgents.setState({
