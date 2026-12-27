@@ -180,7 +180,21 @@ describe('voice setup in the orchestrator panel', () => {
     );
   });
 
-  it('web mode shows nothing', () => {
+  it('in web mode the offer says that the models and the speech go to the server, never to this computer', () => {
+    render(<VoiceSetupLine status={missing()} offer web shortcut="Ctrl Space" onSetUp={() => {}} onNotNow={() => {}} onCancel={() => {}} onRetry={() => {}} onDismiss={() => {}} />);
+    const text = screen.getByRole('group', { name: 'Set up voice' }).textContent!;
+    expect(text).toContain('downloaded once to your oIDE server. What you say is turned into text there and is not stored.');
+    expect(text).not.toMatch(/this computer/);
+  });
+
+  it('on a page that may not use the microphone, ready says what is missing instead of how to talk', () => {
+    render(<VoiceSetupLine status={missing({ offer: false, ready: true })} offer={false} web needsHttps shortcut="Ctrl Space" onSetUp={() => {}} onNotNow={() => {}} onCancel={() => {}} onRetry={() => {}} onDismiss={() => {}} />);
+    const text = screen.getByRole('status', { name: 'Voice setup' }).textContent!;
+    expect(text).toContain('The browser allows the microphone only over HTTPS or on localhost.');
+    expect(text).not.toMatch(/Hold/);
+  });
+
+  it('where voice does not run it shows nothing', () => {
     expect(voiceSetupLine(missing({ available: false }), true)).toBeNull();
   });
 });

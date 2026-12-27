@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 import { Button } from '@oide/ui';
 import { formatModelSize, VOICE_NOTICE_LINES, VOICE_PRESS_LINES, type OrchestratorSettings, type VoiceNotice } from '@oide/protocol';
 import { oide } from '../../lib/bridge';
-import { comboLabel } from '../../lib/keymap';
+import { comboLabel, keymap } from '../../lib/keymap';
+import { isWebMode, onWebConnectionChange } from '../../lib/web/bridge';
 import { useSettings } from '../../stores/settings';
 import { useOrchestrator } from '../../stores/orchestrator';
 import { connectVoiceIn, useVoiceIn, voiceIn, type VoiceInView } from '../../lib/voice/voiceIn';
@@ -75,10 +76,12 @@ export interface VoicePillProps {
   onDismissError(): void;
   /** Voice setup runs: its own line (panel, Settings) shows the progress, so this pill does not repeat it. */
   setup?: boolean;
+  /** Web mode: speech is turned into text on the oIDE server, not on this computer. */
+  web?: boolean;
 }
 
 /** The pill itself (what it shows comes from `useVoiceIn`). */
-export function VoicePill({ view, shortcut, onDownload, onCancelDownload, onDismiss, onDismissError, setup = false }: VoicePillProps) {
+export function VoicePill({ view, shortcut, onDownload, onCancelDownload, onDismiss, onDismissError, setup = false, web = false }: VoicePillProps) {
   const { model } = view;
   // What came of the last press shows before a download's progress.
   const press = view.opening || view.state === 'listening' || !!view.error;
@@ -113,7 +116,8 @@ export function VoicePill({ view, shortcut, onDownload, onCancelDownload, onDism
       <div role="dialog" aria-label="Download the speech model" className={`${SHELL} border-line-2`}>
         <MicIcon className="text-ink-3" />
         <span className="min-w-0">
-          Voice needs the on-device speech model {model.label} ({formatModelSize(model.bytes)}, downloaded once from Hugging Face). What you say never leaves this computer.
+          Voice needs the {web ? 'speech model' : 'on-device speech model'} {model.label} ({formatModelSize(model.bytes)}, downloaded once from Hugging Face{web && ' to your oIDE server'}).{' '}
+          {web ? 'What you say is turned into text on that server and is not stored.' : 'What you say never leaves this computer.'}
         </span>
         <div className="flex shrink-0 items-center gap-1.5">
           <Button variant="secondary" onClick={onDismiss}>
@@ -207,11 +211,27 @@ export function VoicePillHost() {
   const view = useVoiceIn();
   const setup = useVoiceSetup((s) => !!s.status?.download);
   const orchestrator = useSettings((s) => s.settings?.orchestrator ?? null);
-  const isMac = oide.platform === 'darwin';
+  const web = isWebMode();
+  // In web mode the browser's system, not the server's (main.tsx).
+  const isMac = web ? keymap.mac : oide.platform === 'darwin';
 
   useEffect(() => {
-    const settings = (): OrchestratorSettings | null => useSettings.getState().settings?.orchestrator ?? null;
-    const off = connectVoiceIn({ bridge: oide, settings, isMac, now: () => performance.now() });
+    const settings = (): OrchestratorSettings | null => {
+      const o = useSettings.getState().settings?.orchestrator ?? null;
+      // The server has no cloud realtime voice: a cloud mode in the settings counts as local there.
+      return o && web ? { ...o, voiceMode: 'local' } : o;
+    };
+    const off = connectVoiceIn({ bridge: oide, settings, isMac, web, now: () => performance.now() });
+    // Web mode: a session lives as long as this tab's event stream.
+    const offConnection = onWebConnectionChange((s) => {
+      if (s === 'interrupted' || s === 'offline') voiceIn?.disconnected();
+      else if (s === 'resumed') void voiceIn?.reconnected();
+    });
+    // The wake word listens in the tab used last (the server decides which one that is).
+    const onFocus = () => {
+      if (web) void voiceIn?.syncWake();
+    };
+    window.addEventListener('focus', onFocus);
     // The cloud realtime voice's speech, barge-in and fallback toast (main holds the connection).
     const offRealtime = connectRealtimeVoice({
       bridge: oide,
@@ -242,10 +262,12 @@ export function VoicePillHost() {
       window.removeEventListener('keydown', onKey, true);
       window.removeEventListener('keyup', onKey, true);
       window.removeEventListener('blur', onBlur);
+      window.removeEventListener('focus', onFocus);
+      offConnection();
       off();
       offRealtime();
     };
-  }, [isMac]);
+  }, [isMac, web]);
 
   // The orchestrator button's listening look and level follow the voice session (a spoken reply's look is voice out's).
   useEffect(
@@ -313,6 +335,7 @@ export function VoicePillHost() {
     <VoicePill
       view={view}
       setup={setup}
+      web={web}
       shortcut={comboLabel(orchestrator?.pushToTalk ?? 'Ctrl+Space', isMac)}
       onDownload={() => void voiceIn?.downloadModel().catch((err: unknown) => useVoiceIn.setState({ error: String((err as Error).message) }))}
       onCancelDownload={() => void voiceIn?.cancelDownload()}

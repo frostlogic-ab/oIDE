@@ -1,5 +1,5 @@
-import type { MainContext } from '../context.js';
-import { IpcError, type IpcRouter } from '../ipc/router.js';
+import type { BrowserTab, MainContext } from '../context.js';
+import { IpcError, type InvokeMeta, type IpcRouter } from '../ipc/router.js';
 import type { Services } from '../services/index.js';
 import type { VoiceAvailability } from '../voice/index.js';
 
@@ -21,12 +21,19 @@ async function removing<T>(run: () => Promise<T>): Promise<T> {
 
 /**
  * Voice in (ADR 0060), voice out (ADR 0061) and voice setup. A part that does not run here (`Services.voiceAvailable`)
- * answers `unavailable`, except its status, which says so. Web mode runs voice out only: the microphone and the speech
- * model belong to the desktop app.
+ * answers `unavailable`, except its status, which says so. In web mode the microphone is the browser's, and a voice session
+ * belongs to the tab that opened it.
  */
-export function registerVoiceHandlers(router: IpcRouter, s: Services, _ctx: MainContext): void {
+export function registerVoiceHandlers(router: IpcRouter, s: Services, ctx: MainContext): void {
   const need = (part: keyof VoiceAvailability) => {
-    if (!s.voiceAvailable[part]) throw new IpcError('Voice needs the desktop app.', 'unavailable');
+    if (!s.voiceAvailable[part]) throw new IpcError('Voice is not available here.', 'unavailable');
+  };
+  /** Web mode: the connected tab that sent the command. Without one, nothing would end the session when the tab goes. */
+  const tabOf = (meta: InvokeMeta): BrowserTab | undefined => {
+    if (!ctx.activeTab) return undefined;
+    const tab = meta.tab ? ctx.activeTab(meta.tab) : null;
+    if (!tab || tab.id !== meta.tab) throw new IpcError('This browser tab is not connected to the oIDE server.', 'unavailable');
+    return tab;
   };
   const listener = () => {
     need('in');
@@ -49,7 +56,7 @@ export function registerVoiceHandlers(router: IpcRouter, s: Services, _ctx: Main
     await removing(() => v.models.remove(s.store.settings.get().orchestrator.sttModel));
     return v.status();
   });
-  router.register('voice.open', ({ trigger }) => listener().service.open(trigger));
+  router.register('voice.open', ({ trigger }, meta) => listener().service.open(trigger, tabOf(meta)));
   router.register('voice.audio', ({ sessionId, pcm }) => {
     listener().service.audio(sessionId, pcm);
     return { ok: true as const };
@@ -103,7 +110,7 @@ export function registerVoiceHandlers(router: IpcRouter, s: Services, _ctx: Main
     return { ok: true as const };
   });
 
-  // Voice setup: one offer, both models one after the other. Web mode: the status says unavailable (no offer), the rest refuse.
+  // Voice setup: one offer, both models one after the other.
   const setup = () => {
     need('setup');
     return s.voiceSetup;

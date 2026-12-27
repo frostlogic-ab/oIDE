@@ -1,5 +1,6 @@
-import { describe, expect, it, vi } from 'vitest';
-import { openMicrophone } from './microphone';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { VOICE_PRESS_LINES } from '@oide/protocol';
+import { browserMicrophone, openMicrophone } from './microphone';
 
 /** The microphone stream (wiki voice-in.md) on fake browser audio: a stream that ends, and a suspended context. */
 
@@ -71,6 +72,76 @@ describe('openMicrophone: the stream ends', () => {
     expect(track.stop).toHaveBeenCalledTimes(1);
     expect(ctx.close).toHaveBeenCalledTimes(1);
     expect(ended).not.toHaveBeenCalled();
+  });
+});
+
+describe('openMicrophone: the sample rate', () => {
+  /** Firefox: the context is made, but a microphone at another rate cannot be connected to it. */
+  function firefox(o: { broken?: boolean } = {}) {
+    const track = new FakeTrack();
+    const contexts: FakeContext[] = [];
+    const asked: Array<AudioContextOptions | undefined> = [];
+    const opened = openMicrophone(
+      {},
+      {
+        getUserMedia: async () => ({ getTracks: () => [track] }) as unknown as MediaStream,
+        createAudioContext: (options) => {
+          asked.push(options);
+          const ctx = new FakeContext('running');
+          ctx.sampleRate = options?.sampleRate ?? 48_000;
+          if (options?.sampleRate || o.broken)
+            ctx.createMediaStreamSource = () => {
+              throw new DOMException('Connecting AudioNodes from AudioContexts with different sample-rate is currently not supported.', 'NotSupportedError');
+            };
+          contexts.push(ctx);
+          return ctx as unknown as AudioContext;
+        },
+      },
+    );
+    return { opened, track, contexts, asked };
+  }
+
+  it('falls back to the default rate and resamples to 16 kHz', async () => {
+    const f = firefox();
+    const mic = await f.opened;
+    expect(f.asked).toEqual([{ sampleRate: 16_000 }, undefined]);
+    // The refused context does not stay open.
+    expect(f.contexts[0]!.close).toHaveBeenCalledTimes(1);
+    const heard: Float32Array[] = [];
+    mic.onAudio((s) => heard.push(s));
+    f.contexts[1]!.proc.onaudioprocess!({ inputBuffer: { getChannelData: () => new Float32Array(4800).fill(0.5) } });
+    expect(heard).toHaveLength(1);
+    expect(heard[0]).toHaveLength(1600);
+    expect(heard[0]![800]).toBeCloseTo(0.5);
+    expect(f.track.stop).not.toHaveBeenCalled();
+    mic.close();
+    expect(f.track.stop).toHaveBeenCalledTimes(1);
+  });
+
+  it('turns the microphone off when neither rate works', async () => {
+    const f = firefox({ broken: true });
+    await expect(f.opened).rejects.toThrow(/different sample-rate/);
+    expect(f.track.stop).toHaveBeenCalledTimes(1);
+    for (const ctx of f.contexts) expect(ctx.close).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('browserMicrophone', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('a plain HTTP page, which has no mediaDevices: rejects with the line about HTTPS and opens nothing', async () => {
+    vi.stubGlobal('navigator', {});
+    const createAudioContext = vi.fn();
+    await expect(openMicrophone({}, { ...browserMicrophone, createAudioContext })).rejects.toThrow(VOICE_PRESS_LINES['mic-needs-https']);
+    expect(createAudioContext).not.toHaveBeenCalled();
+  });
+
+  it("a refused permission is passed on as the browser's own error and opens nothing", async () => {
+    const refused = new DOMException('Permission denied', 'NotAllowedError');
+    vi.stubGlobal('navigator', { mediaDevices: { getUserMedia: () => Promise.reject(refused) } });
+    const createAudioContext = vi.fn();
+    await expect(openMicrophone({}, { ...browserMicrophone, createAudioContext })).rejects.toBe(refused);
+    expect(createAudioContext).not.toHaveBeenCalled();
   });
 });
 

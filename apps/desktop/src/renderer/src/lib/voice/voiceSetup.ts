@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import type { OideBridge, VoiceSetupStatus } from '@oide/protocol';
 import { ipcErrorMessage, oide } from '../bridge';
-import { isWebMode } from '../web/bridge';
+import { onWebResumed } from '../web/bridge';
 import { toast } from '../../stores/ui';
 
 /**
@@ -13,7 +13,7 @@ import { toast } from '../../stores/ui';
 type Bridge = Pick<OideBridge, 'invoke' | 'on'>;
 
 export interface VoiceSetupView {
-  /** Null before it loads. In web mode it says `available: false`. */
+  /** Null before it loads. */
   status: VoiceSetupStatus | null;
   refresh(): Promise<void>;
   /** Set up, or Retry. */
@@ -59,7 +59,7 @@ export const useVoiceSetup = create<VoiceSetupView>()((_set, get) => ({
     try {
       set(await bridge.invoke('voiceSetup.dismiss', { what }));
     } catch {
-      // Web mode.
+      // Main without voice.
     }
   },
   download: async (model) => {
@@ -87,17 +87,19 @@ export const useVoiceSetup = create<VoiceSetupView>()((_set, get) => ({
   },
 }));
 
-/**
- * Whether this window can offer voice: what main reports (`VoiceSetupStatus.available`, false in web mode). Before the
- * status is here: yes on the desktop, no in the browser.
- */
+/** Whether this window can offer voice: what main reports (`VoiceSetupStatus.available`); yes before the status is here. */
 export function useVoiceAvailable(): boolean {
-  return useVoiceSetup((s) => s.status?.available ?? !isWebMode());
+  return useVoiceSetup((s) => s.status?.available ?? true);
 }
 
 /** Subscribe to main's `voiceSetup.event` and load the status. Returns the stop. */
 export function connectVoiceSetup(): () => void {
   const off = bridge.on('voiceSetup.event', (e) => set(e.status));
+  // Web mode: a download's progress and its end can be missed while the event stream is down.
+  const offResumed = onWebResumed(() => void useVoiceSetup.getState().refresh());
   void useVoiceSetup.getState().refresh();
-  return off;
+  return () => {
+    off();
+    offResumed();
+  };
 }

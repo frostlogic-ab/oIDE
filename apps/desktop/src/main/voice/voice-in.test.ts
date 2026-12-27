@@ -1473,3 +1473,137 @@ describe.skipIf(!size)('VoiceInService with the on-device Whisper model', () => 
     expect((await t.decode(audio, 'xx' as SttLanguage)).language).toBe('');
   }, 300_000);
 });
+
+describe('VoiceInService: a browser tab owns its session (web mode)', () => {
+  function tab(id: string) {
+    const told = new Set<() => void>();
+    return {
+      id,
+      onGone: (fn: () => void) => {
+        told.add(fn);
+        return () => void told.delete(fn);
+      },
+      /** The tab was closed, or its connection dropped. */
+      go: () => [...told].forEach((fn) => fn()),
+      watched: () => told.size,
+    };
+  }
+  const closed = (events: VoiceEvent[]) => events.filter((e) => e.kind === 'closed').map((e) => [e.sessionId, e.reason]);
+  const speech = () => wav('create-a-design.wav');
+
+  it('sends with the id of the tab, and stops watching it after', async () => {
+    const { service, send } = setup();
+    const a = tab('a');
+    const { sessionId } = await service.open('push', a);
+    await stream(service, sessionId, speech());
+    await service.close(sessionId);
+    expect(send.mock.calls).toEqual([['Create a design for this brief.', 'a']]);
+    expect(a.watched()).toBe(0);
+  });
+
+  it('a tab that goes away while it listens ends the session, and nothing is sent', async () => {
+    const { service, events, send } = setup();
+    for (const trigger of ['push', 'toggle', 'wake'] as const) {
+      const a = tab('a');
+      const { sessionId } = await service.open(trigger, a);
+      // Speech, and no pause yet that would end a tap.
+      await stream(service, sessionId, speech().subarray(0, VOICE_SAMPLE_RATE));
+      a.go();
+      expect(closed(events).at(-1), trigger).toEqual([sessionId, 'ended']);
+      await service.close(sessionId);
+      await new Promise((r) => setTimeout(r, 20));
+      expect(a.watched()).toBe(0);
+    }
+    expect(send).not.toHaveBeenCalled();
+    expect(finals(events).filter((e) => e.kind === 'final' && e.sent)).toEqual([]);
+  });
+
+  it('one that goes while its words are transcribed: they are dropped too', async () => {
+    let decode!: () => void;
+    const { service, send, events } = setup({
+      transcriber: {
+        transcribe: async () => {
+          await new Promise<void>((r) => (decode = r));
+          return 'Create a design for this brief.';
+        },
+      },
+    });
+    const a = tab('a');
+    const { sessionId } = await service.open('push', a);
+    // Under a second of quiet at the end: no decode has begun before the key goes up.
+    service.audio(sessionId, Buffer.from(floatToPcm16(speech().subarray(0, VOICE_SAMPLE_RATE * 2))).toString('base64'));
+    const done = service.close(sessionId);
+    await vi.waitFor(() => expect(decode).toBeTypeOf('function'));
+    a.go();
+    decode();
+    await vi.waitFor(async () => {
+      decode();
+      await Promise.race([done, new Promise((_r, j) => setTimeout(() => j(new Error('not yet')), 5))]);
+    });
+    expect(send).not.toHaveBeenCalled();
+    expect(events.some((e) => e.kind === 'final' && e.sent)).toBe(false);
+    expect(a.watched()).toBe(0);
+  });
+
+  it('one that goes while its words are kept for the speech model: they are dropped too', async () => {
+    let installed = false;
+    let finish!: () => void;
+    const download = new Promise<void>((r) => (finish = r));
+    const { service, send, events, deps } = setup();
+    deps.model = { ...deps.model, isInstalled: async () => installed, downloading: () => (installed ? undefined : download) };
+    const a = tab('a');
+    const { sessionId } = await service.open('push', a);
+    await stream(service, sessionId, speech());
+    await service.close(sessionId);
+    expect(events).toContainEqual({ kind: 'waiting', sessionId });
+    expect(a.watched()).toBe(1);
+    a.go();
+    installed = true;
+    finish();
+    await vi.waitFor(() => expect(a.watched()).toBe(0));
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('one that goes while the session is being opened gets none', async () => {
+    const { service, deps, events } = setup();
+    const a = tab('a');
+    deps.model = {
+      ...deps.model,
+      isInstalled: async () => {
+        a.go();
+        return true;
+      },
+    };
+    await expect(service.open('push', a)).rejects.toMatchObject({ code: 'unavailable' });
+    expect(events).toEqual([]);
+    expect(a.watched()).toBe(0);
+  });
+
+  it('the wake word listens in the tab used last; a press takes over from any tab', async () => {
+    const { service, deps, events } = setup();
+    const a = tab('a');
+    const b = tab('b');
+    let active = a;
+    deps.activeTab = () => active;
+    const first = await service.open('wake', a);
+    // B opens in the background: A goes on listening.
+    await expect(service.open('wake', b)).rejects.toMatchObject({ code: 'conflict' });
+    expect(closed(events)).toEqual([]);
+    expect(b.watched()).toBe(0);
+    // The person goes to B.
+    active = b;
+    const second = await service.open('wake', b);
+    expect(closed(events)).toEqual([[first.sessionId, 'replaced']]);
+    // The same tab may always start again.
+    active = a;
+    const third = await service.open('wake', b);
+    expect(closed(events).at(-1)).toEqual([second.sessionId, 'replaced']);
+    // A press in another tab, and then no wake word may cut it off, not even in the tab used last.
+    const push = await service.open('push', a);
+    expect(closed(events).at(-1)).toEqual([third.sessionId, 'replaced']);
+    active = b;
+    await expect(service.open('wake', b)).rejects.toMatchObject({ code: 'conflict' });
+    await service.close(push.sessionId, true);
+    await expect(service.open('wake', b)).resolves.toMatchObject({ sessionId: expect.any(String) });
+  });
+});

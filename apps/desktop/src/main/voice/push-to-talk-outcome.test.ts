@@ -102,9 +102,10 @@ describe('voice.pressed', () => {
     expect(t.notify).not.toHaveBeenCalled();
   });
 
-  it('web mode has no voice', async () => {
+  it('takes one in web mode too, also when the page may not use the microphone', async () => {
     const t = router(true);
-    expect(await t.send({ source: 'key', outcome: 'failed' })).toMatchObject({ ok: false });
-    expect(t.log).not.toHaveBeenCalled();
+    expect(await t.send({ source: 'key', outcome: 'mic-needs-https' })).toMatchObject({ ok: true });
+    expect(t.log.mock.calls).toEqual([['push to talk: pressed by key, mic-needs-https']]);
+    expect(t.notify).not.toHaveBeenCalled();
   });
 });

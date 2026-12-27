@@ -118,6 +118,20 @@ describe('VoicePill: another microphone listens', () => {
   });
 });
 
+describe('VoicePill in web mode', () => {
+  it('the speech model offer says that speech is turned into text on the server and is not stored', () => {
+    const offer = (web: boolean) => {
+      render(<VoicePill view={{ ...IDLE, needsModel: true }} web={web} shortcut="Ctrl Space" onDownload={nothing} onCancelDownload={nothing} onDismiss={nothing} onDismissError={nothing} />);
+      const text = screen.getByRole('dialog', { name: 'Download the speech model' }).textContent!;
+      cleanup();
+      return text;
+    };
+    expect(offer(true)).toMatch(/to your oIDE server\)\. What you say is turned into text on that server and is not stored\./);
+    expect(offer(true)).not.toMatch(/this computer|on-device/);
+    expect(offer(false)).toContain('What you say never leaves this computer.');
+  });
+});
+
 describe('VoicePill: a long message', () => {
   it('shows the last words heard and the time spoken', () => {
     const words = Array.from({ length: 200 }, (_, i) => `word${i}`).join(' ');

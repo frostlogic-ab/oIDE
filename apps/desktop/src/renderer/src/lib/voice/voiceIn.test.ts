@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { DEFAULT_ORCHESTRATOR_SETTINGS, VOICE_PRESS_LINES, type OrchestratorSettings, type VoiceEvent, type VoiceModelStatus } from '@oide/protocol';
+import { DEFAULT_ORCHESTRATOR_SETTINGS, VOICE_PRESS_LINES, VOICE_PRESS_LINES_WEB, type OrchestratorSettings, type VoiceEvent, type VoiceModelStatus } from '@oide/protocol';
 import type { ListedMicrophone } from './chooseMicrophone';
 import type { MicrophoneStream } from './microphone';
-import { MIC_DISCONNECTED, MIC_NOT_OPENED, MIC_OPEN_MS, MIC_REOPEN_MS, MIC_STILL_OPENING, TAP_MS, useVoiceIn, VOICE_NOT_SET_UP, VoiceInController } from './voiceIn';
+import { MIC_DISCONNECTED, MIC_NOT_OPENED, MIC_OPEN_MS, MIC_REOPEN_MS, MIC_STILL_OPENING, OPENED_TOO_LATE, OPENING_MAX_MS, OTHER_TAB_LISTENS, TAP_MS, useVoiceIn, VOICE_NOT_SET_UP, VoiceInController, WAKE_STOPPED } from './voiceIn';
+import { connectionLost, VOICE_LOST, VOICE_MAYBE_LOST } from '../web/voiceQueue';
 
 /**
  * Voice in, the window's side (ADR 0060): push-to-talk start and stop, a tap that toggles, Esc, and the wake word:
@@ -11,7 +12,7 @@ import { MIC_DISCONNECTED, MIC_NOT_OPENED, MIC_OPEN_MS, MIC_REOPEN_MS, MIC_STILL
 
 const MODEL: VoiceModelStatus = { model: 'whisper-base', label: 'Whisper base', bytes: 160_609_290, installed: true };
 
-function setup(o: { settings?: Partial<OrchestratorSettings>; /** False: settings are not loaded until `load()`. */ loaded?: boolean; installed?: boolean; devices?: ListedMicrophone[] } = {}) {
+function setup(o: { settings?: Partial<OrchestratorSettings>; /** False: settings are not loaded until `load()`. */ loaded?: boolean; installed?: boolean; devices?: ListedMicrophone[]; web?: boolean; needsHttps?: boolean } = {}) {
   let t = 0;
   let settings: OrchestratorSettings = { ...DEFAULT_ORCHESTRATOR_SETTINGS, enabled: true, ...o.settings };
   let loaded = o.loaded ?? true;
@@ -78,6 +79,7 @@ function setup(o: { settings?: Partial<OrchestratorSettings>; /** False: setting
     openMicrophone,
     listMicrophones: async () => devices ?? [],
     isMac: false,
+    ...(o.web ? { web: true, needsHttps: () => o.needsHttps ?? false } : {}),
     now: () => t,
   });
   const flush = async () => {
@@ -1342,5 +1344,188 @@ describe('VoiceInController: "When I tap to talk, send" › "When I press again"
       expect(view().needsModel).toBe(true);
       expect(h.open.size).toBe(0);
     });
+  });
+});
+
+describe('VoiceInController: web mode', () => {
+  const settings = { wakeWord: true } as const;
+  const web = async (o: Parameters<typeof setup>[0] = {}) => {
+    const h = setup({ web: true, ...o });
+    h.c.connect();
+    await h.flush();
+    return h;
+  };
+  /** From now on this command fails like this. */
+  const failing = (h: ReturnType<typeof setup>, command: string, err: () => Error) => {
+    const real = h.invoke.getMockImplementation()!;
+    h.invoke.mockImplementation(async (c, input) => {
+      const value = await real(c, input);
+      if (c === command) throw err();
+      return value;
+    });
+  };
+  const closes = (h: ReturnType<typeof setup>) => h.sent('voice.close').map((x) => x.input);
+  const pressed = (h: ReturnType<typeof setup>) => h.sent('voice.pressed').map((x) => (x.input as { outcome: string }).outcome);
+
+  it('on a page without HTTPS a press only says so, and the wake word stays off', async () => {
+    const h = await web({ needsHttps: true, settings });
+    expect(useVoiceIn.getState().error).toBeNull();
+    for (const down of [true, false]) h.c.push(down);
+    await h.flush();
+    expect(useVoiceIn.getState()).toMatchObject({ state: 'idle', opening: false, error: 'The browser allows the microphone only over HTTPS or on localhost.' });
+    expect(pressed(h)).toEqual(['mic-needs-https']);
+    expect(h.openMicrophone).not.toHaveBeenCalled();
+    expect(h.sent('voice.open')).toEqual([]);
+  });
+
+  it("a refused permission points to the browser's site settings", async () => {
+    const h = await web();
+    h.openMicrophone.mockRejectedValueOnce(Object.assign(new Error('Permission denied'), { name: 'NotAllowedError' }));
+    h.c.push(true);
+    await h.flush();
+    expect(useVoiceIn.getState().error).toBe(VOICE_PRESS_LINES_WEB['mic-blocked']);
+    expect(useVoiceIn.getState().error).toMatch(/browser/);
+    expect(pressed(h)).toEqual(['mic-blocked']);
+    expect(h.sent('voice.open')).toEqual([]);
+  });
+
+  it('audio that did not get through ends the session: said once, cancelled, and letting go sends nothing', async () => {
+    const h = await web();
+    h.c.push(true);
+    await h.flush();
+    failing(h, 'voice.audio', () => connectionLost(VOICE_LOST));
+    h.speak();
+    h.speak();
+    await h.flush();
+    expect(useVoiceIn.getState()).toMatchObject({ state: 'idle', error: VOICE_LOST });
+    expect(h.open.size).toBe(0);
+    h.advance(TAP_MS + 1000);
+    h.c.push(false);
+    await h.flush();
+    expect(closes(h)).toEqual([{ sessionId: 'v1', cancel: true }]);
+  });
+
+  it('a dropped event stream ends what is being said, and the next press starts again', async () => {
+    const h = await web();
+    h.c.push(true);
+    await h.flush();
+    h.c.disconnected();
+    await h.flush();
+    expect(useVoiceIn.getState()).toMatchObject({ state: 'idle', error: VOICE_LOST });
+    expect(closes(h)).toEqual([{ sessionId: 'v1', cancel: true }]);
+    expect(h.open.size).toBe(0);
+    h.c.push(false);
+    h.c.push(true);
+    await h.flush();
+    expect(h.sent('voice.open')).toHaveLength(2);
+    expect(useVoiceIn.getState()).toMatchObject({ state: 'listening', error: null });
+  });
+
+  it('one that drops while the words are being sent says that they may not have arrived', async () => {
+    const h = await web();
+    h.c.push(true);
+    await h.flush();
+    const real = h.invoke.getMockImplementation()!;
+    h.invoke.mockImplementation((c, input) => (c === 'voice.close' && !(input as { cancel: boolean }).cancel ? (real(c, input), new Promise(() => undefined)) : real(c, input)) as never);
+    h.advance(TAP_MS + 1000);
+    h.c.push(false);
+    await h.flush();
+    h.c.disconnected();
+    expect(useVoiceIn.getState().error).toBe(VOICE_MAYBE_LOST);
+    expect(closes(h)).toEqual([{ sessionId: 'v1', cancel: false }, { sessionId: 'v1', cancel: true }]);
+  });
+
+  it('a dropped stream stops the wake word without a word; it listens again when the stream is back', async () => {
+    const h = await web({ settings });
+    expect(h.sent('voice.open')).toHaveLength(1);
+    h.c.disconnected();
+    await h.flush();
+    expect(useVoiceIn.getState().error).toBeNull();
+    expect(h.open.size).toBe(0);
+    await h.c.reconnected();
+    expect(h.sent('voice.open')).toHaveLength(2);
+    expect(h.open.size).toBe(1);
+  });
+
+  it('wake word audio that does not get through is tried once more, never in a loop', async () => {
+    const h = await web({ settings });
+    h.advance(MIC_REOPEN_MS);
+    failing(h, 'voice.audio', () => connectionLost(VOICE_LOST));
+    for (let i = 0; i < 5; i++) {
+      h.speak();
+      await h.flush();
+    }
+    expect(h.sent('voice.open')).toHaveLength(2);
+    expect(h.open.size).toBe(0);
+    expect(useVoiceIn.getState().error).toBe(WAKE_STOPPED);
+  });
+
+  it('while another tab listens for the wake word, this one is quiet and its microphone off, until it is used', async () => {
+    const h = setup({ web: true, settings });
+    const real = h.invoke.getMockImplementation()!;
+    let other = true;
+    h.invoke.mockImplementation(async (c, input) => {
+      const value = await real(c, input);
+      if (c === 'voice.open' && other) throw new Error('[conflict] Another tab is listening.');
+      return value;
+    });
+    h.c.connect();
+    await h.flush();
+    expect(h.sent('voice.open')).toHaveLength(1);
+    expect(h.open.size).toBe(0);
+    expect(useVoiceIn.getState()).toMatchObject({ state: 'idle', error: null });
+    other = false;
+    await h.c.syncWake();
+    expect(useVoiceIn.getState().state).toBe('spotting');
+    expect(h.open.size).toBe(1);
+  });
+
+  it('another tab that takes the microphone from a press is named; from the wake word it is not', async () => {
+    const h = await web();
+    h.c.push(true);
+    await h.flush();
+    h.emit({ kind: 'closed', sessionId: 'v1', reason: 'replaced' });
+    expect(useVoiceIn.getState().error).toBe(OTHER_TAB_LISTENS);
+    expect(h.open.size).toBe(0);
+    h.c.dispose();
+
+    const w = await web({ settings });
+    useVoiceIn.setState({ error: null });
+    w.emit({ kind: 'closed', sessionId: 'v1', reason: 'replaced' });
+    expect(useVoiceIn.getState().error).toBeNull();
+    expect(w.open.size).toBe(0);
+  });
+
+  it('a session whose end came before the answer to its start does not listen', async () => {
+    const h = await web();
+    const real = h.invoke.getMockImplementation()!;
+    h.invoke.mockImplementation(async (c, input) => {
+      const value = await real(c, input);
+      if (c === 'voice.open') h.emit({ kind: 'closed', sessionId: 'v1', reason: 'replaced' });
+      return value;
+    });
+    h.c.push(true);
+    await h.flush();
+    expect(useVoiceIn.getState()).toMatchObject({ state: 'idle', opening: false, error: OTHER_TAB_LISTENS });
+    expect(h.open.size).toBe(0);
+  });
+
+  it('a server that takes too long to start the session: what was said is dropped whole, never its start or end', async () => {
+    const h = await web();
+    const real = h.invoke.getMockImplementation()!;
+    let answer!: () => void;
+    h.invoke.mockImplementation(async (c, input) => {
+      if (c === 'voice.open') await new Promise<void>((r) => (answer = r));
+      return real(c, input);
+    });
+    h.c.push(true);
+    await h.flush();
+    // 2048 samples a time at 16 kHz.
+    for (let ms = 0; ms <= OPENING_MAX_MS; ms += 128) h.speak();
+    expect(useVoiceIn.getState()).toMatchObject({ state: 'idle', opening: false, error: OPENED_TOO_LATE });
+    answer();
+    await h.flush();
+    expect(h.sent('voice.audio')).toEqual([]);
+    expect(closes(h)).toEqual([{ sessionId: 'v1', cancel: true }]);
   });
 });
