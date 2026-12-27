@@ -543,8 +543,8 @@ export function trackShortcutsOverlay(via: 'key' | 'command'): void {
   send({ type: 'event', name: 'shortcuts_overlay_opened', props: { via } });
 }
 
-/** A right-click menu opened (`useContextMenu`'s `onOpen`): which surface, and by pointer or keyboard. Never the row. */
-export function trackContextMenuOpened(surface: ContextMenuSurface, via: 'pointer' | 'key'): void {
+/** A right-click menu opened (`useContextMenu`'s `onOpen`): which surface, and by pointer, long press or keyboard. Never the row. */
+export function trackContextMenuOpened(surface: ContextMenuSurface, via: 'pointer' | 'touch' | 'key'): void {
   if (!usageOn()) return;
   send({ type: 'event', name: 'context_menu_opened', props: { surface, via } });
 }

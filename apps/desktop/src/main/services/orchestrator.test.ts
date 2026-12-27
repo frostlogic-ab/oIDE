@@ -571,6 +571,81 @@ describe('OrchestratorService: why it stopped, and starting it again', { timeout
   });
 });
 
+describe('OrchestratorService: a typed message turns the switch in Settings on', { timeout: 30_000 }, () => {
+  /** The switch is off; `turnOn` saves it as main's settings store does, which tells the service. */
+  async function off(deps: Partial<OrchestratorDeps> = {}) {
+    const h: Awaited<ReturnType<typeof harness>> = await harness({
+      deps: {
+        turnOn: () => {
+          h.settings.orchestrator.enabled = true;
+          h.svc.settingsChanged();
+        },
+        ...deps,
+      },
+    });
+    h.settings.orchestrator.enabled = false;
+    const said = () => h.pushed.filter((e) => e.kind === 'turned-on').length;
+    return { ...h, said, on: () => h.settings.orchestrator.enabled };
+  }
+
+  it('the first one starts it, turns the switch on and says so once', async () => {
+    const h = await off();
+    await h.svc.send('Which projects are open?', 'text');
+    expect([h.on(), h.said()]).toEqual([true, 1]);
+    await h.idle();
+    await h.svc.send('And the boards?', 'text');
+    await waitFor(() => h.userTexts(h.orchestrators()[0]!.id).length === 2, 'the second request');
+    expect(h.said()).toBe(1);
+    expect(h.orchestrators()).toHaveLength(1);
+    expect(h.tracked.filter(([n]) => n === 'orchestrator_turned_on')).toEqual([['orchestrator_turned_on', {}]]);
+  });
+
+  it('switched off it stops, and a new typed message turns it on again', async () => {
+    const h = await off();
+    await h.svc.send('Hello.', 'text');
+    await h.idle();
+    h.settings.orchestrator.enabled = false;
+    expect((await h.svc.stop()).state).toBe('off');
+    await h.svc.send('Are you there?', 'text');
+    expect([h.on(), h.said()]).toEqual([true, 2]);
+    await h.idle();
+    expect(h.orchestrators()).toHaveLength(1);
+  });
+
+  it('one that already runs with its switch off: a typed message turns it on too', async () => {
+    const h = await off();
+    await h.svc.start();
+    await h.idle();
+    expect(h.on()).toBe(false);
+    await h.svc.send('Hello.', 'text');
+    expect([h.on(), h.said()]).toEqual([true, 1]);
+  });
+
+  it('never for a notice, another agent’s message or a dictation that comes in after it was turned off', async () => {
+    const h = await off();
+    await h.svc.start();
+    await h.idle();
+    expect(h.svc.notify({ kind: 'oide-notice', notice: 'waiting' })).toBe('woke');
+    await h.idle();
+    // `agent_send` and message_agent go to the supervisor, never through `send`.
+    h.sup.send(h.orchestrators()[0]!.id, { kind: 'text', text: 'The build is green.' });
+    await h.idle();
+    await h.svc.send('Open the board.', 'voice');
+    expect([h.on(), h.said()]).toEqual([false, 0]);
+  });
+
+  it('stays off when it could not start, and when the person stopped it while it started', async () => {
+    const none = await off({ homeProject: () => undefined });
+    await expect(none.svc.send('Hello.', 'text')).rejects.toThrow(/Add a project first/);
+    expect([none.on(), none.said()]).toEqual([false, 0]);
+    const h = await off();
+    const sending = h.svc.send('Hello.', 'text');
+    await h.svc.stop();
+    await sending;
+    expect([h.on(), h.said()]).toEqual([false, 0]);
+  });
+});
+
 describe('OrchestratorService: Bypass all permissions', { timeout: 30_000 }, () => {
   type Harness = Awaited<ReturnType<typeof harness>>;
   const launchesOf = (h: Harness, id: string) => h.launches.filter((l) => l.agentId === id).map((l) => l.args);

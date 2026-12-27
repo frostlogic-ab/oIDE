@@ -193,7 +193,7 @@ pnpm exec playwright test e2e/web-voice.spec.ts
   (stops the browser and the server and deletes the profile). Read `page` from the object each time: a restart replaces it.
 - **Stopping**: SIGTERM, and an error if the server has not ended after 20 s. Windows cannot send it, so there the
   server and its children are ended at once: a restart there also covers a crash.
-- **Options**: extra environment for the server, `browserArgs`, `hosts` (more names the server answers to) and `openTab()` (a second tab).
+- **Options**: extra environment for the server, `phone` (390 × 844 with touch, [phone](phone.md#testing-at-phone-size)), `browserArgs`, `hosts` (more names the server answers to) and `openTab()` (a second tab).
 - Of the desktop app's `OIDE_E2E_*` switches only `OIDE_E2E_STT` works here (the scripted transcript, read only from a source
   checkout and on loopback, `server/config.ts`). The teaching tips are marked seen through
   `settings.update` before the tab opens, and a test answers the server's dialogs in the page. To open a project, set
@@ -201,7 +201,7 @@ pnpm exec playwright test e2e/web-voice.spec.ts
   picker and "Trust project".
 
 `web-orchestrator.spec.ts` covers the [orchestrator](orchestrator.md#web-mode): switched on in Settings, a typed request
-and its reply, a countdown cancelled and one that runs out, a drive that moves the tab, a click after which one goes on in the background, the
+and its reply, switched off and on again by a typed message, a countdown cancelled and one that runs out, a drive that moves the tab, a click after which one goes on in the background, the
 conversation after a restart, and no console errors.
 
 `server/realtime-tabs.test.ts` covers [the cloud voice](#the-cloud-voice) with two tabs and a fake provider.

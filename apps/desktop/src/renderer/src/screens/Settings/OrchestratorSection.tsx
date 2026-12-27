@@ -180,11 +180,11 @@ export function OrchestratorSection({ settings }: { settings: Settings }) {
         It runs on your own agent CLI.
       </Rd>
 
-      <Row title="Orchestrator" desc={o.enabled ? 'On: it is ready in the top bar. Turning it off stops it; its conversation is kept for next time.' : 'Off. Turn it on to start it and show its button in the top bar.'}>
+      <Row title="Orchestrator" desc={o.enabled ? 'On: it is ready in the top bar. Turning it off stops it; its conversation is kept for next time.' : 'Off. Turn it on here, or type to it: its button is in the top bar.'}>
         {({ titleId, descId }) => <Toggle aria-labelledby={titleId} aria-describedby={descId} checked={o.enabled} onChange={(v) => void setEnabled(v)} />}
       </Row>
       {/* Turned on with local voice and a model missing: the one offer to download both, and its progress. */}
-      <VoiceSetupHost offer={o.enabled} className="mt-2" />
+      <VoiceSetupHost className="mt-2" />
       <Rd className="block mt-2">The orchestrator does not count toward Max running, but the agents it starts do.</Rd>
 
       <Sec>Agent</Sec>

@@ -68,14 +68,15 @@ export function GroupHeading({ children, id, info, infoLabel }: { children: Reac
 /**
  * An info button (stroke "i") whose shared tooltip holds the full explanation of a setting whose
  * description is cut to one line. Keyboard-reachable: Tab focuses it and the tooltip shows on focus.
+ * By touch a tap shows it.
  */
 export function InfoTip({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <Tooltip content={children} placement="bottom-start" portal className="whitespace-normal! w-max max-w-[340px] text-left leading-[1.45]">
+    <Tooltip content={children} placement="bottom-start" portal showOnTap className="whitespace-normal! w-max max-w-[340px] text-left leading-[1.45]">
       <button
         type="button"
         aria-label={label}
-        className="inline-flex items-center justify-center w-5 h-5 -my-0.5 rounded-full border-0 bg-transparent text-ink-3 hover:text-ink focus-visible:text-ink"
+        className="inline-flex items-center justify-center w-5 h-5 -my-0.5 rounded-full border-0 bg-transparent text-ink-3 hover:text-ink focus-visible:text-ink touch:relative touch:after:absolute touch:after:-inset-3"
       >
         <Icon name="info" size={14} />
       </button>

@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   KOKORO_MODEL,
   STT_MODELS,
+  Settings,
   formatModelSize,
   type OideBridge,
   type OrchestratorStatus,
@@ -12,6 +13,8 @@ import {
 import { installFallbackBridge } from '../../lib/bridge';
 import { useVoiceSetup } from '../../lib/voice/voiceSetup';
 import { useOrchestrator } from '../../stores/orchestrator';
+import { useRouter } from '../../stores/router';
+import { useSettings } from '../../stores/settings';
 import { OrchestratorPanel } from './OrchestratorPanel';
 import { VoiceSetupLine, voiceSetupLine } from './VoiceSetupLine';
 
@@ -82,11 +85,16 @@ function status(state: OrchestratorStatus['state']): OrchestratorStatus {
   };
 }
 
+/** The orchestrator's switch in Settings. */
+const switchTo = (enabled: boolean) =>
+  useSettings.setState({ settings: Settings.parse({ claude: {}, models: {}, agents: { notifications: {} }, permissions: {}, ui: {}, orchestrator: { enabled } }) });
+
 beforeEach(() => {
+  switchTo(true);
   invoke.mockClear();
   setup = missing();
   useVoiceSetup.setState({ status: setup });
-  useOrchestrator.setState({ status: status('idle'), panel: 'open' });
+  useOrchestrator.setState({ status: status('idle'), panel: 'open', turnedOn: false });
 });
 afterEach(() => cleanup());
 
@@ -167,6 +175,7 @@ describe('voice setup in the orchestrator panel', () => {
     render(
       <VoiceSetupLine
         status={only}
+        on
         offer
         shortcut="Ctrl Space"
         onSetUp={() => {}}
@@ -181,20 +190,69 @@ describe('voice setup in the orchestrator panel', () => {
   });
 
   it('in web mode the offer says that the models and the speech go to the server, never to this computer', () => {
-    render(<VoiceSetupLine status={missing()} offer web shortcut="Ctrl Space" onSetUp={() => {}} onNotNow={() => {}} onCancel={() => {}} onDismiss={() => {}} />);
+    render(<VoiceSetupLine status={missing()} on offer web shortcut="Ctrl Space" onSetUp={() => {}} onNotNow={() => {}} onCancel={() => {}} onDismiss={() => {}} />);
     const text = screen.getByRole('group', { name: 'Set up voice' }).textContent!;
     expect(text).toContain('downloaded once to your oIDE server. What you say is turned into text there and is not stored.');
     expect(text).not.toMatch(/this computer/);
   });
 
   it('on a page that may not use the microphone, ready says what is missing instead of how to talk', () => {
-    render(<VoiceSetupLine status={missing({ offer: false, ready: true })} offer={false} web needsHttps shortcut="Ctrl Space" onSetUp={() => {}} onNotNow={() => {}} onCancel={() => {}} onDismiss={() => {}} />);
+    render(<VoiceSetupLine status={missing({ offer: false, ready: true })} on offer={false} web needsHttps shortcut="Ctrl Space" onSetUp={() => {}} onNotNow={() => {}} onCancel={() => {}} onDismiss={() => {}} />);
     const text = screen.getByRole('status', { name: 'Voice setup' }).textContent!;
     expect(text).toContain('The browser allows the microphone only over HTTPS or on localhost.');
     expect(text).not.toMatch(/Hold/);
   });
 
   it('where voice does not run it shows nothing', () => {
-    expect(voiceSetupLine(missing({ available: false }), true)).toBeNull();
+    expect(voiceSetupLine(missing({ available: false }), true, true)).toBeNull();
+  });
+
+  it('switched off in Settings while it runs: no offer, no "Voice is ready" and no Retry; on again, they show', () => {
+    switchTo(false);
+    render(<OrchestratorPanel variant="sidebar" />);
+    expect(screen.queryByRole('group', { name: 'Set up voice' })).toBeNull();
+    act(() => useVoiceSetup.setState({ status: missing({ offer: false, ready: true, stt: stt(true), tts: tts(true), bytes: 0 }) }));
+    expect(screen.queryByText(/Voice is ready/)).toBeNull();
+    act(() => switchTo(true));
+    expect(screen.getByText(/Voice is ready\. Hold Ctrl Space to talk\./)).toBeTruthy();
+    act(() => switchTo(false));
+    expect(screen.queryByText(/Voice is ready/)).toBeNull();
+    act(() => useVoiceSetup.setState({ status: missing({ offer: false, error: 'Voice could not be set up.' }) }));
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+    // A download the person started still shows, with its Cancel.
+    expect(voiceSetupLine(missing({ offer: false, download: { received: 0, total: 1, part: 'stt' } }), false, false)).toBe('download');
+  });
+});
+
+describe('the line that says a message turned the orchestrator on', () => {
+  const line = () => screen.queryByRole('status', { name: 'Orchestrator turned on' });
+  const turnedOn = () => act(() => useOrchestrator.getState().apply({ kind: 'turned-on' }));
+
+  it('shows after main turned the switch on, with a link to the setting that takes the line away', () => {
+    render(<OrchestratorPanel variant="popover" />);
+    expect(line()).toBeNull();
+    turnedOn();
+    expect(line()!.textContent).toBe('The orchestrator is on. Turn it off in Settings.');
+    fireEvent.click(within(line()!).getByRole('button', { name: 'Settings' }));
+    expect(useRouter.getState().route).toMatchObject({ screen: 'settings', params: { section: 'orchestrator' } });
+    // The popover would cover the setting.
+    expect(useOrchestrator.getState().panel).toBe('closed');
+    expect(line()).toBeNull();
+  });
+
+  it('says it once: gone after Close, the next message, the panel closing, and the switch turned off', async () => {
+    render(<OrchestratorPanel variant="sidebar" />);
+    turnedOn();
+    fireEvent.click(within(line()!).getByRole('button', { name: 'Close' }));
+    expect(line()).toBeNull();
+    turnedOn();
+    await act(async () => void (await useOrchestrator.getState().send('And the lint?')));
+    expect(line()).toBeNull();
+    turnedOn();
+    act(() => useOrchestrator.getState().closePanel());
+    expect(line()).toBeNull();
+    turnedOn();
+    act(() => useOrchestrator.getState().setStatus(status('off')));
+    expect(line()).toBeNull();
   });
 });

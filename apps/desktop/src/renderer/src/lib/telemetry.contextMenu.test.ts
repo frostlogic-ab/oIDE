@@ -38,7 +38,7 @@ describe('trackContextMenuOpened', () => {
 
   it('every surface and via passes the catalogue (main accepts it from the renderer)', () => {
     for (const surface of CONTEXT_MENU_SURFACES)
-      for (const via of ['pointer', 'key'] as const)
+      for (const via of ['pointer', 'touch', 'key'] as const)
         expect(validateTelemetryEvent('context_menu_opened', { surface, via }, 'renderer')).toEqual({ name: 'context_menu_opened', props: { surface, via } });
     expect(validateTelemetryEvent('context_menu_opened', { surface: 'somewhere', via: 'key' }, 'renderer')).toBeNull();
   });
