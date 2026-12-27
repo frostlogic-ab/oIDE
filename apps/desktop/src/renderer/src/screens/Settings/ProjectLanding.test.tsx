@@ -1,11 +1,14 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { Settings } from '@oide/protocol';
+import { defaultBoard, type Settings } from '@oide/protocol';
+import { openSettingsFor } from '../Artifacts/Board/ReadinessPanel';
+import { readinessStations, type ReadinessInput, type StationId } from '../Artifacts/Board/readiness';
 import { setupMockApp } from '../SourceControl/testing';
 import { useLanding } from '../../stores/landing';
 import { useProjects } from '../../stores/projects';
 import { useSettings } from '../../stores/settings';
+import SettingsScreen from './index';
 import { CHECKS_NOT_ACCEPTED_FOR_MERGE_MAIN, NO_CHECKS_FOR_MERGE_MAIN, ProjectLanding } from './ProjectLanding';
 
 afterEach(() => {
@@ -156,5 +159,89 @@ describe('Settings › Projects › How work lands', () => {
     render(<ProjectLanding project={{ ...p, trusted: false }} settings={useSettings.getState().settings!} />);
     expect(screen.queryByRole('radio')).toBeNull();
     expect(screen.getByText(/Trust this project to choose how its work lands/)).toBeTruthy();
+  });
+});
+
+describe('Autopilot readiness: each action that opens Settings leads to a control drawn there', () => {
+  const FORGE = 'Ask the forge to merge verified pull requests';
+
+  /** Follows a station's action as the panel does, and returns the Settings block it lands on (focused). */
+  async function follow(id: StationId, edit: (s: Settings) => Settings, over: Partial<ReadinessInput> = {}) {
+    const { p } = await app();
+    Element.prototype.scrollIntoView = () => undefined;
+    const settings = edit(useSettings.getState().settings!);
+    const trusted = over.project ? over.project.trusted : true;
+    act(() => {
+      useSettings.setState({ settings });
+      useProjects.setState({ list: useProjects.getState().list.map((x) => (x.id === p.id ? { ...x, trusted } : x)) });
+    });
+    let n = 0;
+    const stations = readinessStations({
+      board: defaultBoard((k) => `${k}_${++n}`),
+      project: { trusted },
+      settings,
+      projectId: p.id,
+      checks: { checks: [], trusted, accepted: false, hash: 'h', exists: false, errors: [] },
+      humanPaths: null,
+      pr: { available: true },
+      guard: null,
+      mainCi: null,
+      ...over,
+    });
+    const action = stations.find((s) => s.id === id)!.action!;
+    expect(openSettingsFor('board', p.id, action.do.kind)).toBe(true);
+    render(<SettingsScreen />);
+    await waitFor(() => expect(document.activeElement?.id).toMatch(/^settings-/));
+    return { action, block: document.activeElement as HTMLElement };
+  }
+
+  it('Merge under Manual: How work lands, with its choice; the auto-merge switch is not there', async () => {
+    const { action, block } = await follow('merge', (s) => withMode(s, 'oide', 'manual', { autoMerge: {} }));
+    expect(action.label).toBe('Choose how work lands…');
+    const choice = within(block).getByRole('group', { name: 'How work lands' });
+    expect((within(choice).getByRole('radio', { name: /^Pull request/ }) as HTMLInputElement).disabled).toBe(false);
+    expect(within(block).queryByRole('switch', { name: FORGE })).toBeNull();
+  });
+
+  it('Merge under Pull request: the auto-merge switch', async () => {
+    const { action, block } = await follow('merge', (s) => withMode(s, 'oide', 'pull_request', { autoMerge: {} }));
+    expect(action.label).toBe('Open Ask the forge to merge');
+    expect(within(block).getByRole('switch', { name: FORGE }).getAttribute('aria-checked')).toBe('false');
+  });
+
+  it('Merge into main: Merge has no action, and Landing opens the choice', async () => {
+    const checks = { checks: [{ id: 'test', name: 'Tests', command: 'pnpm test', timeoutSec: 600 }], trusted: true, accepted: true, hash: 'h', exists: true, errors: [] };
+    const { block } = await follow('landing', (s) => withMode(s, 'oide', 'merge_main'), { checks });
+    expect((within(block).getByRole('radio', { name: /^Merge into main/ }) as HTMLInputElement).checked).toBe(true);
+    expect(within(block).queryByRole('switch', { name: FORGE })).toBeNull();
+  });
+
+  it('Landing under Manual and Pull request: the choice', async () => {
+    for (const mode of ['manual', 'pull_request'] as const) {
+      const { block } = await follow('landing', (s) => withMode(s, 'oide', mode));
+      expect(within(block).getByRole('group', { name: 'How work lands' })).toBeTruthy();
+      cleanup();
+    }
+  });
+
+  it('Project, untrusted: its Trusted box', async () => {
+    const { block } = await follow('project', (s) => s, { project: { trusted: false } });
+    expect((within(block).getByRole('checkbox', { name: 'Trusted' }) as HTMLInputElement).checked).toBe(false);
+  });
+
+  it('Checks: the checks editor', async () => {
+    const { block } = await follow('checks', (s) => s);
+    expect(within(block).getByRole('button', { name: /Add/ })).toBeTruthy();
+  });
+
+  // These blocks are headings: the controls are the rows below them.
+  it.each([
+    ['gate', 'Verify work before review', 'agents.verification.checks'],
+    ['limits', 'Autopilot', 'agents.autopilot.usageCeiling'],
+    ['human-paths', 'Paths that always need a person', 'permissions.humanPaths'],
+  ] as const)('%s: its block, with its setting', async (id, heading, setting) => {
+    const { block } = await follow(id, (s) => s);
+    expect(block.textContent).toBe(heading);
+    expect(document.querySelector(`[data-setting="${setting}"]`)).toBeTruthy();
   });
 });
