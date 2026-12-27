@@ -28,6 +28,8 @@ let refuses: Record<string, string> = {};
 /** Agents whose branch conflicts, and those that change a file that configures agents. */
 let conflicts: string[] = [];
 let configures: string[] = [];
+/** Agents whose changed files cannot be read. */
+let unreadable: string[] = [];
 const invoke = vi.fn(async (command: string, input?: unknown): Promise<unknown> => {
   if (command === 'agents.answerPermission' || command === 'agents.resume') {
     const { agentId } = input as { agentId: string };
@@ -39,6 +41,7 @@ const invoke = vi.fn(async (command: string, input?: unknown): Promise<unknown> 
     const files = conflicts.includes(id) ? ['a.ts'] : [];
     return { agentId: id, status: files.length ? 'conflicts' : 'clean', target: { branch: 'main', sha: 'c0ffee1' }, branchSha: 'beef', files, binary: [], submodules: [], behind: 0, ahead: 1, canAsk: true, computedAt: 1 };
   }
+  if (command === 'git.diff' && unreadable.includes(id)) throw new Error('[git_failed] index.lock exists');
   if (command === 'git.diff') return configures.includes(id) ? [{ path: '.mcp.json', sensitive: 'configures MCP servers' }] : [];
   if (command === 'git.mergeLocal') {
     useAgents.getState().remove(id);
@@ -97,6 +100,7 @@ beforeEach(() => {
   refuses = {};
   conflicts = [];
   configures = [];
+  unreadable = [];
   useMergePredictions.setState({ byAgent: {} });
   useGit.setState({ byProject: {} });
   useProjects.setState({ list: projects, loaded: true });
@@ -464,16 +468,48 @@ describe('AnswerStrip: finished work', () => {
     expect(sent('git.predictMerge')).toEqual([]);
   });
 
-  it('what cannot merge from here goes to Review, which opens the first one', async () => {
+  it('what cannot merge from here goes to Review, which says why and opens the first one', async () => {
     conflicts = ['id-Conflicts'];
     configures = ['id-Configures'];
     seed(ready('Merges'), ready('Conflicts'), ready('Configures'), ready('Unverified', { verification: undefined }));
     await show();
-    await waitFor(() => expect(cards()).toEqual(['3 are ready for reviewConflicts, Configures and Unverified.Review', '1 branch is readyLands 1 in main.Merge']));
+    await waitFor(() => expect(cards()).toEqual(['3 are ready for reviewConflicts: would cause merge conflicts.\nConfigures: changes in files that configure agents, git or MCP.\nUnverified: not verified by oIDE.Review', '1 branch is readyLands 1 in main.Merge']));
     await click('Review');
     expect(useRouter.getState().route).toMatchObject({ screen: 'review', params: { agentId: 'id-Conflicts' } });
     expect(trackLineAnswered).toHaveBeenCalledExactlyOnceWith('review', 3);
     expect(sent('git.mergeLocal')).toEqual([]);
+  });
+
+  it('work with the same reason shares one line, with a count', async () => {
+    const needsPerson = { count: 1, sample: [], submittedAt: 1 };
+    const unverified = { verification: undefined };
+    seed(ready('A', unverified), ready('Fix login', { needsPerson }), ready('B', unverified), ready('C', { ...unverified, projectId: 'billing-api' }), ready('D', unverified));
+    await show();
+    expect(cards()).toEqual(['5 are ready for reviewA, B and 2 more (4): not verified by oIDE.\nFix login: changes in files that always need a person.Review']);
+    await click('Review');
+    expect(useRouter.getState().route).toMatchObject({ screen: 'review', params: { agentId: 'id-A' } });
+  });
+
+  it('files that could not be read are not called files that configure agents', async () => {
+    unreadable = ['id-A'];
+    seed(ready('A'));
+    await show();
+    await waitFor(() => expect(cards()).toEqual(['1 is ready for reviewA: oIDE could not check which files changed.Review']));
+  });
+
+  it("the row's tooltip says the same, only while the work is on the review card", async () => {
+    conflicts = ['id-Conflicts'];
+    seed(ready('Merges'), ready('Conflicts'));
+    await show();
+    const tip = (title: string) => {
+      const row = screen.getByRole('button', { name: new RegExp(`^${title}: `) });
+      act(() => row.focus());
+      return document.getElementById(row.getAttribute('aria-describedby')!)!.textContent;
+    };
+    await waitFor(() => expect(tip('Conflicts')).toContain('Cannot merge from the Line: would cause merge conflicts '));
+    expect(tip('Merges')).not.toContain('Cannot merge');
+    apply(ready('Conflicts', { status: 'running' }));
+    expect(tip('Conflicts')).not.toContain('Cannot merge');
   });
 
   it('each project has its own card, which names it', async () => {
