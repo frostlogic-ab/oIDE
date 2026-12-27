@@ -7,7 +7,7 @@ import { keymap } from '../../../lib/keymap';
 import { LINE_MARKS, MARK_PHRASE, lineMarkOf, lineOrder, placeOf, type LineStep } from '../../../lib/line';
 import { projects, settings } from '../../../lib/mock/fixtures';
 import { lineAgents, lineLanded, lineRuns } from '../../../lib/mock/wall';
-import { trackContextMenuOpened, trackWallView } from '../../../lib/telemetry';
+import { trackContextMenuOpened, trackWallLimitOpened, trackWallView } from '../../../lib/telemetry';
 import { isNeedsYou, useAgents } from '../../../stores/agents';
 import { useLanding } from '../../../stores/landing';
 import { useNewProject } from '../../../stores/newProject';
@@ -20,7 +20,7 @@ import { statusDetail } from '../logic';
 import { useWall } from '../wallState';
 import { useLineHistory } from './useLineHistory';
 
-vi.mock('../../../lib/telemetry', async (orig) => ({ ...(await orig<typeof import('../../../lib/telemetry')>()), trackContextMenuOpened: vi.fn(), trackWallView: vi.fn() }));
+vi.mock('../../../lib/telemetry', async (orig) => ({ ...(await orig<typeof import('../../../lib/telemetry')>()), trackContextMenuOpened: vi.fn(), trackWallView: vi.fn(), trackWallLimitOpened: vi.fn() }));
 
 // A row asks for its place each time it renders, and nothing else on the line does.
 vi.mock('../../../lib/line', async (orig) => {
@@ -48,7 +48,7 @@ function seed(agents: AgentSummary[] = sample) {
 const update = (title: string, patch: Partial<AgentSummary>) => act(() => useAgents.getState().applySummary({ ...byTitle(title), ...patch }));
 
 const column = (name: string) => screen.getByRole('region', { name });
-const rowsIn = (name: string) => within(column(name)).queryAllByRole('button');
+const rowsIn = (name: string) => within(column(name)).queryAllByRole('listitem').map((li) => within(li).getByRole('button'));
 const titles = (name: string) => rowsIn(name).map((r) => r.textContent);
 /** The number of a step on the river, above its column. */
 const count = (name: string) => screen.getByTestId(`count-${column(name).dataset.step}`).textContent;
@@ -113,6 +113,57 @@ describe('The line: columns', () => {
     expect(screen.getAllByRole('complementary').map((a) => a.getAttribute('aria-label'))).toEqual(['Projects']);
     expect(screen.getByRole('group', { name: 'Filter' }).className).toContain('hidden');
     expect(titles('Queued')).toHaveLength(4);
+  });
+});
+
+describe('The line: what queued agents wait for', () => {
+  const queueHelp = () => within(column('Queued')).getByTestId('line-help').textContent;
+  const agent = (id: string, status: AgentSummary['status'], patch: Partial<AgentSummary> = {}): AgentSummary => ({ ...structuredClone(sample[0]!), id, title: id, projectId: 'oide', status, pendingPermission: undefined, workIn: undefined, kind: undefined, purpose: undefined, ...patch });
+  const limit = (maxRunning: number) => act(() => useSettings.getState().apply({ ...settings, agents: { ...settings.agents, maxRunning } }));
+
+  it('says how many run in every project and what the limit is, and leaves out agents that take no slot', () => {
+    seed([
+      agent('Waiting', 'queued'),
+      agent('Here', 'running'),
+      agent('Elsewhere', 'starting', { projectId: 'docs-site' }),
+      agent('Asks', 'needs-permission', { projectId: 'docs-site' }),
+      agent('Done', 'ready-for-review'),
+      agent('Artifact', 'running', { workIn: 'artifact-folder', artifactId: 'art-1' }),
+      agent('Orchestrator', 'running', { workIn: 'artifact-folder', kind: 'orchestrator' }),
+    ]);
+    useScope.setState({ scope: 'oide' });
+    limit(3);
+    render(<WallScreen />);
+    expect(titles('Queued')).toEqual(['Waiting']);
+    expect(titles('Working')).toEqual(['Here']);
+    expect(queueHelp()).toBe('3 of 3 agents running. The next one starts when one finishes. Change the limit');
+  });
+
+  it('follows the limit and the agents without a reload', () => {
+    seed([agent('Waiting', 'queued'), agent('A', 'running'), agent('B', 'running')]);
+    limit(2);
+    render(<WallScreen />);
+    expect(queueHelp()).toMatch(/^2 of 2 agents running\. The next one starts when one finishes\./);
+    limit(1);
+    expect(queueHelp()).toMatch(/^2 of 1 agents running\. The next one starts when 2 finish\./);
+    limit(4);
+    expect(queueHelp()).toMatch(/^2 of 4 agents running\. The next one starts soon\./);
+    update('A', { status: 'ready-for-review' });
+    expect(queueHelp()).toMatch(/^1 of 4 agents running\./);
+  });
+
+  it('Change the limit opens Settings › Agents at Max running', () => {
+    render(<WallScreen />);
+    fireEvent.click(within(column('Queued')).getByRole('button', { name: 'Change the limit' }));
+    expect(useRouter.getState().route).toEqual({ screen: 'settings', params: { section: 'agents', anchor: 'max-running' } });
+    expect(trackWallLimitOpened).toHaveBeenCalledExactlyOnceWith('line');
+  });
+
+  it('with nothing queued it only says what the column is', () => {
+    seed(sample.filter((a) => a.status !== 'queued'));
+    render(<WallScreen />);
+    expect(queueHelp()).toBe('Waits for a free slot');
+    expect(within(column('Queued')).queryByRole('button')).toBeNull();
   });
 });
 
@@ -374,7 +425,7 @@ describe('The line: what landed and how long steps take', () => {
   ])('%s: the line works, with no "Usually" and no waiting time', async (_, answer) => {
     past = answer;
     await renderLine();
-    expect(['Queued', 'Working', 'Checking', 'Finished'].map(help)).toEqual(['Waits for a free slot', 'What needs you comes first', 'In checks or review', 'Not merged yet']);
+    expect(['Working', 'Checking', 'Finished'].map(help)).toEqual(['What needs you comes first', 'In checks or review', 'Not merged yet']);
     expect(screen.queryByText(/Usually/)).toBeNull();
     expect(sentence()).toBeUndefined();
     expect(titles('Queued')).toHaveLength(4);

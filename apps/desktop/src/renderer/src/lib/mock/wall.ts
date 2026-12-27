@@ -13,7 +13,7 @@
  * stream a few activity lines; `projects.open` answers null (no folder picker in a browser).
  * Every value goes through the protocol schemas.
  */
-import { AgentEvent, AgentSpec, AgentSummary, type AgentEventDraft, type CommandInput, type CommandName, type CommandOutput, type EventName, type EventPayload, type LineRun, type Project, type Settings } from '@oide/protocol';
+import { AgentEvent, AgentSpec, AgentSummary, holdsRunningSlot, type AgentEventDraft, type CommandInput, type CommandName, type CommandOutput, type EventName, type EventPayload, type LineRun, type Project, type Settings } from '@oide/protocol';
 
 const MIN = 60_000;
 const now = Date.now();
@@ -512,7 +512,7 @@ export function wallHandlers({ agents, emit, getSettings }: WallMockDeps): Handl
     agents.set(a.id, a);
     emit('agents.summary', a);
   };
-  const runningCount = () => [...agents.values()].filter((a) => ['starting', 'running', 'needs-permission'].includes(a.status)).length;
+  const runningCount = () => [...agents.values()].filter(holdsRunningSlot).length;
 
   const start = (id: string) => {
     const a = agents.get(id);

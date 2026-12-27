@@ -113,6 +113,7 @@ const PROJECT_SETTING_ANCHORS: Readonly<Record<string, UiSettingsAnchor>> = {
 
 /** The other settings that have a block of their own to scroll to; the first path a setting is, or is inside of. */
 const SETTING_ANCHORS: ReadonlyArray<readonly [path: string, anchor: UiSettingsAnchor]> = [
+  ['agents.maxRunning', 'max-running'],
   ['agents.landing', 'agent-landing'],
   ['agents.autoFixPrs', 'agent-landing'],
   ['agents.verification', 'verify'],

@@ -21,10 +21,10 @@ import WallScreen from './index';
 import { useWall } from './wallState';
 import { GATE_TIPS, REVIEWER_TIP } from '../../lib/badgeTips';
 import { useGit } from '../SourceControl/gitStore';
-import { trackWallSearch } from '../../lib/telemetry';
+import { trackWallLimitOpened, trackWallSearch } from '../../lib/telemetry';
 import { useUi } from '../../stores/ui';
 
-vi.mock('../../lib/telemetry', async (orig) => ({ ...(await orig<typeof import('../../lib/telemetry')>()), trackWallSearch: vi.fn() }));
+vi.mock('../../lib/telemetry', async (orig) => ({ ...(await orig<typeof import('../../lib/telemetry')>()), trackWallSearch: vi.fn(), trackWallLimitOpened: vi.fn() }));
 // The Sketch canvas (a lazy chunk with Excalidraw) as a light stand-in: plain text, a canvas and Cancel.
 vi.mock('../../components/SketchDialog', () => ({
   default: ({ onClose }: { onClose: () => void }) => (
@@ -276,6 +276,15 @@ describe('Wall tiles', () => {
     const text = within(tile('a-q')).getByText(/run at once on this computer, across every account/);
     expect(text.textContent).toMatch(/This one starts when another finishes\./);
     expect(text.textContent).not.toMatch(/on each Claude Code account|on its account/);
+  });
+
+  it('a queued tile links to the limit: Settings › Agents at Max running', () => {
+    const a = structuredClone(agents[0]!);
+    useAgents.getState().applySummary({ ...a, id: 'a-q', status: 'queued', pendingPermission: undefined, createdAt: a.createdAt + 1 });
+    render(<WallScreen />);
+    fireEvent.click(within(tile('a-q')).getByRole('button', { name: 'Settings › Agents' }));
+    expect(useRouter.getState().route).toEqual({ screen: 'settings', params: { section: 'agents', anchor: 'max-running' } });
+    expect(trackWallLimitOpened).toHaveBeenCalledExactlyOnceWith('tiles');
   });
 
   it('with no project open, offers the New project options and no Spawn agent (Spawn needs a project)', () => {

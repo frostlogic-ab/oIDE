@@ -13,6 +13,7 @@ import { useSetting } from '../../../stores/settings';
 import { AttachFileButton, AttachmentTray, SketchButton, useAttachments } from '../../../components/Attachments';
 import { PrButton, PrStatus } from '../../../components/PrLink';
 import { answerPermission, resumeAgent, sendReply, type PermissionChoice } from '../actions';
+import { LimitLink } from './RunningLimit';
 import { PrActions, ReviewDiffLink } from './ReviewActions';
 import { isPlanApproval } from '../../Focus/model/focus';
 import { checksRunLine, type ChecksTone } from '../../Review/checks';
@@ -301,7 +302,7 @@ function QueuedBody() {
     <div className={`${BOX} p-2.5 flex flex-col gap-1.5 text-[12px] text-ink-2 leading-normal opacity-80`}>
       <span>Waiting for a free slot.</span>
       <span className="text-ink-3">
-        At most {max} agents run at once{manyAccounts ? ' on this computer, across every account' : ''} (Settings › Agents). This one
+        At most {max} agents run at once{manyAccounts ? ' on this computer, across every account' : ''} (<LimitLink from="tiles">Settings › Agents</LimitLink>). This one
         starts when another finishes.
       </span>
     </div>
