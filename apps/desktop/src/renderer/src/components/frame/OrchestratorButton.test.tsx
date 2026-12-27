@@ -1,19 +1,25 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { floatToPcm16, type AgentEvent, type OideBridge, type OrchestratorStatus } from '@oide/protocol';
+import { floatToPcm16, type AgentEvent, type OideBridge, type OrchestratorStatus, type VoiceSetupStatus } from '@oide/protocol';
 import { installFallbackBridge } from '../../lib/bridge';
 import { agents } from '../../lib/mock/fixtures';
 import { SCREENS } from '../../screens/registry';
 import { useAgents } from '../../stores/agents';
 import { useOrchestrator, type OrchestratorLook } from '../../stores/orchestrator';
 import { useRouter, type ScreenId } from '../../stores/router';
+import { ApprovalPill } from '../orchestrator/ApprovalPill';
 import { OrchestratorPanel } from '../orchestrator/OrchestratorPanel';
 import { VoiceOutHost } from '../orchestrator/VoiceOutPill';
 import { VoicePillHost } from '../orchestrator/VoicePill';
+import { useVoiceSetup } from '../../lib/voice/voiceSetup';
 import { connectVoiceOut, type AudioOut } from '../../lib/voice/voiceOut';
 import { Header } from './Header';
 import { OrchestratorButton, PUSH_TO_TALK_HOLD_MS } from './OrchestratorButton';
+
+/** Web mode (ADR 0025), switched per test. */
+const web = vi.hoisted(() => ({ on: false }));
+vi.mock('../../lib/web/bridge', async (importOriginal) => ({ ...(await importOriginal<typeof import('../../lib/web/bridge')>()), isWebMode: () => web.on }));
 
 const ORCH = 'orch-1';
 
@@ -57,6 +63,8 @@ function button(): HTMLElement {
 
 beforeEach(() => {
   invoke.mockClear();
+  web.on = false;
+  useVoiceSetup.setState({ status: null });
   seq = 0;
   useOrchestrator.setState({ status: status('off'), panel: 'closed', voice: null, level: 0, confirms: [], drove: false, nextPresentation: null });
   useAgents.setState({ byId: {}, order: [], events: {}, loaded: true });
@@ -169,9 +177,55 @@ describe('Orchestrator top bar button', () => {
     expect(button().dataset.look).toBe('idle');
   });
 
-  it('names the push-to-talk shortcut in its tooltip', () => {
+  /** The tooltip's text, shown on focus. */
+  const tooltip = async () => {
+    fireEvent.focus(button());
+    return (await screen.findByRole('tooltip')).textContent;
+  };
+
+  it('names the push-to-talk shortcut in its tooltip', async () => {
     render(<OrchestratorButton />);
     expect(button().getAttribute('aria-keyshortcuts')).toBe('Ctrl+Space');
+    expect(await tooltip()).toContain('Click for its chat; hold to talk, or hold Ctrl+Space.');
+  });
+
+  describe('in web mode', () => {
+    beforeEach(() => {
+      web.on = true;
+    });
+    const voiceSetup = (available: boolean) => act(() => useVoiceSetup.setState({ status: { available } as VoiceSetupStatus }));
+
+    it.each([
+      ['before the voice status is here', () => undefined],
+      ['with voice reported unavailable', () => voiceSetup(false)],
+    ])('%s: it shows and opens its panel, offers no push to talk, and a hold is a click', async (_when, report) => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      render(<Header def={SCREENS.wall} />);
+      report();
+      expect(button().hasAttribute('aria-keyshortcuts')).toBe(false);
+      fireEvent.pointerDown(button(), { button: 0 });
+      act(() => vi.advanceTimersByTime(PUSH_TO_TALK_HOLD_MS + 10));
+      expect(useOrchestrator.getState().voice).toBeNull();
+      fireEvent.pointerUp(button());
+      fireEvent.click(button());
+      expect(screen.getByRole('dialog', { name: 'Orchestrator' })).toBeTruthy();
+      fireEvent.click(button());
+      vi.useRealTimers();
+      const tip = await tooltip();
+      expect(tip).toContain('Click for its chat.');
+      expect(tip).not.toMatch(/talk/);
+    });
+
+    it('offers push to talk once voice is reported available', () => {
+      vi.useFakeTimers();
+      render(<OrchestratorButton />);
+      voiceSetup(true);
+      expect(button().getAttribute('aria-keyshortcuts')).toBe('Ctrl+Space');
+      fireEvent.pointerDown(button(), { button: 0 });
+      act(() => vi.advanceTimersByTime(PUSH_TO_TALK_HOLD_MS + 10));
+      expect(useOrchestrator.getState().voice).toBe('listening');
+      fireEvent.pointerUp(button());
+    });
   });
 
   it('opens its panel on a click, and closes it on a second click', () => {
@@ -181,6 +235,24 @@ describe('Orchestrator top bar button', () => {
     expect(button().getAttribute('aria-expanded')).toBe('true');
     fireEvent.click(button());
     expect(screen.queryByRole('dialog', { name: 'Orchestrator' })).toBeNull();
+  });
+
+  it("a press on the countdown pill keeps the panel open: closing it would move the pill away under the pointer", () => {
+    render(
+      <>
+        <OrchestratorButton />
+        <ApprovalPill label="Delete an artifact" seconds={5} onCancel={() => undefined} onNow={() => undefined} />
+        <p>Elsewhere</p>
+      </>,
+    );
+    fireEvent.click(button());
+    const pill = screen.getByRole('group', { name: 'Confirm: Delete an artifact' });
+    const right = pill.style.right;
+    fireEvent.pointerDown(within(pill).getByRole('button', { name: /Cancel/ }));
+    expect(useOrchestrator.getState().panel).toBe('open');
+    expect(pill.style.right).toBe(right);
+    fireEvent.pointerDown(screen.getByText('Elsewhere'));
+    expect(useOrchestrator.getState().panel).toBe('closed');
   });
 
   it('is push-to-talk while held, and a hold does not open the panel', () => {

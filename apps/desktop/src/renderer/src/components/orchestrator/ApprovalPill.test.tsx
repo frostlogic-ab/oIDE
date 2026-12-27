@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { OideBridge, OrchestratorEvent } from '@oide/protocol';
+import { useOrchestrator } from '../../stores/orchestrator';
 import { ApprovalPill, ApprovalPillHost } from './ApprovalPill';
 
 beforeEach(() => vi.useFakeTimers());
@@ -117,5 +118,16 @@ describe('ApprovalPillHost', () => {
     push({ kind: 'confirm', id: 'confirm-3', for: 'command', label: 'Merge work', seconds: 3 });
     push({ kind: 'confirm-ended', id: 'confirm-3', outcome: 'allowed' });
     expect(screen.queryByRole('group')).toBeNull();
+  });
+
+  it('goes when the store takes away a countdown whose end was missed, and only then', () => {
+    const { push } = bridge();
+    act(() => useOrchestrator.setState({ confirms: ['confirm-1'] }));
+    push({ kind: 'confirm', id: 'confirm-1', for: 'command', label: 'Merge work', seconds: 3 });
+    act(() => useOrchestrator.setState({ confirms: ['confirm-1', 'confirm-2'] }));
+    expect(screen.getByRole('group', { name: /Merge work/ })).toBeTruthy();
+    act(() => useOrchestrator.setState({ confirms: ['confirm-2'] }));
+    expect(screen.queryByRole('group')).toBeNull();
+    act(() => useOrchestrator.setState({ confirms: [] }));
   });
 });

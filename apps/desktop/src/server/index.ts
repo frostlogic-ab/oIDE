@@ -10,7 +10,7 @@ import { openStore, type Store } from '@oide/store';
 import type { MainContext } from '../main/context.js';
 import { registerDomainHandlers } from '../main/handlers/domain.js';
 import { createAgentEventBatcher, createEmitter } from '../main/ipc/emit.js';
-import { IpcRouter } from '../main/ipc/router.js';
+import { IpcRouter, ORCHESTRATOR_SENDER } from '../main/ipc/router.js';
 import { CrashReports, LogManager, parseLevel, Redactor, runShutdown } from '../main/reliability/index.js';
 import { setConfirmOverride } from '../main/security/confirm.js';
 import { AllowedRoots } from '../main/security/roots.js';
@@ -118,11 +118,14 @@ async function start(): Promise<void> {
       })
     : undefined;
   if (config.chromiumPath) log.info('design export renders in Chromium', { sandbox: !config.chromiumNoSandbox });
+  // Before the services: the orchestrator can start inside createCoreServices, and its `oide_invoke`, `cards_approve`
+  // and `project_status` (ADR 0059) run commands through this same router.
+  const router = new IpcRouter({ log, validateOutput: true });
+  ctx.invoke = (request) => router.dispatch(request, ORCHESTRATOR_SENDER);
   const services = await createCoreServices({ ctx, platform: webPlatform({ config, broker, emit, terminals, log, ...(exportArtifactPage ? { exportArtifactPage } : {}) }), terminals, store });
   late.services = services;
   ctx.onQuit(() => services.dispose(), 'services');
 
-  const router = new IpcRouter({ log, validateOutput: true });
   registerDomainHandlers(router, services, ctx);
   registerWebHandlers(router, { broker, browseRoot: config.browseRoot, startPath: config.startPath, ctx });
 

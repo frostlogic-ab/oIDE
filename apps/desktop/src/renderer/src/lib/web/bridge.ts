@@ -238,6 +238,13 @@ export function onWebConnectionChange(fn: (s: WebConnectionState) => void): () =
   return () => connectionListeners.delete(fn);
 }
 
+/** Runs `fn` each time a dropped event stream is back, before its next event: events sent meanwhile were missed. Never on the desktop. */
+export function onWebResumed(fn: () => void): () => void {
+  return onWebConnectionChange((s) => {
+    if (s === 'resumed') fn();
+  });
+}
+
 /** True once `installWebBridge` put the web bridge on `window.oide` (App then renders WebDialogs). */
 export function isWebMode(): boolean {
   return active;

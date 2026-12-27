@@ -122,7 +122,11 @@ Chromium (an AppArmor profile with `userns`, or Chrome's own `chrome-sandbox` se
   after 3 s of a dropped stream, "Reconnected, some updates may have been missed" with Reload when it
   returns, and, when the browser closed the stream for good (a restart changes the token; a proxy
   error), polls `/_oide/health` every 2 s and then says "The oIDE server restarted" with Reload (a 401
-  counts too: the reload asks for the password).
+  counts too: the reload asks for the password). `onWebResumed` runs when a dropped stream is back.
+- The [orchestrator](orchestrator.md#web-mode) runs on the server, one for all tabs, by typing. `server/index.ts` makes the
+  router and sets `ctx.invoke` before the services, as it can start inside `createCoreServices`. When a dropped stream is
+  back, its status, plans and thread are loaded again, so a missed reply shows without a reload. Anyone who passes the
+  proxy can use it, including its Bypass all permissions.
 
 ## Proxy details
 
@@ -137,5 +141,6 @@ server's.
 Desktop notifications, links opened by the server itself (`web.openUrl` opens in every tab and popup
 blockers usually stop it; links you click work), Reveal in file manager and Open logs folder, dropping files from your computer
 onto a prompt (use Attach file, which picks on the server), grid thumbnails of designs, auto-update
-(rebuild the image), telemetry and crash reports (nothing is started, asked or sent), and loopback dev
+(rebuild the image), telemetry and crash reports (nothing is started, asked or sent), the orchestrator's voice and
+drive banner, and loopback dev
 servers in the Browser preview extension (they would be the browser's localhost, not the server's).

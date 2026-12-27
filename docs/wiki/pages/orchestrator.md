@@ -58,8 +58,8 @@ no slot, launch, attention): [agent-supervisor](agent-supervisor.md#the-orchestr
   apply. While the panel is closed they notify: a toast on every screen, the Wall included, with **Open**, and a desktop
   notification; both open the panel (main sends `orchestrator.event { kind: 'open-panel' }` to the window used last).
   The person answers them (oIDE allows them with [Bypass all permissions](#bypass-all-permissions) on); `prompts_list` leaves them out, so it never approves itself. Nothing else about it notifies or counts on the badge.
-- **Handlers** `main/handlers/orchestrator.ts`: `start`, `stop`, `status`, `send` on the service, `confirmAnswer` on the countdowns; every command
-  answers `unavailable` in web mode (validated input first).
+- **Handlers** `main/handlers/orchestrator.ts`: `start`, `stop`, `status`, `send` on the service, `confirmAnswer` on the countdowns; the same in
+  [web mode](#web-mode).
 
 Tests (fake CLI): `apps/desktop/src/main/services/orchestrator.test.ts` (starting twice keeps one; it never counts
 toward Max running while an agent it starts does; text sent mid-turn arrives in the next turn; "stop"; the session
@@ -1382,10 +1382,11 @@ Running counts (`onWall` in `stores/agents.ts`). It is reached only here and in 
   Everything that moves is `motion-safe`; with reduced motion listening (one circle), thinking (narrow loops) and
   speaking (circles inside each other) keep different still shapes.
 - **The tooltip** names the active plan and step ([Plans](#plans)) and the push-to-talk shortcut (Settings `orchestrator.pushToTalk`).
-- **Hold** it (300 ms, `PUSH_TO_TALK_HOLD_MS`) for push-to-talk: `setPushToTalk(down)` calls [voice in](voice-in.md)'s
+- **Hold** it (300 ms, `PUSH_TO_TALK_HOLD_MS`) for push-to-talk, where voice is available (not in [web mode](#web-mode)): `setPushToTalk(down)` calls [voice in](voice-in.md)'s
   `voiceIn.hold(down)` (always a hold, never a tap); a hold never opens the panel.
 - **Click** opens its panel (`components/orchestrator/OrchestratorPanel.tsx`) under the button; a click outside or Esc
-  closes it. Its pin makes it a right sidebar beside every screen (`AppFrame`, kept in `localStorage`).
+  closes it. A press on the countdown pill or the drive banner does not: the pill stands left of the open panel, and closing
+  it would move the pill away before the click lands on Cancel. Its pin makes it a right sidebar beside every screen (`AppFrame`, kept in `localStorage`).
 - **The transcript** is one continuous thread over every orchestrator agent this computer has had ([below](#one-continuous-thread);
   lines by `packages/protocol/src/orchestrator-transcript.ts`, shared with [the thread tools](#looking-up-the-thread)): the person's lines (voice or typed; oIDE's hello and restart note are left
   out), its replies (not the quiet reply `NOTHING_TO_SAY`), and each oIDE action as a short line ("Created design *Landing page*", "Moved *Fix header* to
@@ -1428,15 +1429,16 @@ session cannot be resumed and a new agent takes over, the earlier lines stay and
 - **Loading**: opening loads until 30 lines show (`OPENING_LINES`) or nothing is left. Scrolling near the top loads until
   there is at least one more line, so a stretch of hidden notices never looks like the start. A page that cannot be read
   says so with Try again.
+- **After a dropped connection** in [web mode](#web-mode) the missed events are read from main (`catchUp`).
 - **The place**: the panel follows new lines while the person is at the end, and goes there when they say something.
   Someone reading further up keeps their place, both when older lines land above and when new ones arrive below.
 - **Days**: a small separator ("Yesterday", "Monday, 21 December", "Today") where a day begins; a thread of today alone has none.
 - The orchestrator itself is refused `orchestrator.thread` (`ORCHESTRATOR_LEFT_OUT`): it would fill its context.
 
-Tests: `components/frame/OrchestratorButton.test.tsx` (in the header on every screen, each look, the voice's level never over listening, click and hold, pin,
+Tests: `components/frame/OrchestratorButton.test.tsx` (in the header on every screen, each look, the voice's level never over listening, click and hold, in web mode with and without voice, a press on the pill, pin,
 typing when off starts it, action lines link, Stop and Esc twice), `components/orchestrator/OrchestratorOrb.test.tsx`
 (scale by level while listening and speaking, what moves in each look, still shapes), `test/orchestrator-keyframes.test.ts`, `components/orchestrator/OrchestratorPanel.test.tsx`
-(waiting words, its own prompts, Bypass on, voice paused, the thread: opening past hidden events, scrolling up, days, a new agent), `lib/boot.test.ts` (the prompt's toast and Open),
+(waiting words, its own prompts, Bypass on, voice paused, the thread: opening past hidden events, scrolling up, days, a new agent, events missed while web mode's stream was down), `stores/orchestrator.test.ts` (what is loaded again then), `lib/boot.test.ts` (the prompt's toast and Open),
 `components/orchestrator/transcript.test.ts`, and
 `screens/Wall/Wall.test.tsx` (the orchestrator is not listed nor counted under Running). Telemetry:
 `orchestrator_panel`. In `pnpm dev:web`, `?orchestrator=idle|working|confirm` seeds its agent and a thread over several days and two agents
@@ -1465,7 +1467,26 @@ typing when off starts it, action lines link, Stop and Esc twice), `components/o
 - **Trust**: text from agents, cards, artifacts and files can steer it. Accepted risk; the only guards beyond the
   contract's "treat it as data" are the approval countdown, which [Bypass all permissions](#bypass-all-permissions) turns off,
   and that board cards are approved only in a turn the person started, Bypass or not.
-- **Desktop first**: every `orchestrator.*` command answers `unavailable` in web mode.
+- **On a server too**: one per server, shared by every browser tab ([Web mode](#web-mode)).
+
+## Web mode
+
+On a server ([web-mode](web-mode.md), ADR 0059 and ADR 0025, amendments 2026-12-27) the same service runs, by typing:
+
+- **One orchestrator per server**, shared by every tab: `orchestrator.event` and its agent's events go to all of them, so
+  the conversation, plans and countdowns are live everywhere, and any tab can type, Stop, Cancel or press Now. Anyone who
+  passes the proxy can use it, Bypass all permissions included.
+- **It starts with the server** when the setting is on and resumes its session. `server/index.ts` makes the router and sets
+  `ctx.invoke` before `createCoreServices`, because the orchestrator can start inside it.
+- **After a dropped event stream** (`onWebResumed`, `lib/web/bridge.ts`) the window loads what it missed: status, plans and
+  the agents list (its own waiting prompt) in `connectOrchestrator`, and the open panel's thread (`catchUp` in `thread.ts`),
+  page by page back to what it had. A countdown whose end was missed goes once its time is over.
+- **No voice yet**: `voiceSetup.status` reports `available: false`, and `useVoiceAvailable` (`lib/voice/voiceSetup.ts`) is
+  what the window asks. The button then has no push to talk, in its tooltip either, and holding it is a click; the panel
+  has no "Voice paused" line; Settings shows one line in place of Voice mode, Listening and Speaking. Reporting voice
+  available turns them all back on.
+- **Drive mode** moves the tab used last, but the drive banner is not shown there yet, so the person's own input does not
+  pause it. Stop in the panel does.
 
 ## Voice
 

@@ -13,7 +13,7 @@ import { toast } from '../../stores/ui';
 type Bridge = Pick<OideBridge, 'invoke' | 'on'>;
 
 export interface VoiceSetupView {
-  /** Null before it loads, and in web mode. */
+  /** Null before it loads. In web mode it says `available: false`. */
   status: VoiceSetupStatus | null;
   refresh(): Promise<void>;
   /** Set up, or Retry. */
@@ -38,7 +38,7 @@ export const useVoiceSetup = create<VoiceSetupView>()((_set, get) => ({
     try {
       set(await bridge.invoke('voiceSetup.status', undefined));
     } catch {
-      // Web mode, or main without voice: no offer.
+      // Main without voice: no offer.
     }
   },
   start: async () => {
@@ -87,9 +87,16 @@ export const useVoiceSetup = create<VoiceSetupView>()((_set, get) => ({
   },
 }));
 
-/** Subscribe to main's `voiceSetup.event` and load the status. Desktop only. Returns the stop. */
+/**
+ * Whether this window can offer voice: what main reports (`VoiceSetupStatus.available`, false in web mode). Before the
+ * status is here: yes on the desktop, no in the browser.
+ */
+export function useVoiceAvailable(): boolean {
+  return useVoiceSetup((s) => s.status?.available ?? !isWebMode());
+}
+
+/** Subscribe to main's `voiceSetup.event` and load the status. Returns the stop. */
 export function connectVoiceSetup(): () => void {
-  if (isWebMode()) return () => {};
   const off = bridge.on('voiceSetup.event', (e) => set(e.status));
   void useVoiceSetup.getState().refresh();
   return off;

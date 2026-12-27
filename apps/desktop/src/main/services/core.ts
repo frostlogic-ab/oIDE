@@ -2978,8 +2978,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   localLanding.start();
   // Times that passed while oIDE was closed are missed (never caught up).
   void schedules.start();
-  // Settings › Orchestrator on: its conversation comes back (the CLI resumes the same session). Desktop only.
-  if (settings.get().orchestrator.enabled && !platform.web) void orchestrator.start().catch((err) => ctx.log.warn('orchestrator start failed', err));
+  // Settings › Orchestrator on: its conversation comes back (the CLI resumes the same session), in web mode too.
+  if (settings.get().orchestrator.enabled) void orchestrator.start().catch((err) => ctx.log.warn('orchestrator start failed', err));
   void cli.ensure().catch((err) => ctx.log.warn('CLI detection failed', err));
   void agy.ensure().catch((err) => ctx.log.warn('Antigravity CLI detection failed', err));
   void codex.ensure().catch((err) => ctx.log.warn('Codex CLI detection failed', err));

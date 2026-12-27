@@ -136,6 +136,15 @@ export function ApprovalPillHost() {
     [],
   );
 
+  // A countdown the store took away (its end was missed while web mode's event stream was down): its pill goes too.
+  useEffect(
+    () =>
+      useOrchestrator.subscribe((s, prev) => {
+        if (s.confirms !== prev.confirms) setOpen((list) => list.filter((c) => !prev.confirms.includes(c.id) || s.confirms.includes(c.id)));
+      }),
+    [],
+  );
+
   const top = open[open.length - 1];
   if (!top) return null;
   const send = (action: OrchestratorConfirmAction) => {
