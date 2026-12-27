@@ -46,7 +46,7 @@ const STATE_LABEL: Record<OrchestratorState, string> = {
   starting: 'Starting',
   idle: 'Ready',
   working: 'Working',
-  paused: 'Paused: you took the window',
+  paused: 'Paused',
   'needs-you': 'Waits for you',
   error: 'Stopped after an error',
 };
