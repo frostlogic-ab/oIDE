@@ -14,6 +14,7 @@ import { VoiceOutHost } from '../orchestrator/VoiceOutPill';
 import { VoicePillHost } from '../orchestrator/VoicePill';
 import { useVoiceSetup } from '../../lib/voice/voiceSetup';
 import { connectVoiceOut, type AudioOut } from '../../lib/voice/voiceOut';
+import { AppFrame } from './AppFrame';
 import { Header } from './Header';
 import { OrchestratorButton, PUSH_TO_TALK_HOLD_MS } from './OrchestratorButton';
 
@@ -66,7 +67,7 @@ beforeEach(() => {
   web.on = false;
   useVoiceSetup.setState({ status: null });
   seq = 0;
-  useOrchestrator.setState({ status: status('off'), panel: 'closed', voice: null, level: 0, confirms: [], drove: false, nextPresentation: null });
+  useOrchestrator.setState({ status: status('off'), panel: 'closed', voice: null, level: 0, confirms: [], drove: false, nextPresentation: null, draft: '', sendingDraft: false });
   useAgents.setState({ byId: {}, order: [], events: {}, loaded: true });
   useRouter.setState({ route: { screen: 'wall', params: {} }, back: [], forward: [] });
 });
@@ -290,6 +291,61 @@ describe('Orchestrator top bar button', () => {
     expect(screen.getByRole('complementary', { name: 'Orchestrator' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Unpin the orchestrator sidebar' }));
     expect(useOrchestrator.getState().panel).toBe('open');
+  });
+});
+
+describe('A half-written message', () => {
+  const DRAFT = 'Ask the design agent about\nthe zebra-striped header';
+  const box = () => screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Message the orchestrator' });
+  const type = (text: string) => fireEvent.change(box(), { target: { value: text } });
+
+  it('is there again after a click outside closed the panel, with the cursor at its end', () => {
+    render(
+      <>
+        <OrchestratorButton />
+        <p>Elsewhere</p>
+      </>,
+    );
+    fireEvent.click(button());
+    type(DRAFT);
+    fireEvent.pointerDown(screen.getByText('Elsewhere'));
+    expect(screen.queryByRole('dialog', { name: 'Orchestrator' })).toBeNull();
+    fireEvent.click(button());
+    expect(box().value).toBe(DRAFT);
+    expect(document.activeElement).toBe(box());
+    expect([box().selectionStart, box().selectionEnd]).toEqual([DRAFT.length, DRAFT.length]);
+    expect(box().scrollTop).toBe(0);
+  });
+
+  it('stays through pinning, changing screens and unpinning', async () => {
+    render(<AppFrame />);
+    fireEvent.click(button());
+    type(DRAFT);
+    fireEvent.click(screen.getByRole('button', { name: 'Pin as a sidebar' }));
+    expect(screen.getByRole('complementary', { name: 'Orchestrator' }).contains(box())).toBe(true);
+    expect(box().value).toBe(DRAFT);
+    expect(box().selectionStart).toBe(DRAFT.length);
+    for (const screenId of ['settings', 'wall'] as const) {
+      await act(async () => useRouter.setState({ route: { screen: screenId, params: {} } }));
+      expect(document.querySelector('[data-screen]')).toHaveProperty('dataset.screen', screenId);
+      expect(box().value).toBe(DRAFT);
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'Unpin the orchestrator sidebar' }));
+    expect(screen.getByRole('dialog', { name: 'Orchestrator' }).contains(box())).toBe(true);
+    expect(box().value).toBe(DRAFT);
+  });
+
+  it('stays in memory: not stored, not logged, and no command carries it', () => {
+    const logs = (['log', 'info', 'warn', 'error', 'debug'] as const).map((m) => vi.spyOn(console, m));
+    render(<OrchestratorButton />);
+    fireEvent.click(button());
+    type(DRAFT);
+    fireEvent.click(screen.getByRole('button', { name: 'Pin as a sidebar' }));
+    act(() => useOrchestrator.getState().closePanel());
+    expect(useOrchestrator.getState().draft).toBe(DRAFT);
+    const seen = JSON.stringify([{ ...localStorage }, { ...sessionStorage }, invoke.mock.calls, logs.map((l) => l.mock.calls)]);
+    logs.forEach((l) => l.mockRestore());
+    expect(seen).not.toContain('zebra-striped');
   });
 });
 
