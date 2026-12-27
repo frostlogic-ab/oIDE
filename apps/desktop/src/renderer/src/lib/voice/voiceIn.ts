@@ -191,6 +191,10 @@ export class VoiceInController {
   private levelTimer: ReturnType<typeof setInterval> | undefined;
   private offEvents: (() => void) | undefined;
   private wakeWanted = false;
+  /** The wake word was asked for again (the tab got the focus) while its session was still being opened. */
+  private wakeAgain = false;
+  /** How many `model` events came. */
+  private modelEvents = 0;
 
   constructor(private readonly d: VoiceInDeps) {}
 
@@ -300,13 +304,11 @@ export class VoiceInController {
   /** Download the speech model (the pill's Download). */
   async downloadModel(): Promise<void> {
     useVoiceIn.setState({ needsModel: false, error: null });
-    const s = await this.d.bridge.invoke('voice.downloadModel', undefined);
-    useVoiceIn.setState({ model: s.model });
+    await this.askModel(() => this.d.bridge.invoke('voice.downloadModel', undefined));
   }
 
   async cancelDownload(): Promise<void> {
-    const s = await this.d.bridge.invoke('voice.cancelDownload', undefined);
-    useVoiceIn.setState({ model: s.model });
+    await this.askModel(() => this.d.bridge.invoke('voice.cancelDownload', undefined));
   }
 
   dismissModelPrompt(): void {
@@ -322,6 +324,8 @@ export class VoiceInController {
     this.wakeWanted = want;
     const s = this.session;
     if (want && !s) await this.start('wake');
+    // The server may refuse the session under way because it does not know yet that this tab got the focus.
+    else if (want && s?.trigger === 'wake' && !s.id) this.wakeAgain = true;
     else if (!want && s?.trigger === 'wake') await this.stop(true);
   }
 
@@ -372,13 +376,17 @@ export class VoiceInController {
   // ------------------------------------------------------------------ internals
 
   private loadModel(): Promise<boolean> {
-    return this.d.bridge.invoke('voice.status', undefined).then(
-      (s) => {
-        useVoiceIn.setState({ model: s.model });
-        return true;
-      },
+    return this.askModel(() => this.d.bridge.invoke('voice.status', undefined)).then(
+      () => true,
       () => false,
     );
+  }
+
+  /** The model's status from an answer, unless a `model` event came meanwhile: that one is newer (`voiceSetup.ts`, `ask`). */
+  private async askModel(answer: () => Promise<{ model: VoiceModelStatus }>): Promise<void> {
+    const before = this.modelEvents;
+    const { model } = await answer();
+    if (this.modelEvents === before) useVoiceIn.setState({ model });
   }
 
   /** What the person reads when a press does not listen for this reason. */
@@ -519,6 +527,7 @@ export class VoiceInController {
     }
     const s: Session = { id: undefined, trigger, press, queued: [], queuedSamples: 0, ended: false, transcribing: false, cancelled: false };
     this.session = s;
+    this.wakeAgain = false;
     useVoiceIn.setState({ opening: !!press, partial: '', spoken: 0, pressSends: trigger === 'toggle' && this.pressSends(), needsModel: false, ...(keepError ? {} : { error: null, notices: [] }) });
     try {
       await this.ensureMic();
@@ -566,6 +575,7 @@ export class VoiceInController {
       }
       this.settle(s, outcome);
       this.closeMic();
+      if (trigger === 'wake' && otherTabListens(err) && this.wakeAgain && this.wakeWanted) return this.start('wake', { keepError: true });
     }
   }
 
@@ -778,6 +788,7 @@ export class VoiceInController {
         useVoiceIn.setState({ waiting: true, partial: '' });
         return;
       case 'model':
+        this.modelEvents++;
         useVoiceIn.setState({ model: e.status, ...(e.status.error ? { error: e.status.error } : {}) });
         if (e.status.installed) void this.syncWake();
         return;

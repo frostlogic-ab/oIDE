@@ -30,34 +30,45 @@ export interface VoiceSetupView {
 
 const bridge: Bridge = oide;
 
-const set = (status: VoiceSetupStatus) => useVoiceSetup.setState({ status });
+/** How many statuses main has sent on its own. */
+let events = 0;
+
+/**
+ * Ask main, and show the status it answers with. In web mode events and answers come on different connections: when an
+ * event came while the answer was under way it is the newer one (Cancel's answer still shows the download it ends).
+ */
+async function ask(answer: () => Promise<VoiceSetupStatus>): Promise<void> {
+  const before = events;
+  const status = await answer();
+  if (events === before) useVoiceSetup.setState({ status });
+}
 
 export const useVoiceSetup = create<VoiceSetupView>()((_set, get) => ({
   status: null,
   refresh: async () => {
     try {
-      set(await bridge.invoke('voiceSetup.status', undefined));
+      await ask(() => bridge.invoke('voiceSetup.status', undefined));
     } catch {
       // Main without voice: no offer.
     }
   },
   start: async () => {
     try {
-      set(await bridge.invoke('voiceSetup.start', undefined));
+      await ask(() => bridge.invoke('voiceSetup.start', undefined));
     } catch (err) {
       toast(`Could not set up voice: ${ipcErrorMessage(err)}`, 'error');
     }
   },
   cancel: async () => {
     try {
-      set(await bridge.invoke('voiceSetup.cancel', undefined));
+      await ask(() => bridge.invoke('voiceSetup.cancel', undefined));
     } catch {
       // Nothing to cancel.
     }
   },
   dismiss: async (what) => {
     try {
-      set(await bridge.invoke('voiceSetup.dismiss', { what }));
+      await ask(() => bridge.invoke('voiceSetup.dismiss', { what }));
     } catch {
       // Main without voice.
     }
@@ -94,7 +105,10 @@ export function useVoiceAvailable(): boolean {
 
 /** Subscribe to main's `voiceSetup.event` and load the status. Returns the stop. */
 export function connectVoiceSetup(): () => void {
-  const off = bridge.on('voiceSetup.event', (e) => set(e.status));
+  const off = bridge.on('voiceSetup.event', (e) => {
+    events++;
+    useVoiceSetup.setState({ status: e.status });
+  });
   // Web mode: a download's progress and its end can be missed while the event stream is down.
   const offResumed = onWebResumed(() => void useVoiceSetup.getState().refresh());
   void useVoiceSetup.getState().refresh();

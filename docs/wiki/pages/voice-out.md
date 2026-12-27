@@ -48,9 +48,9 @@ Main sends `voiceOut.event` to the window the person used last (`emitActive`), s
 ## Web mode
 
 On a server ([web mode](web-mode.md)) replies, `say` lines and countdowns are spoken in the browser. The model is stored and
-runs on the server; the audio goes to the browser on the event stream. Only voice out runs there: `voiceAvailability(web)`
-(`main/voice/index.ts`) gives `Services.voiceAvailable { out, in, setup }`, which the services and `handlers/voice.ts` ask. The
-cloud voice belongs to voice in, so voice out reads the settings as `voiceMode: 'local'` there.
+runs on the server; the audio goes to the browser on the event stream. `voiceAvailability(web)` (`main/voice/index.ts`) gives
+`Services.voiceAvailable { out, in, cloud, setup }`, which the services and `handlers/voice.ts` ask: all but `cloud` in web
+mode, so voice reads the settings as `voiceMode: 'local'` there. Listening: [voice in › Web mode](voice-in.md#web-mode).
 
 - **One tab per line.** `VoiceOutService` takes `ctx.activeTab()` (`BrowserTab`: one object per open event stream, with `emit`
   and `onGone`, from `server/http.ts`) when a line's first sentence is ready, and sends the whole line there. A line for
@@ -147,8 +147,8 @@ speaking, so a barge-in or Stop still silences it. It is tracked once, as `faile
   the download is dropped, and `check` still makes audio.
   **Web mode**: a whole line in one tab, a line for another tab waits, a stop drops it, closing the tab during a reply
   frees the next line, a tab that never answers, no tab open.
-- `main/handlers/voice.test.ts`: in web mode `voiceOut.*` work, `voice.*` and `voiceSetup.*` answer `unavailable` except
-  their status. `server/http.test.ts`: `activeTab()` keeps reaching its own tab and says once when it is gone.
+- `main/handlers/voice.test.ts`: in web mode `voiceOut.*`, `voice.*` and `voiceSetup.*` work, `voice.open` only from a
+  connected tab; where voice in does not run they answer `unavailable` except their status. `server/http.test.ts`: `activeTab()` keeps reaching its own tab and says once when it is gone.
 - `main/voice/voice-in.test.ts`: barge-in end to end: a recorded WAV streamed while it speaks stops its voice, and the
   utterance is still sent.
 - `main/services/orchestrator.test.ts` (fake CLI): the final reply of a person's turn is spoken (never the hello) and a

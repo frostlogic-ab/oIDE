@@ -113,9 +113,11 @@ setting looks like it belongs to the neighbouring project.
 `UI_SETTINGS_SECTIONS`). Every control saves its own `orchestrator.*` key of `OrchestratorSettings` on change
 ([orchestrator](orchestrator.md), [ADR 0059](../../adr/0059-an-orchestrator-agent-the-person-talks-to.md)):
 
-- **In web mode** (main cannot listen) one line, "Talking to the orchestrator is not available in the browser yet", stands
-  in for Voice mode and Listening. Speaking stays: it says that the voice model is stored and runs on the server, which
-  sends the audio to the browser, and has "Voice model on the server" with Download and Remove.
+- **In web mode** there is no Voice mode (the server has no cloud voice). Listening says that the microphone's audio goes to
+  the oIDE server, is turned into text there and is not stored; on a page without HTTPS a note says what the microphone needs.
+  Wake word says that the audio is streamed to the server all the time while it is on, and Push to talk does not mention other
+  apps. Speaking says that the voice model is stored and runs on the server, which sends the audio to the browser. The model
+  rows are "Speech model on the server" and "Voice model on the server".
 - **Orchestrator** switch (`enabled`): saves, then `orchestrator.start` or `orchestrator.stop`. Under it: "The orchestrator
   does not count toward Max running, but the agents it starts do."
 - **Agent:** CLI (Claude Code, Codex, Antigravity; changing it also sets that CLI's default model: Sonnet, or Codex's /

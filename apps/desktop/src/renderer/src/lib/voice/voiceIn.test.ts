@@ -1480,6 +1480,27 @@ describe('VoiceInController: web mode', () => {
     expect(h.open.size).toBe(1);
   });
 
+  it('a tab that gets the focus while its request for the wake word is being refused asks once more', async () => {
+    const h = setup({ web: true, settings });
+    const real = h.invoke.getMockImplementation()!;
+    let refusals = 0;
+    h.invoke.mockImplementation(async (c, input) => {
+      const value = await real(c, input);
+      if (c !== 'voice.open' || refusals === 2) return value;
+      // The focus comes while the server answers, before it knows of it.
+      if (++refusals === 1) void h.c.syncWake();
+      throw new Error('[conflict] Another tab is listening.');
+    });
+    h.c.connect();
+    await h.flush();
+    await h.flush();
+    // Refused twice, and asked again only for the focus: never in a loop.
+    expect(h.sent('voice.open')).toHaveLength(2);
+    expect(h.open.size).toBe(0);
+    await h.c.syncWake();
+    expect(useVoiceIn.getState().state).toBe('spotting');
+  });
+
   it('another tab that takes the microphone from a press is named; from the wake word it is not', async () => {
     const h = await web();
     h.c.push(true);
@@ -1508,6 +1529,17 @@ describe('VoiceInController: web mode', () => {
     await h.flush();
     expect(useVoiceIn.getState()).toMatchObject({ state: 'idle', opening: false, error: OTHER_TAB_LISTENS });
     expect(h.open.size).toBe(0);
+  });
+
+  it("Cancel's answer that arrives after the event that ended the download does not bring the download back", async () => {
+    const h = await web({ installed: false });
+    const none = { ...MODEL, installed: false };
+    h.invoke.mockImplementationOnce(async () => {
+      h.emit({ kind: 'model', status: none });
+      return { available: true, model: { ...none, download: { received: 1, total: 2 } } } as never;
+    });
+    await h.c.cancelDownload();
+    expect(useVoiceIn.getState().model).toEqual(none);
   });
 
   it('a server that takes too long to start the session: what was said is dropped whole, never its start or end', async () => {

@@ -30,6 +30,12 @@ const asked = async (page: Page) => {
 const shot = async (page: Page, name: string) => {
   if (process.env.OIDE_E2E_SHOTS) await page.screenshot({ path: join(process.env.OIDE_E2E_SHOTS, `web-voice-${name}.png`) });
 };
+/** A second tab, once its page has loaded: a press or a setting changed before that would be missed. */
+async function openTab(url?: string): Promise<Page> {
+  const tab = await ctx.openTab(url);
+  await expect(tab.getByRole('button', { name: 'Orchestrator, ready' })).toBeVisible();
+  return tab;
+}
 /** The `voice.*` commands a page sends from now on, in the order the server gets them. */
 function voiceCommands(page: Page): string[] {
   const seen: string[] = [];
@@ -104,7 +110,7 @@ test('the shortcut: held it sends, tapped it sends at the pause, and Esc drops w
 test('a tab closed while it listens sends nothing, and the microphone is free for the other one', async () => {
   const { page } = ctx;
   const before = await asked(page);
-  const other = await ctx.openTab();
+  const other = await openTab();
   await button(other).hover();
   await other.mouse.down();
   await expect(pill(other)).toContainText(SAYS, { timeout: 20_000 });
@@ -118,7 +124,7 @@ test('a tab closed while it listens sends nothing, and the microphone is free fo
 
 test('with the wake word on, only the tab used last listens', async () => {
   const { page } = ctx;
-  const other = await ctx.openTab();
+  const other = await openTab();
   /** Audio each tab sent in a second and a half. */
   const listening = async () => {
     const seen = [voiceCommands(page), voiceCommands(other)];
@@ -140,9 +146,8 @@ test('with the wake word on, only the tab used last listens', async () => {
 test('on a plain HTTP address a press says that the microphone needs HTTPS, and so does Settings', async () => {
   const url = new URL(ctx.url);
   url.hostname = PLAIN_HOST;
-  const plain = await ctx.openTab(url.href);
+  const plain = await openTab(url.href);
   const sent = voiceCommands(plain);
-  await expect(plain.getByRole('button', { name: 'Orchestrator, ready' })).toBeVisible();
   await plain.keyboard.press('Control+Space');
   await expect(plain.getByRole('alert')).toContainText(VOICE_PRESS_LINES['mic-needs-https']);
   await shot(plain, 'needs-https');
@@ -152,6 +157,8 @@ test('on a plain HTTP address a press says that the microphone needs HTTPS, and 
   await plain.getByRole('navigation', { name: 'Settings' }).getByRole('button', { name: 'Orchestrator' }).click();
   await expect(plain.getByRole('note').filter({ hasText: VOICE_PRESS_LINES['mic-needs-https'] })).toBeVisible();
   await expect(plain.getByText(/this computer/)).toHaveCount(0);
+  await plain.getByRole('switch', { name: 'Wake word' }).scrollIntoViewIfNeeded();
+  await shot(plain, 'settings');
   await plain.close();
 });
 
