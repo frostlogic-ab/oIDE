@@ -66,7 +66,7 @@ beforeEach(() => {
   useSettings.setState({ settings });
   useLanding.setState({ status: { paused: false, projects: [] } });
   useScope.setState({ scope: 'all' });
-  useWall.setState({ view: 'line', lastLive: 'line', filter: 'all', query: '', searchFocusPending: false, focusedId: null, highlighted: {}, pointed: null, pinned: null, compactFor: null });
+  useWall.setState({ view: 'line', lastLive: 'line', filter: 'all', query: '', searchFocusPending: false, focusedId: null, highlighted: {}, pointed: null, pinned: null, compactFor: null, seen: {}, reading: null });
   useRouter.setState({ route: { screen: 'wall', params: {} }, back: [], forward: [] });
   detach = keymap.attach(window);
 });
@@ -587,6 +587,73 @@ describe('The line: keys', () => {
     act(() => (document.activeElement as HTMLElement | null)?.blur());
     press('y');
     expect(answers()).toEqual([]);
+  });
+});
+
+describe('The line: Y on a request the tooltip cuts off', () => {
+  const TITLE = 'Order summary panel';
+  const LONG = `${'pnpm test && '.repeat(40)}rm -rf ./tmp`;
+  const ask = (requestId: string, command = LONG) => update(TITLE, { pendingPermission: { ...byTitle(TITLE).pendingPermission!, requestId, input: { command } } });
+  const dialog = () => screen.queryByRole('dialog', { name: TITLE });
+  const whole = () => within(dialog()!).getByRole('region', { name: 'All of what it asks for' });
+  const answered = (requestId: string, behavior: string) => [{ agentId: byTitle(TITLE).id, answer: { requestId, behavior } }];
+
+  beforeEach(() => {
+    // jsdom has no layout: text longer than about four lines of a tooltip overflows.
+    vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(function (this: HTMLElement) {
+      return (this.textContent?.length ?? 0) > 160 ? 300 : 0;
+    });
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  it('the first Y shows all of it in a dialog, a held Y does nothing more, and the next Y allows', async () => {
+    render(<WallScreen />);
+    ask('perm-long');
+    act(() => row(TITLE).focus());
+    press('y');
+    expect(whole().textContent).toBe(LONG);
+    await waitFor(() => expect(document.activeElement).toBe(whole()));
+    act(() => void fireEvent.keyDown(document.activeElement!, { key: 'y', repeat: true }));
+    expect(answers()).toEqual([]);
+    await act(async () => press('y'));
+    expect(answers()).toMatchObject(answered('perm-long', 'allow'));
+    expect(dialog()).toBeNull();
+    expect(focusedTitle()).toBe(TITLE);
+  });
+
+  it('D denies at once, and Deny is in the dialog too', async () => {
+    render(<WallScreen />);
+    ask('perm-long');
+    act(() => row(TITLE).focus());
+    await act(async () => press('d'));
+    expect(answers()).toMatchObject(answered('perm-long', 'deny'));
+    invoke.mockClear();
+    press('y');
+    await act(async () => void fireEvent.click(within(dialog()!).getByRole('button', { name: /^Deny/ })));
+    expect(answers()).toMatchObject(answered('perm-long', 'deny'));
+  });
+
+  it('a new request closes the dialog and starts unseen', () => {
+    render(<WallScreen />);
+    ask('perm-long');
+    act(() => row(TITLE).focus());
+    press('y');
+    ask('perm-next', `${LONG} --force`);
+    expect(dialog()).toBeNull();
+    act(() => row(TITLE).focus());
+    press('y');
+    expect(whole().textContent).toBe(`${LONG} --force`);
+    expect(answers()).toEqual([]);
+  });
+
+  it('a short request whose tooltip is closed is shown first too', () => {
+    render(<WallScreen />);
+    act(() => row(TITLE).focus());
+    // Any scroll closes the tooltip; the row stays selected.
+    act(() => void fireEvent.scroll(window));
+    press('y');
+    expect(answers()).toEqual([]);
+    expect(dialog()).toBeTruthy();
   });
 });
 
