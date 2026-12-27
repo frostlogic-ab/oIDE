@@ -276,8 +276,8 @@ export function TakePlayer({ agentId, n }: { agentId: string; n: number }) {
           />
         )}
       </div>
-      <div className="flex items-center gap-2 min-w-0 text-[12px]">
-        <span className="text-ink-2 truncate flex-1 min-w-0" title={known ? takeLine(take, now) : `Take ${n}`}>
+      <div className="flex flex-wrap items-center gap-2 phone:gap-y-0 min-w-0 text-[12px]">
+        <span className="text-ink-2 truncate flex-1 phone:basis-full min-w-0" title={known ? takeLine(take, now) : `Take ${n}`}>
           {known ? takeLine(take, now) : `Take ${n}`}
         </span>
         {canComment && (

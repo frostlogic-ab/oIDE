@@ -142,7 +142,7 @@ and the other is dropped.
   opens nothing.
 - Fields, Monaco (`.monaco-editor`) and Excalidraw (`.excalidraw`) keep their own long press.
 - A long press is invisible: whatever only a right-click menu offers also needs a visible way in (`···`):
-  `useContextMenu().openFrom(button, target)` opens the same menu under a button (the Artifacts grid).
+  `useContextMenu().openFrom(button, target)` opens the same menu under a button (the Artifacts grid, a message in Focus).
 - By touch a menu stays open when the page scrolls or resizes (opening it closes the keyboard, which does both); a finger
   that goes down outside closes it. `Menu` and `ContextMenu` stay inside the window and scroll when they are taller.
 - Telemetry: `context_menu_opened` has `via: touch`.
@@ -188,3 +188,5 @@ toasts and the banner.
 [an open artifact and its agent](screen-artifacts.md#an-open-artifact-on-a-phone).
 `phone-settings.spec.ts` covers [Settings](screen-settings.md#on-a-phone).
 `phone-autopilot.spec.ts` covers [Autopilot](screen-autopilot.md#on-a-phone).
+`phone-focus.spec.ts` and `phone-focus-read.spec.ts` cover Focus: [writing and answering](screen-focus.md#writing-and-answering-on-a-phone),
+[reading and steering](screen-focus.md#reading-and-steering-on-a-phone).

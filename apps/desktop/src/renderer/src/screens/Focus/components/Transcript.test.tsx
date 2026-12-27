@@ -19,6 +19,7 @@ import { buildRows } from '../model/transcript';
 import { clearDraft, getDraft, onDraftChange, setDraft } from '../composerDrafts';
 import { useAgents } from '../../../stores/agents';
 import { useRouter } from '../../../stores/router';
+import { stubMedia } from '../../../lib/mediaTestHelper';
 import { Transcript } from './Transcript';
 import type { RowContext } from './rows';
 
@@ -302,5 +303,34 @@ describe('right-click menus on transcript rows', () => {
     expect(ev.defaultPrevented).toBe(false);
     expect(screen.queryByRole('menu')).toBeNull();
     window.getSelection()!.removeAllRanges();
+  });
+
+  it('by touch a "…" under each message opens its menu: Copy text, Copy as Markdown, Put in composer', async () => {
+    const messages = mk([{ type: 'user-text', text: 'Fix the flaky test' }, { type: 'assistant-text', text: 'Done: **all** tests pass.' }]);
+    render(at(messages));
+    expect(screen.queryByRole('button', { name: /^Actions for/ })).toBeNull();
+    cleanup();
+    stubMedia({ phone: true, touch: true });
+    try {
+      writeText.mockClear();
+      clearDraft('a1');
+      render(at(messages));
+      const mine = screen.getByRole('button', { name: 'Actions for your message' });
+      fireEvent.click(mine);
+      expect(mine.getAttribute('aria-expanded')).toBe('true');
+      expect(within(screen.getByRole('menu')).getAllByRole('menuitem').map((i) => i.textContent)).toEqual(['Copy text', 'Copy as Markdown', 'Put in composer']);
+      pick('Copy text');
+      await waitFor(() => expect(writeText).toHaveBeenCalledWith('Fix the flaky test'));
+      fireEvent.click(mine);
+      pick('Put in composer');
+      expect(getDraft('a1')).toBe('Fix the flaky test');
+      fireEvent.click(screen.getByRole('button', { name: 'Actions for this message' }));
+      expect(within(screen.getByRole('menu')).getAllByRole('menuitem').map((i) => i.textContent)).toEqual(['Copy text', 'Copy as Markdown']);
+      pick('Copy as Markdown');
+      await waitFor(() => expect(writeText).toHaveBeenCalledWith('Done: **all** tests pass.'));
+    } finally {
+      vi.unstubAllGlobals();
+      clearDraft('a1');
+    }
   });
 });
