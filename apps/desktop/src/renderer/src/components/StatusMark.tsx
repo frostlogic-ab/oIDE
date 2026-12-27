@@ -1,6 +1,6 @@
 import type { CSSProperties } from 'react';
 import { Icon, cn, type IconName } from '@oide/ui';
-import type { LineMark } from '../../../lib/line';
+import type { LineMark } from '../lib/line';
 
 /** A filled or outlined 16px circle with an icon in it: the marks that ask for a look. The others are a 10px dot. */
 const ICONS: Partial<Record<LineMark, { icon: IconName; size: number; className: string }>> = {
@@ -23,7 +23,7 @@ const DOTS: Partial<Record<LineMark, string>> = {
 /** Thicker than the icons' own stroke: they are drawn at 10 to 12px. Inline, because `.ico` sets a stroke width. */
 const STROKE: CSSProperties = { strokeWidth: 2.6 };
 
-/** An agent's status on the line, 16px wide. Decorative: the row that shows it says the status in words. */
+/** An agent's status on the line and in Focus's agent list, 16px wide. Decorative: the row that shows it says the status in words. */
 export function StatusMark({ mark }: { mark: LineMark }) {
   const icon = ICONS[mark];
   return (

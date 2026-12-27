@@ -1,5 +1,6 @@
 import type { AgentSummary, Scope } from '@oide/protocol';
 import { Tooltip } from '@oide/ui';
+import { StatusMark } from '../../../components/StatusMark';
 import { formatDuration } from '../../../lib/format';
 import { useProjects } from '../../../stores/projects';
 import { navigate } from '../../../stores/router';
@@ -8,7 +9,6 @@ import { inWallView, queryWords } from '../logic';
 import { useWall } from '../wallState';
 import { StepColumn } from './LineColumn';
 import { landedPace } from './lineTimes';
-import { StatusMark } from './StatusMark';
 import { useLineHistory } from './useLineHistory';
 
 /** What merged today, newest first. Only its heading until that is known. */

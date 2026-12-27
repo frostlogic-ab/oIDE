@@ -1,84 +1,14 @@
 /**
- * Pure helpers for the Focus screen: agent list order, mode cycling, composer messages, permission
- * copy, subagent timing, token share and timeline geometry. Tested in focus.test.ts.
+ * Pure helpers for the Focus screen: mode cycling, composer messages, permission copy, subagent timing,
+ * token share and timeline geometry. Tested in focus.test.ts.
  */
 import { ASK_USER_QUESTION_TOOL, EXIT_PLAN_TOOL, KEEP_PLANNING_MESSAGE } from '@oide/protocol';
 import type { AgentSummary, MessageAttachment, PermissionAnswer, PermissionMode, PermissionRequest, SubagentInfo, TokenUsage, UserMessage } from '@oide/protocol';
 import { modelFamily } from '@oide/ui';
 import { attachmentOnlyText } from '../../../lib/attachments';
-import { commandLabel, splitCommands } from '../../../lib/background';
-import { clockText, formatDuration } from '../../../lib/format';
-import { clip, toolPath } from './transcript';
+import { formatDuration } from '../../../lib/format';
+import { toolPath } from './transcript';
 import { SKIPPED_QUESTIONS } from './questions';
-
-// ---------- agent list ----------
-
-/** Needs permission first, then the other needs-you states, finished turns (review, turn ended), running (or waiting on its own job), the rest. */
-export function agentRank(a: AgentSummary): number {
-  switch (a.status) {
-    case 'needs-permission':
-      return 0;
-    case 'has-question':
-    case 'error':
-    case 'rate-limited':
-      return 1;
-    case 'ready-for-review':
-    case 'turn-ended':
-      return 2;
-    case 'running':
-    case 'starting':
-    case 'waiting-on-job':
-      return 3;
-    default:
-      return 4;
-  }
-}
-
-/** Order of the "Agents" list; J / K walk it. Stable within a rank (creation order). */
-export function sortAgentList(agents: readonly AgentSummary[]): AgentSummary[] {
-  return agents
-    .map((a, i) => ({ a, i }))
-    .sort((x, y) => agentRank(x.a) - agentRank(y.a) || x.i - y.i)
-    .map((x) => x.a);
-}
-
-const activeSub = (s: SubagentInfo) => s.status === 'running' || s.status === 'needs-permission' || s.status === 'queued';
-
-/** Second line of an agent card in the list. `now`: for the time waited on a job oIDE cannot name. */
-export function agentListLine(a: AgentSummary, now = Date.now()): { text: string; tone: 'warn' | 'dim'; mono: boolean } {
-  switch (a.status) {
-    case 'needs-permission':
-      return { text: 'Needs permission', tone: 'warn', mono: false };
-    case 'has-question':
-      return { text: 'Has a question', tone: 'warn', mono: false };
-    case 'turn-ended':
-      return { text: 'Turn ended', tone: 'dim', mono: false };
-    case 'waiting-on-job': {
-      const job = splitCommands(a.backgroundCommands).running[0];
-      const waited = a.jobWaitSince === undefined ? '' : ` · ${clockText(now - a.jobWaitSince)}`;
-      return { text: job ? `Waiting on ${commandLabel(job)}` : `Waiting on a background job${waited}`, tone: 'dim', mono: false };
-    }
-    case 'rate-limited':
-      return { text: 'Paused by plan limit', tone: 'warn', mono: false };
-    case 'error':
-      return { text: a.error ? clip(`Error · ${a.error}`, 40) : 'Error', tone: 'warn', mono: false };
-    case 'ready-for-review': {
-      const done = a.subagents.filter((s) => s.status === 'done').length;
-      return { text: `Ready for review${done ? ` · ${done} ${done === 1 ? 'subagent' : 'subagents'} done` : ''}`, tone: 'dim', mono: false };
-    }
-    case 'queued':
-      return { text: 'Queued', tone: 'dim', mono: false };
-    case 'paused':
-      return { text: 'Paused', tone: 'dim', mono: false };
-    case 'stopped':
-      return { text: 'Stopped', tone: 'dim', mono: false };
-    default: {
-      const last = [...a.activity].reverse().find((l) => !l.startsWith('⎿') && !l.startsWith('↳')) ?? 'Working…';
-      const subs = a.subagents.filter(activeSub).length;
-      return { text: `${clip(last.replace(/…$/, ''), 30)}${subs ? ` · ${subs} sub` : ''}`, tone: 'dim', mono: true };
-    }
-  }
-}
 
 // ---------- mode (header menu, Shift+Tab) ----------
 
@@ -347,7 +277,7 @@ export function subagentStatusText(s: SubagentInfo, now = Date.now()): string {
   }
 }
 
-export const isSubagentActive = activeSub;
+export const isSubagentActive = (s: SubagentInfo): boolean => s.status === 'running' || s.status === 'needs-permission' || s.status === 'queued';
 
 const TIER_LABEL: Record<string, string> = { simple: 'simple', standard: 'standard', complex: 'complex', custom: 'custom' };
 export const routeLabel = (s: SubagentInfo): string => (s.tier ? TIER_LABEL[s.tier]! : (s.subagentType ?? 'custom'));
