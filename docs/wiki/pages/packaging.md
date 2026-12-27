@@ -161,7 +161,7 @@ header Update button ([desktop-shell](desktop-shell.md)).
   | `changes` | classifies the PR's files (GitHub API) into code / docs site / docs only | everything counts as code |
   | `checks` (ubuntu) | `typecheck`, `lint` (skipped for docs-only PRs), `wiki:lint`, `licenses:check`, `docs:build` when `docs/site/**` changed | same, no docs build (`docs.yml` builds and deploys) |
   | `test` | Vitest on ubuntu, windows, macos (skipped for docs-only PRs), then the gate batches soak; 45 minutes at most (Windows takes 22 to 29, by the runner it gets) | same |
-  | `e2e` | desktop build + Playwright on ubuntu under `xvfb-run` | on ubuntu, windows and macos |
+  | `e2e` | desktop and web server build (`build:web`) + Playwright on ubuntu under `xvfb-run`; the [web spec](web-mode.md#end-to-end-tests) uses the runner's own Chrome or Chromium | on ubuntu, windows and macos |
   | `CI ok` | the one check to require in branch protection: fails unless every job passed or was skipped (a failed, cancelled or abandoned job, e.g. a macOS job no runner picked up, is red) | same |
 
   Why: typecheck and lint give the same answer on every OS, so they run once. Unit tests stay on
