@@ -211,7 +211,7 @@ export function permissionView(req: PermissionRequest, subagents: SubagentInfo[]
   const tool = req.toolName.replace(/^mcp__([^_]+)__/, '$1: ');
   let verb = `wants to use ${tool}:`;
   let target = req.summary;
-  if (req.toolName === 'Bash' && str(input.command)) {
+  if ((req.toolName === 'Bash' || req.toolName === 'PowerShell') && str(input.command)) {
     verb = 'wants to run:';
     target = str(input.command)!;
   } else if (req.toolName === 'run_command' && str(input.CommandLine)) {

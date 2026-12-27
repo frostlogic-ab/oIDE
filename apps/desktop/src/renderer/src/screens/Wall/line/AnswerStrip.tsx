@@ -1,0 +1,239 @@
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type MouseEvent, type RefObject } from 'react';
+import { useShallow } from 'zustand/react/shallow';
+import type { AgentSummary, Scope } from '@oide/protocol';
+import { Button, cn } from '@oide/ui';
+import { lineMarkOf, sortStep } from '../../../lib/line';
+import { trackLineAnswered } from '../../../lib/telemetry';
+import { useAgents } from '../../../stores/agents';
+import { projectName, useProjects } from '../../../stores/projects';
+import { navigate } from '../../../stores/router';
+import { toast } from '../../../stores/ui';
+import { allowAll, resumeAgent } from '../actions';
+import { inWallView, queryWords } from '../logic';
+import { rowLight, useWall } from '../wallState';
+import { allowedToast, askGroups, askText, countWaiting, names, type AskGroup } from './asks';
+
+/** A pointer click this soon (ms) after the cards moved was meant for the card that was there before: a double click, for one. */
+const SETTLE_MS = 500;
+
+/**
+ * "What clears the most": what waits for an answer, one card per answer. It follows the scope and the search, as the
+ * columns do, so it never answers an agent that is not on screen.
+ */
+export function AnswerStrip({ scope, query }: { scope: Scope; query: string }) {
+  const projects = useProjects((s) => s.list);
+  const words = queryWords(query);
+  const inView = (s: Pick<ReturnType<typeof useAgents.getState>, 'byId' | 'order'>) => s.order.map((id) => s.byId[id]).filter((a) => inWallView(a, { scope, words, projects }));
+  // Agents at work change all the time; the cards need only the ones that wait.
+  const waiting = useAgents(useShallow((s) => sortStep('working', inView(s)).filter((a) => WAITS.has(lineMarkOf(a)!.mark))));
+  const others = useAgents((s) => (s.loaded ? countWaiting(inView(s)) : undefined));
+  const groups = useMemo(() => askGroups(waiting), [waiting]);
+
+  const strip = useRef<HTMLElement>(null);
+  useToastLift(strip);
+  const order = groups.map((g) => g.key).join('\n\n');
+  const moved = useRef({ order, at: -Infinity });
+  useLayoutEffect(() => {
+    if (moved.current.order !== order) moved.current = { order, at: performance.now() };
+  }, [order]);
+  const settled = useCallback(() => performance.now() - moved.current.at >= SETTLE_MS, []);
+
+  // Two projects can ask the same: then each card names its own.
+  const titles = groups.map((g) => cardTitle(g));
+  return (
+    <section
+      ref={strip}
+      tabIndex={-1}
+      aria-label="What clears the most"
+      data-testid="answer-strip"
+      className="shrink-0 grid grid-cols-[128px_minmax(0,1fr)] bg-panel border-t border-line outline-none"
+    >
+      <h2 className="m-0 pt-[17px] pl-5 text-[11px] leading-[1.5] font-semibold tracking-[0.08em] uppercase text-ink-3">
+        What clears
+        <br /> the most
+      </h2>
+      <ol className="list-none m-0 p-0 min-w-0 flex overflow-x-auto">
+        {groups.map((group, i) => (
+          <Card
+            key={group.key}
+            group={group}
+            project={titles.filter((t) => t === titles[i]).length > 1 ? projectName(projects, group.agents[0]!.projectId) : undefined}
+            settled={settled}
+          />
+        ))}
+        {groups.length === 0 && others !== undefined && (
+          <li className="flex-1 flex items-center min-h-[104px] px-3.5 border-l border-line text-[13px] text-ink-3">{emptyText(others, words.length > 0)}</li>
+        )}
+      </ol>
+    </section>
+  );
+}
+
+const WAITS: ReadonlySet<string> = new Set(['permission', 'question', 'stopped']);
+
+const cardTitle = (group: AskGroup): string => {
+  const { title, target } = askText(group);
+  return `${title.replace(/^\d+ wants?/, '')} ${target ?? ''}`;
+};
+
+function emptyText(waiting: number, searching: boolean): string {
+  if (waiting) return `No request or question to answer. ${waiting} ${waiting === 1 ? 'agent waits' : 'agents wait'} for you in another way.`;
+  return searching ? 'None of the agents you searched for waits for you.' : 'Nothing waits for you. The line runs on its own.';
+}
+
+interface CardProps {
+  group: AskGroup;
+  /** Named when another card asks the same for another project. */
+  project?: string;
+  settled(): boolean;
+}
+
+/** One answer. Hovering or focusing the card lights up its agents. */
+function Card({ group, project, settled }: CardProps) {
+  const { title, target, next, button } = askText(group);
+  const titleId = useId();
+  const [busy, setBusy] = useState(false);
+  const [whole, setWhole] = useState(false);
+  const ref = useRef<HTMLLIElement>(null);
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const cutOff = useCutOff(titleRef, target);
+  const light = useCardLight(group.agents);
+  const lit = useWall((s) => group.agents.some((a) => rowLight(s, a.id, lineMarkOf(a)!.mark) === 'lit'));
+
+  // An answered card goes away with its button. The keyboard then stays in the strip, but on no button: a second Enter
+  // must not allow the next card.
+  useLayoutEffect(() => {
+    const el = ref.current;
+    return () => {
+      if (el?.contains(document.activeElement)) el.closest('section')?.focus({ preventScroll: true });
+    };
+  }, []);
+
+  const onClick = async (e: MouseEvent) => {
+    if (busy || (e.detail > 0 && !settled())) return;
+    trackLineAnswered(group.kind, group.agents.length);
+    if (group.kind === 'question') return navigate('focus', { agentId: group.agents[0]!.id });
+    setBusy(true);
+    await (group.kind === 'permission' ? allow(group) : resume(group.agents));
+    setBusy(false);
+  };
+
+  return (
+    <li
+      ref={ref}
+      data-card={group.kind}
+      data-lit={lit || undefined}
+      onPointerEnter={light.on}
+      onPointerLeave={light.off}
+      onFocus={() => {
+        light.on();
+        // Y and D answer the selected agent, which is not what this card shows.
+        useWall.getState().setFocused(null);
+      }}
+      onBlur={(e: FocusEvent<HTMLLIElement>) => {
+        if (!e.currentTarget.contains(e.relatedTarget)) light.off();
+      }}
+      className={cn(
+        'basis-0 flex flex-col gap-[5px] px-3.5 pt-[15px] pb-3.5 border-l border-line motion-safe:transition-colors motion-safe:duration-[140ms]',
+        // More room for a command that needs it; one that is read in full pushes the other cards aside.
+        whole ? 'min-w-[min(600px,100%)]' : 'min-w-[168px]',
+        (target?.length ?? 0) > 60 ? 'grow-2' : 'grow',
+        lit && 'bg-selected',
+      )}
+    >
+      <h3 ref={titleRef} id={titleId} className={cn('m-0 overflow-y-auto text-[13px] leading-[17px] font-semibold', whole ? 'max-h-[30vh]' : 'max-h-[85px]')}>
+        {title}
+        {target && (
+          <>
+            {' '}
+            <code className="font-mono text-[12px] font-medium text-warn whitespace-pre-wrap [overflow-wrap:anywhere]">{target}</code>
+          </>
+        )}
+      </h3>
+      <p className="m-0 min-h-8 text-[12px] leading-4 text-ink-3 break-words">{project ? `${next.replace(/\.$/, '')} in ${project}.` : next}</p>
+      <div className="mt-auto flex flex-wrap gap-1.5">
+        <Button variant={group.kind === 'stopped' ? 'secondary' : 'warn'} aria-describedby={titleId} aria-disabled={busy || undefined} className={cn(busy && 'opacity-50')} onClick={(e) => void onClick(e)}>
+          {button}
+        </Button>
+        {/* What is allowed is never cut off silently: its end can be the part that matters. */}
+        {(cutOff || whole) && (
+          <Button variant="ghost" aria-expanded={whole} aria-describedby={titleId} onClick={() => setWhole(!whole)}>
+            {whole ? 'Show less' : 'Show all'}
+          </Button>
+        )}
+      </div>
+    </li>
+  );
+}
+
+async function allow(group: Extract<AskGroup, { kind: 'permission' }>): Promise<void> {
+  const result = await allowAll(group.asked);
+  if (result.allowed.length) useWall.getState().flash(result.allowed);
+  const { message, level } = allowedToast(group.asked[0]!.request, result);
+  toast(message, level);
+}
+
+async function resume(agents: readonly AgentSummary[]): Promise<void> {
+  const { byId } = useAgents.getState();
+  const still = agents.filter((a) => byId[a.id]?.status === 'error' && !byId[a.id]!.resumeBlocked);
+  // `resumeAgent` says itself why one could not be resumed.
+  const ok = await Promise.all(still.map((a) => resumeAgent(a.id)));
+  const resumed = still.filter((_, i) => ok[i]);
+  if (!resumed.length) return;
+  useWall.getState().flash(resumed.map((a) => a.id));
+  toast(resumed.length === 1 ? `${names(resumed)} resumed` : `${resumed.length} agents resumed`, 'success');
+}
+
+/** Lights up these agents' rows while the card is pointed at, also when the group changes meanwhile. */
+function useCardLight(agents: readonly AgentSummary[]): { on(): void; off(): void } {
+  const key = agents.map((a) => a.id).join('\n');
+  const ids = useMemo(() => key.split('\n'), [key]);
+  /** The list this card lit, while it is lit. */
+  const lit = useRef<readonly string[] | null>(null);
+  const on = useCallback(() => {
+    lit.current = ids;
+    useWall.getState().point(ids);
+  }, [ids]);
+  const off = useCallback(() => {
+    if (lit.current) useWall.getState().unpoint(lit.current);
+    lit.current = null;
+  }, []);
+  useEffect(() => {
+    if (lit.current && lit.current === useWall.getState().pointed) on();
+  }, [on]);
+  // A card that goes away under the pointer gets no leave event.
+  useEffect(() => off, [off]);
+  return { on, off };
+}
+
+/** Runs `measure` now and whenever the element's size changes. */
+function onSize(el: HTMLElement, measure: () => void): () => void {
+  measure();
+  const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : undefined;
+  ro?.observe(el);
+  return () => ro?.disconnect();
+}
+
+/** Whether part of the element's text is out of view. */
+function useCutOff(ref: RefObject<HTMLElement | null>, text: string | undefined): boolean {
+  const [cutOff, setCutOff] = useState(false);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    return el ? onSize(el, () => setCutOff(el.scrollHeight > el.clientHeight + 1)) : undefined;
+  }, [ref, text]);
+  return cutOff;
+}
+
+/** Toasts sit at the lower left (components/frame/Toasts.tsx): above the strip, so they do not cover its buttons. */
+function useToastLift(ref: RefObject<HTMLElement | null>): void {
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const root = document.documentElement.style;
+    const stop = onSize(el, () => root.setProperty('--toast-lift', `${el.offsetHeight}px`));
+    return () => {
+      stop();
+      root.removeProperty('--toast-lift');
+    };
+  }, [ref]);
+}

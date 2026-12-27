@@ -70,6 +70,11 @@ export const WORKSPACE_EVENTS = {
     question: 'Do people pin a status chip on the river of the Line to see which agents it counts, and which status do they look for?',
     props: z.object({ chip: z.enum(['running', 'failing', 'permission', 'question', 'stopped', 'checks', 'review']) }),
   }),
+  wall_line_answered: def({
+    from: 'renderer',
+    question: 'Do people answer several agents at once with the cards under the Line, for which kind of wait, and how many agents does one click cover?',
+    props: z.object({ card: z.enum(['permission', 'question', 'stopped']), agents: CountBucket }),
+  }),
   notifications_snoozed: def({
     from: 'renderer',
     question: 'Do people use Do not disturb for agent notifications, and for how long?',

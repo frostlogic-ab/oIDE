@@ -126,7 +126,7 @@ export default function WallScreen() {
   const counts = useAgents(
     useShallow((s) => filterCounts(s.order.map((id) => s.byId[id]!).filter((a) => a && onWall(a) && (scope === 'all' || a.projectId === scope)))),
   );
-  const firstHighlighted = useWall((s) => Object.keys(s.highlighted)[0]);
+  const firstHighlighted = useWall((s) => (s.highlightTakesFocus ? Object.keys(s.highlighted)[0] : undefined));
 
   useEffect(() => {
     if (firstHighlighted) requestAnimationFrame(() => focusTile(firstHighlighted));

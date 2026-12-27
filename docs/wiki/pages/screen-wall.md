@@ -82,7 +82,7 @@ The 92px body depends on `tileBodyKind(agent)`:
 | Kind | Body | Footer |
 | --- | --- | --- |
 | activity (running, starting, paused, stopped) | last 5 `activity` lines: `●` done, `◐` in progress (ends with "…", or a running subagent's line), `⎿` results, `↳ Subagent` lines, `+n −n` coloured | diff stat (`DiffStat`) or "No changes yet"; Resume for paused/stopped; Open |
-| permission | "Subagent *X* wants to run:" + the command (Bash), path (Edit/Write), URL (WebFetch) or summary, + the tool's description | Allow once · Always in *project* (tooltip shows the rule saved; greyed out when the request has no `suggestedRule`) · Deny · Open. Y / D hints show when the tile is focused. An agent start (`mcp__oide__agents_start`, ADR 0027) shows its title and "Open the agent to read the whole goal": no Allow or Always on the tile (and Y does nothing), only Deny and Open; it is allowed in Focus or the artifact's Agent panel, which show the whole goal (`allowedFromTile` in `logic.ts`). A plan (`ExitPlanMode`) works the same way: "has a plan ready:" + the plan's first line, approved in Focus or the Agent panel where the whole plan shows; the tile offers only **Keep planning** and Open. An `AskUserQuestion` reads "has a question:" + the first question and "Open the agent to answer": only Skip and Open, since an Allow would send no answers |
+| permission | "Subagent *X* wants to run:" + the command (Bash, PowerShell), path (Edit/Write), URL (WebFetch) or summary, + the tool's description | Allow once · Always in *project* (tooltip shows the rule saved; greyed out when the request has no `suggestedRule`) · Deny · Open. Y / D hints show when the tile is focused. An agent start (`mcp__oide__agents_start`, ADR 0027) shows its title and "Open the agent to read the whole goal": no Allow or Always on the tile (and Y does nothing), only Deny and Open; it is allowed in Focus or the artifact's Agent panel, which show the whole goal (`allowedFromTile` in `logic.ts`). A plan (`ExitPlanMode`) works the same way: "has a plan ready:" + the plan's first line, approved in Focus or the Agent panel where the whole plan shows; the tile offers only **Keep planning** and Open. An `AskUserQuestion` reads "has a question:" + the first question and "Open the agent to answer": only Skip and Open, since an Allow would send no answers |
 | question (has a question, turn ended) | `lastMessage` | inline reply box (amber for a question, neutral for a turn that ended) → `agents.send` text; paste a screenshot, drop files, the paperclip (Attach file) or the pencil ([Sketch](screen-artifacts.md#sketch)) to add attachments, shown as one compact chip row above the input (see [screen-focus](screen-focus.md#attachments)) |
 | job (waiting on a job) | `lastMessage` (two lines), then what it waits on: "Publish the emulator image · running 4m 10s" (its oldest running `backgroundCommands` entry, ticking each second), "· and 1 more" when several run; a click opens that command in Focus (`focus { agentId, commandId }`). None listed (the tracker did not recognise the tool that started it): "Waiting on a background job · 1m 5s", since `jobWaitSince` | the neutral inline reply box · Open |
 | review | `review.summary`, the checks oIDE ran (in a [landing batch](verification.md#landing-batches) "Landing: being checked with main and 2 others" instead; in a [gate batch](verification.md#gate-batches) the checks step reads "Checks: together with 3 others", "Checks: waiting up to 2 min for more submissions" or "Checks: finding which change failed") + diff stat | Review diff (→ Review) · Open PR (`git.openPr` then `shell.openExternal`; hidden when `git.prAvailable` says no) · with an open/draft PR: View PR #n + Push (`git.pushToPr`: follow-up commits and leftover files go to that PR; shown only when the worktree has some; see [Review](screen-review.md)). The buttons live in `components/ReviewActions.tsx`, shared with the suggestions above the Focus composer ([screen-focus](screen-focus.md)) |
@@ -255,6 +255,40 @@ columns do, and subscribes to the counts only.
 - Shapes ease over 300 ms: every path keeps the same commands, so CSS can move `d`. With `prefers-reduced-motion` nothing
   moves.
 
+### What clears the most
+
+`line/AnswerStrip.tsx`, along the lower edge: what waits for an answer, one card per answer. `line/asks.ts` (pure) makes
+the groups from the agents the columns show (scope and search), the largest first, at most five; of one size requests,
+then questions, then errors.
+
+| Card | Agents | Button |
+|---|---|---|
+| "3 want `pnpm install`" | The same request: same project, same tool, same input. One request is a card too | Allow, Allow for both, Allow for all 3 |
+| "2 have a question" | The question mark, and prompts `allowedFromTile` refuses: questions, plans, starting an agent. With a plan or a start among them: "2 wait for your answer" | Answer: the first one in Focus |
+| "1 stopped with an error" | Status `error` without `resumeBlocked`; not the ones paused or stopped by hand | Resume, for each of them |
+
+- **The same input** (`requestKey`) is every field with its exact value. Left out is only what does not change what runs:
+  the agent's own description of a shell command (`description`, agy's `toolSummary`), and a `cwd` that is the agent's own
+  worktree (Codex names it, the other CLIs do not).
+- **Allow** (`allowAll` in `actions.ts`) gets the requests that were on the card, checks for each that it is still pending with the
+  same input, and sends one `agents.answerPermission` per agent with its own request id: allow once, never a rule. Who
+  joined later is not answered. One failure does not stop the rest; the toast says how many got it and names the others
+  with the reason.
+- **What is allowed is there in full**: a long command wraps, gets a wider card, and has "Show all" beside Allow while part of it is out of
+  view. A tool without words of its own (an MCP tool) shows its whole input, not the summary.
+- **Moving cards**: a pointer click within 500 ms after the cards changed does nothing, so a double click never allows the
+  card that slid under the pointer. After a keyboard answer the focus goes to the strip, on no button.
+- **Light**: hovering or focusing a card lights up its agents (`point` with their ids), and a lit chip lights up the cards of its agents.
+  Answered agents stay highlighted for 6 s (`flash`, which leaves the focus and the search alone). Focusing a card clears the selected row, so
+  Y and D answer nothing there.
+- **No Undo** on Allow or Resume: the CLI already has the answer ([ADR 0067](../../adr/0067-the-line-is-a-view-of-the-agents.md)).
+- Two projects with the same request: two cards, each naming its project. The next line never says what waits behind an agent;
+  oIDE cannot count that for every agent.
+- **Nothing to answer**: "Nothing waits for you. The line runs on its own." Only when that is so: with finished work, a failed gate
+  or an error that cannot be resumed it says how many agents wait in another way, and with a search that none of those found waits.
+- Toasts sit above the strip while it shows (`--toast-lift`, read by `components/frame/Toasts.tsx`).
+- A click sends `wall_line_answered` ([telemetry](telemetry.md#workspace-eventsworkspacets)); each answer is a `permission_answered` as well.
+
 ### What landed and how long steps take
 
 `line/useLineHistory.ts` reads two things in the project scope, `line/lineTimes.ts` (pure) makes the numbers. What is not
@@ -340,7 +374,8 @@ Enter / Esc; the tile's right-click menu (status-dependent items, Stop, Archive 
 right-click menu (Open and Stop subagent while it runs, no Stop once it is done, `agents.stopSubagent` with the agent and subagent ids,
 Copy name, never the tile's menu as well); artifact agents get no tile, count nowhere and are skipped by J / K / N, while a worktree agent an
 artifact agent started stays). `screens/Wall/line/LineView.test.tsx` covers the Line view: columns, counts, search, scope, rows,
-tooltip, menu, keys, notices, empty states, landed rows, usual times and the bar's sentence. `River.test.tsx` covers the picture's name, the chips, light, pin and Esc; `riverPath.test.ts` the shapes. `screens/Wall/line/useLineHistory.test.ts`
+tooltip, menu, keys, notices, empty states, landed rows, usual times and the bar's sentence. `River.test.tsx` covers the picture's name, the chips, light, pin and Esc; `riverPath.test.ts` the shapes. `asks.test.ts` covers which requests are the same, the order and the limit of the cards;
+`AnswerStrip.test.tsx` each kind of card, `allowAll` (skipped, late and failing agents), the double click, the light and the empty texts. `screens/Wall/line/useLineHistory.test.ts`
 covers what is read and when (today's merges, pages, scope, live archive, midnight, no repeated read) and the numbers.
 
 ## Archived agents

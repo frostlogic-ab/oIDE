@@ -34,7 +34,9 @@ interface WallState {
   searchFocusPending: boolean;
   focusedId: string | null;
   highlighted: Record<string, true>;
-  /** What the pointer or the keyboard is on (a status chip). It lights up before `pinned`. */
+  /** The highlight is for new agents: the first one takes the focus. */
+  highlightTakesFocus: boolean;
+  /** What the pointer or the keyboard is on (a status chip, an answer card). It lights up before `pinned`. */
   pointed: LitGroup | null;
   /** The status chip a click keeps lit. */
   pinned: ChipMark | null;
@@ -49,6 +51,8 @@ interface WallState {
   setFocused(id: string | null): void;
   /** Highlight tiles (new agents from Spawn); the first one gets focus. Clears after HIGHLIGHT_MS. */
   highlight(ids: string[]): void;
+  /** Highlight agents that just got an answer, for as long, and leave the focus, the filter and the search alone. */
+  flash(ids: string[]): void;
   clearHighlight(): void;
   point(group: LitGroup): void;
   /** The pointer or the focus left `group`; nothing happens when another group is pointed at by now. */
@@ -63,6 +67,13 @@ let highlightTimer: ReturnType<typeof setTimeout> | undefined;
 /** The live view to be in: the one on screen, or from Archived the one before it. */
 const liveView = (s: Pick<WallState, 'view' | 'lastLive'>): LiveView => (s.view === 'archived' ? s.lastLive : s.view);
 
+/** Highlight these agents, and no others, for HIGHLIGHT_MS. */
+function highlightFor(ids: string[]): Pick<WallState, 'highlighted'> {
+  if (highlightTimer) clearTimeout(highlightTimer);
+  highlightTimer = setTimeout(() => useWall.setState({ highlighted: {} }), HIGHLIGHT_MS);
+  return { highlighted: Object.fromEntries(ids.map((id) => [id, true as const])) };
+}
+
 export const useWall = create<WallState>()((set, get) => ({
   view: 'active',
   lastLive: 'active',
@@ -72,6 +83,7 @@ export const useWall = create<WallState>()((set, get) => ({
   searchFocusPending: false,
   focusedId: null,
   highlighted: {},
+  highlightTakesFocus: false,
   pointed: null,
   pinned: null,
   compactFor: null,
@@ -83,10 +95,9 @@ export const useWall = create<WallState>()((set, get) => ({
   requestSearchFocus: (searchFocusPending = true) => set({ searchFocusPending }),
   setFocused: (focusedId) => set((s) => (s.focusedId === focusedId ? s : { focusedId })),
   highlight: (ids) => {
-    if (highlightTimer) clearTimeout(highlightTimer);
-    set((s) => ({ highlighted: Object.fromEntries(ids.map((id) => [id, true as const])), focusedId: ids[0] ?? null, filter: 'all', query: '', view: liveView(s) }));
-    highlightTimer = setTimeout(() => set({ highlighted: {} }), HIGHLIGHT_MS);
+    set((s) => ({ ...highlightFor(ids), highlightTakesFocus: true, focusedId: ids[0] ?? null, filter: 'all', query: '', view: liveView(s) }));
   },
+  flash: (ids) => set({ ...highlightFor(ids), highlightTakesFocus: false }),
   clearHighlight: () => set({ highlighted: {} }),
   point: (pointed) => set({ pointed }),
   unpoint: (group) => set((s) => (s.pointed === group ? { pointed: null } : s)),

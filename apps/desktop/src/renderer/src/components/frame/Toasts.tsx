@@ -18,7 +18,8 @@ const LEVEL: Readonly<
 /**
  * Toasts: dark raised cards in the app's own palette (ADR 0022; the canvas drew a light pill).
  * Bottom-left, just right of the rail and above the status bar, so they never sit over a screen's
- * action column (Review's Merge / Open pull request, tile buttons, the Focus composer). At most 3
+ * action column (Review's Merge / Open pull request, tile buttons, the Focus composer). A screen with buttons along its
+ * lower edge lifts them with `--toast-lift` (the line's answer cards). At most 3
  * (stores/ui.ts `MAX_TOASTS`); info and success leave after 5 s, warnings after 10 s, errors stay
  * until dismissed. A toast with a second answer drops Dismiss (×) only when it times out: a sticky
  * one keeps it after its buttons, so closing it is never the same as answering. Hover or focus holds a toast. The region is polite; errors announce assertively
@@ -31,7 +32,7 @@ export function Toasts() {
   const release = useUi((s) => s.releaseToast);
   return (
     <div
-      className="fixed left-[calc(var(--spacing-rail)+16px)] bottom-[calc(var(--spacing-status)+12px)] z-40 flex flex-col items-start gap-2 pointer-events-none"
+      className="fixed left-[calc(var(--spacing-rail)+16px)] bottom-[calc(var(--spacing-status)+12px+var(--toast-lift,0px))] z-40 flex flex-col items-start gap-2 pointer-events-none"
       aria-live="polite"
       aria-label="Notifications"
       role="region"
