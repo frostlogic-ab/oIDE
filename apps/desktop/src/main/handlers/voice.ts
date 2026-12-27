@@ -1,6 +1,7 @@
 import type { MainContext } from '../context.js';
 import { IpcError, type IpcRouter } from '../ipc/router.js';
 import type { Services } from '../services/index.js';
+import type { VoiceAvailability } from '../voice/index.js';
 
 /** The `voice.*` commands (ADR 0060, wiki voice-in.md), in registry order. */
 export const VOICE_COMMANDS = ['voice.status', 'voice.downloadModel', 'voice.cancelDownload', 'voice.removeModel', 'voice.open', 'voice.audio', 'voice.tap', 'voice.hold', 'voice.close', 'voice.pressed'] as const;
@@ -19,57 +20,61 @@ async function removing<T>(run: () => Promise<T>): Promise<T> {
 }
 
 /**
- * Voice in (ADR 0060) on main's voice service. In web mode each answers `unavailable` except `voice.status`
- * (which says so): the microphone and the speech model belong to the desktop app.
+ * Voice in (ADR 0060), voice out (ADR 0061) and voice setup. A part that does not run here (`Services.voiceAvailable`)
+ * answers `unavailable`, except its status, which says so. Web mode runs voice out only: the microphone and the speech
+ * model belong to the desktop app.
  */
 export function registerVoiceHandlers(router: IpcRouter, s: Services, _ctx: MainContext): void {
-  const desktop = () => {
-    if (s.platform.web) throw new IpcError('Voice needs the desktop app.', 'unavailable');
+  const need = (part: keyof VoiceAvailability) => {
+    if (!s.voiceAvailable[part]) throw new IpcError('Voice needs the desktop app.', 'unavailable');
+  };
+  const listener = () => {
+    need('in');
     return s.voice;
   };
   router.register('voice.status', () => s.voice.status());
   router.register('voice.downloadModel', async (input) => {
-    const v = desktop();
+    const v = listener();
     // The download goes on in the background; progress and the end come as `voice.event` model statuses.
     void v.models.download(s.store.settings.get().orchestrator.sttModel, input?.source ?? 'prompt').catch(() => undefined);
     return v.status();
   });
   router.register('voice.cancelDownload', () => {
-    const v = desktop();
+    const v = listener();
     v.models.cancel();
     return v.status();
   });
   router.register('voice.removeModel', async () => {
-    const v = desktop();
+    const v = listener();
     await removing(() => v.models.remove(s.store.settings.get().orchestrator.sttModel));
     return v.status();
   });
-  router.register('voice.open', ({ trigger }) => desktop().service.open(trigger));
+  router.register('voice.open', ({ trigger }) => listener().service.open(trigger));
   router.register('voice.audio', ({ sessionId, pcm }) => {
-    desktop().service.audio(sessionId, pcm);
+    listener().service.audio(sessionId, pcm);
     return { ok: true as const };
   });
   router.register('voice.tap', async ({ sessionId }) => {
-    await desktop().service.tap(sessionId);
+    await listener().service.tap(sessionId);
     return { ok: true as const };
   });
   router.register('voice.hold', ({ sessionId }) => {
-    desktop().service.hold(sessionId);
+    listener().service.hold(sessionId);
     return { ok: true as const };
   });
   router.register('voice.close', async ({ sessionId, cancel }) => {
-    await desktop().service.close(sessionId, cancel);
+    await listener().service.close(sessionId, cancel);
     return { ok: true as const };
   });
   router.register('voice.pressed', (press) => {
-    desktop();
+    listener();
     s.voicePresses.pressed(press);
     return { ok: true as const };
   });
 
-  // Voice out (ADR 0061): the Kokoro model and the spoken lines. Web mode: `voiceOut.status` says unavailable, the rest refuse.
+  // Voice out (ADR 0061): the Kokoro model and the spoken lines.
   const speaker = () => {
-    if (s.platform.web) throw new IpcError('Voice needs the desktop app.', 'unavailable');
+    need('out');
     return s.voiceOut;
   };
   router.register('voiceOut.status', () => s.voiceOut.service.status());
@@ -100,7 +105,7 @@ export function registerVoiceHandlers(router: IpcRouter, s: Services, _ctx: Main
 
   // Voice setup: one offer, both models one after the other. Web mode: the status says unavailable (no offer), the rest refuse.
   const setup = () => {
-    if (s.platform.web) throw new IpcError('Voice needs the desktop app.', 'unavailable');
+    need('setup');
     return s.voiceSetup;
   };
   router.register('voiceSetup.status', () => s.voiceSetup.status());

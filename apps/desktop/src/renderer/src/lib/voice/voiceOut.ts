@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { ESC_TWICE_MS, pcm16ToFloat, type OideBridge, type VoiceOutEvent, type VoiceOutModelStatus } from '@oide/protocol';
+import { isWebMode } from '../web/bridge';
 import { SpeechLevelReporter } from './speechLevel';
 
 /**
@@ -14,6 +15,8 @@ import { SpeechLevelReporter } from './speechLevel';
  *   (`orchestrator.interrupt { by: 'esc' }`). The first Esc still does what it does anywhere else.
  * - `needs-model`: a line could not be spoken because the Kokoro model is not downloaded; the orchestrator panel
  *   offers the download.
+ * - Web mode: the browser may block sound until the person clicks or presses a key (`browserAudioOut`). A line it blocks
+ *   is dropped, never played later, and `blocked` says so on screen.
  */
 
 export interface VoiceOutView {
@@ -25,9 +28,24 @@ export interface VoiceOutView {
   /** Not now on that offer: it is not offered again this session (voice setup asked first, this was the once-more). */
   declined: boolean;
   error: string | null;
+  /** Whether main can speak at all (`voiceOut.status`); null before it said so. */
+  available: boolean | null;
+  /** Web mode: the browser blocked the sound of a reply, until the person clicks or presses a key in the page. */
+  blocked: boolean;
 }
 
-export const useVoiceOut = create<VoiceOutView>()(() => ({ speaking: false, model: null, needsModel: false, declined: false, error: null }));
+export const useVoiceOut = create<VoiceOutView>()(() => ({ speaking: false, model: null, needsModel: false, declined: false, error: null, available: null, blocked: false }));
+
+/** Whether replies can be spoken here. Before main said so: yes on the desktop, no in the browser. */
+export function useVoiceOutAvailable(): boolean {
+  return useVoiceOut((s) => s.available ?? !isWebMode());
+}
+
+/**
+ * Whether the browser lets sound out now: `starting` (asked, not answered yet) becomes `ready` or `blocked` within
+ * `OUTPUT_WAIT_MS`.
+ */
+export type OutputState = 'ready' | 'starting' | 'blocked';
 
 /** What the controller needs of Web Audio (a fake in tests). */
 export interface AudioOut {
@@ -36,12 +54,90 @@ export interface AudioOut {
   play(samples: Float32Array, sampleRate: number, at: number, onEnded: () => void): { stop(): void; duration: number };
   /** The short "heard you" sound. */
   earcon(): void;
+  /** Web mode: ask for the output and say where it stands. Absent on the desktop, where sound is always allowed. */
+  output?(): OutputState;
+  /** Web mode: the output changed to `ready` or `blocked`. Returns the unsubscribe. */
+  onOutput?(fn: (state: OutputState) => void): () => void;
+}
+
+/** How long a browser gets to start its audio output before its sound counts as blocked (a slow device takes a while). */
+export const OUTPUT_WAIT_MS = 1_500;
+
+/** A key press on a button or link turns into a click, which counts instead (the button may go away once sound is on). */
+const CLICKS = 'button, a, [role="button"]';
+
+/**
+ * Web Audio in a browser tab. Browsers keep an AudioContext suspended until the person clicks or presses a key in the
+ * page (autoplay rules), so the first such input starts it, and any later one starts it again if the browser suspended it.
+ */
+export function browserAudioOut(): AudioOut & { dispose(): void } {
+  const listeners = new Set<(state: OutputState) => void>();
+  let ctx: AudioContext | undefined;
+  let state: OutputState | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const set = (next: OutputState) => {
+    if (next !== 'starting') clearTimeout(timer);
+    if (next === state) return;
+    state = next;
+    if (next !== 'starting') for (const fn of [...listeners]) fn(next);
+  };
+  const context = () => {
+    if (!ctx) {
+      const c = new AudioContext();
+      ctx = c;
+      c.addEventListener('statechange', () => set(c.state === 'running' ? 'ready' : 'blocked'));
+    }
+    return ctx;
+  };
+  /** Start the output; without an input the browser may leave it suspended, and never answer. */
+  const start = () => {
+    try {
+      const c = context();
+      if (c.state === 'running') return set('ready');
+      void c.resume().catch(() => undefined);
+    } catch {
+      // No audio here at all.
+      set('blocked');
+    }
+  };
+  const onInput = (e: Event) => {
+    if (e.type === 'keydown' && ['Enter', ' '].includes((e as KeyboardEvent).key) && (e.target as Element | null)?.closest?.(CLICKS)) return;
+    if (ctx?.state !== 'running') start();
+  };
+  window.addEventListener('click', onInput, { capture: true });
+  window.addEventListener('keydown', onInput, { capture: true });
+  return {
+    ...webAudioOut(context),
+    // Not spread: the clock is read each time.
+    get currentTime() {
+      return ctx?.currentTime ?? 0;
+    },
+    output() {
+      if (state === undefined) {
+        set('starting');
+        timer = setTimeout(() => set('blocked'), OUTPUT_WAIT_MS);
+        start();
+      } else if (ctx?.state === 'running') set('ready');
+      return state!;
+    },
+    onOutput(fn) {
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    },
+    dispose() {
+      clearTimeout(timer);
+      window.removeEventListener('click', onInput, { capture: true });
+      window.removeEventListener('keydown', onInput, { capture: true });
+      void ctx?.close().catch(() => undefined);
+    },
+  };
 }
 
 /** Web Audio, created on first use. */
-export function webAudioOut(): AudioOut {
+export function webAudioOut(open?: () => AudioContext): AudioOut {
   let ctx: AudioContext | undefined;
   const context = () => {
+    if (open) return open();
     ctx ??= new AudioContext();
     if (ctx.state === 'suspended') void ctx.resume();
     return ctx;
@@ -119,21 +215,28 @@ export class VoiceOutController {
   private playhead = 0;
   private lastEsc = 0;
   private readonly level: SpeechLevelReporter;
+  /** Web mode: what came while the browser's output starts; played, or dropped when it turns out blocked. */
+  private waiting: Array<Extract<VoiceOutEvent, { kind: 'audio' | 'end' }>> = [];
+  /** Web mode: a line that was dropped before its end came: the rest of it is dropped too, even once sound is on. */
+  private dropping: string | null = null;
+  private readonly offOutput: (() => void) | undefined;
 
   constructor(private readonly d: VoiceOutDeps) {
     this.level = new SpeechLevelReporter(() => d.audio.currentTime, d.setLevel?.bind(d));
+    this.offOutput = d.audio.onOutput?.((state) => this.outputChanged(state));
   }
 
   handle(e: VoiceOutEvent): void {
     switch (e.kind) {
       case 'audio':
-        return this.enqueue(e.id, e.pcm, e.sampleRate, e.last);
       case 'end':
-        return this.endLine(e.id);
+        return this.line(e);
       case 'stop':
         return this.silence();
       case 'ack':
-        return this.d.audio.earcon();
+        // A sound the browser blocks would come later, out of place.
+        if ((this.d.audio.output?.() ?? 'ready') === 'ready') this.d.audio.earcon();
+        return;
       case 'model':
         useVoiceOut.setState({ model: e.status, ...(e.status.installed ? { needsModel: false } : {}) });
         return;
@@ -172,6 +275,8 @@ export class VoiceOutController {
   silence(): void {
     const was = this.playing;
     this.playing = [];
+    this.waiting = [];
+    this.dropping = null;
     this.playhead = 0;
     for (const p of was) p.handle.stop();
     this.level.stop();
@@ -193,7 +298,46 @@ export class VoiceOutController {
   }
 
   dispose(): void {
+    this.offOutput?.();
     this.silence();
+  }
+
+  /** A line's audio or its early end: played, kept while the browser's output starts, or dropped while it is blocked. */
+  private line(e: Extract<VoiceOutEvent, { kind: 'audio' | 'end' }>): void {
+    if (e.id === this.dropping) return this.drop(e);
+    const output = this.d.audio.output?.() ?? 'ready';
+    if (output === 'starting') this.waiting.push(e);
+    else if (output === 'blocked') this.drop(e);
+    else if (e.kind === 'audio') this.enqueue(e.id, e.pcm, e.sampleRate, e.last);
+    else this.endLine(e.id);
+  }
+
+  /**
+   * The browser blocks sound: this part of a line is never played, not later either, and the page says how to turn sound
+   * on. At the line's end main is told that it is over, so it does not count as speaking.
+   */
+  private drop(e: Extract<VoiceOutEvent, { kind: 'audio' | 'end' }>): void {
+    const over = e.kind === 'end' || e.last;
+    this.dropping = over ? null : e.id;
+    if (over) this.reportPlayed(e.id);
+    // Sound that came on meanwhile needs no notice.
+    if (this.d.audio.output?.() !== 'ready') useVoiceOut.setState({ blocked: true });
+  }
+
+  private outputChanged(state: OutputState): void {
+    const waiting = this.waiting;
+    this.waiting = [];
+    if (state === 'ready') useVoiceOut.setState({ blocked: false });
+    // The browser suspended the output while a line played: its sentences would never end.
+    else if (this.playing.length) {
+      const cut = this.playing;
+      this.silence();
+      for (const p of cut) if (p.last) this.reportPlayed(p.id);
+      const open = cut.at(-1)!;
+      if (!open.last) this.dropping = open.id;
+      useVoiceOut.setState({ blocked: true });
+    }
+    for (const e of waiting) this.line(e);
   }
 
   private enqueue(id: string, pcm: string, sampleRate: number, last: boolean): void {
@@ -277,7 +421,7 @@ export function connectVoiceOut(d: VoiceOutDeps): () => void {
   window.addEventListener('keydown', onKey);
   void d.bridge
     .invoke('voiceOut.status', undefined)
-    .then((s) => useVoiceOut.setState({ model: s.model }))
+    .then((s) => useVoiceOut.setState({ model: s.model, available: s.available }))
     .catch(() => undefined);
   return () => {
     window.removeEventListener('keydown', onKey);

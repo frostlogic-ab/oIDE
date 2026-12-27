@@ -13,6 +13,7 @@ import type {
   VoiceStatus,
 } from '@oide/protocol';
 import type { SecretStore } from '@oide/store';
+import type { BrowserTab } from '../context.js';
 import type { LexiconAccent } from './kokoro-text.js';
 import { loadKokoro, type KokoroPaths, type Synthesizer } from './kokoro.js';
 import { TtsEngine, type ForkTtsHelper } from './tts-engine.js';
@@ -165,6 +166,21 @@ export interface VoiceOutSetup {
   dispose(): void;
 }
 
+/** Which parts of voice run here. */
+export interface VoiceAvailability {
+  /** The orchestrator speaks (voice out). */
+  out: boolean;
+  /** The microphone, speech-to-text and the cloud realtime voice (voice in). */
+  in: boolean;
+  /** The one offer that downloads both models (voice setup): only where both parts run. */
+  setup: boolean;
+}
+
+/** Web mode only speaks, for now: the browser's microphone does not reach the server. */
+export function voiceAvailability(web: boolean): VoiceAvailability {
+  return { out: true, in: !web, setup: !web };
+}
+
 export interface VoiceOutSetupDeps {
   userDataDir: string;
   settings(): OrchestratorSettings;
@@ -175,6 +191,8 @@ export interface VoiceOutSetupDeps {
   paused?(): boolean;
   fetch?: typeof fetch;
   emit(e: VoiceOutEvent): void;
+  /** Web mode: the connected browser tab used last (each line plays in one). */
+  activeTab?(): BrowserTab | null;
   trackLine?(props: { source: VoiceOutSource; outcome: VoiceOutLineOutcome; latency: LatencyBucket }): void;
   trackStop?(props: { by: VoiceOutStopReason }): void;
   trackDownload?(outcome: TtsDownloadOutcome, source: VoiceModelDownloadSource): void;
@@ -204,6 +222,7 @@ export function createVoiceOut(d: VoiceOutSetupDeps): VoiceOutSetup {
     synthesizer,
     emit: d.emit,
     available: () => d.available,
+    ...(d.activeTab ? { activeTab: d.activeTab } : {}),
     ...(d.paused ? { paused: d.paused } : {}),
     ...(d.trackLine ? { trackLine: d.trackLine } : {}),
     ...(d.trackStop ? { trackStop: d.trackStop } : {}),

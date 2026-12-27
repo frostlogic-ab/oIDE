@@ -39,7 +39,9 @@ import { toast } from '../../stores/ui';
 import { chooseMicrophone, microphoneName, realMicrophones, type ListedMicrophone } from '../../lib/voice/chooseMicrophone';
 import { listMicrophones } from '../../lib/voice/microphone';
 import { useShortcutStatus } from '../../lib/voice/shortcutStatus';
+import { useVoiceOutAvailable } from '../../lib/voice/voiceOut';
 import { useVoiceAvailable, useVoiceSetup } from '../../lib/voice/voiceSetup';
+import { isWebMode } from '../../lib/web/bridge';
 import { VoiceSetupHost } from '../../components/orchestrator/VoiceSetupLine';
 import { VoicePicker } from '../Artifacts/VoicePicker';
 import { ComboRecorder } from './ComboRecorder';
@@ -122,17 +124,21 @@ const realtimeNameOk = (v: string) => OrchestratorSettings.shape.realtimeModel.s
 /**
  * Settings › Orchestrator (ADR 0059, wiki orchestrator.md): the agent the person talks to. Every control saves its own
  * `orchestrator.*` key on change; the on/off switch also starts or stops the service, and a cloud voice mode needs its
- * key stored first (`orchestrator.setRealtimeKey`, `safeStorage` in main; the key never comes back). Where main reports
- * no voice (web mode for now), one line stands in for Voice mode, Listening and Speaking.
+ * key stored first (`orchestrator.setRealtimeKey`, `safeStorage` in main; the key never comes back). Where main cannot
+ * listen (web mode for now), one line stands in for Voice mode and Listening; Speaking stays, on the server's voice.
  */
 export function OrchestratorSection({ settings }: { settings: Settings }) {
   const o = settings.orchestrator;
   const status = useOrchestrator((s) => s.status);
   const voice = useVoiceAvailable();
+  const speaks = useVoiceOutAvailable();
+  const web = isWebMode();
   const keys = status?.realtimeKeys ?? { 'openai-realtime': false, 'gemini-live': false };
   // A cloud mode picked without a stored key: shown (with its key field) but not saved until the key is.
   const [pending, setPending] = useState<OrchestratorRealtimeProvider | null>(null);
   const shownMode: OrchestratorVoiceMode = pending ?? o.voiceMode;
+  // Without voice in there is no cloud voice either: replies are spoken with Kokoro, whatever the mode says.
+  const speakingMode: OrchestratorVoiceMode = voice ? shownMode : 'local';
   // A tap that ends with the next press is transcribed on this computer in every voice mode.
   const transcribesHere = shownMode === 'local' || o.tapSend === 'press';
 
@@ -299,25 +305,31 @@ export function OrchestratorSection({ settings }: { settings: Settings }) {
           <Row title="Start working before I finish talking" desc="Sends a clearly complete request before your pause ends, so the answer comes sooner. It may sometimes start on half a sentence.">
             {({ titleId, descId }) => <Toggle aria-labelledby={titleId} aria-describedby={descId} checked={o.startOnPartial} onChange={(v) => void save({ startOnPartial: v })} />}
           </Row>
-
-          <Sec>Speaking</Sec>
-          <Row
-            title="Speak replies"
-            desc={`${shownMode === 'local' ? 'Off: replies are shown in its panel and not spoken.' : `Replies are spoken by ${ORCHESTRATOR_REALTIME_LABELS[shownMode]} in its own voice.`} The bell in the status bar pauses its voice for a while.`}
-          >
-            {({ titleId, descId }) => <Toggle aria-labelledby={titleId} aria-describedby={descId} checked={o.speakReplies} onChange={(v) => void save({ speakReplies: v })} />}
-          </Row>
-          {shownMode === 'local' && o.speakReplies && (
-            <div className="py-3.5 border-b border-line-6">
-              <VoicePicker value={o.voice ?? { id: DEFAULT_VIDEO_VOICE, speed: 1 }} onChange={(voice) => void save({ voice })} />
-            </div>
-          )}
-          {shownMode === 'local' && <ModelStateRow model="tts" title="Voice model on this computer" />}
         </>
       ) : (
         <>
           <Sec>Voice</Sec>
-          <Rd className="block mt-2">Voice is not available in the browser yet. Type to the orchestrator in its panel.</Rd>
+          <Rd className="block mt-2">Talking to the orchestrator is not available in the browser yet. Type to it in its panel.</Rd>
+        </>
+      )}
+      {speaks && (
+        <>
+          <Sec>Speaking</Sec>
+          {web && (
+            <Rd className="block mt-2">The voice model is stored and runs on the server. The server sends its audio to your browser, which plays it in the tab you used last.</Rd>
+          )}
+          <Row
+            title="Speak replies"
+            desc={`${speakingMode === 'local' ? 'Off: replies are shown in its panel and not spoken.' : `Replies are spoken by ${ORCHESTRATOR_REALTIME_LABELS[speakingMode]} in its own voice.`} The bell in the status bar pauses its voice for a while.`}
+          >
+            {({ titleId, descId }) => <Toggle aria-labelledby={titleId} aria-describedby={descId} checked={o.speakReplies} onChange={(v) => void save({ speakReplies: v })} />}
+          </Row>
+          {speakingMode === 'local' && o.speakReplies && (
+            <div className="py-3.5 border-b border-line-6">
+              <VoicePicker value={o.voice ?? { id: DEFAULT_VIDEO_VOICE, speed: 1 }} onChange={(voice) => void save({ voice })} />
+            </div>
+          )}
+          {speakingMode === 'local' && <ModelStateRow model="tts" title={web ? 'Voice model on the server' : 'Voice model on this computer'} />}
         </>
       )}
 
@@ -340,13 +352,15 @@ export function OrchestratorSection({ settings }: { settings: Settings }) {
 export function ModelStateRow({ model, title }: { model: 'stt' | 'tts'; title: string }) {
   const status = useVoiceSetup((s) => s.status);
   const m: VoiceModelStatus | VoiceOutModelStatus | undefined = model === 'stt' ? status?.stt : status?.tts;
-  if (!status?.available || !m) return null;
+  const available = useVoiceOutAvailable();
+  const web = isWebMode();
+  if (!status || !(model === 'stt' ? status.available : available) || !m) return null;
   const v = useVoiceSetup.getState();
   const size = formatModelSize(m.bytes);
   const name = model === 'stt' ? m.label : KOKORO_MODEL.label;
   const pct = m.download?.total ? Math.floor((m.download.received / m.download.total) * 100) : 0;
   return (
-    <Row title={title} desc={`${name}, from Hugging Face. Remove it to free ${size}; voice needs it again to work on this computer.`} error={m.error}>
+    <Row title={title} desc={`${name}, from Hugging Face. Remove it to free ${size}; voice needs it again to work ${web ? 'on the server' : 'on this computer'}.`} error={m.error}>
       {({ titleId }) =>
         m.download ? (
           <span className="flex items-center gap-2 text-[12.5px] text-ink-2" aria-labelledby={titleId}>
