@@ -1941,9 +1941,9 @@ own **Merge** and a push instead of a forge (oIDE's own: main is a row of `Merge
      card not in a closed column (Won't do), a base that is a branch (`baseBranchOf`);
   2. the landing target (`GitService.landingTarget`, ADR 0038 amendment 2026-12-10): with "And push main"
      `<remote>/<base>` as last fetched (`branch.<base>.remote`, else `origin`; none: the queue holds, `no_upstream`),
-     else the local `refs/heads/<base>` (missing: `main_not_base`). The project folder is **not** on the landing
+     else the local `refs/heads/<base>` (missing: `main_not_base`, naming the branch). The project folder is **not** on the landing
      path: its local changes, the branch it is on and its own commits hold nothing. With push off the queue holds
-     (`main_dirty`, naming the conflicted files) only while a merge, rebase, revert or cherry-pick is in progress in
+     (`main_dirty`, naming the operation and the conflicted files) only while a merge, rebase, revert or cherry-pick is in progress in
      the checkout where `<base>` is checked out (a checkout mid-rebase of `<base>` counts, though its HEAD is detached:
     `checkoutOf` reads `rebase-merge|rebase-apply/head-name`). Git failing to look at the target claims no hold: nothing
     lands that pass and the next look asks again. `push_refused` holds after a refused push, and Pause. Before
@@ -2033,12 +2033,13 @@ own **Merge** and a push instead of a forge (oIDE's own: main is a row of `Merge
     the gate. Conflicts keep their own rule (above), Needs a person and
     Won't do stay skipped until the work changes. In memory: a restart starts the count again.
 - **A hold says why** (2026-12-09). Verified work sat in In review for hours with nothing but a short status-bar
-  phrase to say why. Now the check names the cause (since 2026-12-10 only `main_dirty` of an operation in progress
-  remains of these): with `main_dirty` the first 5 offending paths
-  (`LOCAL_LANDING_HOLD_FILES`) and how many more, with `main_not_base` the branch the checkout is on.
+  phrase to say why. Now the check names the cause (the codes are older than what they mean since 2026-12-10, and stay
+  for stored states and telemetry): with `main_dirty` the unfinished operation, the first 5 conflicted paths
+  (`LOCAL_LANDING_HOLD_FILES`), how many more, and the worktree when it is not the project folder; with
+  `main_not_base` the base branch, which does not exist on this computer.
   `LocalLandingProjectStatus` carries `holdingSince` (ms; a change of reason is the same hold) and `holdingDetail`
-  (`{ files?, more?, branch? }`), both optional. `LocalLandingService` writes one `info` line to `main.log` when a
-  hold starts ("Landing hold started: main has local changes" `{ project, reason, files, queued }`), when its reason
+  (`{ operation?, folder?, files?, more?, branch? }`), both optional. `LocalLandingService` writes one `info` line to `main.log` when a
+  hold starts ("Landing hold started: a merge is unfinished in the project folder, …" `{ project, reason, operation, files, queued }`), when its reason
   or files change ("Landing hold goes on: …" with `was`) and when it ends ("Landing hold ended"
   `{ project, reason, after_ms }`), never once a tick, mirroring the Autopilot hold lines. Telemetry counts it once
   (`local_landing` `held`, with `reason` and a bucketed `queued`). After `HOLD_NOTIFY_MS` (10 minutes) with at least
@@ -2046,7 +2047,8 @@ own **Merge** and a push instead of a forge (oIDE's own: main is a row of `Merge
   changes** (Source control on the project, `lib/showChanges.ts`; not for `no_checks`); never again in that hold,
   again only for a new one. Pause is not a hold: nothing is logged or told while paused. The board header's status
   strip ([kanban-boards](kanban-boards.md#ui)) and Review's landing note for a queued agent show the
-  same line: "Landing holds: main has local changes in .oide/config.json · 27 waiting".
+  same line: "Landing holds: a merge is unfinished in the project folder, with conflicts in a.ts: finish or abort it ·
+  27 waiting". The status bar and Settings › Projects give the same reason (`localLandingHoldDetailText`).
 - **Conflicts go to the agent on their own** (2026-12-07; 2026-12-09 for work that lands on its own). For an agent
   under Autopilot, linked to a card on a board with Autopilot on (`landsOnItsOwn`), or with Keep branches current on
   (the rule `retryGateFailed` uses), the queue calls `onConflicts(agentId)`, wired in core to the path keep-current

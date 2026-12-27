@@ -27,7 +27,7 @@ describe('Verified → merged', () => {
       name: 'alpha',
       time: 'median 18m · 90th percentile 42m · 2 landings',
       mostly: 'Mostly checks: 14m of 18m on average · 1.5 check runs each',
-      holds: 'Queue held: main has local changes 2m, paused 1m',
+      holds: 'Queue held: an unfinished merge or uncommitted files in the project folder 2m, paused 1m',
     });
     expect(rows[0]!.parts.map((p) => [p.state, p.value])).toEqual([
       ['waiting', '1m'],
