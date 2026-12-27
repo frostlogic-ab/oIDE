@@ -9,6 +9,8 @@ import { toast } from './ui';
  * go through `autopilot.setEnabled` and `autopilot.pause` (main asks the person the first time).
  */
 interface AutopilotState {
+  /** Main has said which boards are on (before that, no board on means not known yet). */
+  loaded: boolean;
   paused: boolean;
   boards: Record<string, AutopilotBoardStatus>;
   apply(status: AutopilotStatus): void;
@@ -40,9 +42,10 @@ export function mainCheckText(o: MainCheckOutcome): string {
 }
 
 export const useAutopilot = create<AutopilotState>()((set, get) => ({
+  loaded: false,
   paused: false,
   boards: {},
-  apply: (status) => set({ paused: status.paused, boards: Object.fromEntries(status.boards.map((b) => [b.boardId, b])) }),
+  apply: (status) => set({ loaded: true, paused: status.paused, boards: Object.fromEntries(status.boards.map((b) => [b.boardId, b])) }),
   refresh: async (boardId) => {
     const out = await invokeOr('autopilot.status', boardId ? { boardId } : undefined, null);
     if (out) {

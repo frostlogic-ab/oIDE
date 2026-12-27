@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { AgentSummary, AutopilotRuns, Settings, type OideBridge } from '@oide/protocol';
+import { AgentSummary, AutopilotRuns, Settings, type AutopilotBoardStatus, type AutopilotStatus, type OideBridge } from '@oide/protocol';
 import { installFallbackBridge } from '../../lib/bridge';
 import { agents as fxAgents, settings as fxSettings } from '../../lib/mock/fixtures';
+import { connectAutopilot, useAutopilot } from '../../stores/autopilot';
 import { useAgents } from '../../stores/agents';
 import { useProjects } from '../../stores/projects';
 import { useRouter } from '../../stores/router';
@@ -31,6 +32,7 @@ afterEach(() => {
   cleanup();
   delete (window as { oide?: unknown }).oide;
   useAgents.setState({ byId: {}, order: [] });
+  useAutopilot.setState({ loaded: false, paused: false, boards: {} });
 });
 
 describe('Autopilot screen', () => {
@@ -211,8 +213,7 @@ describe('Autopilot screen, past runs and live agents', () => {
     render(<AutopilotScreen />);
     await screen.findByText('No Autopilot runs in the last 7 days');
     expect(within(graph()).getAllByRole('button')).toHaveLength(11);
-    fireEvent.click(screen.getByRole('button', { name: 'Switch Autopilot on for a board…' }));
-    expect(useRouter.getState().route.screen).toBe('artifacts');
+    expect(screen.queryByRole('button', { name: /Switch Autopilot on/ })).toBeNull();
   });
 
   it('with no board, says what a board is for and opens New artifact with Board chosen', async () => {
@@ -222,7 +223,6 @@ describe('Autopilot screen, past runs and live agents', () => {
     render(<AutopilotScreen />);
     fireEvent.click(await screen.findByRole('button', { name: 'Create a board…' }));
     expect(screen.getByText('Autopilot works through the cards you approve on a board.')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Switch Autopilot on for a board…' })).toBeNull();
     expect(invoke).toHaveBeenCalledWith('artifacts.list', { kind: 'board', projectId: 'oide' });
     expect(useNewArtifact.getState().request).toEqual({ kind: 'board', projectId: 'oide' });
     useNewArtifact.getState().close();
@@ -251,5 +251,113 @@ describe('Autopilot screen, past runs and live agents', () => {
     expect(within(screen.getByRole('list', { name: 'Agents in Checks' })).getByRole('button', { name: /^Tokens per card,/ })).toBeTruthy();
     fireEvent.click(ask);
     expect(useRouter.getState().route).toEqual({ screen: 'focus', params: { agentId: 'a-ask' } });
+  });
+});
+
+describe('Autopilot screen, whether it is on and why it waits', () => {
+  const BOARDS = [
+    { id: 'b1', title: 'Backlog', projectId: 'oide', kind: 'board' },
+    { id: 'b2', title: 'Ideas', projectId: 'oide', kind: 'board' },
+  ];
+  const board = (over: Partial<AutopilotBoardStatus> = {}): AutopilotBoardStatus => ({
+    boardId: 'b1',
+    title: 'Backlog',
+    projectId: 'oide',
+    queueName: 'Ready',
+    enabled: true,
+    next: 'c1',
+    nextTitle: 'Tokens per card',
+    eligible: 1,
+    waiting: 0,
+    unapproved: 0,
+    running: 0,
+    startsToday: 0,
+    ...over,
+  });
+
+  /** Main's answers for `status`, no runs; `push` sends `autopilot.changed` to the store, as main does. */
+  function show(status: AutopilotStatus, scope = 'oide') {
+    const invoke = vi.fn(async (command: string) => {
+      if (command === 'autopilot.runs') return EMPTY_RUNS;
+      if (command === 'artifacts.list') return BOARDS;
+      if (command === 'autopilot.status') return status;
+      if (command === 'autopilot.pause') return { ...status, paused: false };
+      return null;
+    });
+    const listeners = new Set<(s: AutopilotStatus) => void>();
+    const on = (event: string, fn: (s: AutopilotStatus) => void) => {
+      if (event === 'autopilot.changed') listeners.add(fn);
+      return () => listeners.delete(fn);
+    };
+    installFallbackBridge({ invoke: invoke as unknown as OideBridge['invoke'], on: on as unknown as OideBridge['on'], platform: 'win32' });
+    const disconnect = connectAutopilot();
+    useScope.setState({ scope });
+    render(<AutopilotScreen />);
+    return { invoke, disconnect, push: (s: AutopilotStatus) => act(() => listeners.forEach((fn) => fn(s))) };
+  }
+  const states = () => screen.getAllByTestId('autopilot-board-state').map((li) => li.textContent);
+
+  it('off: says so and offers the project’s boards; a click opens that board', async () => {
+    show({ paused: false, boards: [] });
+    expect(await screen.findByText(/^Autopilot is off for this project\./)).toBeTruthy();
+    const choices = within(await screen.findByRole('list', { name: 'Boards to switch Autopilot on for' }));
+    expect(choices.getAllByRole('button').map((b) => b.textContent)).toEqual(['Backlog', 'Ideas']);
+    fireEvent.click(choices.getByRole('button', { name: 'Ideas' }));
+    expect(useRouter.getState().route).toEqual({ screen: 'artifacts', params: { artifactId: 'b2', open: true } });
+  });
+
+  it('on: names the board and its state, opens it, and offers no switch-on', async () => {
+    show({ paused: false, boards: [board()] });
+    await waitFor(() => expect(states()).toEqual(['BacklogNext: Tokens per card · starting']));
+    expect(screen.queryByText(/Autopilot is off/)).toBeNull();
+    expect(screen.queryByText(/[Ss]witch (Autopilot|it) on/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Resume' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Backlog' }));
+    expect(useRouter.getState().route).toEqual({ screen: 'artifacts', params: { artifactId: 'b1', open: true } });
+  });
+
+  it('paused: the board’s words, and Resume resumes', async () => {
+    const { invoke } = show({ paused: true, boards: [board({ holding: 'paused' })] });
+    await waitFor(() => expect(states()).toEqual(['BacklogPaused · next: Tokens per card']));
+    expect(await screen.findByText('Nothing starts while Autopilot is paused.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Resume' }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Resume' })).toBeNull());
+    expect(invoke).toHaveBeenCalledWith('autopilot.pause', { paused: false });
+  });
+
+  it('holding: the board’s words, with the reason in full while there are no runs', async () => {
+    show({ paused: false, boards: [board({ holding: 'usage_ceiling', usage: 0.84 })] });
+    await waitFor(() => expect(states()).toEqual(['BacklogHolding: plan usage above 80%']));
+    const why = await screen.findByRole('list', { name: 'Why nothing has started' });
+    expect(why.textContent).toContain('Plan usage 84%, ceiling 80%.');
+  });
+
+  it('changes with autopilot.changed, without a reload', async () => {
+    const { push, disconnect } = show({ paused: false, boards: [] });
+    await screen.findByText(/^Autopilot is off for this project\./);
+    push({ paused: false, boards: [board({ holding: 'no_slot' })] });
+    expect(states()).toEqual(['BacklogNext: Tokens per card · waiting for a free slot']);
+    push({ paused: false, boards: [] });
+    expect(screen.getByText(/^Autopilot is off for this project\./)).toBeTruthy();
+    disconnect();
+  });
+
+  it('counts only the chosen project’s boards; All projects names each board’s project', async () => {
+    const other = board({ boardId: 'b9', title: 'Site', projectId: 'elsewhere' });
+    show({ paused: false, boards: [other] });
+    expect(await screen.findByText(/^Autopilot is off for this project\./)).toBeTruthy();
+    act(() => useScope.setState({ scope: 'all' }));
+    expect(states()).toEqual(['SiteA closed projectNext: Tokens per card · starting']);
+  });
+
+  it('does not say off before main has answered, and says when it could not be read', async () => {
+    const invoke = vi.fn(async (command: string) => {
+      if (command === 'autopilot.status') throw new Error('store is locked');
+      return command === 'autopilot.runs' ? EMPTY_RUNS : command === 'artifacts.list' ? BOARDS : null;
+    });
+    installFallbackBridge({ invoke: invoke as unknown as OideBridge['invoke'], on: () => () => {}, platform: 'win32' });
+    render(<AutopilotScreen />);
+    expect((await screen.findByRole('alert')).textContent).toContain('Couldn’t read whether Autopilot is on: store is locked');
+    expect(screen.queryByText(/Autopilot is off/)).toBeNull();
   });
 });
