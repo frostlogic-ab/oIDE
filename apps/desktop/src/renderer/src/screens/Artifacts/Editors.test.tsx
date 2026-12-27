@@ -2030,10 +2030,13 @@ describe('On a phone (screen-artifacts.md › An open artifact on a phone)', () 
     watching.clear();
     vi.unstubAllGlobals();
   });
-  const openLinked = (id: string) => {
+  const openLinked = async (id: string) => {
     useRouter.setState({ route: { screen: 'artifacts', params: { artifactId: id, open: true } }, back: [], forward: [] });
     render(<ArtifactsScreen />);
-    return screen.findByRole('region', { name: /\(open\)/ });
+    const viewer = await screen.findByRole('region', { name: /\(open\)/ });
+    // The region can be found before the effects of that render ran, which is when the stores are subscribed to.
+    await act(async () => {});
+    return viewer;
   };
 
   it('has Save in the header only while there is something to save', async () => {

@@ -3959,10 +3959,13 @@ describe('On a phone: the artifact or its agent, one at a time', () => {
     watching.clear();
     vi.unstubAllGlobals();
   });
-  const openLinked = (id: string) => {
+  const openLinked = async (id: string) => {
     useRouter.setState({ route: { screen: 'artifacts', params: { artifactId: id, open: true } }, back: [], forward: [] });
     render(<ArtifactsScreen />);
-    return screen.findByRole('region', { name: /\(open\)/ });
+    const viewer = await screen.findByRole('region', { name: /\(open\)/ });
+    // The region can be found before the effects of that render ran, which is when the stores are subscribed to.
+    await act(async () => {});
+    return viewer;
   };
 
   const parts = () => screen.getByRole('radiogroup', { name: 'Part of the artifact' });
