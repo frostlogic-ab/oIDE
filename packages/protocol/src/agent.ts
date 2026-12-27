@@ -1286,6 +1286,8 @@ export const ChecksRun = z.object({
    * checked with it (ADR 0050, the planner's hold), until `waitingUntil` at the latest.
    */
   waiting: z.enum(['machine', 'accept', 'batch']).optional(),
+  /** With `waiting: 'accept'`: no list of the project was ever accepted on this computer, so nothing "changed". */
+  firstAccept: z.literal(true).optional(),
   /** With `waiting: 'batch'`: when the hold ends (ms since the epoch). */
   waitingUntil: z.number().optional(),
   /** How long the run waited in the queue before it started (a wait for an accept not counted). */
@@ -1499,13 +1501,15 @@ export const AgentVerification = z.object({
   /** Why a step was skipped, or why the gate failed (written by oIDE, no repository text). */
   reason: z.string().max(500).optional(),
   /**
-   * `checks-missing` only: why the declared checks did not run. `not-accepted`: the list changed and
+   * `checks-missing` only: why the declared checks did not run. `not-accepted`: the list is new or changed and
    * nobody accepted it on this machine (one notice per project; accepting it runs the held work's gates
    * again); `unreadable`: `.oide/checks.json` could not be read or parsed (in the main checkout or on the
    * default branch); `off`: checks are off in Settings › Agents; `not-run`: they could not start
    * (merging main usually fixes it).
    */
   missing: z.enum(['not-accepted', 'unreadable', 'off', 'not-run']).optional(),
+  /** With `missing: 'not-accepted'`: no list of the project was ever accepted on this computer, so nothing "changed". */
+  firstAccept: z.literal(true).optional(),
   /** `verified`, `base-failing` and `checks-missing`: the worktree fingerprint it was reached on (`worktreeFingerprint`). */
   fingerprint: z.string().max(100).optional(),
   /**

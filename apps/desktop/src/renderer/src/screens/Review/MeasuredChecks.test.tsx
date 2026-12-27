@@ -110,6 +110,10 @@ describe('Review › Checks oIDE ran', () => {
     const accept = panel(agentWith({ checksRun: { state: 'queued', trigger: 'submit', startedAt: 1, waiting: 'accept', failedBatch: { ...undecided, culprits: [] }, checks: [{ id: 'tests', name: 'Tests', status: 'pending' }] } }));
     expect(await screen.findByText(/^The project's checks changed: accept them above/)).toBeTruthy();
     accept.unmount();
+    const firstAccept = panel(agentWith({ checksRun: { state: 'queued', trigger: 'submit', startedAt: 1, waiting: 'accept', firstAccept: true, checks: [{ id: 'tests', name: 'Tests', status: 'pending' }] } }));
+    expect(await screen.findByText(/^The project's checks are not accepted yet: accept them above/)).toBeTruthy();
+    expect(firstAccept.container.textContent).not.toMatch(/changed/i);
+    firstAccept.unmount();
 
     // Stopped by its fast checks alone: why the others have no row.
     const fast = panel(agentWith({ checksRun: { ...done, fastOnly: true, checks: check('failed') } }));
@@ -344,6 +348,24 @@ describe('Review › Checks oIDE ran', () => {
     await waitFor(() => expect(invoke).toHaveBeenCalledWith('checks.accept', { projectId: 'billing-api', hash }));
     await waitFor(() => expect(screen.queryByRole('region', { name: 'Checks to accept' })).toBeNull());
     expect(await screen.findByRole('button', { name: 'Run checks' })).toBeTruthy();
+  });
+
+  it('asks to accept checks nobody accepted before without saying they changed, with the same accept', async () => {
+    const { invoke, real } = await setupMockApp();
+    let hash = '';
+    invoke.mockImplementation(async (command, input) => {
+      const out = await real(command, input);
+      if (command !== 'checks.forProject') return out as never;
+      hash = (out as { hash: string }).hash;
+      return { ...(out as object), accepted: false, acceptedBefore: false } as never;
+    });
+    const { container } = panel(agentWith({ checksRun: undefined }));
+    const banner = await screen.findByRole('region', { name: 'Checks to accept' });
+    expect(within(banner).getByText("This project has checks. oIDE runs them on agents' work once you accept them.")).toBeTruthy();
+    expect(within(banner).getByText('pnpm run typecheck')).toBeTruthy();
+    expect(container.textContent).not.toMatch(/changed/i);
+    fireEvent.click(within(banner).getByRole('button', { name: 'Accept' }));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('checks.accept', { projectId: 'billing-api', hash }));
   });
 
   it('keeps the banner when the person declines in main', async () => {

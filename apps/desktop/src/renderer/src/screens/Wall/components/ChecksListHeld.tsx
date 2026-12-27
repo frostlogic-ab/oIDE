@@ -1,6 +1,7 @@
 /**
  * "The checks list changed" (wiki verification.md › A changed checks list): a project's `.oide/checks.json`
- * changed (on the default branch, or in the main checkout) and nobody accepted it on this computer, so the
+ * changed (on the default branch, or in the main checkout) and nobody accepted it on this computer ("has
+ * checks nobody accepted yet" when no list of the project ever was), so the
  * gate held its agents' work in `checks-missing` instead of skipping the checks. One banner per project,
  * above the tiles, naming the held agents (each opens its tile) with the list to accept: accepting it runs
  * every held gate again, on its own.
@@ -39,17 +40,18 @@ export function heldByProject(agents: readonly AgentSummary[]): Array<{ projectI
 function HeldProject({ projectId, agents }: { projectId: string; agents: AgentSummary[] }) {
   const name = useProjects((s) => projectName(s.list, projectId));
   const { info, reload } = useProjectChecks(projectId);
+  const first = agents.some((a) => a.verification?.firstAccept || a.checksRun?.firstAccept);
   return (
     <section
       role="alert"
-      aria-label="The checks list changed"
+      aria-label={first ? 'Checks nobody accepted yet' : 'The checks list changed'}
       data-testid="checks-list-held"
       className="flex items-start gap-3 px-3.5 py-2.5 rounded-lg border border-warn-line bg-warn-bg text-[12.5px] text-ink-2"
     >
       <Icon name="warning" size={16} className="text-warn shrink-0 mt-[1px]" />
       <div className="flex-1 min-w-0 flex flex-col gap-2">
         <span>
-          <span className="text-warn font-semibold">The checks list of {name} changed.</span> oIDE holds {agents.length === 1 ? "1 agent's work" : `${agents.length} agents' work`}{' '}
+          <span className="text-warn font-semibold">{first ? `${name} has checks nobody accepted yet.` : `The checks list of ${name} changed.`}</span> oIDE holds {agents.length === 1 ? "1 agent's work" : `${agents.length} agents' work`}{' '}
           instead of skipping its checks. Accept the list and oIDE runs the checks on the held work on its own.
         </span>
         <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px]">

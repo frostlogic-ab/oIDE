@@ -511,10 +511,10 @@ export interface GateEnd {
   quiet?: boolean;
   line?: { agents: number; raised: boolean };
   /**
-   * Held because the project's checks list changed and is not accepted here: one notice for the project
-   * (`raised` on the first agent held since the last accept), none for each agent after it.
+   * Held because the project's checks list is not accepted here: one notice for the project (`raised` on the
+   * first agent held since the last accept), none for each agent after it. `first`: no list was ever accepted.
    */
-  held?: { raised: boolean };
+  held?: { raised: boolean; first?: true };
 }
 
 /** The reason a gate oIDE started itself shows while its step runs. */
@@ -553,7 +553,7 @@ function keptReviewer(v: Pick<AgentVerification, 'producedBy'>): NonNullable<Gat
 }
 
 /** Whether the gate runs the project's checks, and when not, why (`missing`: the project declares checks). */
-export type ChecksPlan = ({ run: true } | { run: false; reason: string; missing?: ChecksMissing }) & {
+export type ChecksPlan = ({ run: true } | { run: false; reason: string; missing?: ChecksMissing; /** `not-accepted`, and no list ever was. */ firstAccept?: true }) & {
   /** The list the plan was made from, for what produced the verdict (`GateProducedBy.checksList`); absent when none is declared. */
   list?: GateChecksList;
 };
@@ -561,9 +561,9 @@ export type ChecksPlan = ({ run: true } | { run: false; reason: string; missing?
 /**
  * The gate's plan from the project's list (`ChecksService.forProject`). "No checks" only when the project
  * declares none at all; a list that is unreadable (git failing included) or not accepted on this machine
- * (it changed on the default branch since it was accepted) holds the work in `checks-missing`.
+ * (never, or it changed on the default branch since it was) holds the work in `checks-missing`.
  */
-export function checksPlan(list: { declared: boolean; checks: readonly unknown[]; accepted: boolean; errors: readonly string[]; fromRef?: string; hash?: string }): ChecksPlan {
+export function checksPlan(list: { declared: boolean; checks: readonly unknown[]; accepted: boolean; acceptedBefore?: boolean; errors: readonly string[]; fromRef?: string; hash?: string }): ChecksPlan {
   if (!list.declared) return { run: false, reason: 'This project declares no checks (.oide/checks.json).' };
   // Declared but unreadable: no list was read, so the verdict names none (an empty list's hash, "accepted",
   // would be a list nobody accepted and that never existed).
@@ -571,7 +571,7 @@ export function checksPlan(list: { declared: boolean; checks: readonly unknown[]
   // What the verdict records it used: the list's hash, where it was read from, and whether it was accepted here.
   const used: { list?: GateChecksList } =
     list.hash && /^[0-9a-f]{6,64}$/.test(list.hash) ? { list: { hash: list.hash, source: list.fromRef ? 'default-branch' : 'checkout', accepted: list.accepted } } : {};
-  if (!list.accepted) return { run: false, reason: list.fromRef ? `as committed on ${list.fromRef}` : '', missing: 'not-accepted', ...used };
+  if (!list.accepted) return { run: false, reason: list.fromRef ? `as committed on ${list.fromRef}` : '', missing: 'not-accepted', ...(list.acceptedBefore === false ? { firstAccept: true as const } : {}), ...used };
   return { run: true, ...used };
 }
 
@@ -584,13 +584,13 @@ export function verifiedWithoutChecks(v: Pick<AgentVerification, 'state' | 'chec
   return v?.state === 'verified' && v.checks !== 'passed';
 }
 
-/** The reason a `checks-missing` state shows, by why the declared checks did not run. */
-export function checksMissingReason(missing: ChecksMissing, why: string): string {
+/** The reason a `checks-missing` state shows, by why the declared checks did not run (`firstAccept`: no list was ever accepted here). */
+export function checksMissingReason(missing: ChecksMissing, why: string, firstAccept = false): string {
   const detail = why.trim().replace(/[.\s]+$/, '');
   const d = detail ? ` (${detail})` : '';
   const text =
     missing === 'not-accepted'
-      ? `The checks list changed${d}: accept it in Review › Project checks. oIDE then runs the checks on this work on its own; until then it is not Verified.`
+      ? `${firstAccept ? `This project has checks${d} that nobody accepted on this computer yet: accept them` : `The checks list changed${d}: accept it`} in Review › Project checks. oIDE then runs the checks on this work on its own; until then it is not Verified.`
       : missing === 'unreadable'
         ? `Checks file unreadable${d}. Fix .oide/checks.json (Settings › Projects › Checks); until then this work is not Verified.`
         : missing === 'off'
@@ -607,6 +607,8 @@ function minutes(ms: number): string {
 
 /** The one notice for a project whose changed checks list holds its agents' work. */
 const LIST_HELD_NOTE = "The project's checks list changed: accept it in Review › Project checks. oIDE holds its agents' work until then and checks it again on its own.";
+/** The same for a project none of whose lists was ever accepted on this computer. */
+const FIRST_LIST_HELD_NOTE = "This project has checks that nobody accepted on this computer yet: accept them in Review › Project checks. oIDE holds its agents' work until then and checks it again on its own.";
 
 /** Characters of the reviewer's summary that go to the builder as the note of its feedback. */
 const NOTE_MAX = 6000;
@@ -1348,7 +1350,7 @@ export class VerificationService {
       g.checks = 'skipped';
       skippedWhy = 'Checks are off in Settings › Agents.';
     } else if (!plan.run) {
-      if (plan.missing) return this.finishMissing(g, token, plan.missing, plan.reason);
+      if (plan.missing) return this.finishMissing(g, token, plan.missing, plan.reason, plan.firstAccept);
       g.checks = 'skipped';
       skippedWhy = plan.reason;
     } else {
@@ -1673,7 +1675,7 @@ export class VerificationService {
    * fingerprint so a change to it (main merged in) runs the gate again. No reviewer turn is spent: its
    * verdict could not make the work Verified anyway. Landing, auto-merge and PR pushes all refuse it.
    */
-  private async finishMissing(g: Gate, token: number, missing: ChecksMissing, why: string): Promise<void> {
+  private async finishMissing(g: Gate, token: number, missing: ChecksMissing, why: string, firstAccept?: true): Promise<void> {
     this.stopEarly(g);
     const fingerprint = await this.o.fingerprint(g.agentId).catch(() => undefined);
     await this.pathsChecked(g);
@@ -1683,20 +1685,20 @@ export class VerificationService {
     this.clearRetry(g);
     g.checks = 'skipped';
     g.reviewer = this.settings.reviewer ? 'skipped' : 'off';
-    g.reason = checksMissingReason(missing, why);
-    this.publish(g, 'checks-missing', { missing, ...(fingerprint ? { fingerprint: fingerprint.slice(0, 100) } : {}), finishedAt: this.now });
+    g.reason = checksMissingReason(missing, why, firstAccept);
+    this.publish(g, 'checks-missing', { missing, ...(firstAccept ? { firstAccept } : {}), ...(fingerprint ? { fingerprint: fingerprint.slice(0, 100) } : {}), finishedAt: this.now });
     this.trackEnd(g, 'checks_missing', missing);
     this.o.log?.debug('verification gate: declared checks did not run', { agent: g.agentId, missing });
     const a = this.o.agents.get(g.agentId);
     const title = a?.title ?? 'This agent';
     if (missing === 'not-accepted' && a) {
-      // One notice for the project's changed list, not one per agent: accepting it runs every held gate again.
+      // One notice for the project's list, not one per agent: accepting it runs every held gate again.
       const raised = !this.heldLists.has(a.projectId);
       this.heldLists.add(a.projectId);
       this.o.notifyReady(g.agentId, {
         outcome: 'checks-missing',
-        message: LIST_HELD_NOTE,
-        held: { raised },
+        message: firstAccept ? FIRST_LIST_HELD_NOTE : LIST_HELD_NOTE,
+        held: { raised, ...(firstAccept ? { first: firstAccept } : {}) },
         ...this.again(g),
       });
       return;
@@ -1711,7 +1713,7 @@ export class VerificationService {
   private async finishRefused(g: Gate, token: number, message: string): Promise<void> {
     const plan = await this.o.checks.planned(g.agentId).catch(() => undefined);
     if (token !== g.token) return;
-    if (plan && !plan.run && plan.missing) return this.finishMissing(g, token, plan.missing, plan.reason);
+    if (plan && !plan.run && plan.missing) return this.finishMissing(g, token, plan.missing, plan.reason, plan.firstAccept);
     // The project declares no checks any more (the list was emptied while the run waited): the pass goes on without them.
     if (plan && !plan.run) return this.runPass(g);
     return this.finishMissing(g, token, 'not-run', message);

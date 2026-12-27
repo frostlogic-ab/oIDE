@@ -1358,6 +1358,17 @@ describe('VerificationService: declared checks that did not run (checks-missing)
     expect(h.track).toHaveBeenCalledWith(expect.objectContaining({ outcome: 'checks_missing', missing: 'not_accepted' }));
   });
 
+  it('a project whose checks were never accepted: the reason and the notice never say "changed"', async () => {
+    const h = harness({ planned: checksPlan({ declared: true, checks: [{}], accepted: false, acceptedBefore: false, errors: [] }) });
+    await h.submit();
+    expect(h.ver()).toMatchObject({ state: 'checks-missing', missing: 'not-accepted', firstAccept: true });
+    expect(h.ver()!.reason).toMatch(/^This project has checks that nobody accepted on this computer yet: accept them in Review › Project checks\./);
+    expect(h.ver()!.reason).not.toMatch(/changed/);
+    const end = h.notifyReady.mock.calls.at(-1)![1] as GateEnd;
+    expect(end.held).toEqual({ raised: true, first: true });
+    expect(end.message).not.toMatch(/changed/);
+  });
+
   it('checks off in Settings for a project that declares checks: checks-missing (off), never "Verified · checks skipped"', async () => {
     const h = harness({ verification: { checks: false, reviewer: true } });
     await h.submit();
@@ -1671,6 +1682,9 @@ describe('checksPlan and the checks-missing reasons', () => {
     expect(checksPlan({ ...list, declared: false, checks: [] })).toEqual({ run: false, reason: 'This project declares no checks (.oide/checks.json).' });
     expect(checksPlan(list)).toEqual({ run: true });
     expect(checksPlan({ ...list, accepted: false, fromRef: 'origin/main' })).toEqual({ run: false, reason: 'as committed on origin/main', missing: 'not-accepted' });
+    // Accepted before: it changed. Never accepted: the first time.
+    expect(checksPlan({ ...list, accepted: false, acceptedBefore: true })).toEqual({ run: false, reason: '', missing: 'not-accepted' });
+    expect(checksPlan({ ...list, accepted: false, acceptedBefore: false })).toEqual({ run: false, reason: '', missing: 'not-accepted', firstAccept: true });
     expect(checksPlan({ ...list, checks: [], errors: ['checks.json: invalid JSON'] })).toEqual({ run: false, reason: 'checks.json: invalid JSON', missing: 'unreadable' });
   });
   it('each reason leads with what happened', () => {

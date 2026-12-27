@@ -202,6 +202,8 @@ export interface ProjectChecksInfo {
   checks: ProjectCheck[];
   trusted: boolean;
   accepted: boolean;
+  /** Some list of the project was accepted on this machine before (`acceptedHash`): only then has this one "changed". */
+  acceptedBefore: boolean;
   hash: string;
   exists: boolean;
   errors: string[];
@@ -539,7 +541,7 @@ export class ChecksService {
       }
     }
     const hash = checksHash(checks);
-    const stored = this.o.kv.get<string>(ACCEPTED_KEY(p.id));
+    const stored = this.acceptedHash(p.id);
     const setup = p.trusted ? await this.setupInfo(p.path, eff) : undefined;
     // How long an agent's setup typically takes here (setup-times.ts), and whether warm worktrees are on for the project.
     const typical = p.trusted ? typicalSetup(this.o.kv, p.id) : undefined;
@@ -550,6 +552,7 @@ export class ChecksService {
       checks,
       trusted: p.trusted,
       accepted: checks.length === 0 || stored === hash,
+      acceptedBefore: stored !== undefined,
       hash,
       exists,
       errors,
@@ -654,7 +657,7 @@ export class ChecksService {
         delete e.carry;
         if (e.alone === 'fix-round' || e.alone === 'delta-round' || e.alone === 'related') delete e.alone;
       }
-      const { waiting, waitingUntil, ...rest } = e.run;
+      const { waiting, waitingUntil, firstAccept: _first, ...rest } = e.run;
       if (!list.accepted) e.heldSince ??= this.now();
       else if (e.heldSince !== undefined) {
         // The wait for a person is not a wait for the machine: `waitedMs` and the longest CPU wait skip it.
@@ -663,7 +666,7 @@ export class ChecksService {
         released = true;
       }
       const still = list.accepted ? (held ? undefined : waiting) : ('accept' as const);
-      e.run = { ...rest, ...(still ? { waiting: still } : {}), ...(still === 'batch' && waitingUntil !== undefined ? { waitingUntil } : {}), checks: rowsOf(list.checks, e.carry) };
+      e.run = { ...rest, ...(still ? { waiting: still } : {}), ...(still === 'accept' && !list.acceptedBefore ? { firstAccept: true as const } : {}), ...(still === 'batch' && waitingUntil !== undefined ? { waitingUntil } : {}), checks: rowsOf(list.checks, e.carry) };
       this.publish(e);
     }
     const first = list.accepted ? undefined : this.queuedOf(projectId)[0];
@@ -772,7 +775,7 @@ export class ChecksService {
     let carry: Entry['carry'];
     try {
       plan = await this.prepare(agentId);
-      if (!plan.list.accepted) throw new IpcError("This project's checks changed. Accept them before they run.", 'forbidden');
+      if (!plan.list.accepted) throw new IpcError(plan.list.acceptedBefore ? "This project's checks changed. Accept them before they run." : "Accept this project's checks before they run.", 'forbidden');
       if (opts.onlyFailed) carry = await this.carryOf(agentId, plan, prev, opts.onlyFailed.round);
       else if (opts.delta && gate) carry = await this.deltaOf(agentId, plan, prev, opts.delta.round);
       else if (opts.related && gate) carry = await this.mergedInOf(agentId, plan, opts.related);
