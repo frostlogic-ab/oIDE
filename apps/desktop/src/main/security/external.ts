@@ -28,6 +28,8 @@ const EXACT_PAGES: ReadonlyArray<{ host: string; path: string }> = [
   { host: 'producthunt.com', path: '/products/oide' },
   // oIDE's Discord community invite (the Wall's promo card); not other servers' invites.
   { host: 'discord.gg', path: '/CNJC7vt9K5' },
+  // git's download page (New project, when git is not installed).
+  { host: 'git-scm.com', path: '/downloads' },
 ];
 
 /**
