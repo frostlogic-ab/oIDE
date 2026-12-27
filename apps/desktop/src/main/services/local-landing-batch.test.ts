@@ -1,8 +1,9 @@
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { GitError } from '@oide/git';
 import type { AgentSummary } from '@oide/protocol';
-import { cleanUp, conflictOnA1, pushFromElsewhere, run, setup, WAIT } from './local-landing-testkit.js';
+import { cleanUp, conflictOnA1, pushFromElsewhere, run, setup, WAIT, withoutGitIdentity } from './local-landing-testkit.js';
 
 /**
  * Local landing, Batches (ADR 0038 amendment 2026-12-11) end to end: real repositories, GitService, verification gate
@@ -225,6 +226,58 @@ describe('LocalLandingService: batches (ADR 0038)', { timeout: 360_000 }, () => 
     expect(t.tracked).toEqual(['blocked_uncommitted', 'merged']);
     expect(readFileSync(join(t.main, 'a1.txt'), 'utf8')).toBe('mine, not committed\n');
     rmSync(join(t.main, 'a1.txt'));
+    await t.dispose();
+  });
+
+  const noIdent = () => new GitError('git commit-tree failed: fatal: empty ident name (for <>) not allowed', ['commit-tree'], 128, 'Author identity unknown\n\n*** Please tell me who you are.\n\nfatal: empty ident name (for <>) not allowed\n', '');
+
+  it('no git identity: the queue holds before a batch is built; once it is set, they land together', async () => {
+    const home = withoutGitIdentity();
+    const t = await setup({ batch: 4, identity: false });
+    const stack = vi.spyOn(t.git, 'stackForBatch');
+    await t.landing.evaluate();
+    expect(stack).not.toHaveBeenCalled();
+    expect(t.landing.status().projects[0]).toMatchObject({ holding: 'no_identity', queued: ['a1', 'a2'] });
+    home.setIdentity();
+    await t.landing.evaluate();
+    await landedNotice(t, 2);
+    expect(t.batchEnds).toEqual([{ outcome: 'landed', size: 2 }]);
+    expect(t.landing.status().projects[0]).not.toHaveProperty('holding');
+    await t.dispose();
+  });
+
+  it('git without an identity while a batch is built, though it had one when asked: the same hold, no try, and both land later', async () => {
+    let now = 1_000_000;
+    const t = await setup({ batch: 4, now: () => now });
+    const stack = vi.spyOn(t.git, 'stackForBatch').mockRejectedValueOnce(noIdent());
+    await t.landing.evaluate();
+    const st = t.landing.status().projects[0]!;
+    expect(st).toMatchObject({ holding: 'no_identity', queued: ['a1', 'a2'] });
+    expect([st.retrying, st.stopped, st.batch]).toEqual([undefined, undefined, undefined]);
+    expect(t.tracked).toEqual([]);
+    // Not again at once, whatever wakes the queue; the next tick does.
+    await t.landing.evaluate();
+    expect(stack).toHaveBeenCalledTimes(1);
+    now += 60_000;
+    await t.landing.evaluate();
+    await landedNotice(t, 2);
+    expect(t.batchEnds).toEqual([{ outcome: 'landed', size: 2 }]);
+    expect(t.landing.status().projects[0]).not.toHaveProperty('holding');
+    await t.dispose();
+  });
+
+  it('git without an identity while a checked batch lands: the same hold, and it lands later without another check', async () => {
+    let now = 1_000_000;
+    const t = await setup({ batch: 4, trees: true, now: () => now });
+    vi.spyOn(t.git, 'landBatch').mockRejectedValueOnce(noIdent());
+    await t.landing.evaluate();
+    await vi.waitFor(() => expect(t.landing.status().projects[0]).toMatchObject({ holding: 'no_identity', queued: ['a1', 'a2'] }), WAIT);
+    expect(t.tracked).toEqual([]);
+    now += 60_000;
+    await t.landing.evaluate();
+    await landedNotice(t, 2);
+    expect(t.batchTrees).toHaveLength(1);
+    expect(t.batchEnds).toEqual([{ outcome: 'abandoned', size: 2 }, { outcome: 'landed', size: 2, reused: true }]);
     await t.dispose();
   });
 

@@ -853,7 +853,10 @@ wraps and nothing moves when a status comes or goes:
   Checks block; Accept there still asks in the native dialog); push refused: **Try again** (`landing.retry`, this
   project's queue once) and **Change how work lands** (the project's How work lands block); no upstream, or the base
   branch missing on this computer: **Change how work lands**; an unfinished merge or rebase, and main behind or ahead
-  (only an older main sends those): **Show changes** (Source control on the project). A test fails for a new hold with none. The right side gives way first on a narrow header (flow line, then sync line).
+  (only an older main sends those): **Show changes** (Source control on the project); no git identity: **Copy commands**,
+  with both commands in full in a row under the strip (`LandingHoldRow`). A test fails for a new hold with none. Work that waits
+  for its next landing try, or that the queue stopped landing, has its own amber line there with the last error
+  ([verification](verification.md#landing-retries)). The right side gives way first on a narrow header (flow line, then sync line).
   A board with no project, no source and no shipped cards shows row 1 only.
 - **Triage** (ADR 0057, with Autopilot on and Triage approved cards on): the state line says "Triaging 3 approved
   cards…" or "Triage stopped: <reason>" with **Triage again**; queue cards show **Triaging** or **Needs you**; the open
