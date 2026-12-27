@@ -66,9 +66,9 @@ const waitFor = (id: string, status: string) => expect.poll(async () => (await a
 /** Opens an agent through the agent list, as a person goes from one to the next. */
 async function openAgent(title: string): Promise<void> {
   const row = page.locator('[data-agent-id]').filter({ hasText: title }).first();
-  const button = page.getByRole('button', { name: 'Agents', exact: true });
-  // In Focus it opens the list; elsewhere it goes to the Agents screen.
-  await button.last().tap();
+  // In Focus its own Agents button opens the list; the bar's goes to the Agents screen.
+  const back = main().getByRole('button', { name: 'Agents', exact: true });
+  await ((await back.count()) ? back : page.getByRole('navigation').first().getByRole('button', { name: 'Agents', exact: true })).tap();
   await row.tap();
   await expect(main().getByRole('heading', { level: 1, name: title })).toBeVisible();
 }
@@ -301,7 +301,7 @@ test('the inspector and the agent list fill the phone, with rows for a finger an
     await expect(inspector().locator('kbd:visible')).toHaveCount(0);
     await inspector().getByRole('button', { name: 'Close the inspector' }).tap();
 
-    await page.getByRole('button', { name: 'Agents', exact: true }).last().tap();
+    await main().getByRole('button', { name: 'Agents', exact: true }).tap();
     const list = page.getByRole('complementary', { name: 'Other agents' });
     await expect(list).toBeVisible();
     for (const b of await list.getByRole('button').all()) await expectFingerSize(b);
