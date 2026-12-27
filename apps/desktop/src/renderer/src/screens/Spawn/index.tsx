@@ -10,7 +10,7 @@
  * survives until the tab restores it (or opening Spawn again does).
  */
 import { useEffect, useId, useRef, useState, type ReactNode, type Ref } from 'react';
-import { AGENT_PROVIDER_LABELS, AGY_DEFAULT_MODEL as AGY_DEFAULT, CODEX_DEFAULT_MODEL, MODEL_FAMILIES, KNOWN_MODEL_VERSIONS, type AgentProvider, type ModelFamily, type PermissionMode, type ScheduleSpecInput, type Technique } from '@oide/protocol';
+import { AGENT_PROVIDER_LABELS, DEFAULT_ACCOUNT, AGY_DEFAULT_MODEL as AGY_DEFAULT, CODEX_DEFAULT_MODEL, MODEL_FAMILIES, KNOWN_MODEL_VERSIONS, type AgentProvider, type ModelFamily, type PermissionMode, type ScheduleSpecInput, type Technique } from '@oide/protocol';
 import { Badge, Button, Checkbox, Dialog, Icon, IconButton, Kbd, SegmentedControl, Select, TextArea, cn } from '@oide/ui';
 import { invokeOr, ipcErrorMessage, isMac, oide } from '../../lib/bridge';
 import { useKeymapScope } from '../../lib/useKeymap';
@@ -23,15 +23,18 @@ import { useProjects } from '../../stores/projects';
 import { openNewProject } from '../../stores/newProject';
 import { navigate, useRouter, type ScreenParams } from '../../stores/router';
 import { setDockedSpawn, useSpawnDock } from '../../stores/spawnDock';
+import { SIGN_IN_GROUP, useTerminals } from '../../stores/terminals';
 import { useScope } from '../../stores/scope';
 import { useSettings } from '../../stores/settings';
 import { toast } from '../../stores/ui';
-import { trackSpawnDock } from '../../lib/telemetry';
+import { trackCliNotice, trackSpawnDock } from '../../lib/telemetry';
+import { claudeProblem, cliProblem } from '../../lib/cliReady';
 import { useProjectExtensions } from '../../extensions/useProjectExtensions';
 import { highlightTiles } from '../Wall/wallState';
 import { CardRadioGroup } from './components/CardRadioGroup';
 import { useAttachments } from '../../components/Attachments';
 import { ContextChips } from './components/ContextChips';
+import { CliNotReady, openCliPath } from '../../components/CliNotReady';
 import { OnceTip } from '../../components/OnceTip';
 import { ScheduleDialog } from '../../components/ScheduleDialog';
 import { useSchedules } from '../../stores/schedules';
@@ -280,6 +283,22 @@ export default function SpawnScreen() {
   const other = form.provider !== 'claude';
   // Another CLI is offered once it was found (Codex: and not signed out), or when the form already picked it.
   const showProvider = Boolean(agy?.found) || codexOffered(codex) || other;
+  // Known problems only: a CLI still being looked for, or whose sign-in nobody confirmed yet, may start an agent. A
+  // custom lead model uses no Claude sign-in; without extra accounts the agent runs on the CLI's own.
+  const claudeAccount = form.slots.lead.model.startsWith(CUSTOM_PREFIX) ? null : settings?.accounts.list.length ? form.account : DEFAULT_ACCOUNT;
+  const problem = antigravity ? cliProblem('antigravity', agy) : codexAgent ? cliProblem('codex', codex) : claudeProblem(cli, claudeAccount, accountUsage);
+  const problemRef = useRef<HTMLDivElement>(null);
+  /** The sign-in dialog is open, over this one. */
+  const signingIn = useTerminals((s) => Boolean(s.groups[SIGN_IN_GROUP]?.active));
+  // The notice took the focused button with it (the CLI works now): go on with the goal, once the sign-in dialog closed.
+  const hadProblem = useRef(false);
+  useEffect(() => {
+    if (problem) hadProblem.current = true;
+    else if (hadProblem.current && !signingIn) {
+      hadProblem.current = false;
+      if (visible && document.activeElement === document.body) goalRef.current?.focus();
+    }
+  }, [problem, signingIn, visible]);
   const modes = modesFor(form.provider, settings, cli);
   const strategies = availableStrategies(cli);
   const efforts = availableEfforts(cli);
@@ -325,8 +344,15 @@ export default function SpawnScreen() {
   const [scheduleSpec, setScheduleSpec] = useState<ScheduleSpecInput | null>(null);
 
   const submit = async () => {
-    // Ctrl+Enter while the schedule dialog is open must not start an agent now.
-    if (busy || atts.busy || pendingLeave || scheduleSpec) return;
+    // Ctrl+Enter while the schedule or sign-in dialog is open must not start an agent now.
+    if (busy || atts.busy || pendingLeave || scheduleSpec || signingIn) return;
+    // It would only fail: take the person to the notice with the fix. The draft stays as it is.
+    if (problem) {
+      trackCliNotice(problem, 'spawn', 'spawn_stopped');
+      problemRef.current?.scrollIntoView?.({ block: 'nearest' });
+      problemRef.current?.focus({ preventScroll: true });
+      return;
+    }
     const res = buildSpec(form, { allowBypass, agyAllowBypass, codexAllowBypass, customModels, ...(settings ? { accounts: settings.accounts } : {}), techniqueOrder: techniques.map((t) => t.id) });
     if (!res.ok) {
       showErrors(res.errors);
@@ -390,9 +416,9 @@ export default function SpawnScreen() {
 
   const minimizeRef = useRef<HTMLButtonElement>(null);
   const workInRef = useRef<HTMLDivElement>(null);
-  /** Minimize: dock the draft as a status bar tab and go back to the screen the user came from. */
-  const minimize = () => {
-    if (busy || pendingLeave) return;
+  /** Docks the draft as a status bar tab, so it outlives leaving Spawn. False when Spawn must stay open. */
+  const dock = (): boolean => {
+    if (busy || pendingLeave) return false;
     trackSpawnDock('minimize');
     setDockedSpawn({
       label: dockLabel(form.goal),
@@ -404,6 +430,11 @@ export default function SpawnScreen() {
         if (useRouter.getState().route.screen === 'spawn') cancel();
       }),
     });
+    return true;
+  };
+  /** Minimize: dock the draft and go back to the screen the user came from. */
+  const minimize = () => {
+    if (!dock()) return;
     // Back to where the user came from; never to another Spawn route, which would show the dialog again.
     const { back, goBack } = useRouter.getState();
     const prev = back[back.length - 1];
@@ -486,6 +517,17 @@ export default function SpawnScreen() {
           }}
           noValidate
         >
+          {problem && (
+            <CliNotReady
+              ref={problemRef}
+              problem={problem}
+              where="spawn"
+              // Settings is another screen: the draft waits in the status bar.
+              onSetPath={(provider) => {
+                if (dock()) openCliPath(provider);
+              }}
+            />
+          )}
           {noProjects && (
             <Notice tone="warn">
               Open a project first. Agents run in a git worktree of a project.{' '}

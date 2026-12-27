@@ -27,7 +27,7 @@ Spawn is the dialog over the Wall that starts agents with every choice spelled o
 - Parallel attempts in the project folder are refused; more than one attempt needs worktrees.
 
 ## Needs and produces
-Needs an open project and a found CLI. Controls the installed CLI does not support are hidden (unknown modes, effort, routed subagents). Bypass is offered only when that CLI's Settings › Allow Bypass is on. Antigravity and Codex agents never work in the project folder. Produces one Queued agent per attempt, each in its own worktree and on its own branch, highlighted on the Wall.
+Needs an open project and a CLI that is installed and not signed out; otherwise a notice at the top says what is wrong and how to fix it, and Spawn agent leads there. Controls the installed CLI does not support are hidden (unknown modes, effort, routed subagents). Bypass is offered only when that CLI's Settings › Allow Bypass is on. Antigravity and Codex agents never work in the project folder. Produces one Queued agent per attempt, each in its own worktree and on its own branch, highlighted on the Wall.
 
 ## Feeds and is fed by
 Fed by Artifacts › Give to an agent, Files › Ask an agent about this, Review › Hand conflicts to a new agent, a board card's Start an agent, and Run again (which prefills the old goal). Feeds the Wall, Focus, and later the verification gate and Review.
