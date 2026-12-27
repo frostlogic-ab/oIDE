@@ -61,9 +61,12 @@ export function registerCliHandlers(router: IpcRouter, s: Services, ctx: MainCon
   // Without `refresh`: the current state, which includes the sign-in learned from agents since detection.
   router.register('providers.detect', async ({ provider, refresh }) => {
     const svc = provider === 'antigravity' ? s.agy : provider === 'codex' ? s.codex : s.cli;
-    // A refresh is the user checking again (after signing in, say): agy's "not signed in" is re-learned from agents,
-    // Codex's from `codex login status`.
-    if (refresh) return provider === 'antigravity' ? s.agy.recheck() : provider === 'codex' ? s.codex.recheck() : s.cli.detect();
+    // A refresh is the user checking again (after signing in, say): Claude Code's and agy's "not signed in" is
+    // re-learned from agents, Codex's from `codex login status`. Claude Code's own sign-in is also the default account's.
+    if (refresh) {
+      if (provider === 'claude') s.accounts.signInStarted(DEFAULT_ACCOUNT);
+      return svc.recheck();
+    }
     await svc.ensure();
     return svc.current();
   });

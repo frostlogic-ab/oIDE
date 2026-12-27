@@ -17,8 +17,9 @@ const SETTINGS_SECTION = { claude: 'cli', antigravity: 'antigravity', codex: 'co
 /** Runs detection in main again, unless one runs already. */
 function checkAgain(provider: AgentProvider): void {
   const cli = provider === 'claude' ? useCli.getState() : provider === 'codex' ? useCodex.getState() : useAgy.getState();
-  // `true`: detect again instead of the last answer. Claude Code's always does.
-  if (!cli.checking) void cli.detect(true);
+  // `true`: detect again instead of the last answer. Claude Code's always does; there it would also forget a known
+  // "signed out", and this only looks for a missing CLI.
+  if (!cli.checking) void cli.detect(provider !== 'claude');
 }
 
 /** Opens the Settings section with the CLI path of `provider`. */
