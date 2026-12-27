@@ -596,6 +596,8 @@ export const Commands = {
       checks: z.array(ProjectCheck),
       trusted: z.boolean(),
       accepted: z.boolean(),
+      /** Some list of this project was accepted on this computer before: false asks to accept its checks, true says they changed. */
+      acceptedBefore: z.boolean().optional(),
       hash: z.string(),
       /** The file exists in the main checkout. */
       exists: z.boolean(),
