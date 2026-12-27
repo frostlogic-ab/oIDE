@@ -1,8 +1,26 @@
 import { useMemo } from 'react';
 import { cn } from '@oide/ui';
 import { navigate } from '../stores/router';
-import { panelsAt } from './model';
+import { panelsAt, type PanelRef } from './model';
 import { useExtensions } from './store';
+
+/** The full-screen panels of the extensions that are on somewhere. */
+export function useScreenPanels(): PanelRef[] {
+  const installed = useExtensions((s) => s.installed);
+  return useMemo(() => panelsAt(installed, 'screen'), [installed]);
+}
+
+/** A panel's mark, the size of a rail icon: its title's first letter. */
+export function PanelTile({ title }: { title: string }) {
+  return (
+    <span
+      aria-hidden="true"
+      className="w-[18px] h-[18px] shrink-0 rounded-[5px] border-[1.7px] border-current box-border flex items-center justify-center text-[10px] font-bold leading-none"
+    >
+      {(title.trim()[0] ?? '?').toUpperCase()}
+    </span>
+  );
+}
 
 /**
  * Rail buttons for full-screen extension panels. Extensions contribute no icons, so each button
@@ -13,8 +31,7 @@ export function ExtensionRailItems({
 }: {
   current?: { extension: string; panelId: string } | undefined;
 }) {
-  const installed = useExtensions((s) => s.installed);
-  const screens = useMemo(() => panelsAt(installed, 'screen'), [installed]);
+  const screens = useScreenPanels();
   if (!screens.length) return null;
   return (
     <>
@@ -35,12 +52,7 @@ export function ExtensionRailItems({
               active ? 'bg-selected text-accent' : 'bg-transparent text-ink-3 hover:text-ink hover:bg-raised',
             )}
           >
-            <span
-              aria-hidden="true"
-              className="w-[18px] h-[18px] rounded-[5px] border-[1.7px] border-current box-border flex items-center justify-center text-[10px] font-bold leading-none"
-            >
-              {(p.title.trim()[0] ?? '?').toUpperCase()}
-            </span>
+            <PanelTile title={p.title} />
           </button>
         );
       })}

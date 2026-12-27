@@ -2,7 +2,7 @@ import { rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { invoker, makeLineRepo, primaryNav } from './autopilot-setup';
-import { expectFieldText, expectFingerSize, expectInReach, middleOf, phoneShot, touch } from './phone';
+import { expectFieldText, expectFingerSize, expectInReach, goToScreen, middleOf, phoneShot, touch } from './phone';
 import { launchWebApp, type LaunchedWebApp } from './web-app';
 
 /**
@@ -15,8 +15,8 @@ const PHONE = { width: 390, height: 844 };
 const KEYBOARD = { width: 390, height: 420 };
 const SMALL_PHONE = { width: 360, height: 800 };
 const AREA = 'controls';
-/** The rail between its two groups of buttons: a tap there does nothing itself. */
-const EMPTY = { x: 28, y: 320 };
+/** The top bar between the logo and its buttons: a tap there does nothing itself. */
+const EMPTY = { x: 120, y: 22 };
 
 let repo: string;
 
@@ -39,12 +39,11 @@ async function launch(phone: boolean): Promise<LaunchedWebApp> {
   return ctx;
 }
 
-const goTo = (page: Page, screen: string) => primaryNav(page).getByRole('button', { name: screen, exact: true }).click();
 const projectRow = (page: Page) => page.getByRole('group', { name: /^oide-e2e-phone-/ }).getByRole('button', { name: /^oide-e2e-phone-/ });
 const projectMenu = (page: Page) => page.getByRole('menu', { name: /^Actions for oide-e2e-phone-/ });
 
 async function newArtifact(page: Page): Promise<Locator> {
-  await goTo(page, 'Artifacts');
+  await goToScreen(page, 'Artifacts');
   await page.getByRole('button', { name: '+ New artifact' }).click();
   const dialog = page.getByRole('dialog', { name: 'New artifact' });
   await expect(dialog).toBeVisible();
@@ -52,7 +51,7 @@ async function newArtifact(page: Page): Promise<Locator> {
 }
 
 async function openSettings(page: Page, section: string): Promise<void> {
-  await goTo(page, 'Settings');
+  await goToScreen(page, 'Settings');
   await page.getByRole('button', { name: section, exact: true }).last().click();
 }
 
@@ -70,7 +69,7 @@ test.describe('by touch', () => {
   test.afterAll(() => ctx?.close());
   test.beforeEach(async () => {
     await page.setViewportSize(PHONE);
-    await goTo(page, 'Agents');
+    await goToScreen(page, 'Agents');
   });
 
   test('shared controls are 44px high for a finger, and fields have 16px text', async () => {
@@ -81,7 +80,7 @@ test.describe('by touch', () => {
     for (const name of ['Close', 'Cancel', 'Create', 'Files']) await expectFingerSize(dialog.getByRole('button', { name, exact: true }));
     await dialog.getByRole('button', { name: 'Cancel' }).tap();
 
-    await goTo(page, 'Agents');
+    await goToScreen(page, 'Agents');
     await page.getByRole('button', { name: /Spawn agent/ }).first().tap();
     const spawn = page.getByRole('dialog', { name: 'Spawn an agent' });
     await expectFingerSize(spawn.getByLabel('Goal'));
@@ -128,15 +127,16 @@ test.describe('by touch', () => {
     for (const size of [PHONE, KEYBOARD]) {
       await page.setViewportSize(size);
       await expectFooterInView(spawn, size, 'Spawn an agent', 'Cancel');
-      // The full width, with small margins.
-      const box = (await spawn.boundingBox())!;
-      expect(box).toMatchObject({ x: 8, width: size.width - 16 });
+      // Spawn is the screen there (screen-spawn.md, On a phone).
+      expect(await spawn.boundingBox()).toMatchObject({ x: 0, width: size.width });
     }
     await spawn.getByRole('button', { name: 'Cancel' }).tap();
 
     await page.setViewportSize(PHONE);
     const dialog = await newArtifact(page);
     await expectInReach(dialog);
+    // The full width, with small margins.
+    expect(await dialog.boundingBox()).toMatchObject({ x: 8, width: PHONE.width - 16 });
     // The keyboard opens: the field that has the focus stays in view.
     const project = dialog.getByLabel('Project', { exact: true });
     await project.focus();
@@ -205,19 +205,6 @@ test.describe('by touch', () => {
     await expect(row).toHaveAttribute('aria-pressed', 'false');
   });
 
-  test('a dropdown stays inside the window, with rows for a finger', async () => {
-    await page.getByRole('button', { name: 'Notifications' }).tap();
-    const menu = page.getByRole('menu', { name: 'Notifications' });
-    for (const item of await menu.getByRole('menuitem').all()) await expectFingerSize(item);
-    await expectInReach(menu);
-    await page.setViewportSize(KEYBOARD);
-    await expect(menu).toBeVisible();
-    await expectInReach(menu);
-    await page.setViewportSize(PHONE);
-    await touch(page, EMPTY);
-    await expect(menu).toHaveCount(0);
-  });
-
   test('a tap leaves no tooltip behind; an info button shows its own until the next tap', async () => {
     const shown = page.getByRole('tooltip').filter({ visible: true });
     for (const screen of ['Artifacts', 'Agents']) {
@@ -236,7 +223,7 @@ test.describe('by touch', () => {
   test('pictures at 390 × 844 and 360 × 800', async () => {
     for (const size of [PHONE, SMALL_PHONE]) {
       await page.setViewportSize(size);
-      await goTo(page, 'Agents');
+      await goToScreen(page, 'Agents');
       await touch(page, await middleOf(projectRow(page)), { holdMs: 700 });
       await expect(projectMenu(page)).toBeVisible();
       await phoneShot(page, AREA, 'menu');

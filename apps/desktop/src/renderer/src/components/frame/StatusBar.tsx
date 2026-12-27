@@ -41,7 +41,8 @@ import { AgentClis } from './CliStatus';
 /** Below this bar width (the footer's container query), Tokens today and "N projects open" hide. */
 const NARROW_HIDDEN = '@max-[1100px]/status:hidden';
 
-export function StatusBar() {
+/** What the status bar says, for the bar itself and for the phone's Status sheet (StatusSheet.tsx). */
+export function useStatusData() {
   const usage = useCli((s) => s.usage);
   const byId = useAgents((s) => s.byId);
   const projects = useProjects((s) => s.list);
@@ -80,13 +81,18 @@ export function StatusBar() {
   const projectsOpen = projects.length;
   const resetAt = usage?.rateLimitResetAt ?? derived.rateLimitResetAt;
   const limited = resetAt !== undefined && resetAt > now;
+  const countsText = `${plural(sessions, 'session')} · ${plural(worktrees, 'worktree')} · ${subagents} ${subagents === 1 ? 'subagent' : 'subagents'} active`;
+  const projectsText = `${plural(projectsOpen, 'project')} open`;
+  return { now, usage, codexInfo, accountUsage, perAccount, single, singleHasWindows, planUsage: derived.planUsage, sessions, resetAt, limited, countsText, projectsText };
+}
+
+export function StatusBar() {
+  const { now, usage, codexInfo, accountUsage, perAccount, single, singleHasWindows, planUsage, sessions, resetAt, limited, countsText, projectsText } = useStatusData();
   const meterRef = useRef<HTMLSpanElement>(null);
   const tokensRef = useRef<HTMLButtonElement>(null);
   const limitRef = useRef<HTMLButtonElement>(null);
   const bellRef = useRef<HTMLSpanElement>(null);
-  const meterShown = perAccount || singleHasWindows || !!derived.planUsage;
-  const countsText = `${plural(sessions, 'session')} · ${plural(worktrees, 'worktree')} · ${subagents} ${subagents === 1 ? 'subagent' : 'subagents'} active`;
-  const projectsText = `${plural(projectsOpen, 'project')} open`;
+  const meterShown = perAccount || singleHasWindows || !!planUsage;
 
   return (
     // `@container/status`: what gives way follows the bar's own width. `justify-end`: should the bar ever be too
@@ -111,10 +117,10 @@ export function StatusBar() {
         <span ref={meterRef} className="h-[22px] flex items-center gap-1 empty:hidden">
           {perAccount ? (
             <AccountsUsage accounts={accountUsage} now={now} />
-          ) : singleHasWindows ? (
+          ) : single && singleHasWindows ? (
             <AccountChip account={single} now={now} label={false} />
           ) : (
-            derived.planUsage && <PlanUsageMeter usage={derived.planUsage} />
+            planUsage && <PlanUsageMeter usage={planUsage} />
           )}
         </span>
         <CodexUsageMeter info={codexInfo} now={now} />
@@ -126,7 +132,7 @@ export function StatusBar() {
             </button>
           </Tooltip>
         )}
-        {limited && !perAccount && (
+        {limited && resetAt !== undefined && !perAccount && (
           <Tooltip content={`Rate limit resets ${formatResetTime(resetAt)}. Agents wait, they do not retry in a loop.`} placement="top-end" portal>
             <button ref={limitRef} type="button" className="h-[22px] flex items-center gap-1.5 px-2 border-0 rounded-[5px] bg-transparent text-warn text-[11.5px] hover:bg-selected focus-visible:bg-selected">
               <StatusDot color="var(--color-warn)" size={6} />
@@ -172,16 +178,8 @@ const LANDING_STEP: Record<LocalLandingStep, (title: string) => string> = {
 const LANDING_FULL = '@max-[1600px]/status:hidden';
 const LANDING_SHORT = 'hidden @max-[1600px]/status:inline';
 
-/**
- * "Landing · merging <title> · 2 waiting" with Pause / Resume (ADR 0038 amendment 2026-12-02), shown only
- * while a project has "Merge Verified work into main on this machine" on. While the queue waits on the gate checking
- * work again with main merged in: "Landing: checking <title> with main merged in (since 22:00) · 4 waiting". Pause stops the queue's next step
- * at once; a merge or push already running finishes. On a bar under 1600px the line drops the title
- * ("Landing · checking · 2 waiting"; a batch reads "Landing · checking 3 together · 2 waiting" at any width), and it truncates when space is shorter still; the tooltip has the full line.
- * Work that waits for its next try, or that the queue stopped landing, is on the line with its last error; the tooltip
- * names each one, and has the commands that end a hold for a missing git identity.
- */
-export function LandingStatus() {
+/** Everything the Landing line says, or null while no project merges Verified work into main on this machine. */
+export function useLandingLine() {
   const status = useLanding((s) => s.status);
   const byId = useAgents((s) => s.byId);
   if (!status.projects.length) return null;
@@ -204,27 +202,52 @@ export function LandingStatus() {
     [step && since ? `${head}: ${step}` : head, ...(step && !since ? [step] : []), `${waiting} waiting`, ...(hold && !paused ? [hold] : []), ...waitLine(titled)].join(' · ');
   const full = line(cur ? (since ? `checking ${title} with main merged in (since ${since})` : LANDING_STEP[cur.step](title)) : undefined, true);
   const short = cur && !batch ? line(since ? `checking (since ${since})` : cur.step, false) : waits.length ? line(batch ? LANDING_STEP[cur!.step](title) : undefined, false) : full;
+  const about = `Merges Verified work into main on this machine for ${plural(status.projects.length, 'project')}, oldest first, after checking it again with main merged in, several changes together when it can.${
+    hold && !paused ? ` Holding: ${hold}.` : ''
+  }${since ? ' The queue waits until those checks answer; they go first among the checks waiting for the machine.' : ''}`;
+  return {
+    paused,
+    full,
+    short,
+    about,
+    named,
+    holding: held?.holding,
+    amber: paused || !!hold || waits.length > 0,
+    /** The queue holds, or gave work up: a person's turn. Work that waits for its next try is not. */
+    needsYou: !paused && (!!hold || status.projects.some((p) => (p.stopped ?? []).length > 0)),
+    toggle: () => void useLanding.getState().setPaused(!paused).catch(() => undefined),
+  };
+}
+
+/**
+ * "Landing · merging <title> · 2 waiting" with Pause / Resume (ADR 0038 amendment 2026-12-02), shown only
+ * while a project has "Merge Verified work into main on this machine" on. While the queue waits on the gate checking
+ * work again with main merged in: "Landing: checking <title> with main merged in (since 22:00) · 4 waiting". Pause stops the queue's next step
+ * at once; a merge or push already running finishes. On a bar under 1600px the line drops the title
+ * ("Landing · checking · 2 waiting"; a batch reads "Landing · checking 3 together · 2 waiting" at any width), and it truncates when space is shorter still; the tooltip has the full line.
+ * Work that waits for its next try, or that the queue stopped landing, is on the line with its last error; the tooltip
+ * names each one, and has the commands that end a hold for a missing git identity.
+ */
+export function LandingStatus() {
+  const landing = useLandingLine();
+  if (!landing) return null;
+  const { paused, full, short } = landing;
   const tip = (
     <>
       <span className="block">{full}</span>
-      <span className="block mt-1 font-normal">
-        Merges Verified work into main on this machine for {plural(status.projects.length, 'project')}, oldest first, after checking it again with main
-        merged in, several changes together when it can.{hold && !paused ? ` Holding: ${hold}.` : ''}
-        {since ? ' The queue waits until those checks answer; they go first among the checks waiting for the machine.' : ''}
-      </span>
-      {!paused && <LandingHoldFix reason={held?.holding} />}
-      {named.map((w, i) => (
+      <span className="block mt-1 font-normal">{landing.about}</span>
+      {!paused && <LandingHoldFix reason={landing.holding} />}
+      {landing.named.map((w, i) => (
         <span key={i} className="block mt-1 font-normal">
           {w}
         </span>
       ))}
     </>
   );
-  const toggle = () => void useLanding.getState().setPaused(!paused).catch(() => undefined);
   return (
     <div role="group" aria-label="Landing" className="h-[22px] flex items-center gap-1 min-w-0 shrink">
       <Tooltip content={tip} placement="top-end" portal className="whitespace-normal! w-max max-w-[420px]">
-        <span tabIndex={0} className={`truncate max-w-[420px] ${paused || hold || waits.length ? 'text-warn' : 'text-ink-2'}`} data-testid="landing-status">
+        <span tabIndex={0} className={`truncate max-w-[420px] ${landing.amber ? 'text-warn' : 'text-ink-2'}`} data-testid="landing-status">
           {short === full ? (
             full
           ) : (
@@ -237,7 +260,7 @@ export function LandingStatus() {
       </Tooltip>
       <button
         type="button"
-        onClick={toggle}
+        onClick={landing.toggle}
         className="shrink-0 h-[22px] px-2 border-0 rounded-[5px] bg-transparent text-ink-3 text-[11.5px] hover:bg-selected hover:text-ink focus-visible:bg-selected"
         aria-label={paused ? 'Resume landing' : 'Pause landing'}
       >

@@ -19,8 +19,8 @@ const SMALL_PHONE = { width: 360, height: 800 };
 /** The phone with the on-screen keyboard open. */
 const KEYBOARD = { width: 390, height: 420 };
 const AREA = 'source-control';
-/** The rail between its two groups of buttons: a tap there does nothing itself. */
-const EMPTY = { x: 28, y: 320 };
+/** The top bar beside its controls: a tap there does nothing itself. */
+const EMPTY = { x: 120, y: 22 };
 
 const SHOP = 'storefront';
 const DOCS = 'docs-site';
@@ -177,6 +177,11 @@ test('every entry of ··· is in the window and can be tapped', async () => {
       await expectFingerSize(item);
     }
     await phoneShot(page, AREA, 'row-menu');
+    // Less room (the keyboard) does not close it, and it stays inside the window.
+    await resize({ ...size, height: KEYBOARD.height });
+    await expect(menu).toBeVisible();
+    await expectInReach(menu);
+    await resize(size);
     // The menu may lie over its own button: a tap beside it closes it.
     await page.touchscreen.tap(EMPTY.x, EMPTY.y);
     await expect(menu).toHaveCount(0);

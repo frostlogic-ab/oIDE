@@ -9,21 +9,24 @@ import { CommandBar } from './CommandBar';
 import { Header } from './Header';
 import { Rail } from './Rail';
 import { StatusBar } from './StatusBar';
-import { Toasts } from './Toasts';
+import { PhoneNav } from './PhoneNav';
 import { SignInDialog } from '../terminal/SignInDialog';
 import { OrchestratorPanel } from '../orchestrator/OrchestratorPanel';
 import { DriveBanner } from '../orchestrator/DriveBanner';
 import { useOrchestrator } from '../../stores/orchestrator';
+import { usePhone } from '../../lib/phone';
 
 /**
  * The app frame from the canvas: 44px header, 56px rail, screen, 26px status bar. Screens fill
  * the area between rail and the right edge (they own their sidebars and inspectors), or up to the
- * orchestrator's panel when it is pinned as a right sidebar (ADR 0059).
+ * orchestrator's panel when it is pinned as a right sidebar (ADR 0059). On a phone the rail and the status bar give way to
+ * one bar at the bottom (PhoneNav.tsx).
  */
 export function AppFrame() {
   const route = useRouter((s) => s.route);
   const def = SCREENS[route.screen];
   // Overlay screens (Spawn) draw over the Wall; SpawnHost renders the dialog itself.
+  const phone = usePhone();
   const Base = def.overlay ? SCREENS.wall.component : def.component;
 
   useEffect(() => {
@@ -36,7 +39,7 @@ export function AppFrame() {
     <div className="relative h-full flex flex-col bg-ground text-ink overflow-hidden">
       <Header def={def} />
       <div className="flex-1 min-h-0 flex">
-        <Rail active={def.rail} />
+        {!phone && <Rail active={def.rail} />}
         <div className="relative flex-1 min-w-0 min-h-0 flex" data-screen={route.screen}>
           <ScreenErrorBoundary screen={route.screen}>
             <Suspense fallback={<ScreenLoading />}>
@@ -49,10 +52,9 @@ export function AppFrame() {
         <OrchestratorSidebar />
       </div>
       <SpawnHost />
-      <StatusBar />
+      {phone ? <PhoneNav active={def.rail} /> : <StatusBar />}
       <CommandBar />
       <SignInDialog />
-      <Toasts />
     </div>
   );
 }
@@ -70,7 +72,7 @@ function SpawnHost() {
     <ScreenErrorBoundary
       screen="spawn"
       // Over the screen area (between header, rail and status bar), as a screen's own error panel is.
-      fallbackClassName="fixed top-11 left-14 right-0 bottom-[26px] z-40 flex items-center justify-center p-6 bg-ground"
+      fallbackClassName="fixed top-11 left-14 right-0 bottom-[26px] phone:left-0 phone:bottom-14 z-40 flex items-center justify-center p-6 bg-ground"
       onError={() => {
         // A crashed draft cannot be restored or discarded: drop the dock tab so it does not linger.
         if (!useSpawnDock.getState().docked) return;

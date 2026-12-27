@@ -22,8 +22,8 @@ import { MicIcon } from './MicButton';
  * one is not connected, and a small "listening for Hey oIDE" mark while the wake word keeps the microphone open.
  */
 
-/** `w-max`: placed from the middle, it would otherwise get at most half of a phone's width. */
-const SHELL = 'fixed left-1/2 -translate-x-1/2 bottom-[38px] z-50 flex items-center gap-3 w-max max-w-[min(640px,calc(100vw-32px))] rounded-[10px] border bg-card px-3 py-1.5 shadow-lg text-[13px] text-ink';
+/** `w-max`: placed from the middle, it would otherwise get at most half of a phone's width. On a phone it is in the column of BottomLines.tsx. */
+const SHELL = 'fixed left-1/2 -translate-x-1/2 bottom-[38px] z-50 flex items-center gap-3 w-max max-w-[min(640px,calc(100vw-32px))] rounded-[10px] border bg-card px-3 py-1.5 shadow-lg text-[13px] text-ink phone:relative phone:left-0 phone:bottom-0 phone:translate-x-0 phone:shrink-0 phone:pointer-events-auto';
 
 /** A long line beside buttons: in a narrow window the buttons go under it. */
 const WRAPS = 'phone:flex-wrap';

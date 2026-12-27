@@ -1,7 +1,7 @@
 import { rm } from 'node:fs/promises';
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { invoker, makeLineRepo, primaryNav } from './autopilot-setup';
-import { expectFieldText, expectFingerSize, phoneShot, touch } from './phone';
+import { invoker, makeLineRepo } from './autopilot-setup';
+import { expectFieldText, expectFingerSize, goToScreen, phoneShot, touch } from './phone';
 import { launchWebApp, type LaunchedWebApp } from './web-app';
 
 /**
@@ -37,7 +37,6 @@ async function launch(phone: boolean): Promise<LaunchedWebApp> {
   return ctx;
 }
 
-const rail = (page: Page, name: string) => primaryNav(page).getByRole('button', { name, exact: true });
 const list = (page: Page) => page.getByRole('navigation', { name: 'Settings' });
 const search = (page: Page) => page.getByRole('searchbox', { name: 'Search settings' });
 const back = (page: Page) => page.getByRole('button', { name: 'Back to all settings' });
@@ -47,8 +46,8 @@ const box = async (l: Locator) => (await l.boundingBox())!;
 
 /** The list, whatever Settings showed before. */
 async function openList(page: Page): Promise<void> {
-  await rail(page, 'Agents').tap();
-  await rail(page, 'Settings').tap();
+  await goToScreen(page, 'Agents');
+  await goToScreen(page, 'Settings');
   await expect(list(page)).toBeVisible();
   await expect(page.getByRole('main')).toHaveCount(0);
 }
@@ -139,7 +138,7 @@ test.describe('on a phone', () => {
     await invoke('settings.update', { patch: { orchestrator: { bypassApprovals: true } } });
     for (const size of [PHONE, SMALL_PHONE]) {
       await page.setViewportSize(size);
-      await rail(page, 'Agents').tap();
+      await goToScreen(page, 'Agents');
       await page.getByRole('button', { name: /^Orchestrator, / }).tap();
       await page.getByRole('dialog', { name: 'Orchestrator' }).getByRole('button', { name: /Bypass/ }).tap();
       await expect(title(page, 'Orchestrator')).toBeInViewport({ ratio: 1 });
@@ -234,7 +233,7 @@ test('a field that saves when it loses the focus is saved by leaving with Back, 
     for (const [seconds, leave] of [
       [9, () => page.goBack()],
       [11, () => back(page).tap()],
-      [13, () => rail(page, 'Agents').tap()],
+      [13, () => goToScreen(page, 'Agents')],
     ] as const) {
       await openList(page);
       await openSection(page, 'Orchestrator');
@@ -247,7 +246,7 @@ test('a field that saves when it loses the focus is saved by leaving with Back, 
     }
 
     await page.setViewportSize({ width: 844, height: 390 });
-    await rail(page, 'Settings').tap();
+    await goToScreen(page, 'Settings');
     const flags = page.getByRole('textbox', { name: 'Extra CLI flags' });
     await flags.fill('--verbose');
     await page.setViewportSize(PHONE);
@@ -265,7 +264,7 @@ test('with a mouse at 1280px it is the two columns it was, the list at its saved
   const { page } = ctx;
   try {
     await page.setViewportSize({ width: 1280, height: 900 });
-    await rail(page, 'Settings').click();
+    await goToScreen(page, 'Settings');
     const aside = page.getByRole('complementary', { name: 'Settings sections' });
     const main = page.getByRole('main');
     expect((await box(aside)).width).toBe(230);
@@ -288,7 +287,7 @@ test('with a mouse at 1280px it is the two columns it was, the list at its saved
     await page.mouse.up();
     expect((await box(aside)).width).toBe(300);
     await page.reload();
-    await rail(page, 'Settings').click();
+    await goToScreen(page, 'Settings');
     await expect.poll(async () => (await box(aside)).width).toBe(300);
     expect(await page.evaluate(() => history.state)).toBeNull();
   } finally {
