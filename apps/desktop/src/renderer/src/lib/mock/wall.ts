@@ -231,8 +231,9 @@ const LINE_SAMPLES: LineSample[] = [
   submitted('Quieter update prompt', 6, 'reviewing', { reviewer: 'running' }),
   submitted('Drop unused extensions', 14, 'base-failing', { checks: 'failed' }),
   submitted('Focus ring on lanes', 11, 'checks-missing', { checks: 'skipped', missing: 'not-run' }),
-  submitted('Local-only status fix', 24, 'verified'),
-  submitted('Flaky Spanner test', 31, 'verified'),
+  // One project, so the two share a card.
+  { ...submitted('Local-only status fix', 24, 'verified'), projectId: 'oide' },
+  { ...submitted('Flaky Spanner test', 31, 'verified'), projectId: 'oide' },
   submitted('Protect the release folder', 18, 'needs-person'),
   { title: 'Fix 38 broken links', status: 'ready-for-review', activity: ['Submitted for review'], review: { agentId: '', summary: 'Fixed the links.', checks: [], evidence: [], submittedAt: ago(16) } },
 ];

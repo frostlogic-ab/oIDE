@@ -1,13 +1,14 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { validateTelemetryEvent, type AgentSummary, type OideBridge } from '@oide/protocol';
+import { validateTelemetryEvent, type AgentSummary, type LandingMode, type OideBridge } from '@oide/protocol';
 import { installFallbackBridge } from '../../../lib/bridge';
 import { keymap } from '../../../lib/keymap';
 import { projects, settings } from '../../../lib/mock/fixtures';
 import { lineAgents } from '../../../lib/mock/wall';
 import { trackLineAnswered } from '../../../lib/telemetry';
 import { useAgents } from '../../../stores/agents';
+import { useMergePredictions } from '../../../stores/mergePrediction';
 import { useProjects } from '../../../stores/projects';
 import { useRouter } from '../../../stores/router';
 import { useScope } from '../../../stores/scope';
@@ -16,17 +17,31 @@ import { useUi } from '../../../stores/ui';
 import { allowAll } from '../actions';
 import WallScreen from '../index';
 import { useWall } from '../wallState';
+import { useGit } from '../../SourceControl/gitStore';
 import { askGroups, type AskedRequest } from './asks';
 
 vi.mock('../../../lib/telemetry', async (orig) => ({ ...(await orig<typeof import('../../../lib/telemetry')>()), trackLineAnswered: vi.fn() }));
 
 /** Agents whose answer or resume main refuses, with what it says. */
 let refuses: Record<string, string> = {};
+/** Agents whose branch conflicts, and those that change a file that configures agents. */
+let conflicts: string[] = [];
+let configures: string[] = [];
 const invoke = vi.fn(async (command: string, input?: unknown): Promise<unknown> => {
   if (command === 'agents.answerPermission' || command === 'agents.resume') {
     const { agentId } = input as { agentId: string };
     if (refuses[agentId]) throw new Error(refuses[agentId]);
     return { ok: true };
+  }
+  const id = (input as { agentId?: string } | undefined)?.agentId ?? '';
+  if (command === 'git.predictMerge') {
+    const files = conflicts.includes(id) ? ['a.ts'] : [];
+    return { agentId: id, status: files.length ? 'conflicts' : 'clean', target: { branch: 'main', sha: 'c0ffee1' }, branchSha: 'beef', files, binary: [], submodules: [], behind: 0, ahead: 1, canAsk: true, computedAt: 1 };
+  }
+  if (command === 'git.diff') return configures.includes(id) ? [{ path: '.mcp.json', sensitive: 'configures MCP servers' }] : [];
+  if (command === 'git.mergeLocal') {
+    useAgents.getState().remove(id);
+    return { ok: true, conflicts: [] };
   }
   throw new Error(`[not_implemented] ${command}`);
 });
@@ -38,6 +53,14 @@ const agent = (title: string, patch: Partial<AgentSummary> = {}): AgentSummary =
 const asks = (title: string, command = 'pnpm install', patch: Partial<AgentSummary> = {}): AgentSummary => {
   const a = agent(title, { status: 'needs-permission', ...patch });
   return { ...a, pendingPermission: { requestId: `r-${title}`, agentId: a.id, toolName: 'Bash', input: { command }, summary: `Run ${command}`, createdAt: 1 } };
+};
+const ready = (title: string, patch: Partial<AgentSummary> = {}): AgentSummary =>
+  agent(title, { status: 'ready-for-review', verification: { state: 'verified', round: 0, maxRounds: 3, checks: 'passed', reviewer: 'pass', startedAt: 1, finishedAt: 2 }, ...patch });
+const landing = (mode: LandingMode) => useSettings.setState({ settings: { ...settings, agents: { ...settings.agents, landing: { ...settings.agents.landing, mode: { oide: mode } } } } });
+/** Renders the Wall and waits until git has said what can merge. */
+const show = async () => {
+  render(<WallScreen />);
+  await waitFor(() => expect(strip().textContent).not.toContain('Checking what can merge'));
 };
 const seed = (...agents: AgentSummary[]) =>
   useAgents.setState({ byId: Object.fromEntries(agents.map((a) => [a.id, a])), order: agents.map((a) => a.id), events: {}, loaded: true, loadError: null, loading: false });
@@ -61,6 +84,10 @@ let detach: () => void;
 beforeEach(() => {
   vi.clearAllMocks();
   refuses = {};
+  conflicts = [];
+  configures = [];
+  useMergePredictions.setState({ byAgent: {} });
+  useGit.setState({ byProject: {} });
   useProjects.setState({ list: projects, loaded: true });
   useSettings.setState({ settings });
   useScope.setState({ scope: 'all' });
@@ -218,6 +245,55 @@ describe('AnswerStrip: questions and errors', () => {
   });
 });
 
+describe('AnswerStrip: finished work', () => {
+  it('merges nothing before the person confirms, then the ones that were listed, oldest first', async () => {
+    seed(ready('Newest', { createdAt: 9e12 }), ready('A'), ready('B'));
+    await show();
+    expect(cards()).toEqual(['3 branches are readyLands 3 in main.Merge all 3']);
+    await click('Merge all 3');
+    const dialog = screen.getByRole('dialog', { name: 'Merge 3 branches into main?' });
+    expect(within(dialog).getAllByRole('listitem').map((li) => li.firstChild!.textContent)).toEqual(['A', 'B', 'Newest']);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(sent('git.mergeLocal')).toEqual([]);
+    expect(trackLineAnswered).not.toHaveBeenCalled();
+
+    await click('Merge all 3');
+    apply(ready('Late'));
+    await act(async () => void fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Merge all 3' })));
+    await waitFor(() => expect(toasts()).toMatchObject([{ message: '3 branches merged into main.', level: 'success' }]));
+    expect(sent('git.mergeLocal')).toEqual([{ agentId: 'id-A' }, { agentId: 'id-B' }, { agentId: 'id-Newest' }]);
+    expect(trackLineAnswered).toHaveBeenCalledExactlyOnceWith('merge', 3);
+    await waitFor(() => expect(cards()).toEqual(['1 branch is readyLands 1 in main.Merge']));
+  });
+
+  it.each(['merge_main', 'pull_request'] as const)('a project that lands by %s gets no Merge button', async (mode) => {
+    landing(mode);
+    seed(ready('A'), ready('B'));
+    await show();
+    expect(cards()).toEqual(['2 are ready for reviewA and B.Review']);
+    expect(sent('git.predictMerge')).toEqual([]);
+  });
+
+  it('what cannot merge from here goes to Review, which opens the first one', async () => {
+    conflicts = ['id-Conflicts'];
+    configures = ['id-Configures'];
+    seed(ready('Merges'), ready('Conflicts'), ready('Configures'), ready('Unverified', { verification: undefined }));
+    await show();
+    await waitFor(() => expect(cards()).toEqual(['3 are ready for reviewConflicts, Configures and Unverified.Review', '1 branch is readyLands 1 in main.Merge']));
+    await click('Review');
+    expect(useRouter.getState().route).toMatchObject({ screen: 'review', params: { agentId: 'id-Conflicts' } });
+    expect(trackLineAnswered).toHaveBeenCalledExactlyOnceWith('review', 3);
+    expect(sent('git.mergeLocal')).toEqual([]);
+  });
+
+  it('each project has its own card, which names it', async () => {
+    seed(ready('A'), ready('B'), ready('C', { projectId: 'billing-api' }));
+    await show();
+    await waitFor(() => expect(cards()).toEqual(['2 branches are readyLands 2 in main of oide.Merge all 2', '1 branch is readyLands 1 in main of billing-api.Merge']));
+  });
+});
+
 describe('AnswerStrip: nothing to answer', () => {
   it('says that the line runs on its own', () => {
     seed(agent('A'), agent('B', { status: 'queued' }));
@@ -227,7 +303,7 @@ describe('AnswerStrip: nothing to answer', () => {
   });
 
   it('does not say so while something waits that no card can answer, or a search hides the rest', () => {
-    seed(agent('A', { status: 'ready-for-review' }), agent('Busy'));
+    seed(ready('A', { verification: { ...ready('A').verification!, state: 'failed' } }), agent('Busy'));
     render(<WallScreen />);
     expect(cards()).toEqual(['No request or question to answer. 1 agent waits for you in another way.']);
     act(() => useWall.getState().setQuery('Busy'));
@@ -272,8 +348,8 @@ describe('AnswerStrip: light', () => {
   });
 });
 
-it('the usage event takes the kind of card and a count bucket, nothing else', () => {
-  const event = { card: 'permission', agents: '2-5' };
+it.each(['permission', 'merge', 'review'])('the usage event takes the kind of card (%s) and a count bucket, nothing else', (card) => {
+  const event = { card, agents: '2-5' };
   expect(validateTelemetryEvent('wall_line_answered', event, 'renderer')).toEqual({ name: 'wall_line_answered', props: event });
   expect(validateTelemetryEvent('wall_line_answered', { card: 'pnpm install', agents: '1' }, 'renderer')).toBeNull();
 });

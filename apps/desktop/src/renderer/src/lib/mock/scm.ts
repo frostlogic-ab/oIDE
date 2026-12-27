@@ -668,11 +668,13 @@ export interface ScmMockDeps {
   emit: <K extends EventName>(event: K, payload: EventPayload<K>) => void;
   /** Fallback diffs (fixtures.diffs) for agents this module has none for. */
   fallbackDiffs?: Record<string, FileDiff[]>;
+  /** The mock's archived agents: a merged agent of the line's sample moves there. */
+  archived?: Map<string, AgentSummary>;
   /** Fallback artifacts for "Mentioned in". */
   artifacts?: ArtifactMeta[];
 }
 
-export function createScmHandlers({ agents, emit, fallbackDiffs = {}, artifacts = [] }: ScmMockDeps): Handlers {
+export function createScmHandlers({ agents, emit, fallbackDiffs = {}, archived, artifacts = [] }: ScmMockDeps): Handlers {
   const state = {
     sync: structuredClone(sync),
     worktrees: structuredClone(worktrees),
@@ -683,6 +685,10 @@ export function createScmHandlers({ agents, emit, fallbackDiffs = {}, artifacts 
     leftovers: structuredClone(leftovers),
     branches: structuredClone(otherBranches),
   };
+  // `?wall=line`: its agents have worktrees too, so what is ready can merge.
+  for (const a of agents.values()) {
+    if (a.id.startsWith('line-') && a.branch && a.worktreePath) (state.worktrees[a.projectId] ??= []).push(wt({ agentId: a.id, projectId: a.projectId, path: a.worktreePath, branch: a.branch, baseRef: 'main', ahead: 1 }));
+  }
   let nextId = 100;
   /** Agents asked to resolve their merge conflicts (their prediction is clean afterwards). */
   const resolved = new Set<string>();
@@ -792,6 +798,13 @@ export function createScmHandlers({ agents, emit, fallbackDiffs = {}, artifacts 
       state.commits[w.projectId] = [commit(Math.random().toString(16).slice(2, 9), `Merge ${w.branch}`, 0), ...(state.commits[w.projectId] ?? [])];
       const s = syncOf(w.projectId);
       state.sync[w.projectId] = { ...s, ahead: s.ahead + 1 };
+      const a = agents.get(agentId);
+      if (a && archived && agentId.startsWith('line-')) {
+        const done: AgentSummary = { ...a, archived: { at: Date.now(), reason: 'merged', worktreeRemoved: true }, updatedAt: Date.now() };
+        agents.delete(agentId);
+        archived.set(agentId, done);
+        emit('agents.archived', done);
+      }
       changed(w.projectId);
       return { ok: true, conflicts: [] };
     },

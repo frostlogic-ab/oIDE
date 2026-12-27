@@ -21,7 +21,19 @@ export type AskGroup =
   | { kind: 'permission'; key: string; agents: AgentSummary[]; asked: AskedRequest[] }
   /** Answered in Focus: questions, and what must be read there in full (a plan, starting an agent). */
   | { kind: 'question'; key: string; agents: AgentSummary[] }
-  | { kind: 'stopped'; key: string; agents: AgentSummary[] };
+  | { kind: 'stopped'; key: string; agents: AgentSummary[] }
+  /** Finished work of one project that can merge from here into `target`, oldest first. */
+  | MergeGroup
+  /** Finished work that cannot. */
+  | { kind: 'review'; key: string; agents: AgentSummary[] };
+
+export interface MergeGroup {
+  kind: 'merge';
+  key: string;
+  agents: AgentSummary[];
+  projectId: string;
+  target: string;
+}
 
 /** Input fields in which the agent only describes the call, each in its own words. They change nothing about what runs. */
 const NOTES: Readonly<Record<string, string>> = { Bash: 'description', PowerShell: 'description', run_command: 'toolSummary' };
@@ -49,8 +61,17 @@ export function requestKey(agent: Pick<AgentSummary, 'projectId' | 'worktreePath
   return [agent.projectId, toolName, canonical(same)].join('\n');
 }
 
-/** The cards for these agents, the largest first, at most `MAX_CARDS`. Of the same size: requests, then questions, then errors. */
-export function askGroups(agents: readonly AgentSummary[]): AskGroup[] {
+/** Finished work, split by whether it can merge from the line (`useReadyWork`). */
+export interface ReadyWork {
+  merge: readonly MergeGroup[];
+  review: readonly AgentSummary[];
+}
+
+/**
+ * The cards for these agents and this finished work, the largest first, at most `MAX_CARDS`. Of the same size: merges,
+ * then requests, questions, errors, and last what only opens Review.
+ */
+export function askGroups(agents: readonly AgentSummary[], ready: ReadyWork = { merge: [], review: [] }): AskGroup[] {
   const requests = new Map<string, Extract<AskGroup, { kind: 'permission' }>>();
   const questions: AgentSummary[] = [];
   const stopped: AgentSummary[] = [];
@@ -68,13 +89,14 @@ export function askGroups(agents: readonly AgentSummary[]): AskGroup[] {
       requests.set(key, group);
     }
   }
-  const groups: AskGroup[] = [...requests.values()];
+  const groups: AskGroup[] = [...ready.merge, ...requests.values()];
   if (questions.length) groups.push({ kind: 'question', key: 'question', agents: questions });
   if (stopped.length) groups.push({ kind: 'stopped', key: 'stopped', agents: stopped });
+  if (ready.review.length) groups.push({ kind: 'review', key: 'review', agents: [...ready.review] });
   return groups.sort((x, y) => y.agents.length - x.agents.length).slice(0, MAX_CARDS);
 }
 
-/** How many agents wait for the person in any way, also those no card can answer (finished work, a failed gate). */
+/** How many agents wait for the person in any way, also those no card can answer (a failed gate, for one). */
 export function countWaiting(agents: readonly AgentSummary[]): number {
   return agents.filter((a) => isNeedsYou(a) || lineMarkOf(a)?.mark === 'ready').length;
 }
@@ -124,8 +146,14 @@ export function askText(group: AskGroup): AskText {
     }
     case 'stopped':
       return { title: `${n} stopped with an error`, next: carryOn(n), button: 'Resume' };
+    case 'merge':
+      return { title: `${n} ${n === 1 ? 'branch is' : 'branches are'} ready`, next: `Lands ${n} in ${group.target}.`, button: mergeLabel(n) };
+    case 'review':
+      return { title: `${n} ${n === 1 ? 'is' : 'are'} ready for review`, next: `${names(group.agents)}.`, button: 'Review' };
   }
 }
+
+export const mergeLabel = (n: number): string => (n === 1 ? 'Merge' : `Merge all ${n}`);
 
 /** What `allowAll` did. */
 export interface AllowResult {
@@ -141,15 +169,18 @@ const cut = (text: string): string => {
   return line.length > CUT ? `${line.slice(0, CUT - 1)}…` : line;
 };
 
+/** ". Coupon field and Shortcut: the reason. Report: another": agents with the same reason share a sentence. */
+export function reasonsText(missed: ReadonlyArray<{ title: string; why: string }>): string {
+  const reasons = new Map<string, Array<{ title: string }>>();
+  for (const m of missed) reasons.set(m.why, [...(reasons.get(m.why) ?? []), m]);
+  return [...reasons].map(([reason, agents]) => `. ${names(agents)}: ${reason.replace(/\.$/, '')}`).join('');
+}
+
 /** The toast after Allow: how many got it, and why the others did not. */
 export function allowedToast(request: PermissionRequest, { allowed, missed }: AllowResult): { message: string; level: 'success' | 'warning' | 'error' } {
   const { does, target } = requestText(request);
   const what = !does ? cut(target) : does === 'to edit' ? `Editing ${cut(target)}` : does === 'to fetch' ? `Fetching ${cut(target)}` : does.replace(/^to use /, '');
   const n = allowed.length;
   const done = n ? `${what} allowed for ${n} ${n === 1 ? 'agent' : 'agents'}` : `${what} allowed for no agent`;
-  // Agents missed for the same reason share a sentence.
-  const reasons = new Map<string, Array<{ title: string }>>();
-  for (const m of missed) reasons.set(m.why, [...(reasons.get(m.why) ?? []), m]);
-  const why = [...reasons].map(([reason, agents]) => `. ${names(agents)}: ${reason.replace(/\.$/, '')}`).join('');
-  return { message: done + why, level: missed.some((m) => m.failed) ? 'error' : n ? 'success' : 'warning' };
+  return { message: done + reasonsText(missed), level: missed.some((m) => m.failed) ? 'error' : n ? 'success' : 'warning' };
 }
