@@ -48,6 +48,7 @@ wordmark traced from Frostlogic's vector logo (roof in Frostlogic blue `#2491EB`
 | `pink` | `#E79AC0` (border `#663F54`) | The Design type badge; also a board colour |
 | `brown` | `#C4A484` (border `#5A4C3C`) | The Board type badge; also a board colour |
 | `review-bg` | `#131822` (border `#2C3A55`) | Review-ready cards, hunk headers |
+| `river-*` | working `#2C5145`, checking `#24443A`, ready `#3A4C70`, stuck `#7A4A4C`, needs `#3A2F1B` with `#A9834A` hatching | Only [the river](screen-wall.md#the-river) above the Line: muted status hues that carry `ink` text |
 
 Buttons on accent use text `#0B0D10`, weight 600.
 

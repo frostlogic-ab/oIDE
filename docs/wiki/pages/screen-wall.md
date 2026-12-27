@@ -211,7 +211,7 @@ scrolling. The page never scrolls; each column scrolls inside itself.
 - **Above the columns**: the load error, `LineAlarmBanners`, `ChecksListHeldBanners` and "No agents match …". When they
   need more than half the height they scroll in their own box. "No agents yet" and "Start a project" replace the columns.
 - **Columns** (`LineColumn.tsx`): Queued, Working, Checking, Ready to merge, Landed today, as wide as 1, 3, 1, 1, 1. Each
-  has its heading, how many agents it shows (after scope and search), a line of help and its rows. Working flows in three
+  has its heading, a line of help and its rows (after scope and search); [the river](#the-river) above has the counts. Working flows in three
   text columns. Landed today (`LandedColumn.tsx`) has grey rows, newest first, that open the archived session in Focus;
   it is only its heading until that is read. When everything has landed the columns stay, instead of "No agents yet".
 - **Rows** (`components/LineRow.tsx`, shared with Focus's agent list): a 26px `<button>` with the 16px `StatusMark` and the title, named "*title*: *status*". Click
@@ -223,11 +223,37 @@ scrolling. The page never scrolls; each column scrolls inside itself.
   without a gate, the budget hit, the interruption; a plan limit shows when it resets. Running has none.
 - **Marks** (`components/StatusMark.tsx`): 16px with an icon for permission, question, stopped, failing and ready; a 10px dot for
   queued (dashed), running (filled green), checks and review (green ring) and landed (grey).
-- **Keys**: the ones in the table above. J and K walk `lineOrder`; N takes the next agent that needs you in that order.
+- **Keys**: the ones in the table above. Esc first unpins a status chip, then clears the selection. J and K walk `lineOrder`; N takes the next agent that needs you in that order.
   Y and D answer only the focused row's own request, follow `allowedFromTile`, and do nothing while a search or the scope
   hides that row. New agents light up and take the focus, as on tiles.
 - Rows carry the tile's DOM id (`tileDomId`), so N and the banners' agent buttons work in both views. Landed rows do not:
   J, K and N pass them by, and one that takes the focus clears the selection, so Y and D answer nothing there.
+
+### The river
+
+`line/River.tsx`, 112px high above the columns: the picture of the line. It follows the scope and the search, as the
+columns do, and subscribes to the counts only.
+
+- **Body** (`line/riverPath.ts`, pure: counts to SVG path data): as thick in each step as the work there, 3 to 100 units
+  of the 1000 × 112 box, at its thickest from 36 agents on. Green (Working, Checking) to blue (Ready) to grey (Landed),
+  from the `river-*` tokens ([design-system › Colour](design-system.md#colour)).
+- **Layers inside Working**, rising from the lower edge, each on top of the one before: everything stuck (failing, waiting
+  for the person, stopped), then waiting for the person and stopped (hatched amber), then stopped (red). A layer's height
+  is its share of the body.
+- **Counts**: one per step on the river, the only place they show. The picture has `role="img"` and reads them all: "Agents
+  in each step: Queued 4, Working 20, …". Landed has no number, there or in the name, until what landed is read.
+- **Status chips** from `lineParts`, under the counts of Working and Checking; a status without agents has none. When the
+  column gets narrow, Working's labels first shorten ("failing", "permission") and then leave the mark and the number;
+  Checking's shorten ("checks", "review"). The full words stay in the name and the `title`.
+- **Light**: hovering or focusing a chip lights up its rows and dims all others to 28%, landed ones too. Dimmed rows still
+  take clicks and focus; the one with keyboard focus shows at full strength. A click pins the chip (`aria-pressed`), a
+  second click or Esc unpins it, and the pin goes away with its last agent, or when a search or scope hides them all. It
+  survives a visit to Focus. A pin sends `wall_line_chip_pinned` ([telemetry](telemetry.md#workspace-eventsworkspacets)).
+- The lit group is in `wallState.ts`: `pointed` (a mark, or a list of agent ids for the answer cards) wins over `pinned` (a
+  mark), and `rowLight()` says for a row whether it is lit, dimmed or neither. No list is copied, so an agent that changes
+  status lights up or dims at once.
+- Shapes ease over 300 ms: every path keeps the same commands, so CSS can move `d`. With `prefers-reduced-motion` nothing
+  moves.
 
 ### What landed and how long steps take
 
@@ -314,7 +340,7 @@ Enter / Esc; the tile's right-click menu (status-dependent items, Stop, Archive 
 right-click menu (Open and Stop subagent while it runs, no Stop once it is done, `agents.stopSubagent` with the agent and subagent ids,
 Copy name, never the tile's menu as well); artifact agents get no tile, count nowhere and are skipped by J / K / N, while a worktree agent an
 artifact agent started stays). `screens/Wall/line/LineView.test.tsx` covers the Line view: columns, counts, search, scope, rows,
-tooltip, menu, keys, notices, empty states, landed rows, usual times and the bar's sentence. `screens/Wall/line/useLineHistory.test.ts`
+tooltip, menu, keys, notices, empty states, landed rows, usual times and the bar's sentence. `River.test.tsx` covers the picture's name, the chips, light, pin and Esc; `riverPath.test.ts` the shapes. `screens/Wall/line/useLineHistory.test.ts`
 covers what is read and when (today's merges, pages, scope, live archive, midnight, no repeated read) and the numbers.
 
 ## Archived agents

@@ -8,6 +8,7 @@ import { trackContextMenuOpened } from '../lib/telemetry';
 import { useNow } from '../screens/Wall/actions';
 import { useArchiveAgent } from '../screens/Wall/components/VideoTakes';
 import { latestActivity, permissionView } from '../screens/Wall/logic';
+import { ROW_LIGHT, type RowLight } from './rowLight';
 import { StatusMark } from './StatusMark';
 
 /** Marks that ask for a look: their titles are the brightest. */
@@ -31,6 +32,8 @@ export interface LineRowProps {
   /** Selected with J / K / N (the line): it keeps its ring without the keyboard's `:focus-visible`. */
   focused?: boolean;
   highlighted?: boolean;
+  /** Another group of rows is lit up, or this one is (the line). */
+  light?: RowLight;
   /** Its subagents at work, as a small number at the end of the row. */
   subagents?: number;
   /** The tooltip's last line: what a click does. */
@@ -43,7 +46,7 @@ export interface LineRowProps {
  * One agent as a line: a 26px button with its mark and title, on the line (Wall) and in Focus's agent list. A
  * right-click, or the Menu key / Shift+F10, opens the agent's menu.
  */
-export const LineRow = memo(function LineRow({ agent, surface, onOpen, onFocus, id, current, focused, highlighted, subagents = 0, tipHint, children }: LineRowProps) {
+export const LineRow = memo(function LineRow({ agent, surface, onOpen, onFocus, id, current, focused, highlighted, light, subagents = 0, tipHint, children }: LineRowProps) {
   const place = placeOf(agent);
   const ref = useRef<HTMLButtonElement>(null);
   const menu = useContextMenu({ onOpen: (via) => trackContextMenuOpened(surface, via) });
@@ -71,6 +74,7 @@ export const LineRow = memo(function LineRow({ agent, surface, onOpen, onFocus, 
           data-status={agent.status}
           data-focused={focused || undefined}
           data-highlighted={highlighted || undefined}
+          data-light={light}
           aria-current={current || undefined}
           aria-label={`${agent.title}: ${place.text}${subs && `, ${subs}`}`}
           onClick={() => onOpen(agent.id)}
@@ -78,8 +82,9 @@ export const LineRow = memo(function LineRow({ agent, surface, onOpen, onFocus, 
           {...menu.bind()}
           className={cn(
             'w-full h-[26px] px-1.5 grid grid-cols-[16px_minmax(0,1fr)_auto] items-center gap-2 border-0 rounded-sm text-left text-[12px] outline-none focus-visible:ring-2 ring-inset ring-accent',
-            current || highlighted || menu.open ? 'bg-selected' : 'bg-transparent hover:bg-raised',
-            current || highlighted || BRIGHT.has(place.mark) ? 'text-ink' : place.mark === 'landed' ? 'text-ink-3' : 'text-ink-2 hover:text-ink',
+            ROW_LIGHT,
+            current || highlighted || menu.open || light === 'lit' ? 'bg-selected' : 'bg-transparent hover:bg-raised',
+            current || highlighted || light === 'lit' || BRIGHT.has(place.mark) ? 'text-ink' : place.mark === 'landed' ? 'text-ink-3' : 'text-ink-2 hover:text-ink',
             // Inside the row: its column scrolls, which would cut an outer ring off.
             focused && 'ring-2',
           )}

@@ -1,8 +1,10 @@
 import { create } from 'zustand';
+import type { RowLight } from '../../components/rowLight';
+import type { ChipMark, LineMark } from '../../lib/line';
 
 /**
  * Wall-only UI state: the filter chip, the search text (`query`), the focused tile (J / K / N, Y / D act on it), tiles to
- * highlight after a spawn, and the agent whose "Compact this session?" confirm is open.
+ * highlight after a spawn, the group of rows lit on the line, and the agent whose "Compact this session?" confirm is open.
  * Agent data itself lives in stores/agents; this store never copies it.
  */
 export type WallFilter = 'all' | 'needs' | 'running' | 'review';
@@ -13,6 +15,9 @@ export type WallFilter = 'all' | 'needs' | 'running' | 'review';
 export type WallView = 'line' | 'active' | 'archived';
 /** The views that show live agents. */
 export type LiveView = Exclude<WallView, 'archived'>;
+
+/** The agents that light up on the line while the other rows are dimmed: all with one mark, or these ids. */
+export type LitGroup = LineMark | readonly string[];
 
 export const HIGHLIGHT_MS = 6000;
 
@@ -29,6 +34,10 @@ interface WallState {
   searchFocusPending: boolean;
   focusedId: string | null;
   highlighted: Record<string, true>;
+  /** What the pointer or the keyboard is on (a status chip). It lights up before `pinned`. */
+  pointed: LitGroup | null;
+  /** The status chip a click keeps lit. */
+  pinned: ChipMark | null;
   compactFor: string | null;
   setView(view: WallView): void;
   /** Leave Archived for the live view the person last used; the Line and Tiles stay as they are. */
@@ -41,6 +50,10 @@ interface WallState {
   /** Highlight tiles (new agents from Spawn); the first one gets focus. Clears after HIGHLIGHT_MS. */
   highlight(ids: string[]): void;
   clearHighlight(): void;
+  point(group: LitGroup): void;
+  /** The pointer or the focus left `group`; nothing happens when another group is pointed at by now. */
+  unpoint(group: LitGroup): void;
+  pin(mark: ChipMark | null): void;
   openCompact(agentId: string): void;
   closeCompact(): void;
 }
@@ -59,6 +72,8 @@ export const useWall = create<WallState>()((set, get) => ({
   searchFocusPending: false,
   focusedId: null,
   highlighted: {},
+  pointed: null,
+  pinned: null,
   compactFor: null,
   setView: (view) => set((s) => (s.view === view ? s : { view, lastLive: liveView(s), focusedId: null })),
   showLive: () => get().setView(liveView(get())),
@@ -73,9 +88,19 @@ export const useWall = create<WallState>()((set, get) => ({
     highlightTimer = setTimeout(() => set({ highlighted: {} }), HIGHLIGHT_MS);
   },
   clearHighlight: () => set({ highlighted: {} }),
+  point: (pointed) => set({ pointed }),
+  unpoint: (group) => set((s) => (s.pointed === group ? { pointed: null } : s)),
+  pin: (pinned) => set({ pinned }),
   openCompact: (compactFor) => set({ compactFor }),
   closeCompact: () => set({ compactFor: null }),
 }));
+
+/** Whether an agent's row is lit or dimmed; undefined while no group is lit. */
+export function rowLight(s: Pick<WallState, 'pointed' | 'pinned'>, agentId: string, mark: LineMark): RowLight | undefined {
+  const group = s.pointed ?? s.pinned;
+  if (group === null) return undefined;
+  return (typeof group === 'string' ? group === mark : group.includes(agentId)) ? 'lit' : 'dimmed';
+}
 
 /** Non-hook helper for Spawn: highlight the new tiles on the Wall. */
 export function highlightTiles(ids: string[]): void {

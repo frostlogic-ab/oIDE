@@ -114,21 +114,28 @@ export function lineStepOf(a: AgentSummary): LineStep | undefined {
 
 /** A status chip inside a step: the agents with this mark, and the words after their number. */
 export interface LinePart {
-  mark: LineMark;
+  mark: ChipMark;
   label: (n: number) => string;
+  /** The label where there is less room. */
+  short: (n: number) => string;
 }
+
+/** The marks that have a chip. */
+export type ChipMark = Exclude<LineMark, 'queued' | 'ready' | 'landed'>;
+
+const questions = (n: number): string => (n === 1 ? 'question' : 'questions');
 
 const PARTS: Partial<Record<LineStep, readonly LinePart[]>> = {
   working: [
-    { mark: 'running', label: () => 'running' },
-    { mark: 'failing', label: () => 'failing checks' },
-    { mark: 'permission', label: (n) => (n === 1 ? 'needs permission' : 'need permission') },
-    { mark: 'question', label: (n) => (n === 1 ? 'question' : 'questions') },
-    { mark: 'stopped', label: () => 'stopped' },
+    { mark: 'running', label: () => 'running', short: () => 'running' },
+    { mark: 'failing', label: () => 'failing checks', short: () => 'failing' },
+    { mark: 'permission', label: (n) => (n === 1 ? 'needs permission' : 'need permission'), short: () => 'permission' },
+    { mark: 'question', label: questions, short: questions },
+    { mark: 'stopped', label: () => 'stopped', short: () => 'stopped' },
   ],
   checking: [
-    { mark: 'checks', label: () => 'in checks' },
-    { mark: 'review', label: () => 'in review' },
+    { mark: 'checks', label: () => 'in checks', short: () => 'checks' },
+    { mark: 'review', label: () => 'in review', short: () => 'review' },
   ],
 };
 

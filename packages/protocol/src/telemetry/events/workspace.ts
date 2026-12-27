@@ -65,6 +65,11 @@ export const WORKSPACE_EVENTS = {
     question: 'Which view of the Agents screen do people pick (the Line, the tiles or Archived), and do they stay on the Line or go back to the tiles?',
     props: z.object({ view: z.enum(['line', 'tiles', 'archived']) }),
   }),
+  wall_line_chip_pinned: def({
+    from: 'renderer',
+    question: 'Do people pin a status chip on the river of the Line to see which agents it counts, and which status do they look for?',
+    props: z.object({ chip: z.enum(['running', 'failing', 'permission', 'question', 'stopped', 'checks', 'review']) }),
+  }),
   notifications_snoozed: def({
     from: 'renderer',
     question: 'Do people use Do not disturb for agent notifications, and for how long?',

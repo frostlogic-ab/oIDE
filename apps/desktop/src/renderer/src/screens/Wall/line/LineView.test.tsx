@@ -40,7 +40,8 @@ const update = (title: string, patch: Partial<AgentSummary>) => act(() => useAge
 const column = (name: string) => screen.getByRole('region', { name });
 const rowsIn = (name: string) => within(column(name)).queryAllByRole('button');
 const titles = (name: string) => rowsIn(name).map((r) => r.textContent);
-const count = (name: string) => within(column(name)).getByTestId('line-count').textContent;
+/** The number of a step on the river, above its column. */
+const count = (name: string) => screen.getByTestId(`count-${column(name).dataset.step}`).textContent;
 const row = (title: string) => screen.getByRole('button', { name: new RegExp(`^${title}: `) });
 const focusedTitle = () => document.activeElement?.textContent;
 const tip = (el: HTMLElement) => document.getElementById(el.getAttribute('aria-describedby')!)!;
@@ -56,7 +57,7 @@ beforeEach(() => {
   useProjects.setState({ list: projects, loaded: true });
   useSettings.setState({ settings });
   useScope.setState({ scope: 'all' });
-  useWall.setState({ view: 'line', lastLive: 'line', filter: 'all', query: '', searchFocusPending: false, focusedId: null, highlighted: {}, compactFor: null });
+  useWall.setState({ view: 'line', lastLive: 'line', filter: 'all', query: '', searchFocusPending: false, focusedId: null, highlighted: {}, pointed: null, pinned: null, compactFor: null });
   useRouter.setState({ route: { screen: 'wall', params: {} }, back: [], forward: [] });
   detach = keymap.attach(window);
 });
@@ -79,7 +80,7 @@ describe('The line: columns', () => {
     for (const [step, name] of Object.entries(HEADING)) {
       const expected = sample.filter((a) => lineMarkOf(a)?.step === step);
       expect(new Set(titles(name)), name).toEqual(new Set(expected.map((a) => a.title)));
-      expect(count(name), name).toBe(`${expected.length} agents`);
+      expect(count(name), name).toBe(String(expected.length));
     }
     expect(titles('Working').slice(0, 5)).toEqual(['Address autocomplete', 'Partition the events table', 'Order summary panel', 'Coupon field', 'Shortcut for new card']);
   });
@@ -91,7 +92,7 @@ describe('The line: columns', () => {
     update('Retry a stalled upload', { status: 'ready-for-review', verification: { state: 'checking', round: 0, maxRounds: 3, checks: 'running', reviewer: 'off', startedAt: 1 } });
     expect(titles('Working')).not.toContain('Retry a stalled upload');
     expect(titles('Checking')).toContain('Retry a stalled upload');
-    expect(count('Checking')).toBe(`${checking + 1} agents`);
+    expect(count('Checking')).toBe(String(checking + 1));
     expect(focusedTitle()).toBe('Retry a stalled upload');
   });
 
@@ -126,9 +127,9 @@ describe('The line: bar', () => {
     render(<WallScreen />);
     search('tests');
     expect(titles('Queued')).toEqual(['Checkout end-to-end tests']);
-    expect(count('Queued')).toBe('1 agent');
+    expect(count('Queued')).toBe('1');
     expect(titles('Working')).toEqual([]);
-    expect(count('Working')).toBe('0 agents');
+    expect(count('Working')).toBe('0');
     search('zzz');
     expect(screen.getByRole('status').textContent).toContain('No agents match “zzz”');
     fireEvent.click(screen.getByRole('button', { name: 'Clear search' }));
@@ -176,7 +177,7 @@ describe('The line: what landed and how long steps take', () => {
     past.landed = lineLanded().slice(0, 2);
     await renderLine();
     expect(titles('Landed today')).toEqual(['Fix the tray icon on Linux', 'Shorter tile titles']);
-    expect(count('Landed today')).toBe('2 agents');
+    expect(count('Landed today')).toBe('2');
     // Two landings say nothing about a pace.
     expect(help('Landed today')).toBeUndefined();
     act(() => row('Order summary panel').focus());
@@ -242,7 +243,7 @@ describe('The line: what landed and how long steps take', () => {
     expect(sentence()).toBeUndefined();
     expect(titles('Queued')).toHaveLength(4);
     // Without an answer the column cannot claim that nothing landed.
-    expect(column('Landed today').textContent).toBe(answer.landed ? 'Landed today0 agents' : 'Landed today');
+    expect(count('Landed today')).toBe(answer.landed ? '0' : '');
   });
 });
 
