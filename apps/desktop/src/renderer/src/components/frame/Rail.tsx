@@ -10,7 +10,7 @@ import { OnceTip } from '../OnceTip';
 /** The first-launch tip waits this long, so the window settles (and a first-run dialog can open first). */
 export const SETTINGS_TIP_DELAY_MS = 1500;
 
-/** 56px activity rail. 40px items, radius 10; selected = `selected` bg, accent icon, aria-current. */
+/** 56px activity rail (a phone has PhoneNav.tsx). 40px items, radius 10; selected = `selected` bg, accent icon, aria-current. */
 export function Rail({ active }: { active: RailItemId }) {
   const route = useRouter((s) => s.route);
   const current = route.screen === 'extension' ? route.params : undefined;
@@ -49,12 +49,8 @@ export function Rail({ active }: { active: RailItemId }) {
   );
 }
 
-/**
- * Artifacts, marked while an artifact agent waits for a permission or an answer: artifact agents are
- * not on the Wall (ADR 0017, amendment 2026-12-07), so this is where the person sees one blocks. Then a
- * click opens the (oldest) waiting agent's artifact with that conversation and its prompt in the Agent panel.
- */
-function ArtifactsRailButton({ item, active }: { item: RailItem; active: boolean }) {
+/** How many artifact agents wait, the item's name with that in it, and what a press does then; `open` is undefined while none waits. */
+export function useArtifactsWaiting(item: RailItem): { waiting: number; label: string; open: (() => void) | undefined } {
   const waiting = useArtifactAgentsWaiting();
   const first = useAgents((s) => {
     for (const id of s.order) {
@@ -63,19 +59,32 @@ function ArtifactsRailButton({ item, active }: { item: RailItem; active: boolean
     }
     return undefined;
   });
-  const label = waiting ? `${item.label}: ${waiting === 1 ? 'an artifact agent needs you' : `${waiting} artifact agents need you`}` : item.label;
+  return {
+    waiting,
+    label: waiting ? `${item.label}: ${waiting === 1 ? 'an artifact agent needs you' : `${waiting} artifact agents need you`}` : item.label,
+    open: first?.artifactId ? () => openArtifactAgent(first.artifactId!, first.id) : undefined,
+  };
+}
+
+export function WaitingBadge({ count, className }: { count: number; className: string }) {
+  if (!count) return null;
   return (
-    <RailButton
-      item={item}
-      active={active}
-      label={label}
-      onClick={first?.artifactId ? () => openArtifactAgent(first.artifactId!, first.id) : undefined}
-    >
-      {waiting > 0 && (
-        <span aria-hidden="true" data-testid="rail-artifacts-needs" className="absolute top-0.5 right-0.5 min-w-4 h-4 px-1 box-border rounded-full bg-warn text-ground text-[10px] leading-4 font-semibold text-center">
-          {waiting}
-        </span>
-      )}
+    <span aria-hidden="true" data-testid="rail-artifacts-needs" className={cn('absolute min-w-4 h-4 px-1 box-border rounded-full bg-warn text-ground text-[10px] leading-4 font-semibold text-center', className)}>
+      {count}
+    </span>
+  );
+}
+
+/**
+ * Artifacts, marked while an artifact agent waits for a permission or an answer: artifact agents are
+ * not on the Wall (ADR 0017, amendment 2026-12-07), so this is where the person sees one blocks. Then a
+ * click opens the (oldest) waiting agent's artifact with that conversation and its prompt in the Agent panel.
+ */
+function ArtifactsRailButton({ item, active }: { item: RailItem; active: boolean }) {
+  const { waiting, label, open } = useArtifactsWaiting(item);
+  return (
+    <RailButton item={item} active={active} label={label} onClick={open}>
+      <WaitingBadge count={waiting} className="top-0.5 right-0.5" />
     </RailButton>
   );
 }

@@ -16,6 +16,36 @@ Do not mix them up: a tablet has a finger and a wide window, a narrow desktop wi
 them equal). Prefer a variant; use `usePhone()` only where a phone renders something else. Without either, nothing
 may change: with a mouse at 1280px every size stays as it is on the canvas.
 
+## The frame
+
+On a phone `AppFrame` has no rail and no status bar. From top to bottom: the top bar, the screen, and `PhoneNav`
+(`renderer/src/components/frame/PhoneNav.tsx`).
+
+- **The bottom bar**: Agents, Artifacts (with its count of waiting artifact agents), Source control, Autopilot and **More**, 56px high.
+  More opens a sheet with Files, Marketplace, Settings and every full-screen extension panel by name, then Status. The current
+  screen has `aria-current="page"`, on the bar or in More; More itself then has `aria-current="true"`. A new item of the rail
+  (`RAIL_TOP`, `RAIL_BOTTOM` in `screens/registry.tsx`) is on the bar unless `IN_MORE` lists it: there is no room for a sixth.
+- **Status** (`StatusSheet.tsx`) is the status bar: the same parts from the same hooks (`useStatusData`, `useCliEntries`,
+  `useAutopilotLine`, `useLandingLine`, `useGateBatchLine`), with what the bar keeps in tooltips and popovers as text. Something
+  new in the status bar goes into both. `useStatusNeeds()` says what there needs the person (a CLI signed out or at its limit, a
+  rate limit, Autopilot or Landing that waits for them): the dot on More, and the words beside Status. A pause is no need.
+- **A minimized Spawn draft** is a chip above the bar (`SpawnDockTab.tsx`).
+- **With the on-screen keyboard open, bar and chip are gone** (`useKeyboardOpen()` in `lib/viewport.ts`). No browser says that the
+  keyboard is open: it is when a field has the focus and the window is at least 120px lower than it was at this width. It follows the
+  height, not the focus, so nothing moves under a finger that leaves a field.
+- **Safe area**: without `viewport-fit=cover` the browser keeps the whole page inside it. The bar also pads itself with
+  `env(safe-area-inset-bottom)`, for a page that may use it.
+- **Lines at the bottom** (toasts, the connection banner, the voice lines) stand in one column, `BottomLines.tsx`, full width and
+  8px from the edges, above `--frame-bottom` (the measured height of bar and chip) and `--toast-lift` (what a screen has at its own
+  lower edge). A new line goes into `BottomLines`, never `fixed` at a place of its own: on a phone it would lie over the bar.
+- **The top bar**: the command bar is an icon, the project scope a native select as wide as the chosen name. The select gives way
+  first, then the title; the actions slot scrolls. Every button there is 44px, and a screen's action with a text needs an icon
+  form at 360px (Files' Terminal).
+- **The command bar** has the full width, Close in place of `Esc`, no key hints, and ends above the keyboard. Back closes it.
+
+`PhoneSheet.tsx` is the sheet of More and Status: as high as its content, on the bottom bar. A screen's own panel uses the sheet
+below, which has the whole screen area.
+
 ## Fields and buttons
 
 - **44px for a finger.** Every kit control is at least 44px high on `touch:` (`touch:min-h-11`). A minimum beats the
@@ -54,7 +84,7 @@ width, 8px from the edges, whatever its `width` or its minimum size. Sketch cove
 ## Side panels are sheets
 
 A panel (`ResizableAside`) has a minimum width that a phone does not have. With its `sheet` prop it is, on a phone only, a sheet
-over the screen area (between top bar, navigation and status bar): full width, a title, a 44px Close, its own scrolling, no
+over the screen area (between the top bar and the bottom bar): full width, a title, a 44px Close, its own scrolling, no
 resize handle. Closed, it is hidden and stays mounted. Without the prop the panel is what it always was. The Marketplace's
 details are the example:
 
@@ -126,6 +156,7 @@ mobile viewport. `apps/desktop/e2e/phone.ts` has:
   not scroll to it.
 - `expectFieldText(pageOrBox)`: every visible field has text of 16px or more. Call it on each form your card touches.
 - `expectFingerSize(control)`: 44px high, or a hit area of that height.
+- `goToScreen(page, name)`: opens a screen from the bottom bar or from More, whichever has it (from the rail in a wide window).
 - `touch(page, at, { path, holdMs })`: a real finger: tap, scroll or long press. `locator.tap()` is enough for a tap.
 
 For the keyboard, make the window 390 × 420 (`page.setViewportSize`): that is Chrome's behaviour. Safari's is covered by
@@ -137,6 +168,8 @@ need their own `--output`.
 
 `phone-controls.spec.ts` covers the shared parts, and their desktop sizes with a mouse. From `apps/desktop`, after
 `pnpm run build:web`: `pnpm exec playwright test e2e/phone-controls.spec.ts`.
+`phone-frame.spec.ts` covers the frame: the bottom bar, More, Status, the top bar with long names, the command bar, the Spawn chip,
+toasts and the banner.
 `phone-sheets.spec.ts` covers sheets and Back on the Marketplace's details, and that panel at 1280px.
 `phone-source-control.spec.ts` covers [Source control](screen-source-control.md#on-a-phone), `phone-review.spec.ts`
 [Review](screen-review.md#on-a-phone).

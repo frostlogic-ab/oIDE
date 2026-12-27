@@ -413,11 +413,12 @@ export default function FilesScreen() {
   return (
     <>
       <HeaderSlot name="actions">
-        <Button variant="secondary" size={28} icon="search" aria-pressed={searchOpen} aria-keyshortcuts="Control+Shift+F Meta+Shift+F" onClick={() => showSearch({ toggle: true })} kbd={searchKey || undefined}>
+        {/* A phone's top bar has no room for a second magnifier: Search in files is in the tree's header there. */}
+        <Button variant="secondary" size={28} icon="search" className="phone:hidden" aria-pressed={searchOpen} aria-keyshortcuts="Control+Shift+F Meta+Shift+F" onClick={() => showSearch({ toggle: true })} kbd={searchKey || undefined}>
           Search
         </Button>
-        <Button variant="secondary" size={28} icon="terminal" aria-pressed={terminalOpen} aria-keyshortcuts="Control+`" disabled={!termHome && !terminalOpen} title={!termHome && !terminalOpen ? 'Add or open a project to start a terminal in it' : undefined} onClick={toggleTerminal} kbd={terminalKey || undefined}>
-          Terminal
+        <Button variant="secondary" size={28} icon="terminal" aria-pressed={terminalOpen} aria-keyshortcuts="Control+`" disabled={!termHome && !terminalOpen} title={!termHome && !terminalOpen ? 'Add or open a project to start a terminal in it' : undefined} onClick={toggleTerminal} aria-label="Terminal" className="phone:[&>kbd]:hidden phone:min-w-10" kbd={terminalKey || undefined}>
+          <span className="phone:hidden">Terminal</span>
         </Button>
       </HeaderSlot>
       {searchOpen ? (
