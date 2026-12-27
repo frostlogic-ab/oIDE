@@ -86,7 +86,9 @@ describe('Focus on an archived agent', () => {
     expect(within(list).queryAllByRole('heading')).toEqual([]);
     expect(screen.getByText('4f9c2a1')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'View pull request #42 (merged)' })).toBeTruthy();
-    expect(screen.getByText(/This agent is archived; its transcript is read-only/)).toBeTruthy();
+    expect(screen.getByText('Its worktree was deleted, so it cannot be resumed.')).toBeTruthy();
+    // The message field stays and says why it takes no message.
+    expect((screen.getByPlaceholderText('Merged. This session is read-only.') as HTMLTextAreaElement).disabled).toBe(true);
     expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
     expect(screen.queryByPlaceholderText(/Steer this agent/)).toBeNull();
     // The transcript comes from the database (jsdom has no layout, so the virtualized rows are not drawn here).

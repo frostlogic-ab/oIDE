@@ -148,6 +148,8 @@ export interface ToastView {
   scope: string;
   /** The agent's project, when the agent is known. */
   projectId?: string;
+  /** The Agents screen shows the tiles. The line and Archived do not show an agent's prompt. */
+  tiles?: boolean;
   /** Set for an artifact agent: its prompt shows only in that artifact's Agent panel, never on the Wall. */
   artifactId?: string;
   /** Set for the orchestrator only (ADR 0059): whether its panel is open or pinned, the one place its prompt shows. */
@@ -163,8 +165,9 @@ export function artifactReportOnScreen(artifactId: string | undefined, v: Pick<T
 }
 
 /**
- * True when the agent's permission prompt is already on screen: its tile on the Wall (in scope) or
+ * True when the agent's permission prompt is already on screen: its tile on the Agents screen (in scope) or
  * its own Focus view. A toast would only repeat it, and at small sizes it covered the tile's buttons.
+ * A row of the line has only a mark, and its answer card says how many ask, not who: there the toast shows.
  * An artifact agent's prompt is in its artifact's Agent panel only (it has no tile), and the orchestrator's in its
  * own panel only, whatever the screen.
  */
@@ -172,7 +175,7 @@ export function promptOnScreen(agentId: string, v: ToastView): boolean {
   if (v.orchestratorPanel !== undefined) return v.orchestratorPanel;
   if (v.route.screen === 'focus') return v.route.params?.agentId === agentId;
   if (v.artifactId !== undefined) return artifactReportOnScreen(v.artifactId, v);
-  if (v.route.screen === 'wall') return v.scope === 'all' || (v.projectId !== undefined && v.scope === v.projectId);
+  if (v.route.screen === 'wall') return !!v.tiles && (v.scope === 'all' || (v.projectId !== undefined && v.scope === v.projectId));
   return false;
 }
 

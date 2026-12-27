@@ -1,7 +1,9 @@
 import { Button, Icon, IconButton, cn } from '@oide/ui';
-import { formatModelSize, type VoiceSetupStatus } from '@oide/protocol';
+import { formatModelSize, VOICE_PRESS_LINES, type VoiceSetupStatus } from '@oide/protocol';
 import { comboLabel, keymap } from '../../lib/keymap';
+import { microphoneNeedsHttps } from '../../lib/voice/microphone';
 import { useVoiceSetup } from '../../lib/voice/voiceSetup';
+import { isWebMode } from '../../lib/web/bridge';
 import { useSettings } from '../../stores/settings';
 
 /**
@@ -17,6 +19,10 @@ export interface VoiceSetupLineProps {
   offer: boolean;
   /** The push-to-talk shortcut's label ("Ctrl Space"), for the ready line. */
   shortcut: string;
+  /** Web mode: the models go to the oIDE server, which turns speech into text. */
+  web?: boolean;
+  /** This page may not use the microphone (web mode on a plain HTTP address): the ready line says so. */
+  needsHttps?: boolean;
   onSetUp(): void;
   onNotNow(): void;
   onCancel(): void;
@@ -43,6 +49,8 @@ export function VoiceSetupLine({
   status,
   offer,
   shortcut,
+  web = false,
+  needsHttps = false,
   onSetUp,
   onNotNow,
   onCancel,
@@ -96,7 +104,7 @@ export function VoiceSetupLine({
       return (
         <div role="status" aria-label="Voice setup" className={cn(box, 'border-line-2 bg-card')}>
           <Icon name="check" size={14} className="shrink-0 text-ok" />
-          <span className="min-w-0 flex-1">Voice is ready. Hold {shortcut} to talk.</span>
+          <span className="min-w-0 flex-1">Voice is ready. {needsHttps ? VOICE_PRESS_LINES['mic-needs-https'] : `Hold ${shortcut} to talk.`}</span>
           <IconButton
             icon="close"
             size={28}
@@ -117,7 +125,8 @@ export function VoiceSetupLine({
               : status.tts.installed
                 ? 'speech recognition'
                 : 'speech recognition and speech'}
-            , about {formatModelSize(status.bytes)}, downloaded once. Typing works now.
+            , about {formatModelSize(status.bytes)}, downloaded once{web && ' to your oIDE server'}.
+            {web && ' What you say is turned into text there and is not stored.'} Typing works now.
           </span>
           <Button variant="secondary" onClick={onNotNow}>
             Not now
@@ -136,11 +145,14 @@ export function VoiceSetupHost({ offer, className }: { offer: boolean; className
   const pushToTalk = useSettings((s) => s.settings?.orchestrator.pushToTalk ?? 'Ctrl+Space');
   if (!status) return null;
   const v = useVoiceSetup.getState();
+  const web = isWebMode();
   return (
     <VoiceSetupLine
       status={status}
       offer={offer}
       shortcut={comboLabel(pushToTalk, keymap.mac)}
+      web={web}
+      needsHttps={web && microphoneNeedsHttps()}
       onSetUp={() => void v.start()}
       onNotNow={() => void v.dismiss('offer')}
       onCancel={() => void v.cancel()}

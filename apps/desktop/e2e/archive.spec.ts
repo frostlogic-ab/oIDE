@@ -4,7 +4,7 @@ import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
-import { FAKE_CLAUDE, launchApp, type LaunchedApp } from './app';
+import { FAKE_CLAUDE, launchApp, openTiles, type LaunchedApp } from './app';
 
 /**
  * 2026-11-25: a live agent vanished from the Wall after the window reloaded. Reloading the window
@@ -45,6 +45,7 @@ test('reloading the window rehydrates every tile, including a live working agent
   const invoke = invokeIn(page);
   await invoke('settings.update', { patch: { claude: { extraFlags: '--fake-scenario basic' } } });
   const project = (await invoke('projects.open', { path: repo })) as { id: string };
+  await openTiles(page);
   // One agent stays at work (waiting on its permission prompt), one finishes its turn.
   const [working] = (await invoke('agents.spawn', { projectId: project.id, title: 'Live worker', goal: 'Run the tests [fake-scenario:permission]', mode: 'acceptEdits', strategy: { kind: 'single', lead: { model: 'sonnet' } } })) as Array<{ id: string }>;
   const [idle] = (await invoke('agents.spawn', { projectId: project.id, title: 'Idle helper', goal: 'Say hi', mode: 'acceptEdits', strategy: { kind: 'single', lead: { model: 'sonnet' } } })) as Array<{ id: string }>;

@@ -60,10 +60,12 @@ export interface VoiceInSetupDeps {
    * installed, and no model loads. Everything else (the microphone, sessions, the activity detector, sending) is real.
    */
   scriptedStt?: string;
-  /** False in web mode. */
   available: boolean;
   fetch?: typeof fetch;
-  send(text: string): Promise<void>;
+  /** `tab`: the browser tab the person spoke in (web mode). */
+  send(text: string, tab?: string): Promise<void>;
+  /** Web mode: the connected browser tab used last. */
+  activeTab?(): BrowserTab | null;
   emit(e: VoiceEvent): void;
   track?(name: 'voice_utterance', props: { trigger: string; outcome: VoiceOutcome; early: boolean; latency: LatencyBucket; length: LengthBucket }): void;
   trackDownload?(props: { model: OrchestratorSettings['sttModel']; outcome: DownloadOutcome; source: VoiceModelDownloadSource }): void;
@@ -78,6 +80,7 @@ export interface VoiceInSetupDeps {
   orchestratorBusy(): boolean;
   /** Notifications are paused (Do not disturb): the cloud voice says nothing aloud. */
   paused?(): boolean;
+  /** `realtime.event` when no window or tab holds the voice session (it gets them itself otherwise). */
   emitRealtime(e: RealtimeVoiceEvent): void;
   trackMode?(mode: OrchestratorVoiceMode): void;
   trackFallback?(props: { provider: OrchestratorRealtimeProvider; reason: RealtimeFallbackReason }): void;
@@ -121,6 +124,7 @@ export function createVoiceIn(d: VoiceInSetupDeps): VoiceInSetup {
     send: d.send,
     emit: d.emit,
     available: () => d.available,
+    ...(d.activeTab ? { activeTab: d.activeTab } : {}),
     realtime,
     ...(d.trackMode ? { trackMode: d.trackMode } : {}),
     ...(d.track ? { track: (p) => d.track!('voice_utterance', p) } : {}),
@@ -170,15 +174,15 @@ export interface VoiceOutSetup {
 export interface VoiceAvailability {
   /** The orchestrator speaks (voice out). */
   out: boolean;
-  /** The microphone, speech-to-text and the cloud realtime voice (voice in). */
+  /** The microphone and speech-to-text (voice in). */
   in: boolean;
   /** The one offer that downloads both models (voice setup): only where both parts run. */
   setup: boolean;
 }
 
-/** Web mode only speaks, for now: the browser's microphone does not reach the server. */
-export function voiceAvailability(web: boolean): VoiceAvailability {
-  return { out: true, in: !web, setup: !web };
+/** Every part runs on the desktop and on the web server alike. */
+export function voiceAvailability(): VoiceAvailability {
+  return { out: true, in: true, setup: true };
 }
 
 export interface VoiceOutSetupDeps {

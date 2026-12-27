@@ -115,7 +115,7 @@ export const APP_EVENTS = {
   perf_summary: def({
     from: 'renderer',
     question:
-      'Is the UI fast: IPC round trips, long tasks, memory, and Wall render time at a given number of agents?',
+      'Is the UI fast: IPC round trips, long tasks, memory, and render time of the Line or the tiles at a given number of agents?',
     props: z.object({
       window_min: z.number().int().min(1).max(1440),
       ipc_samples: SmallCount,
@@ -125,6 +125,7 @@ export const APP_EVENTS = {
       memory: MemoryBucket.optional(),
       wall_render_ms: Ms.optional(),
       wall_agents: CountBucket.optional(),
+      wall_view: z.enum(['line', 'tiles']).optional(),
     }),
   }),
 } as const;

@@ -1,0 +1,172 @@
+// @vitest-environment jsdom
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AgentSummary, LandingMode, MergePrediction, OideBridge } from '@oide/protocol';
+import { useGit } from '../screens/SourceControl/gitStore';
+import { useAgents } from '../stores/agents';
+import { useSettings } from '../stores/settings';
+import { useUi } from '../stores/ui';
+import { installFallbackBridge } from './bridge';
+import { canMergeFromLine, lineMergeBlock, mergeAgent, mergeFromLine, useLineMerges, type LineMergeBlock, type LineMergeFacts } from './mergeAgent';
+import { settings } from './mock/fixtures';
+import { lineAgents } from './mock/wall';
+
+const verified = lineAgents().find((a) => a.verification?.state === 'verified')!;
+const agent = (id: string, patch: Partial<AgentSummary> = {}): AgentSummary => ({ ...verified, id, title: id, branch: `oide/${id}`, projectId: 'oide', ...patch });
+const clean = (patch: Partial<MergePrediction> = {}): MergePrediction => ({
+  agentId: 'a', status: 'clean', target: { branch: 'main', sha: 'c0ffee1' }, branchSha: 'beef', files: [], binary: [], submodules: [], behind: 0, ahead: 1, canAsk: true, computedAt: 1, ...patch,
+});
+const facts = (patch: Partial<LineMergeFacts> = {}): LineMergeFacts => ({ landing: 'manual', prediction: clean(), configFiles: false, ...patch });
+
+describe('canMergeFromLine', () => {
+  it('says yes to verified work on its own branch that merges cleanly in a project that merges by hand', () => {
+    expect(canMergeFromLine(agent('A'), facts())).toBe(true);
+    expect(canMergeFromLine(agent('A', { pr: { number: 1, url: 'https://example.com/1', state: 'closed' } }), facts())).toBe(true);
+  });
+
+  const guarded = { count: 1, sample: [], submittedAt: 1 };
+  const pr = (state: 'open' | 'draft') => ({ pr: { number: 1, url: 'https://example.com/1', state } });
+  const NO: Array<[string, LineMergeBlock, Partial<AgentSummary>, Partial<LineMergeFacts>?]> = [
+    ['no gate result', 'not-verified', { verification: undefined }],
+    ['a gate still checking', 'not-verified', { verification: { ...verified.verification!, state: 'checking' } }],
+    ['an agent at work again', 'not-verified', { status: 'running' }],
+    ['guarded paths', 'needs-person', { needsPerson: guarded }],
+    ['a gate that ends with a person', 'needs-person', { verification: { ...verified.verification!, state: 'needs-person' } }],
+    ['the project folder', 'project-folder', { workIn: 'project-folder' }],
+    ['no branch', 'project-folder', { branch: undefined }],
+    ['work pushed elsewhere', 'pushed-elsewhere', { pushedTo: { remote: 'origin', branch: 'fix', at: 1 } }],
+    ['an open pull request', 'open-pr', pr('open')],
+    ['a draft pull request', 'open-pr', pr('draft')],
+    ['a pull request only Source control saw', 'open-pr', {}, { openPr: true }],
+    ['landing as pull requests', 'lands-another-way', {}, { landing: 'pull_request' }],
+    ['the merge queue', 'lands-another-way', {}, { landing: 'merge_main' }],
+    ['predicted conflicts', 'conflicts', {}, { prediction: clean({ status: 'conflicts', files: ['a.ts'] }) }],
+    ['no prediction yet', 'no-prediction', {}, { prediction: undefined }],
+    ['a git that cannot predict', 'no-prediction', {}, { prediction: clean({ status: 'unknown' }) }],
+    ['nothing to merge into', 'no-prediction', {}, { prediction: clean({ status: 'unavailable' }) }],
+    ['a detached main checkout', 'no-target', {}, { prediction: clean({ target: { sha: 'c0ffee1' } }) }],
+    ['no commits of its own', 'nothing-committed', {}, { prediction: clean({ ahead: 0 }) }],
+    ['files that configure agents, git or MCP', 'config-files', {}, { configFiles: true }],
+    ['files not read yet', 'config-files', {}, { configFiles: undefined }],
+  ];
+  it.each(NO)('says no to %s', (_, block, patch, more) => {
+    expect(lineMergeBlock(agent('A', patch), facts(more))).toBe(block);
+    expect(canMergeFromLine(agent('A', patch), facts(more))).toBe(false);
+  });
+});
+
+/** What git says about an agent, by command and id; the rest is clean. */
+let git: Record<string, unknown> = {};
+const calls: string[] = [];
+const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> => {
+  const { agentId } = input as { agentId?: string };
+  calls.push(agentId ? `${command} ${agentId}` : command);
+  const said = git[`${command} ${agentId}`] ?? git[command];
+  if (said instanceof Error) throw said;
+  if (typeof said === 'function') return said();
+  if (said) return said;
+  if (command === 'git.predictMerge') return clean({ agentId: agentId! });
+  if (command === 'git.diff') return [];
+  if (command === 'git.mergeLocal') {
+    useAgents.getState().remove(agentId!);
+    return { ok: true, conflicts: [] };
+  }
+  if (command === 'git.sync') return { branch: 'main', upstream: 'origin/main', ahead: 3, behind: 0, dirtyFiles: [] };
+  throw new Error(`[not_implemented] ${command}`);
+});
+installFallbackBridge({ invoke: invoke as unknown as OideBridge['invoke'], on: () => () => {}, platform: 'win32' });
+
+const landing = (mode: LandingMode) => useSettings.setState({ settings: { ...settings, agents: { ...settings.agents, landing: { ...settings.agents.landing, mode: { oide: mode } } } } });
+const merge = (...ids: string[]) => mergeFromLine({ projectId: 'oide', target: 'main' }, ids.map((id) => agent(id)));
+const toasts = () => useUi.getState().toasts;
+const merges = () => calls.filter((c) => c.startsWith('git.mergeLocal'));
+
+beforeEach(() => {
+  git = {};
+  calls.length = 0;
+  landing('manual');
+  useUi.setState({ toasts: [] });
+  useGit.setState({ byProject: {} });
+  useAgents.setState({ byId: Object.fromEntries(['A', 'B', 'C'].map((id) => [id, agent(id)])), order: ['A', 'B', 'C'], loaded: true });
+});
+
+describe('mergeAgent', () => {
+  it('gives conflicts and errors as results', async () => {
+    git = { 'git.mergeLocal A': { ok: false, conflicts: ['a.ts'] }, 'git.mergeLocal B': new Error('[git_failed] index.lock exists') };
+    expect(await mergeAgent('A')).toEqual({ status: 'conflicts', files: ['a.ts'] });
+    expect(await mergeAgent('B')).toEqual({ status: 'failed', why: 'index.lock exists' });
+    expect(await mergeAgent('C')).toEqual({ status: 'merged' });
+    expect(toasts()).toEqual([]);
+  });
+});
+
+describe('mergeFromLine', () => {
+  it('merges one after another, each after a new prediction; a conflict in the second leaves the first and third merged', async () => {
+    let atWork = 0;
+    const slowly = (id: string) => async () => {
+      expect(++atWork).toBe(1);
+      await new Promise((r) => setTimeout(r, 5));
+      atWork--;
+      return id === 'B' ? { ok: false, conflicts: ['src/total.ts'] } : { ok: true, conflicts: [] };
+    };
+    git = Object.fromEntries(['A', 'B', 'C'].map((id) => [`git.mergeLocal ${id}`, slowly(id)]));
+    await merge('A', 'B', 'C');
+    expect(calls.filter((c) => !c.startsWith('git.diff'))).toEqual(['git.predictMerge A', 'git.mergeLocal A', 'git.predictMerge B', 'git.mergeLocal B', 'git.predictMerge C', 'git.mergeLocal C', 'git.sync']);
+    expect(invoke).toHaveBeenCalledWith('git.mergeLocal', { agentId: 'A', unread: true });
+    expect(invoke).toHaveBeenCalledWith('git.predictMerge', { agentId: 'B', refresh: true, withMainStatus: false });
+    expect(toasts()).toMatchObject([{ message: '2 branches merged into main. B: It conflicts in src/total.ts.', level: 'warning', action: { label: 'Push main' } }]);
+  });
+
+  it('does not try a branch that the merge before it made conflict', async () => {
+    git = { 'git.predictMerge B': clean({ status: 'conflicts', files: ['src/total.ts'] }) };
+    await merge('A', 'B', 'C');
+    expect(merges()).toEqual(['git.mergeLocal A', 'git.mergeLocal C']);
+    expect(toasts()).toMatchObject([{ message: '2 branches merged into main. B: It would conflict in src/total.ts.', level: 'warning' }]);
+  });
+
+  it('goes on after an error, and says why', async () => {
+    git = { 'git.mergeLocal A': new Error('[git_failed] index.lock exists'), 'git.predictMerge B': new Error('[internal] git is gone') };
+    await merge('A', 'B', 'C');
+    expect(toasts()).toMatchObject([{ message: '1 branch merged into main. A: index.lock exists. B: git is gone.', level: 'error' }]);
+  });
+
+  it('asks everything again before each merge', async () => {
+    git = {
+      // While A merges, B goes back to work; C turns out to change a file that Review must show.
+      'git.mergeLocal A': () => {
+        useAgents.getState().applySummary(agent('B', { status: 'running' }));
+        return { ok: true, conflicts: [] };
+      },
+      'git.diff C': [{ path: '.mcp.json', sensitive: 'configures MCP servers' }],
+    };
+    await merge('A', 'B', 'C', 'Gone');
+    expect(merges()).toEqual(['git.mergeLocal A']);
+    expect(toasts()[0]!.message).toBe('1 branch merged into main. B: It is not verified now. C: It changes files that configure agents, git or MCP, so merge it in Review. Gone: It is not there any more.');
+  });
+
+  it('merges nothing when the project folder is on another branch than the person confirmed, or lands another way now', async () => {
+    git = { 'git.predictMerge': clean({ target: { branch: 'release', sha: 'c0ffee1' } }) };
+    await merge('A');
+    expect(toasts()).toMatchObject([{ message: 'No branch merged into main. A: The project folder is on release now.', level: 'warning' }]);
+    git = {};
+    landing('merge_main');
+    await merge('A');
+    expect(merges()).toEqual([]);
+  });
+
+  it('says what happened to uncommitted files, once, and offers Push only with an upstream', async () => {
+    const autoStash = { files: ['a.ts'], restored: false, note: 'Your changes to a.ts are in the stash.' };
+    git = { 'git.mergeLocal': { ok: true, conflicts: [], autoStash }, 'git.sync': { branch: 'main', ahead: 2, behind: 0, dirtyFiles: [] } };
+    await merge('A', 'B');
+    expect(toasts()).toMatchObject([{ message: '2 branches merged into main. Your changes to a.ts are in the stash.', level: 'warning' }]);
+    expect(toasts()[0]!.action).toBeUndefined();
+  });
+
+  it('runs once per project at a time', async () => {
+    const first = merge('A');
+    expect(useLineMerges.getState().running).toEqual({ oide: true });
+    await merge('A', 'B');
+    await first;
+    expect(merges()).toEqual(['git.mergeLocal A']);
+    expect(useLineMerges.getState().running).toEqual({});
+  });
+});

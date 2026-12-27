@@ -124,6 +124,12 @@ export function frameCsp(csp: string): string {
   return `${sandboxed}; frame-ancestors 'self'`;
 }
 
+/** The person typed to the orchestrator or pressed to talk (the wake word starts on its own, so it is no use of the tab). */
+function asksOrchestrator(request: unknown): boolean {
+  const { command, input } = (request ?? {}) as { command?: unknown; input?: { trigger?: unknown } | null };
+  return command === 'orchestrator.send' || (command === 'voice.open' && !!input && input.trigger !== 'wake');
+}
+
 /** The commands whose output carries an `oide-artifact://` or `oide-ext://` frame URL. */
 const FRAME_URL_COMMANDS = new Set(['artifacts.previewUrl', 'extensions.uiUrl']);
 
@@ -376,7 +382,7 @@ export function createWebServer(o: WebServerOptions): WebServer {
     }
     const tab = tabId(req.headers['x-oide-tab']);
     // Asking the orchestrator is a use: a tab reports its input only every few seconds.
-    if (tab && (request as { command?: unknown } | null)?.command === 'orchestrator.send') tabUsed(tab);
+    if (tab && asksOrchestrator(request)) tabUsed(tab);
     const result = await o.router.dispatch(request, { senderId: 1, frameUrl: 'oide-web:', ...(tab ? { tab } : {}) });
     const command = request && typeof request === 'object' ? (request as { command?: unknown }).command : undefined;
     json(res, 200, result.ok ? { ok: true, value: webOutput(command, result.value, frameKey) } : result);

@@ -119,7 +119,8 @@ fails, both sides are rebuilt from the hunks with blank padding so line numbers 
   **Push <target>** (`runSync(projectId, 'Push')`: a diverged or rejected push leads to the
   rebase-or-merge dialog, see [screen-source-control](screen-source-control.md)). `git.mergeLocal`
   commits the worktree's pending files first and, like Push to PR, refuses that commit under a
-  working agent (2026-11-29).
+  working agent (2026-11-29). The call, its toast and the Push offer are in `lib/mergeAgent.ts`, shared with
+  [merging from the line](screen-wall.md#merging-from-the-line) (2026-12-27); the dialog and Ask to resolve are Review's own.
 - An agent that is no longer live (merged, discarded or archived, including a PR the watcher
   archived as merged) is looked up in the archive as Focus does (`useArchive` `byId`, then
   `fetchOne`; a spinner while it loads). Review then says "<title> was merged and archived" (or

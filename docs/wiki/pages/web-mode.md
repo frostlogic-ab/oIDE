@@ -53,7 +53,8 @@ network shares (and links or mapped drives that lead to one) are never browsed o
 Server environment: `OIDE_WEB_HOST` (default `127.0.0.1`), `OIDE_WEB_PORT` (8317), `OIDE_USER_DATA`
 (default `~/.oide-web`), `OIDE_WEB_BROWSE_ROOT`, `OIDE_WEB_START_PATH` (where pickers open),
 `OIDE_WEB_ALLOWED_HOSTS` (default on loopback: `localhost`, `127.0.0.1`, `[::1]` with the port),
-`OIDE_WEB_LANGUAGE_SERVERS`, `OIDE_WEB_APP_ROOT`, `OIDE_CLAUDE_PATH`, `OIDE_LOG_LEVEL`,
+`OIDE_WEB_LANGUAGE_SERVERS`, `OIDE_WEB_APP_ROOT`, `OIDE_CLAUDE_PATH`, `OIDE_AGY_PATH`, `OIDE_CODEX_PATH`
+(the CLIs' paths; they win over Settings), `OIDE_LOG_LEVEL`,
 `OIDE_WEB_CHROMIUM` (an absolute path to Chrome, Chromium or Edge, or `off`; default: the first usual
 install path that exists) and `OIDE_WEB_CHROMIUM_SANDBOX` (`off` adds `--no-sandbox`; default on).
 
@@ -88,8 +89,8 @@ Chromium (an AppArmor profile with `userns`, or Chrome's own `chrome-sandbox` se
 
 Whisper ([voice in](voice-in.md)) and Kokoro ([voice out](voice-out.md)) run on the server as they do on the desktop:
 each in its own helper process, so a crash of the native engine never stops the server and its agents. The orchestrator
-**speaks** in the browser ([voice out › Web mode](voice-out.md#web-mode)); **listening is still off** (every `voice.*` and
-`voiceSetup.*` command answers `unavailable` except its status), so nothing starts the speech helper yet.
+**speaks** in the browser ([voice out › Web mode](voice-out.md#web-mode)) and **listens** through its microphone
+([below](#the-microphone)).
 
 - `server/platform.ts` sets `forkStt` and `forkTts` to `nodeSttHelper` / `nodeTtsHelper`: `child_process.fork`
   (`main/voice/node-helper.ts`) of `out/server/stt-worker.js` and `tts-worker.js`, the same worker sources as on the
@@ -102,8 +103,23 @@ each in its own helper process, so a crash of the native engine never stops the 
   Runtime; it needs glibc and `libstdc++`, which the slim Debian image has, so nothing is added with apt.
 - Where the engine cannot load, only voice fails, with one line that says why (`loadSherpa`): *The speech engine
   (sherpa-onnx) does not load on linux-x64: Cannot find module 'sherpa-onnx-linux-x64'*.
-- The models download into `<userData>/voice`, in the `oide-home` volume: the voice (about 155 MB) from Settings ›
-  Orchestrator or the offer on the first reply that could not be spoken.
+- The models download into `<userData>/voice`, in the `oide-home` volume: both with one Set up voice (about 315 MB), or each
+  from Settings › Orchestrator or its first-use offer.
+
+## The microphone
+
+The person holds or taps the shortcut or the orchestrator button, or says "Hey oIDE", as on the desktop; the browser records and
+the server turns it into text. How it works, and what happens on a bad connection: [voice in › Web mode](voice-in.md#web-mode).
+
+- **It needs HTTPS or localhost.** Browsers give no microphone to any other page. On `http://my-server:8080` a press and Settings
+  say "The browser allows the microphone only over HTTPS or on localhost."; typing and spoken replies still work. Put a
+  proxy with a certificate in front of `web`, or reach it as localhost through an SSH tunnel (`ssh -L 8080:localhost:8080
+  my-server`). Steps: [the guide](../../site/guide/run-on-a-server.md#use-the-microphone-https).
+- **Permission** is the browser's own, per site. A refused one is changed in the browser's site settings.
+- **One microphone per server.** A press in another tab, also another person's, takes over. The wake word listens only in the
+  tab used last; while it is on, that tab streams the microphone to the server all the time (32 KB a second, a third more as
+  base64).
+- **Nothing is stored**: the audio is in the server's memory until it is text.
 
 ## How it works
 
@@ -128,8 +144,8 @@ each in its own helper process, so a crash of the native engine never stops the 
   `ctx.emit` reaches every tab; `ctx.emitActive` (events for one window) reaches only that tab and returns false when
   none is connected. `ctx.activeTab(prefer?)` gives that tab, or the one with the id `prefer` while connected, to keep (`BrowserTab`: its id, its own `emit`, `onGone`), one object per
   open stream, for what must stay in one tab: the orchestrator's [drive](orchestrator.md#drive-or-background) and each [spoken line](voice-out.md#web-mode). Each command
-  carries its tab's id too (`x-oide-tab` on `/_oide/invoke`, `InvokeMeta.tab`), and `orchestrator.send` counts as a use of
-  the tab. A tab that connects again while its old stream still looks open ends the old one. `ctx.hasWindow()` is true while a tab is connected; `ctx.getWindow()` is always null here.
+  carries its tab's id too (`x-oide-tab` on `/_oide/invoke`, `InvokeMeta.tab`), and `orchestrator.send` and a press to talk
+  (`voice.open`, not the wake word's) count as a use of the tab. A tab that connects again while its old stream still looks open ends the old one. `ctx.hasWindow()` is true while a tab is connected; `ctx.getWindow()` is always null here.
 - `server/dialogs.ts` (`WebDialogBroker`): `web.dialog` to every tab, first valid `web.dialogAnswer`
   wins, `web.dialogClosed` to the rest. No tab, 15 minutes without an answer, or quitting = Cancel.
   `setConfirmOverride` routes every `confirmNative` (already sanitized, SEC-31) through it.
@@ -148,11 +164,59 @@ each in its own helper process, so a crash of the native engine never stops the 
   returns, and, when the browser closed the stream for good (a restart changes the token; a proxy
   error), polls `/_oide/health` every 2 s and then says "The oIDE server restarted" with Reload (a 401
   counts too: the reload asks for the password). `onWebResumed` runs when a dropped stream is back.
-- The [orchestrator](orchestrator.md#web-mode) runs on the server, one for all tabs: you type, and it [speaks its replies](voice-out.md#web-mode). `server/index.ts` makes the
+- The [orchestrator](orchestrator.md#web-mode) runs on the server, one for all tabs: you type or [talk](#the-microphone), and it [speaks its replies](voice-out.md#web-mode). `server/index.ts` makes the
   router and sets `ctx.invoke` before the services, as it can start inside `createCoreServices`. When a dropped stream is
   back, its status, plans and thread are loaded again, so a missed reply shows without a reload. Drive mode moves only the
   tab the person asked in, and only input there pauses it; closing that tab ends the drive. Anyone who passes the
   proxy can use it, including its Bypass all permissions.
+
+## End-to-end tests
+
+`launchWebApp()` (`apps/desktop/e2e/web-app.ts`) is the web counterpart of `launchApp`
+([testing](testing.md#e2e-playwright-for-electron-appsdesktope2e)): it runs the built server in plain Node and opens
+its page in a real browser. From `apps/desktop`:
+
+```sh
+pnpm run build:web          # `build` makes no out/server
+pnpm exec playwright test e2e/web-orchestrator.spec.ts
+pnpm exec playwright test e2e/web-voice.spec.ts
+```
+
+- **Server**: `out/server/index.js` on a free loopback port with a temporary `OIDE_USER_DATA`, the fake Claude CLI, no
+  agy or Codex, no telemetry or npm lookups; `OIDE_WEB_*` of your shell is dropped. It counts as started once
+  `/_oide/health` answers; a server that ends first or takes over 60 s fails the test with its last output.
+- **Browser**: the machine's own Chrome, Chromium or Edge, headless (`findChromium`, as for the
+  [design export](#design-export); `OIDE_WEB_CHROMIUM` names another), so nothing is downloaded, in CI either.
+  `OIDE_E2E_HEADED=1` shows it. The page is handed over once its event stream is connected.
+- **What it returns**: `page`, `url`, `consoleErrors` (console errors and uncaught exceptions of every page),
+  `restart()` (closes the tab, stops the server, starts it on the same profile and opens a new tab) and `close()`
+  (stops the browser and the server and deletes the profile). Read `page` from the object each time: a restart replaces it.
+- **Stopping**: SIGTERM, and an error if the server has not ended after 20 s. Windows cannot send it, so there the
+  server and its children are ended at once: a restart there also covers a crash.
+- **Options**: extra environment for the server, `browserArgs`, `hosts` (more names the server answers to) and `openTab()` (a second tab).
+- Of the desktop app's `OIDE_E2E_*` switches only `OIDE_E2E_STT` works here (the scripted transcript, read only from a source
+  checkout and on loopback, `server/config.ts`). The teaching tips are marked seen through
+  `settings.update` before the tab opens, and a test answers the server's dialogs in the page. To open a project, set
+  `OIDE_WEB_BROWSE_ROOT` and `OIDE_WEB_START_PATH` to its folder, call `projects.open` and click through the folder
+  picker and "Trust project".
+
+`web-orchestrator.spec.ts` covers the [orchestrator](orchestrator.md#web-mode): switched on in Settings, a typed request
+and its reply, a countdown cancelled and one that runs out, a drive that moves the tab, a click that pauses one, the
+conversation after a restart, and no console errors.
+
+`server/realtime-tabs.test.ts` covers [the cloud voice](#the-cloud-voice) with two tabs and a fake provider.
+
+`web-voice.spec.ts` covers [the microphone](#the-microphone), with a recorded request as Chromium's fake microphone: held and
+tapped, by button and shortcut, Esc, a tab closed while it listens, two tabs with the wake word on, and a plain HTTP address
+(a made-up host name mapped to loopback), where a cloud voice's key field shows its warning, and a cloud voice without a key.
+
+## The cloud voice
+
+OpenAI Realtime and Gemini Live work as on the desktop ([realtime voice](realtime-voice.md#in-web-mode); ADR 0059, amendment
+2026-12-27). The server connects to the provider, so it needs outgoing access to it; the browser never does. Only the tab that
+talked hears the answer, and the connection closes when that tab goes. The API key is kept encrypted in the server's profile
+(`web-secrets.key`, as every secret here) and everyone who can sign in uses it. The page sends it to the server when it is saved:
+over plain HTTP to an address that is not localhost, Settings warns first.
 
 ## Proxy details
 
@@ -164,7 +228,7 @@ server's.
 
 ## Not in web mode
 
-Talking to the orchestrator by voice (it speaks, but the browser's microphone is not connected yet), desktop notifications, links opened by the server itself (`web.openUrl` opens in every tab and popup
+Push to talk from another app or inside a preview, desktop notifications, links opened by the server itself (`web.openUrl` opens in every tab and popup
 blockers usually stop it; links you click work), Reveal in file manager and Open logs folder, dropping files from your computer
 onto a prompt (use Attach file, which picks on the server), grid thumbnails of designs, auto-update
 (rebuild the image), telemetry and crash reports (nothing is started, asked or sent), and loopback dev

@@ -4,7 +4,8 @@ The person talks to the [orchestrator](orchestrator.md): push-to-talk (or an opt
 text on this computer, and the text goes to `orchestrator.send(text, 'voice')`. Local is the default voice mode
 ([ADR 0059](../../adr/0059-an-orchestrator-agent-the-person-talks-to.md) Decision 9); how it is built is
 [ADR 0060](../../adr/0060-on-device-speech-to-text-for-the-orchestrator.md). In local mode no audio is stored or sent
-anywhere: only the transcript reaches the orchestrator.
+anywhere: only the transcript reaches the orchestrator. In [web mode](#web-mode) the microphone is the browser's and the
+speech becomes text on the oIDE server.
 
 Related: [orchestrator](orchestrator.md), [telemetry](telemetry.md#voice-eventsvoicets), [security](security.md),
 [packaging](packaging.md), [video-voices](video-voices.md) (voice out uses Kokoro).
@@ -13,7 +14,7 @@ Related: [orchestrator](orchestrator.md), [telemetry](telemetry.md#voice-eventsv
 
 | Piece | Where | What it does |
 | --- | --- | --- |
-| Microphone | `renderer/src/lib/voice/microphone.ts` | `openMicrophone({ deviceId? })`: `getUserMedia` (audio only), an `AudioContext` at 16 kHz and a `ScriptProcessorNode`; **one stream out** of 16 kHz mono chunks (`onAudio`), a `level`, `onEnded` (the device went away), `close()` that stops every track; a suspended `AudioContext` is resumed. The cloud realtime card sends the same stream to its provider. |
+| Microphone | `renderer/src/lib/voice/microphone.ts` | `openMicrophone({ deviceId? })`: `getUserMedia` (audio only), an `AudioContext` at 16 kHz (the default rate and `resample` where the browser refuses that, as Firefox can) and a `ScriptProcessorNode`; **one stream out** of 16 kHz mono chunks (`onAudio`), a `level`, `onEnded` (the device went away), `close()` that stops every track, as a failed opening does; a suspended `AudioContext` is resumed. The cloud realtime card sends the same stream to its provider. |
 | Which microphone | `renderer/src/lib/voice/chooseMicrophone.ts` | `chooseMicrophone` (pure) picks the device from the saved id and name; `openChosenMicrophone` opens it, or a connected one once ([below](#which-microphone)). Settings uses the same function. |
 | Controller | `renderer/src/lib/voice/voiceIn.ts` | `VoiceInController`: push-to-talk keys, the global shortcut's `toggle`, Esc, the wake word's session, the model prompt; `useVoiceIn` is the view state (state, partial, level, model). `voiceIn.push(down)` for keys, `voiceIn.hold(down)` for the orchestrator button. |
 | Pill | `renderer/src/components/orchestrator/VoicePill.tsx` | The line at the bottom of the window: "Opening the microphone…", what was heard so far, why a press does not listen, the model download offer and its progress, "Listening for “Hey oIDE”" while the wake word keeps the microphone open. It also drives the top bar button's listening look and level ring (`useOrchestrator.setVoice`). |
@@ -207,6 +208,7 @@ notification say the same.
 | `needs-model` | no speech model yet | the download offer; its line while the model's status is not known |
 | `not-set-up` | no speech model, after Not now | its line |
 | `mic-blocked`, `no-mic`, `mic-not-opened` | the system refuses it, there is none, or it did not open in time (or another program holds it) | its line |
+| `mic-needs-https` | web mode, on a page that may not use a microphone (plain HTTP, not localhost) | its line |
 | `released-early` | a held key was let go before it listened | its line |
 | `no-window` | the global shortcut with no oIDE window open; main finds this one itself | the notification |
 | `failed` | anything else, settings that are not loaded and a microphone unplugged before it listened included | the error itself, or its line |
@@ -338,6 +340,41 @@ supplied yet, so no other language is judged and no limit is set.
 | --- | --- | --- | --- | --- | --- |
 | English (`en`) | 2026-12-22 | `whisper-small` | 2, synthetic (the test fixtures) | 0 cut short, 0 different text | none (default) |
 
+## Web mode
+
+On a server ([web mode](web-mode.md#the-microphone), ADR 0060 amendment 2026-12-27) push to talk, tap to talk, the wake word and
+voice setup work as here, with these differences:
+
+- **Order.** `lib/web/voiceQueue.ts` (`VoiceQueue`, used by `lib/web/bridge.ts`) sends a session's `voice.audio`, `voice.tap`,
+  `voice.hold` and `voice.close` one after another, each once the one before it is answered, and joins the audio that waits up
+  to `VOICE_AUDIO_CHUNK_MAX`. A cancel goes out at once and drops what waits.
+- **A bad connection ends the session**, and nothing of it is sent: a request that fails, an answer that takes over 10 s
+  (`VOICE_ANSWER_MS`; not `voice.close`, which answers once the words are sent), more than 10 s of waiting audio
+  (`VOICE_WAIT_MAX_MS`), a dropped event stream (`VoiceInController.disconnected`), or over 10 s of speech before the server
+  opened the session (`OPENING_MAX_MS`). The calls fail with `[connection_lost] <line>`, the pill shows the line, and only the
+  cancel goes out (tried five times). When the words were already on their way the line says that they may not have arrived. The
+  wake word starts again quietly, once a minute at most.
+- **A session belongs to its tab** (`VoiceTab`, `ctx.activeTab`): when the tab closes or its stream drops, `VoiceInService`
+  ends it and drops what is not sent yet, also what is being transcribed or kept for the speech model. `voice.open` from a page
+  with no open stream is `unavailable`. The page itself cancels on `pagehide`: a closing tab gets its `blur` after that, which
+  would count as letting go of the key. The tab's id goes along with the words, so a drive moves the tab the person spoke in.
+- **The wake word listens in one tab**, the one used last. Each tab with the setting on asks (`voice.open { wake }`) when it
+  connects and gets the focus; the server refuses it with `conflict` while the tab used last listens, or while someone talks in
+  another tab, and the refused tab closes its microphone and says nothing. Before `voice.open` the bridge waits until its event
+  stream is up and the server has heard of its focus; a tab that gets the focus while it is being refused asks once more
+  (`wakeAgain`).
+- **One microphone per server**: a press takes over from any other tab, which says "Another oIDE tab started listening, so what
+  you said here was not sent."
+- **Answers and events cross.** They come on different connections, so an answer never replaces a model or setup status from an
+  event that came while it was under way (`ask` in `voiceSetup.ts`, `askModel`): Cancel's answer would bring the progress back.
+- **HTTPS.** A page on plain HTTP that is not localhost has no `navigator.mediaDevices` (`microphoneNeedsHttps`). A press then
+  says so (`mic-needs-https`), and so do Settings and voice setup's last line. A refused permission points to the browser's site settings
+  (`VOICE_PRESS_LINES_WEB`).
+- **The shortcut** and its label follow the browser's OS (`keymap.mac`). There is no "from another app", and keys pressed inside a
+  preview or an extension panel are not heard.
+- **A cloud voice** is heard only in the tab that talked, and its connection closes with that tab
+  ([realtime voice](realtime-voice.md#in-web-mode)).
+
 ## Setting up voice
 
 Turning the orchestrator on is the only setup step (`main/voice/voice-setup.ts`, `VoiceSetupService`).
@@ -346,8 +383,8 @@ Turning the orchestrator on is the only setup step (`main/voice/voice-setup.ts`,
   the local voice mode and either model missing, the panel and the line under the switch in Settings show "Set up
   voice: speech recognition and speech, about 315 MB, downloaded once. Typing works now." with Set up and Not now
   (`VoiceSetupLine`). The size is what is missing, from `STT_MODELS[sttModel]` plus `KOKORO_MODEL`
-  (`voiceSetupBytes`), never a fixed number. Nothing downloads before Set up. Cloud voice modes and web mode never
-  offer it.
+  (`voiceSetupBytes`), never a fixed number. Nothing downloads before Set up. Cloud voice modes never
+  offer it. In web mode the models download to the server, and the offer says so.
 - **Set up** downloads the speech model of `sttModel`, then the Kokoro voice ([voice out](voice-out.md)), one after the
   other in main, through their own stores (`SttModelStore`, `TtsModelStore`: same pinned revisions, SHA-256 and size
   checks; a model already there is skipped). One progress line with the combined bytes and Cancel; the bottom pills do
@@ -396,8 +433,8 @@ Turning the orchestrator on is the only setup step (`main/voice/voice-setup.ts`,
 - **Audio** stays in main's memory until it is transcribed, at most about 28 s of it at a time, and is dropped then (longer only
   while the speech model still downloads); it is never written, logged or sent.
   The engine process gets samples and returns text. Telemetry has no text and no audio.
-- **Web mode**: every `voice.*` command answers `unavailable`; `voice.status` says `available: false`. The server can
-  already run the speech helper ([web mode](web-mode.md#speech-and-voice-helpers)).
+- **Web mode**: the audio crosses the network to the person's own oIDE server, over HTTPS unless the page is on localhost, and
+  is kept there in memory only, as above. No text there says that it stays on this computer.
 
 ## IPC (`packages/protocol/src/ipc.ts`, `voice-in.ts`)
 
@@ -406,7 +443,7 @@ Turning the orchestrator on is the only setup step (`main/voice/voice-setup.ts`,
 | `voice.status` | none → `VoiceStatus { available, model: VoiceModelStatus, shortcut?: VoiceShortcutStatus }` |
 | `voice.downloadModel` | `{ source?: settings \| prompt }` (telemetry) → `VoiceStatus` |
 | `voice.cancelDownload` / `voice.removeModel` | none → `VoiceStatus` |
-| `voice.open` | `{ trigger: push \| toggle \| wake }` → `{ sessionId }`; `needs_model` before the download (a push or tap during it opens and is kept: Setting up voice) (not for a push or tap with a cloud voice, which streams to the provider: [realtime voice](realtime-voice.md)), `unavailable` in web mode |
+| `voice.open` | `{ trigger: push \| toggle \| wake }` → `{ sessionId }`; `needs_model` before the download (a push or tap during it opens and is kept: Setting up voice) (not for a push or tap with a cloud voice, which streams to the provider: [realtime voice](realtime-voice.md)); in web mode `unavailable` without a connected tab and `conflict` for a wake word that listens in another tab |
 | `voice.audio` | `{ sessionId, pcm }` (base64 16-bit 16 kHz mono, at most 1 s) → ok |
 | `voice.tap` | `{ sessionId }` → ok (a held session becomes a toggle); `needs_model`: a [hands-free dictation](#hands-free-dictation) with a cloud voice and no speech model |
 | `voice.hold` | `{ sessionId }` → ok: the key is held, not tapped (sent only with a cloud voice and `tapSend: 'press'`) |
@@ -433,6 +470,11 @@ Event `voice.event`: `state` (idle, spotting, listening, transcribing), `partial
   without pauses around the cuts), one message, one `listening` state and the audio released (weak references after a
   garbage collection); the time spoken; "When I press again" (30 s pauses, 2 minutes of quiet, the global toggle); 15
   minutes; Esc; a piece that fails once, twice, or all of them; a cancel word; a cloud voice that gets no audio of a tap.
+- **Web mode.** `lib/web/bridge.test.ts` (delayed answers: the order, the joined audio, the close last, a cancel that does not
+  wait; a dropped, refused, slow or silent connection sends only the cancel), `voiceIn.test.ts` ("web mode"), `microphone.test.ts`
+  (the sample rate fallback, both rates failing, no HTTPS, a refused permission), `voice-in.test.ts` ("a browser tab owns its
+  session"), `server/voice-tabs.test.ts` (the real web server with two tabs: a closed one, the wake word in one), and in a real
+  browser `apps/desktop/e2e/web-voice.spec.ts` ([web mode](web-mode.md#end-to-end-tests)).
 - `services/orchestrator.test.ts`: a text over `ORCHESTRATOR_SEND_MAX` arrives whole as the first message, as a later one and
   after a turn.
 - `renderer/src/lib/voice/voiceIn.test.ts`: push-to-talk start and stop, tap, Esc, the global toggle, and the wake
@@ -472,7 +514,7 @@ Event `voice.event`: `state` (idle, spotting, listening, transcribing), `partial
   ([orchestrator](orchestrator.md#end-to-end-create-a-design-for-this-brief)).
 - `voice-setup.test.ts` (the real stores, a fake Hugging Face): no download before Set up; both in order with combined
   progress, then prewarm, the check and "Voice is ready"; a failed check gives its own error and
-  Retry downloads nothing; one model already there downloads only the other; Cancel removes the partial files; offline gives one line and Retry works; Not now; cloud modes and web mode never offer.
+  Retry downloads nothing; one model already there downloads only the other; Cancel removes the partial files; offline gives one line and Retry works; Not now; cloud modes, and a main without voice, never offer.
   `voice-in.test.ts`: a push during the download is sent once the model is ready with no second press; a tap during it
   ends at the pause, and a failed download sends nothing. `VoiceSetupLine.test.tsx` (the panel) and
   `OrchestratorSection.test.tsx` (Settings): the offer and its sizes, Not now, progress and Cancel, Retry, ready, the

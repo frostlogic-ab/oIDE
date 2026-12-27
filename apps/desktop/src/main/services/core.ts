@@ -190,7 +190,7 @@ export interface Services {
   confirmations: ConfirmationService;
   /** Drive or background: the orchestrator's drive and the person's Pause, Go on and Stop. */
   drive: OrchestratorDriveService;
-  /** Which parts of voice run here: web mode only speaks. */
+  /** Which parts of voice run here. */
   voiceAvailable: VoiceAvailability;
   /** Voice in (ADR 0060): on-device speech-to-text in front of the orchestrator. */
   voice: VoiceInSetup;
@@ -1725,14 +1725,11 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   const voiceSetupLate: { current?: VoiceSetupService } = {};
   // Voice out (ADR 0061): the orchestrator's `say` lines and turn replies, spoken with Kokoro in the voice helper; the
   // audio goes to the window the person used last.
-  const voiceAvailable = voiceAvailability(platform.web === true);
+  const voiceAvailable = voiceAvailability();
+  const voiceSettings = () => settings.get().orchestrator;
   const voiceOut = createVoiceOut({
     userDataDir: ctx.userDataDir,
-    settings: () => {
-      const o = settings.get().orchestrator;
-      // The cloud realtime voice belongs to voice in: without it, a cloud mode in the settings must not silence replies.
-      return voiceAvailable.in ? o : { ...o, voiceMode: 'local' };
-    },
+    settings: voiceSettings,
     ...(platform.forkTts ? { forkTts: platform.forkTts } : {}),
     available: voiceAvailable.out,
     paused,
@@ -1790,16 +1787,18 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   agents.supervisor.on('event', (e) => {
     if (e.type === 'permission-resolved') promptApprovals.resolved(e.requestId);
   });
-  // Voice in (ADR 0060): the microphone stream becomes text on this computer; only the text reaches the orchestrator.
+  // Voice in (ADR 0060): the microphone stream becomes text on this computer (web mode: on the server); only the text
+  // reaches the orchestrator.
   const talkingIn = new Set<string>();
   const voice = createVoiceIn({
     userDataDir: ctx.userDataDir,
-    settings: () => settings.get().orchestrator,
+    settings: voiceSettings,
     ...(platform.forkStt ? { forkStt: platform.forkStt } : {}),
     ...(platform.scriptedStt ? { scriptedStt: platform.scriptedStt } : {}),
     available: voiceAvailable.in,
     ...(platform.fetch ? { fetch: platform.fetch } : {}),
-    send: (text) => orchestrator.send(text, 'voice'),
+    send: (text, tab) => orchestrator.send(text, 'voice', tab),
+    ...(ctx.activeTab ? { activeTab: ctx.activeTab } : {}),
     emit: (e) => {
       ctx.emit('voice.event', e);
       if (e.kind === 'model') voiceSetupLate.current?.modelChanged();
@@ -1821,7 +1820,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     secrets,
     orchestratorBusy: () => orchestrator.busy(),
     paused,
-    emitRealtime: (e) => ctx.emit('realtime.event', e),
+    // Its sound goes to the window or tab that holds the voice session (`voice.open`); never to more than one.
+    emitRealtime: (e) => (ctx.emitActive ?? ctx.emit)('realtime.event', e),
     trackMode: (mode) => void ctx.telemetry?.service.track('orchestrator_voice_mode', { mode }),
     trackFallback: (props) => void ctx.telemetry?.service.track('orchestrator_realtime_fallback', props),
   });
@@ -1853,7 +1853,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   });
   // Voice setup: turning the orchestrator on offers both models at once; Set up downloads them one after the other.
   const voiceSetup = new VoiceSetupService({
-    settings: () => settings.get().orchestrator,
+    settings: voiceSettings,
+    ...(platform.web ? { server: true } : {}),
     available: voiceAvailable.setup,
     stt: voice.models,
     tts: voiceOut.models,

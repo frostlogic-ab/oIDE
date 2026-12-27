@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
-import { FAKE_CLAUDE, launchApp, type LaunchedApp } from './app';
+import { FAKE_CLAUDE, launchApp, openTiles, type LaunchedApp } from './app';
 
 /**
  * The verification gate (ADR 0036), as the user sees it: real Electron main + renderer with
@@ -83,7 +83,7 @@ test('a failing check goes back to the agent, which fixes it; the tile shows Ver
   })) as Agent[];
   const id = agent!.id;
 
-  await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Agents' }).click();
+  await openTiles(page);
   const tile = page.locator(`article[data-agent-id="${id}"]`);
   await expect(tile).toBeVisible();
 

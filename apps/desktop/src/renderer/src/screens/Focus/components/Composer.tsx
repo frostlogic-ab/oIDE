@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useId, useImperativeHandle, useMemo, useRef, useState, type KeyboardEvent, type Ref } from 'react';
 import { MESSAGE_ARTIFACT_LIMIT, type ArtifactMeta, type UserMessage } from '@oide/protocol';
 import { Chip, Icon } from '@oide/ui';
 import { AttachFileButton, AttachmentTray, SketchButton, useAttachments } from '../../../components/Attachments';
@@ -14,7 +14,13 @@ import { isGateRunning } from '../../Review/verification';
 import { composeMessage } from '../model/focus';
 import { getDraft, onDraftChange, setDraft } from '../composerDrafts';
 
+export interface ComposerHandle {
+  /** To the message field, or to the box that says why it cannot take messages. */
+  focus(): void;
+}
+
 export interface ComposerProps {
+  ref?: Ref<ComposerHandle>;
   agentId: string;
   projectId: string;
   placeholder: string;
@@ -22,7 +28,7 @@ export interface ComposerProps {
   commands: readonly string[];
   /** When viewing a subagent: messages still go to the lead, about this subagent. */
   subagentName?: string;
-  /** Queued agents cannot take messages yet. */
+  /** Why it cannot take messages now (queued, archived); shown in the field, which is then disabled. */
   disabledReason?: string;
   onCompact(): void;
   /** Shift+Tab in the composer switches the permission mode, as in the CLI. */
@@ -67,7 +73,7 @@ export function afterSent(current: string, sent: string): string {
   return current;
 }
 
-export function Composer({ agentId, projectId, placeholder, commands, subagentName, disabledReason, onCompact, onCycleMode, onSent, compact }: ComposerProps) {
+export function Composer({ ref: handle, agentId, projectId, placeholder, commands, subagentName, disabledReason, onCompact, onCycleMode, onSent, compact }: ComposerProps) {
   // The text belongs to one agent. Switching agents swaps in that agent's saved draft during render
   // (no flash of the previous agent's text); every edit is mirrored into the draft store.
   const [draft, setDraftState] = useState(() => ({ agentId, text: getDraft(agentId) }));
@@ -90,6 +96,7 @@ export function Composer({ agentId, projectId, placeholder, commands, subagentNa
   const disabled = !!disabledReason;
   const atts = useAttachments({ disabled });
   const { clear: clearAttachments } = atts;
+  useImperativeHandle(handle, () => ({ focus: () => (disabled ? boxRef : ref).current?.focus({ preventScroll: true }) }), [disabled]);
   // A message to an agent whose verification gate is running stops the gate (ADR 0036): taught once.
   const [gateStoppedFor, setGateStoppedFor] = useState<string | null>(null);
   const verification = useAgent(agentId)?.verification;
@@ -217,8 +224,11 @@ export function Composer({ agentId, projectId, placeholder, commands, subagentNa
       )}
       <div
         ref={boxRef}
-        className={`flex flex-col gap-2 py-2 pr-2 pl-3.5 border bg-card rounded-xl ${atts.dragging ? 'border-accent' : 'border-line-3'} ${disabled ? 'opacity-60' : ''}`}
+        {...(disabled ? { role: 'group', 'aria-label': disabledReason, tabIndex: -1 } : {})}
+        className={`flex flex-col gap-2 py-2 pr-2 pl-3.5 border bg-card rounded-xl outline-none ${atts.dragging ? 'border-accent' : disabled ? 'border-line-2' : 'border-line-3'}`}
       >
+        {/* A draft hides the placeholder, which says it otherwise. */}
+        {disabled && text && <span className="text-[12px] text-ink-3">{disabledReason}</span>}
         <AttachmentTray state={atts} className="pr-1.5" />
         {artifacts.length > 0 && (
           // The chips wrap; past two lines the row scrolls.

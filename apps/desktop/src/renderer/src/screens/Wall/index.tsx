@@ -2,7 +2,7 @@
  * The Wall: Mission Control main screen (docs/wiki/raw/design/Main.dc.html).
  * Page: docs/wiki/pages/screen-wall.md.
  *
- * Line / Tiles / Archived (N) switch the view. Tiles: Projects sidebar (scope switcher) · filter chips · one tile per agent ·
+ * Line / Tiles / Archived (N) switch the view; it opens on the Line, or on Tiles when that was picked last. Tiles: Projects sidebar (scope switcher) · filter chips · one tile per agent ·
  * (work that lands in a repository: artifact agents live in their artifact's Agent panel, `onWall`) ·
  * search box · Artifacts / Marketplace teasers. Archived shows finished, merged and discarded agents as a list.
  * Line (./line/LineView.tsx, ADR 0067): one row per agent in five columns, with a project picker in the bar.
@@ -12,12 +12,12 @@
  * Re-render budget: this component subscribes to the visible id list and the counts (both
  * shallow-compared), so an activity line on one agent re-renders only that agent's tile.
  */
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import type { AgentSummary, Scope } from '@oide/protocol';
 import { Button, EmptyState, FilterChip, Icon, Menu, SegmentedControl, TextField, cn } from '@oide/ui';
 import { lineOrder } from '../../lib/line';
-import { trackWallSearch, trackWallView } from '../../lib/telemetry';
+import { trackWallSearch } from '../../lib/telemetry';
 import { useKeymapScope } from '../../lib/useKeymap';
 import { nextNeedsYou, onWall, stepAgent, useAgents } from '../../stores/agents';
 import { useArchive } from '../../stores/archive';
@@ -40,6 +40,7 @@ import { LineSentence } from './line/LineSentence';
 import { LineView } from './line/LineView';
 import { useLineHistory } from './line/useLineHistory';
 import { allowedFromTile, filterCounts, inWallView, matchesFilter, queryWords } from './logic';
+import { pickView } from './startView';
 import { useWall, type WallFilter, type WallView } from './wallState';
 
 /** Wait this long after the last keystroke before counting a search as used. */
@@ -112,7 +113,6 @@ export default function WallScreen() {
   const hasLanded = landed.some((a) => scope === 'all' || a.projectId === scope);
   const landedShown = landed.some((a) => inWallView(a, { scope, words, projects }));
   const searchRef = useRef<HTMLInputElement>(null);
-  const filterRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<HTMLDivElement>(null);
   const keys = {
     next: useShortcutLabel('agent.next'),
@@ -126,7 +126,7 @@ export default function WallScreen() {
   const counts = useAgents(
     useShallow((s) => filterCounts(s.order.map((id) => s.byId[id]!).filter((a) => a && onWall(a) && (scope === 'all' || a.projectId === scope)))),
   );
-  const firstHighlighted = useWall((s) => Object.keys(s.highlighted)[0]);
+  const firstHighlighted = useWall((s) => (s.highlightTakesFocus ? Object.keys(s.highlighted)[0] : undefined));
 
   useEffect(() => {
     if (firstHighlighted) requestAnimationFrame(() => focusTile(firstHighlighted));
@@ -225,10 +225,6 @@ export default function WallScreen() {
       focusTile(ids[0]);
     }
   };
-  const pickView = (v: WallView) => {
-    if (v !== view) trackWallView(v === 'active' ? 'tiles' : v);
-    useWall.getState().setView(v);
-  };
   const viewOptions: Array<{ value: WallView; label: string }> = [
     { value: 'line', label: 'Line' },
     { value: 'active', label: 'Tiles' },
@@ -267,9 +263,9 @@ export default function WallScreen() {
   return (
     <>
       {!line && <ProjectSidebar />}
-      <main className={cn('flex-1 min-w-[360px] flex flex-col box-border', line ? 'overflow-hidden' : 'overflow-y-auto gap-3.5 px-5 py-[18px]')} aria-label="Agents">
+      <AgentsMain line={line}>
         {/* One row while it fits: the title and the search box give way first, then the search and Spawn go to a second row. */}
-        <div className={cn('flex flex-wrap items-center min-w-0 min-h-8 shrink-0', line ? 'gap-3 px-5 py-3' : 'gap-2')}>
+        <div className={cn('flex flex-wrap items-center min-w-0 min-h-8 shrink-0', line ? 'gap-3 px-5 py-3 @max-[705px]/wall:px-4' : 'gap-2')}>
           <h1 className={cn('m-0 text-[18px] font-semibold tracking-[-0.01em]', line ? 'shrink-0' : 'min-w-0 basis-0 grow max-w-max truncate')}>{title}</h1>
           {!noProjects && (
             <div ref={viewRef} className="shrink-0 flex">
@@ -292,7 +288,7 @@ export default function WallScreen() {
               autoComplete="off"
             />
           )}
-          <div ref={filterRef} role="group" aria-label="Filter" className={cn('flex gap-1.5 flex-wrap shrink-0', (counts.all === 0 || view !== 'active') && 'hidden')}>
+          <div role="group" aria-label="Filter" className={cn('flex gap-1.5 flex-wrap shrink-0', (counts.all === 0 || view !== 'active') && 'hidden')}>
             {FILTERS.map((f) => (
               <FilterChip key={f.id} selected={filter === f.id} tone={f.tone} onClick={() => useWall.getState().setFilter(f.id)}>
                 {f.label} · {counts[f.id]}
@@ -344,8 +340,8 @@ export default function WallScreen() {
         </div>
 
         {line ? (
-          // The line's page never scrolls: many notices scroll in their own box, so the columns keep their room.
-          <div className="shrink-0 max-h-1/2 overflow-y-auto flex flex-col gap-2.5 px-5 pb-3 empty:hidden">
+          // The line's page does not scroll while it is wide: many notices scroll in their own box, so the columns keep their room.
+          <div className="shrink-0 max-h-1/2 overflow-y-auto flex flex-col gap-2.5 px-5 pb-3 empty:hidden @max-[705px]/wall:max-h-none @max-[705px]/wall:px-4">
             {notices}
             {(counts.all > 0 || hasLanded) && ids.length === 0 && !landedShown && words.length > 0 && noMatch}
           </div>
@@ -403,18 +399,35 @@ export default function WallScreen() {
             ))}
           </div>
         )}
-      </main>
+      </AgentsMain>
       {!line && <ArtifactsAside />}
       <CompactDialog />
-      <OnceTip id="wall.keyboard" anchorRef={filterRef} when={view === 'active' && counts.all >= 2} placement="bottom" width={300} title="Triage from the keyboard">
+      <OnceTip id="wall.keyboard" anchorRef={viewRef} when={!archived && counts.all >= 2} placement="bottom" width={300} title="Triage from the keyboard">
         {keys.next} / {keys.prev} move between agents, {keys.needs} jumps to the next one that needs you, {keys.allow} / {keys.deny}{' '}
         allow or deny its request, Enter opens it. Press {keys.help} for every shortcut.
       </OnceTip>
       <OnceTip id="wall.archived" anchorRef={viewRef} when={!archived && (archivedCount ?? 0) > 0} placement="bottom" title="Finished agents move here">
-        Agents you merge, discard or archive leave the Wall for Archived, with their transcript, branch and changes.
-        Unarchive one to put it back on the Wall.
+        Agents you merge, discard or archive go to Archived, with their transcript, branch and changes. Unarchive one to
+        put it back with the others.
       </OnceTip>
     </>
+  );
+}
+
+/**
+ * The main area. Around the line it is a size container (`@container/wall`, see line/LineView.tsx): in a narrow or zoomed
+ * window the whole page scrolls. One tree for every view, so the view switch keeps the keyboard focus.
+ */
+function AgentsMain({ line, children }: { line: boolean; children: ReactNode }) {
+  return (
+    <div className={line ? '@container/wall flex-1 min-w-0 flex' : 'contents'}>
+      <main
+        className={cn('flex-1 flex flex-col box-border', line ? 'min-w-0 overflow-hidden @max-[705px]/wall:overflow-y-auto' : 'min-w-[360px] overflow-y-auto gap-3.5 px-5 py-[18px]')}
+        aria-label="Agents"
+      >
+        {children}
+      </main>
+    </div>
   );
 }
 

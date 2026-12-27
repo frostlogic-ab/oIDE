@@ -35,7 +35,15 @@ export interface WebConfig {
   languageServerDirs: string[];
   bundledIndexPath: string;
   cliPath?: string;
+  /** `OIDE_AGY_PATH` and `OIDE_CODEX_PATH`: the other CLIs' paths, as on the desktop (tests); they win over Settings. */
+  agyPath?: string;
+  codexPath?: string;
   logLevel?: string;
+  /**
+   * E2E only (`OIDE_E2E_STT`, `Platform.scriptedStt`): a scripted transcript instead of the speech model. Read only by a
+   * server that runs from the source checkout on loopback, never by the Docker image.
+   */
+  scriptedStt?: string;
   /**
    * The headless Chromium that renders a design's Export › PNG / PDF (design-render.ts): `OIDE_WEB_CHROMIUM`
    * (an absolute path, or `off`), else the first usual install path that exists. None: Export stays hidden.
@@ -45,16 +53,18 @@ export interface WebConfig {
   chromiumNoSandbox: boolean;
 }
 
-/** The folder holding `pnpm-workspace.yaml` above `start` (dev), or the folder four levels up (the Docker image's /app). */
-function appRoot(start: string): string {
+/** The folder holding `pnpm-workspace.yaml` above `start` (dev, the e2e), or null (the Docker image). */
+function checkoutRoot(start: string): string | null {
   for (let dir = resolve(start); ; dir = dirname(dir)) {
     if (existsSync(join(dir, 'pnpm-workspace.yaml'))) return dir;
-    if (dirname(dir) === dir) return resolve(start, '..', '..', '..', '..');
+    if (dirname(dir) === dir) return null;
   }
 }
 
 export function readWebConfig(env: NodeJS.ProcessEnv, serverDir: string): WebConfig {
-  const root = env.OIDE_WEB_APP_ROOT ? resolve(env.OIDE_WEB_APP_ROOT) : appRoot(serverDir);
+  const checkout = checkoutRoot(serverDir);
+  // The Docker image's /app is four levels up.
+  const root = env.OIDE_WEB_APP_ROOT ? resolve(env.OIDE_WEB_APP_ROOT) : (checkout ?? resolve(serverDir, '..', '..', '..', '..'));
   const out = resolve(serverDir, '..');
   const port = Number(env.OIDE_WEB_PORT ?? 8317);
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error(`OIDE_WEB_PORT must be a port number, not ${env.OIDE_WEB_PORT}`);
@@ -90,6 +100,9 @@ export function readWebConfig(env: NodeJS.ProcessEnv, serverDir: string): WebCon
     languageServerDirs: lsp,
     bundledIndexPath: join(root, 'tools', 'marketplace-index', 'bundled', 'index.json'),
     ...(env.OIDE_CLAUDE_PATH ? { cliPath: env.OIDE_CLAUDE_PATH } : {}),
+    ...(env.OIDE_AGY_PATH ? { agyPath: env.OIDE_AGY_PATH } : {}),
+    ...(env.OIDE_CODEX_PATH ? { codexPath: env.OIDE_CODEX_PATH } : {}),
+    ...(checkout && loopback && env.OIDE_E2E_STT ? { scriptedStt: env.OIDE_E2E_STT } : {}),
     ...(env.OIDE_LOG_LEVEL ? { logLevel: env.OIDE_LOG_LEVEL } : {}),
     ...(chromiumPath ? { chromiumPath } : {}),
     chromiumNoSandbox: (env.OIDE_WEB_CHROMIUM_SANDBOX ?? '').trim().toLowerCase() === 'off',

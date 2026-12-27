@@ -5,7 +5,7 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { FAKE_CLAUDE, launchApp, type LaunchedApp } from './app';
+import { FAKE_CLAUDE, launchApp, openTiles, type LaunchedApp } from './app';
 
 /**
  * Review › Compare with design (ADR 0041 amendment "Review compares with the design"), as the user sees
@@ -129,7 +129,7 @@ test("Review shows the card's linked design beside the agent's screenshot, at th
   await expect(invoke('review.designShot', { agentId: id, artifactId: other.id, width: 1280 })).rejects.toThrow(/not linked on this agent's card/);
 
   // Review: Compare with design under the screenshot.
-  await win.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Agents' }).click();
+  await openTiles(win);
   await win.locator(`article[data-agent-id="${id}"]`).getByText('Review diff').click();
   const block = win.getByRole('region', { name: 'Evidence' });
   await block.getByRole('button', { name: 'Compare with design: The pages/settings.html page' }).click();

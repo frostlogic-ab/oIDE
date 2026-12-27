@@ -116,5 +116,5 @@ through the server's own router, the one the tabs use, as `ORCHESTRATOR_SENDER`.
 - Its countdowns are answered by renderer code, like the other confirmations here: they guard against mistakes, not against
   a compromised renderer.
 - It uses the plan of the CLI signed in on the server, for everyone who types to it.
-- Voice stays desktop only for now. Drive mode moves one tab, the one the person asked in, for the length of a drive; only
+- It speaks and listens there too (ADR 0061 and ADR 0060, amendments of the same day). Drive mode moves one tab, the one the person asked in, for the length of a drive; only
   that tab shows the banner and can pause, resume or stop it from there.

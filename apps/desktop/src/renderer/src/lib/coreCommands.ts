@@ -3,7 +3,8 @@ import { navigate, useRouter } from '../stores/router';
 import { useAgents, agentsInScope, nextNeedsYou } from '../stores/agents';
 import { useScope } from '../stores/scope';
 import { afterCommandBarCloses, useUi, toast } from '../stores/ui';
-import { useWall } from '../screens/Wall/wallState';
+import { pickView } from '../screens/Wall/startView';
+import { liveView, useWall } from '../screens/Wall/wallState';
 import { invokeOr, ipcErrorMessage, oide } from './bridge';
 import { commands, type Command } from './commands';
 import { keymap } from './keymap';
@@ -101,6 +102,19 @@ export function registerCoreCommands(): () => void {
       keywords: ['wall', 'mission control', 'home'],
       run: () => {
         useWall.getState().showLive();
+        navigate('wall');
+      },
+    },
+    {
+      // Like the pause command, the title says what it does now.
+      id: 'oide.wall.switchView',
+      get title() {
+        return liveView(useWall.getState()) === 'line' ? 'Show agents as tiles' : 'Show agents on the line';
+      },
+      group: 'Agents',
+      keywords: ['line', 'tiles', 'view', 'switch', 'toggle', 'wall', 'river', 'layout'],
+      run: () => {
+        pickView(liveView(useWall.getState()) === 'line' ? 'active' : 'line');
         navigate('wall');
       },
     },

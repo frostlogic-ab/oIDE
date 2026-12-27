@@ -51,13 +51,16 @@ export function webPlatform(o: { config: WebConfig; broker: WebDialogBroker; emi
     },
     forkHost: nodeFork({ onStderr: (c) => log.debug('[extension host]', c.trimEnd()) }),
     hostEntry: config.hostEntry,
-    // Only the voice helper runs for now (`voiceAvailability`); a crash of the native engine must never stop the server and its agents.
+    // In their own processes: a crash of the native engine must never stop the server and its agents.
     forkStt: nodeSttHelper(config.sttEntry),
+    ...(config.scriptedStt ? { scriptedStt: config.scriptedStt } : {}),
     forkTts: nodeTtsHelper(config.ttsEntry),
     builtinExtensionDirs: [config.extensionsDir],
     languageServerDirs: config.languageServerDirs,
     bundledIndexPath: config.bundledIndexPath,
     ...(config.cliPath ? { cliPathOverride: config.cliPath } : {}),
+    ...(config.agyPath ? { agyPathOverride: config.agyPath } : {}),
+    ...(config.codexPath ? { codexPathOverride: config.codexPath } : {}),
     terminals: o.terminals,
     ...(o.exportArtifactPage ? { exportArtifactPage: o.exportArtifactPage } : {}),
     // No folder dialog of this computer from a server: Export video… is desktop only (ADR 0052).

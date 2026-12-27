@@ -5,11 +5,13 @@
  */
 import { useLayoutEffect, useRef } from 'react';
 import type { AgentSummary, BackgroundCommandInfo, SubagentInfo } from '@oide/protocol';
-import { Button, Dialog, Icon } from '@oide/ui';
+import { Button, Dialog, Icon, cn } from '@oide/ui';
 import { clockText } from '../../../lib/format';
 import { useKeymapScope } from '../../../lib/useKeymap';
 import { useSecondClock } from '../../../lib/useSecondClock';
 import { commandElapsed, commandLabel, commandStatusMeta, commandStatusText, commandTimeoutLeft, isCommandRunning } from '../../../lib/background';
+import { HEADER_ROW, NARROW_ROW, NARROW_TITLE } from './SessionHeader';
+import { AgentListButton, InspectorButton } from './SidePanels';
 
 /** Where a Stop stands, per command id: in flight, or the reason it failed. */
 export interface CommandStopState {
@@ -17,7 +19,6 @@ export interface CommandStopState {
   error?: string;
 }
 
-const ROW = 'flex items-center gap-3 px-5 py-3 border-b border-line min-w-0';
 const DT = 'text-[11.5px] text-ink-3';
 const DD = 'm-0 text-[12.5px] text-ink-2 min-w-0 break-words';
 
@@ -39,8 +40,9 @@ export function BackgroundCommandView({ agent, command: c, startedBy, stop, onLe
   const label = commandLabel(c, 80);
   return (
     <div className="flex-1 min-h-0 flex flex-col">
-      <div className={ROW}>
-        <div className="flex flex-col gap-[3px] flex-1 min-w-0">
+      <div className={cn(HEADER_ROW, NARROW_ROW)}>
+        <AgentListButton />
+        <div className={cn('flex flex-col gap-[3px] flex-1 min-w-0', NARROW_TITLE)}>
           <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-[12px] text-ink-3 min-w-0 whitespace-nowrap">
             <button type="button" onClick={onLead} className="min-w-0 truncate border-0 bg-transparent p-0 text-link text-[12px] text-left hover:text-link-hover" title={agent.title}>
               {agent.title}
@@ -69,6 +71,7 @@ export function BackgroundCommandView({ agent, command: c, startedBy, stop, onLe
           </Button>
         )}
         {c.status === 'done' && <Icon name="check" size={16} className="text-ok" title="Done" />}
+        <InspectorButton />
       </div>
       <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4">
         <div className="max-w-[860px] mx-auto flex flex-col gap-4">

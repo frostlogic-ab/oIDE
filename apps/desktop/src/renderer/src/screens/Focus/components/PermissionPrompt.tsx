@@ -5,8 +5,10 @@ import { ipcErrorMessage, oide } from '../../../lib/bridge';
 import { useKeymapScope, useShortcutLabel } from '../../../lib/useKeymap';
 import { toast } from '../../../stores/ui';
 import { isPlanApproval, permissionAnswer, permissionCopy, planOf, type PermissionChoice } from '../model/focus';
+import { ASK_ACTIONS, ASK_FRAME, ASK_TITLE } from './askFrame';
 import { Markdown } from './Markdown';
 import { QuestionPrompt } from './QuestionPrompt';
+import { useSidePanelsContext } from './SidePanels';
 
 export type { PermissionChoice };
 
@@ -28,6 +30,10 @@ export interface PermissionPromptProps {
   shortcuts?: boolean;
   /** False: no "Always in <project>" (the orchestrator belongs to no project). */
   always?: boolean;
+  /** Other agents ask exactly the same: how many in all, all of what is allowed, and the answer for each of them. */
+  everyone?: { count: number; target: string; allow(): Promise<boolean> };
+  /** The answer went through. Not after Allow / Deny by key from outside the prompt, which leave the focus where it is. */
+  onAnswered?: () => void;
 }
 
 /**
@@ -40,14 +46,16 @@ export function PermissionPrompt(props: PermissionPromptProps) {
 }
 
 /**
- * Allow once, Always in <project>, Deny (hints show the current bindings).
+ * Allow once, Allow for all that ask this, Always in <project>, Deny (hints show the current bindings). The Allow key
+ * answers this agent only.
  * A plan (ExitPlanMode) is not a tool to allow but a plan to approve: it shows the whole plan and
  * offers to start implementing (editing automatically or asking first) or to keep planning, and
  * Comment on plan (opens the Details tab, where comments on the plan are written and sent together).
  */
-function ToolPermissionPrompt({ agentId, request, projectName, subagentName, onViewSubagent, onCommentPlan, shortcuts = true, always = true }: PermissionPromptProps) {
+function ToolPermissionPrompt({ agentId, request, projectName, subagentName, onViewSubagent, onCommentPlan, shortcuts = true, always = true, everyone, onAnswered }: PermissionPromptProps) {
   const [busy, setBusy] = useState(false);
   const answered = useRef<string | null>(null);
+  const ref = useRef<HTMLDivElement>(null);
   const { verb, detail, fields, body } = permissionCopy(request);
   const plan = isPlanApproval(request);
   const planText = plan ? planOf(request) : undefined;
@@ -62,52 +70,57 @@ function ToolPermissionPrompt({ agentId, request, projectName, subagentName, onV
     setBusy(false);
   }, [request.requestId]);
 
-  const answer = (choice: PermissionChoice) => {
-    // One answer per request id, even if Y is pressed twice.
+  /** One answer per request id, even if Y is pressed twice. `send` says whether this agent got its answer. */
+  const answerOnce = (send: () => Promise<boolean>, moveFocus = true) => {
     if (answered.current === request.requestId) return;
     answered.current = request.requestId;
     setBusy(true);
-    answerPermission(agentId, request, choice).catch((err: unknown) => {
+    const again = () => {
       answered.current = null;
       setBusy(false);
-      toast(ipcErrorMessage(err), 'error');
-    });
+    };
+    send().then(
+      (ok) => {
+        if (!ok) again();
+        else if (moveFocus) onAnswered?.();
+      },
+      (err: unknown) => {
+        again();
+        toast(ipcErrorMessage(err), 'error');
+      },
+    );
+  };
+  const answer = (choice: PermissionChoice, moveFocus?: boolean) => answerOnce(() => answerPermission(agentId, request, choice).then(() => true), moveFocus);
+  const panels = useSidePanelsContext();
+  const byKey = (choice: PermissionChoice) => {
+    // What is allowed is what was shown: no answer by key while the agent list or the Inspector lies over the prompt.
+    if (!panels?.covers()) answer(choice, ref.current?.contains(document.activeElement));
   };
 
   useKeymapScope(
     'focus-permission',
     {
-      'permission.allow': () => answer(plan ? 'implement-auto' : 'allow'),
-      'permission.deny': () => answer('deny'),
+      'permission.allow': () => byKey(plan ? 'implement-auto' : 'allow'),
+      'permission.deny': () => byKey('deny'),
     },
     { enabled: shortcuts },
   );
 
   return (
-    // Text left, buttons right; when the session is narrower than 700px (the 1100px window) the
-    // text sits above one row of buttons instead of the buttons wrapping one by one.
-    <div
-      role="group"
-      aria-label={plan ? 'Plan approval' : 'Permission request'}
-      className={
-        plan
-          ? // The plan above, the choices underneath (a plan is long: never squeezed beside the buttons).
-            'flex flex-col items-stretch gap-2.5 px-3.5 py-3 border border-warn-line bg-warn-bg rounded-xl'
-          : 'flex items-center gap-3 px-3.5 py-3 border border-warn-line bg-warn-bg rounded-xl @max-[700px]:flex-col @max-[700px]:items-stretch @max-[700px]:gap-2.5'
-      }
-    >
-      <div className="flex flex-col gap-1 flex-1 min-w-0">
-        <span className="text-[12px] text-warn font-semibold">
+    // What it asks above, the answers underneath: a long command is never squeezed beside the buttons.
+    <div ref={ref} role="group" aria-label={plan ? 'Plan approval' : 'Permission request'} className={ASK_FRAME.warn}>
+      <div className="flex flex-col gap-2 min-w-0">
+        <span className={ASK_TITLE}>
           {subagentName ? (
             <>
               Subagent{' '}
-              <button type="button" onClick={onViewSubagent} className="border-0 bg-transparent p-0 text-warn font-semibold text-[12px] underline">
+              <button type="button" onClick={onViewSubagent} className="border-0 bg-transparent p-0 text-warn font-semibold text-[13px] underline">
                 {subagentName}
               </button>{' '}
               {verb}
             </>
           ) : (
-            <>This agent {verb}</>
+            verb.charAt(0).toUpperCase() + verb.slice(1)
           )}
         </span>
         {plan ? (
@@ -135,11 +148,14 @@ function ToolPermissionPrompt({ agentId, request, projectName, subagentName, onV
             )}
           </>
         ) : (
-          <span className="font-mono text-[12.5px] text-ink break-all">{detail}</span>
+          // All of it, line breaks included: scroll, never cut, so what is allowed is what was shown.
+          <code tabIndex={0} aria-label="What it asks for" className="block max-h-40 overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere] font-mono text-[12px] text-warn">
+            {everyone?.target ?? detail}
+          </code>
         )}
       </div>
       {plan ? (
-        <div className="flex items-center gap-3 @max-[700px]:gap-2 shrink-0 flex-wrap">
+        <div className={ASK_ACTIONS}>
           <Button
             variant="warn"
             size={32}
@@ -164,10 +180,15 @@ function ToolPermissionPrompt({ agentId, request, projectName, subagentName, onV
         </div>
       ) : (
       // Wraps in a narrow place (an artifact's Agent panel): a long project name pushed Deny out of sight.
-      <div className="flex items-center gap-3 @max-[700px]:gap-2 shrink-0 flex-wrap">
+      <div className={ASK_ACTIONS}>
       <Button variant="warn" size={32} kbd={allowKey || undefined} disabled={busy} onClick={() => answer('allow')}>
         Allow once
       </Button>
+      {everyone && (
+        <Button variant="warn-outline" size={32} disabled={busy} onClick={() => answerOnce(everyone.allow)}>
+          {everyone.count === 2 ? 'Allow for both that ask this' : `Allow for all ${everyone.count} that ask this`}
+        </Button>
+      )}
       {always && (
         <Button
           variant="warn-outline"

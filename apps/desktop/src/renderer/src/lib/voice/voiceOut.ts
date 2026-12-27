@@ -133,6 +133,25 @@ export function browserAudioOut(): AudioOut & { dispose(): void } {
   };
 }
 
+let shared: { out: ReturnType<typeof browserAudioOut>; users: number } | undefined;
+
+/** The page's one `browserAudioOut`, for spoken replies and the cloud voice alike: one input turns on both. */
+export function sharedBrowserAudioOut(): { out: AudioOut; release(): void } {
+  const s = (shared ??= { out: browserAudioOut(), users: 0 });
+  s.users++;
+  let released = false;
+  return {
+    out: s.out,
+    release() {
+      if (released) return;
+      released = true;
+      if (--s.users) return;
+      s.out.dispose();
+      if (shared === s) shared = undefined;
+    },
+  };
+}
+
 /** Web Audio, created on first use. */
 export function webAudioOut(open?: () => AudioContext): AudioOut {
   let ctx: AudioContext | undefined;

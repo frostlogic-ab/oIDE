@@ -194,7 +194,10 @@ function start(session: TermSession, inst: Instance): void {
   );
 }
 
-export function TerminalView({ session, visible, label }: { session: TermSession; visible: boolean; label: string }) {
+export function TerminalView({ session, visible, autoFocus = true, label }: { session: TermSession; visible: boolean; autoFocus?: boolean; label: string }) {
+  // Read when the terminal comes into view; a change on its own moves no focus.
+  const takesFocus = useRef(autoFocus);
+  takesFocus.current = autoFocus;
   const host = useRef<HTMLDivElement>(null);
   const instRef = useRef<Instance | null>(null);
   const [menu, setMenu] = useState<{ at: { x: number; y: number }; hasSelection: boolean } | null>(null);
@@ -233,7 +236,7 @@ export function TerminalView({ session, visible, label }: { session: TermSession
       const inst = instRef.current;
       if (!inst) return;
       fitSafely(inst);
-      inst.term.focus();
+      if (takesFocus.current) inst.term.focus();
     }, 0);
     return () => clearTimeout(t);
   }, [visible, session.key]);

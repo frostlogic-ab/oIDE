@@ -5,7 +5,7 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
-import { FAKE_CLAUDE, launchApp, type LaunchedApp } from './app';
+import { FAKE_CLAUDE, launchApp, openTiles, type LaunchedApp } from './app';
 
 /**
  * Evidence in the gate (ADR 0041), as the user sees it: real Electron main + renderer with
@@ -118,7 +118,7 @@ test('an agent captures its dev server page; Review shows the screenshot with it
   await expect(invoke('review.evidence', { agentId: id, id: 'ev-000000000000000000000000' })).rejects.toThrow();
 
   // Review shows it under the checks, with its caption; a click opens it large.
-  await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Agents' }).click();
+  await openTiles(page);
   const tile = page.locator(`article[data-agent-id="${id}"]`);
   await expect(tile.getByText('1 screenshot')).toBeVisible();
   await tile.getByText('Review diff').click();

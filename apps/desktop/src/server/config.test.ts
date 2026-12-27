@@ -30,6 +30,15 @@ describe('readWebConfig', () => {
     expect(c.logLevel).toBeUndefined();
   });
 
+  it('reads OIDE_E2E_STT only when it runs from the source checkout on loopback (the e2e), never in the Docker image', () => {
+    const env = { OIDE_E2E_STT: 'Open the board.' };
+    expect(read(env).scriptedStt).toBe('Open the board.');
+    expect(read().scriptedStt).toBeUndefined();
+    expect(read({ ...env, OIDE_WEB_HOST: '0.0.0.0' }).scriptedStt).toBeUndefined();
+    rmSync(join(dir, 'pnpm-workspace.yaml'));
+    expect(read(env).scriptedStt).toBeUndefined();
+  });
+
   it('derives the build and repo paths from the server folder', () => {
     const c = read();
     expect(c.rendererDir).toBe(join(dir, 'out', 'renderer'));
@@ -41,18 +50,21 @@ describe('readWebConfig', () => {
     expect(c.languageServerDirs).toEqual([join(dir, 'node_modules')]);
   });
 
-  it('honours OIDE_WEB_APP_ROOT, OIDE_USER_DATA, OIDE_CLAUDE_PATH, OIDE_LOG_LEVEL and OIDE_WEB_LANGUAGE_SERVERS', () => {
+  it('honours OIDE_WEB_APP_ROOT, OIDE_USER_DATA, OIDE_CLAUDE_PATH, OIDE_AGY_PATH, OIDE_CODEX_PATH, OIDE_LOG_LEVEL and OIDE_WEB_LANGUAGE_SERVERS', () => {
     const app = join(dir, 'app');
     const c = read({
       OIDE_WEB_APP_ROOT: app,
       OIDE_USER_DATA: join(dir, 'data'),
       OIDE_CLAUDE_PATH: '/usr/bin/claude',
+      OIDE_AGY_PATH: '/usr/bin/agy',
+      OIDE_CODEX_PATH: '/usr/bin/codex',
       OIDE_LOG_LEVEL: 'debug',
       OIDE_WEB_LANGUAGE_SERVERS: [join(dir, 'ls1'), join(dir, 'ls2')].join(process.platform === 'win32' ? ';' : ':'),
     });
     expect(c.extensionsDir).toBe(join(app, 'extensions'));
     expect(c.userDataDir).toBe(join(dir, 'data'));
     expect(c.cliPath).toBe('/usr/bin/claude');
+    expect([c.agyPath, c.codexPath]).toEqual(['/usr/bin/agy', '/usr/bin/codex']);
     expect(c.logLevel).toBe('debug');
     expect(c.languageServerDirs).toEqual([join(dir, 'ls1'), join(dir, 'ls2')]);
   });

@@ -3,6 +3,7 @@ import { QUESTION_LIMITS, type AskUserQuestionItem, type PermissionRequest } fro
 import { Button } from '@oide/ui';
 import { ipcErrorMessage, oide } from '../../../lib/bridge';
 import { toast } from '../../../stores/ui';
+import { ASK_FRAME, ASK_TITLE } from './askFrame';
 import { EMPTY_CHOICE, SKIPPED_QUESTIONS, questionAnswers, setOther, toggleOption, type QuestionChoice } from '../model/questions';
 
 export interface QuestionPromptProps {
@@ -11,13 +12,15 @@ export interface QuestionPromptProps {
   questions: AskUserQuestionItem[];
   subagentName?: string;
   onViewSubagent?: () => void;
+  /** The answer went through. */
+  onAnswered?: () => void;
 }
 
 /**
  * The agent's AskUserQuestion, answered in place: one group of options per question plus "Other".
  * Send answers returns them to the CLI as `updatedInput.answers`; Skip denies the call.
  */
-export function QuestionPrompt({ agentId, request, questions, subagentName, onViewSubagent }: QuestionPromptProps) {
+export function QuestionPrompt({ agentId, request, questions, subagentName, onViewSubagent, onAnswered }: QuestionPromptProps) {
   const [choices, setChoices] = useState<QuestionChoice[]>([]);
   const [busy, setBusy] = useState(false);
   const answered = useRef<string | null>(null);
@@ -46,6 +49,7 @@ export function QuestionPrompt({ agentId, request, questions, subagentName, onVi
         agentId,
         answer: answer.behavior === 'allow' ? { requestId: request.requestId, behavior: 'allow', always: false, updatedInput: answer.updatedInput } : { requestId: request.requestId, ...answer },
       })
+      .then(() => onAnswered?.())
       .catch((err: unknown) => {
         answered.current = null;
         setBusy(false);
@@ -62,13 +66,13 @@ export function QuestionPrompt({ agentId, request, questions, subagentName, onVi
     <form
       aria-label={questions.length > 1 ? 'Questions from the agent' : 'Question from the agent'}
       onSubmit={submit}
-      className="flex flex-col gap-3 px-3.5 py-3 border border-warn-line bg-warn-bg rounded-xl max-h-[60vh] overflow-auto"
+      className={`${ASK_FRAME.warn} gap-3! max-h-[60vh] overflow-auto`}
     >
-      <span className="text-[12px] text-warn font-semibold">
+      <span className={ASK_TITLE}>
         {subagentName ? (
           <>
             Subagent{' '}
-            <button type="button" onClick={onViewSubagent} className="border-0 bg-transparent p-0 text-warn font-semibold text-[12px] underline">
+            <button type="button" onClick={onViewSubagent} className="border-0 bg-transparent p-0 text-warn font-semibold text-[13px] underline">
               {subagentName}
             </button>{' '}
             {questions.length > 1 ? 'has questions for you' : 'has a question for you'}

@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
-import { CASCADE_STEP, cascadePosition, WindowRegistry } from './windows.js';
+import { EventEmitter } from 'node:events';
+import { describe, expect, it, vi } from 'vitest';
+import { CASCADE_STEP, cascadePosition, WindowRegistry, windowsBySender, type SenderWindow } from './windows.js';
 
 const fake = () => {
   const w = { destroyed: false, isDestroyed: () => w.destroyed };
@@ -65,5 +66,31 @@ describe('cascadePosition', () => {
 
   it('uses the work-area origin when even one step does not fit (a window as big as the screen)', () => {
     expect(cascadePosition({ x: 0, y: 0, width: 1920, height: 1040 }, { width: 1920, height: 1040 }, [area])).toEqual({ x: 0, y: 0 });
+  });
+});
+
+describe('windowsBySender', () => {
+  const open = (id: number) => Object.assign(new EventEmitter(), { isDestroyed: () => false, webContents: { id, isDestroyed: () => false, send: vi.fn() } });
+
+  it('gives the window that sent a command: events for it alone, and word when it closes', () => {
+    const r = new WindowRegistry<SenderWindow>();
+    const a = open(1);
+    const b = open(2);
+    r.add(a);
+    r.add(b);
+    const windowOf = windowsBySender(r);
+    const tab = windowOf(1)!;
+    expect(windowOf(1)).toBe(tab);
+    expect(windowOf(3)).toBeNull();
+    tab.emit('realtime.event', { kind: 'audio-stop' });
+    expect(a.webContents.send).toHaveBeenCalledTimes(1);
+    expect(b.webContents.send).not.toHaveBeenCalled();
+    const gone = vi.fn();
+    const takenBack = vi.fn();
+    tab.onGone(gone);
+    tab.onGone(takenBack)();
+    a.emit('closed');
+    expect(gone).toHaveBeenCalledTimes(1);
+    expect(takenBack).not.toHaveBeenCalled();
   });
 });

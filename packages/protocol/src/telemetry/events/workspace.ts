@@ -45,6 +45,11 @@ export const WORKSPACE_EVENTS = {
     question: 'Is Find in transcript used in Focus, and does it find anything?',
     props: z.object({ results: CountBucket }),
   }),
+  focus_ask_answered: def({
+    from: 'renderer',
+    question: 'Do people answer every agent that asks the same from Focus, resume after an error and merge from the card above the message field, and how many agents does one Allow for all cover?',
+    props: z.object({ ask: z.enum(['allow-all', 'resume', 'merge']), agents: CountBucket }),
+  }),
   focus_next_needs_you: def({
     from: 'renderer',
     question: 'Do people go from one agent that needs them to the next inside Focus, with the button or the key, and is the next one the same kind of need?',
@@ -69,6 +74,11 @@ export const WORKSPACE_EVENTS = {
     from: 'renderer',
     question: 'Do people pin a status chip on the river of the Line to see which agents it counts, and which status do they look for?',
     props: z.object({ chip: z.enum(['running', 'failing', 'permission', 'question', 'stopped', 'checks', 'review']) }),
+  }),
+  wall_line_answered: def({
+    from: 'renderer',
+    question: 'Do people answer several agents at once with the cards under the Line, for which kind of wait (finished work they merge there or open in Review included), and how many agents does one click cover?',
+    props: z.object({ card: z.enum(['permission', 'question', 'stopped', 'merge', 'review']), agents: CountBucket }),
   }),
   notifications_snoozed: def({
     from: 'renderer',

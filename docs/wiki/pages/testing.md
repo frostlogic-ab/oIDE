@@ -311,7 +311,8 @@ Vitest's name filter is a substring of the path, with the same trap. The launch 
 `tools/fake-claude/bin/fake-claude.cmd` on Windows, `.mjs` elsewhere) and `OIDE_E2E_TRUST=trust|untrusted`
 (answers the first-open trust dialog; honoured only by unpackaged builds). `OIDE_E2E_STT=<text>` (unpackaged builds
 only) makes every utterance with speech transcribe to that text with no speech model, for a voice e2e that plays a
-WAV fixture through the microphone path ([orchestrator](orchestrator.md#end-to-end-create-a-design-for-this-brief)).
+WAV fixture through the microphone path ([orchestrator](orchestrator.md#end-to-end-create-a-design-for-this-brief));
+the web server reads it too, from a source checkout on loopback only ([web mode](web-mode.md#end-to-end-tests)).
 `OIDE_E2E_RENEW_AT=<tokens>` (unpackaged builds only) renews the orchestrator's session after every turn above that size.
 `launchApp` also sets `OIDE_E2E_TIPS=off` (unpackaged builds only): main marks every one-time teaching
 tip seen before the window opens, so a tip never covers what a test looks for (a tip is a non-modal
@@ -353,8 +354,14 @@ not by loose "Files" text. To run one spec, pass its path (`npx playwright test 
 a bare filter like `files-search` is matched against the full path, and an oIDE worktree folder named after
 the card matches every spec.
 
+- `web-orchestrator.spec.ts` is the one spec that launches no Electron: the built web server and a real browser
+  (`e2e/web-app.ts`, [web-mode](web-mode.md#end-to-end-tests)). It needs `pnpm run build:web`, which `pnpm e2e` and CI run.
 - `smoke.spec.ts`: window and web preferences, isolation and CSP, error codes over real IPC, rail
   navigation by `aria-current`, Ctrl+K.
+- **Agents opens on the Line.** A spec that needs a tile (its prompt, badges, buttons, or the Projects sidebar) calls
+  `openTiles(page)` from `e2e/app.ts` once a project is open; the app keeps that view over a reload.
+- `line.spec.ts`: Agents opens on the Line, two agents ask for the same command and are toasted, one click on "Allow for
+  both" lets both submit, a row opens Focus and Back returns to the Line; Tiles is there after a restart.
 - `agents.spec.ts`: `projects.open({ path })` at the IPC level (the native picker can't be driven),
   spawn with fake-claude `--fake-scenario review`, the Wall tile shows the
   `group "Permission: Run npm test"`, clicking "Allow once" leads to `ready-for-review` and the

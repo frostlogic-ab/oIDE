@@ -8,7 +8,7 @@ import { KOKORO_MODEL, VoiceOutModelStatus } from './voice-out.js';
  * a model missing, that downloads both on-device models one after the other in main: the speech-to-text model of
  * Settings › Orchestrator (`STT_MODELS[sttModel]`, voice in) and the Kokoro voice (`KOKORO_MODEL`, voice out). Each
  * still downloads through its own store (pinned revision, SHA-256 and size checks); this only runs them in order and
- * shows one progress line. Cloud voice modes and web mode never offer it.
+ * shows one progress line. Cloud voice modes never offer it; in web mode the models go to the server.
  */
 
 /** Which download of the setup runs: speech recognition first, then speech. */
@@ -26,7 +26,7 @@ export const VoiceModelDownloadInput = z
   .optional();
 
 export const VoiceSetupStatus = z.object({
-  /** False in web mode. */
+  /** False where voice does not run. */
   available: z.boolean(),
   /**
    * Show the offer: local voice mode, a model missing, no setup under way, and the person has not said Not now in

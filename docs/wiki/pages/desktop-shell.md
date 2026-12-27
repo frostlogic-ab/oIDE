@@ -328,14 +328,14 @@ fixed-interval polling. `connectKeybindings` (`lib/keybindings.ts`) loads keyboa
 **Toasts** (`components/frame/Toasts.tsx`, `stores/ui.ts`): dark raised cards (`bg-raised`, radius 10) with a
 status icon and matching border per level (info accent, success green, warning amber, error red; [ADR 0022](../../adr/0022-dark-toasts.md)),
 kit buttons and a close icon button (`Dismiss: <message>`). Bottom-left, right of the rail and 12px above the
-status bar, so they never cover a screen's action column. Info and success leave after 5 s, warnings after
+status bar, so they never cover a screen's action column (the line's answer cards lift them with `--toast-lift`). Info and success leave after 5 s, warnings after
 10 s, errors stay until dismissed (`TOAST_DURATION`); hover or focus holds one. A repeat of the same toast
 (same `key`, or level + agent + message) refreshes it and shows ×N. At most 3 (`MAX_TOASTS`); the oldest
 non-error goes first. `notify` carries an optional `kind` (`needs-permission`, `ready-for-review`,
 `agent-error`, `has-question`, `turn-ended`) and `requestId`: one toast per agent and kind, and `retireStaleToasts` (subscribed to the
 agents store) removes a needs-permission toast as soon as that prompt resolves, and a ready-for-review,
 has-question or turn-ended toast when the agent works again. Needs-permission, has-question and turn-ended toasts are not shown for the
-agent already on screen (Focus). The region is `aria-live="polite"`; errors are `role="alert"`.
+agent already on screen (its Focus, or its tile when Agents shows the tiles; a row on the Line does not show the request). The region is `aria-live="polite"`; errors are `role="alert"`.
 
 ### Screens and the frame
 
@@ -360,7 +360,7 @@ button with an animated circle of thin accent-coloured rings and no text, unlike
 slowly), listening (one open circle that grows with the microphone level), thinking (twists faster), speaking (ripples),
 driving (a green ring around it), paused (a dashed ring, still), an amber badge while a confirmation waits and a red one
 after an error. A click opens its panel under it; the panel's pin turns it into a right sidebar beside every screen
-(`AppFrame`'s `OrchestratorSidebar`, remembered in `localStorage`). Holding the button is push-to-talk (not in web mode, which has no voice yet). The status bar shows the
+(`AppFrame`'s `OrchestratorSidebar`, remembered in `localStorage`). Holding the button is push-to-talk, in web mode too. The status bar shows the
 Session and Week plan meters of the account (`AccountChip` in `components/frame/AccountsUsage.tsx`, from
 main's per-account windows, see [claude-accounts](claude-accounts.md)); hovering lists each window with its
 reset time and countdown. Before main has a window it falls back to a single meter

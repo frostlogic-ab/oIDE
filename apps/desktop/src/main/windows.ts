@@ -1,4 +1,7 @@
 import type { Rectangle } from 'electron';
+import type { BrowserTab } from './context.js';
+import { createEmitter, type EventTarget } from './ipc/emit.js';
+import type { Logger } from './ipc/router.js';
 
 /**
  * Several oIDE windows, one main process (docs/wiki/pages/windows.md). Every window is a full view
@@ -47,6 +50,38 @@ export class WindowRegistry<W extends RegistryWindow> {
   get size(): number {
     return this.all().length;
   }
+}
+
+/** The parts of a BrowserWindow `windowsBySender` needs. */
+export interface SenderWindow extends RegistryWindow {
+  readonly webContents: EventTarget & { readonly id: number };
+  once(event: 'closed', fn: () => void): unknown;
+  removeListener(event: 'closed', fn: () => void): unknown;
+}
+
+/** `MainContext.windowOf`: the open window that sent a command, always the same object for the same window. */
+export function windowsBySender<W extends SenderWindow>(windows: WindowRegistry<W>, log?: Logger): (senderId: number) => BrowserTab | null {
+  const known = new WeakMap<W, BrowserTab>();
+  return (senderId) => {
+    const win = windows.all().find((w) => w.webContents.id === senderId);
+    if (!win) return null;
+    let tab = known.get(win);
+    if (!tab) {
+      // Kept: a closed window no longer gives its webContents.
+      const target = win.webContents;
+      tab = {
+        id: undefined,
+        emit: createEmitter(() => [target], log),
+        onGone: (fn) => {
+          const once = () => fn();
+          win.once('closed', once);
+          return () => void win.removeListener('closed', once);
+        },
+      };
+      known.set(win, tab);
+    }
+    return tab;
+  };
 }
 
 /** How far each new window steps down and right from the one it opens from. */

@@ -518,7 +518,7 @@ Glob, Grep and Read (each asked) and its report came back.
 ## Showing the person something (`ui_open`)
 
 "Show me the design", "open that card", "go to the Wall": the orchestrator moves the window for the person with its
-MCP tool `ui_open` (`UI_OPEN_TOOL`; schemas in `packages/protocol/src/ui-open.ts`). Its contract names it in drive mode.
+MCP tool `ui_open` (`UI_OPEN_TOOL`; `wall` is the Agents screen on the person's own view, the Line or Tiles, never Archived; schemas in `packages/protocol/src/ui-open.ts`). Its contract names it in drive mode.
 
 - **Input** (`UiOpenInput`, strict per target; each also takes `mode?: 'drive' | 'background'`, the request's "show me"): `{ target: 'screen', id }` (a screen that needs no id, `UI_SCREENS`:
   wall, spawn, source-control, autopilot, files, artifacts, marketplace, settings, usage), `{ target: 'artifact', id }`,
@@ -1397,7 +1397,7 @@ Running counts (`onWall` in `stores/agents.ts`). It is reached only here and in 
   Everything that moves is `motion-safe`; with reduced motion listening (one circle), thinking (narrow loops) and
   speaking (circles inside each other) keep different still shapes.
 - **The tooltip** names the active plan and step ([Plans](#plans)) and the push-to-talk shortcut (Settings `orchestrator.pushToTalk`).
-- **Hold** it (300 ms, `PUSH_TO_TALK_HOLD_MS`) for push-to-talk, where voice is available (not in [web mode](#web-mode)): `setPushToTalk(down)` calls [voice in](voice-in.md)'s
+- **Hold** it (300 ms, `PUSH_TO_TALK_HOLD_MS`) for push-to-talk, where voice is available (in [web mode](#web-mode) too): `setPushToTalk(down)` calls [voice in](voice-in.md)'s
   `voiceIn.hold(down)` (always a hold, never a tap); a hold never opens the panel.
 - **Click** opens its panel (`components/orchestrator/OrchestratorPanel.tsx`) under the button; a click outside or Esc
   closes it. A press on the countdown pill or the drive banner does not: the pill stands left of the open panel, and closing
@@ -1486,7 +1486,7 @@ typing when off starts it, action lines link, Stop and Esc twice), `components/o
 
 ## Web mode
 
-On a server ([web-mode](web-mode.md), ADR 0059 and ADR 0025, amendments 2026-12-27) the same service runs. The person types; replies are spoken:
+On a server ([web-mode](web-mode.md), ADR 0059 and ADR 0025, amendments 2026-12-27) the same service runs. The person types or talks; replies are spoken:
 
 - **One orchestrator per server**, shared by every tab: `orchestrator.event` (but a drive's) and its agent's events go to all of them, so
   the conversation, plans and countdowns are live everywhere, and any tab can type, Stop, Cancel or press Now. Anyone who
@@ -1498,11 +1498,14 @@ On a server ([web-mode](web-mode.md), ADR 0059 and ADR 0025, amendments 2026-12-
   page by page back to what it had. A countdown whose end was missed goes once its time is over.
 - **It speaks** ([voice out › Web mode](voice-out.md#web-mode)): replies and countdowns play in the tab used last, and the
   panel shows "Voice paused" as on the desktop (`useVoiceOutAvailable`, `lib/voice/voiceOut.ts`).
-- **No listening yet**: `voiceSetup.status` reports `available: false`, and `useVoiceAvailable` (`lib/voice/voiceSetup.ts`) is
-  what the window asks. The button then has no push to talk, in its tooltip either, and holding it is a click; Settings
-  shows one line in place of Voice mode and Listening. Reporting voice available turns them all back on.
+- **It listens** through the browser's microphone, over HTTPS or on localhost ([voice in › Web mode](voice-in.md#web-mode)); a
+  spoken request drives the tab it was spoken in. Where main reports voice unavailable (`voiceSetup.status`,
+  `useVoiceAvailable`) the button has no push to talk, in its tooltip either, and holding it is a click.
 - **Drive mode** drives one tab, the one the person asked in, with the same banner, pause, Go on and Stop
   ([Drive or background](#drive-or-background)).
+
+Tests: `apps/desktop/e2e/web-orchestrator.spec.ts` and `web-voice.spec.ts`, in a real browser on the built web server
+([web-mode](web-mode.md#end-to-end-tests)).
 
 ## Voice
 
@@ -1522,7 +1525,7 @@ On a server ([web-mode](web-mode.md), ADR 0059 and ADR 0025, amendments 2026-12-
   only whether one is stored comes back, as `OrchestratorStatus.realtimeKeys`), never in settings (the schema is strict and refuses it), never
   logged, never in an agent's environment. Main's `RealtimeVoiceService` holds the connection only while the person
   talks (and briefly after, to say the answer), relays the orchestrator's replies to it, and falls back to local voice
-  when the key is missing or refused or the provider is unreachable: [realtime voice](realtime-voice.md).
+  when the key is missing or refused or the provider is unreachable: [realtime voice](realtime-voice.md). It works in web mode too.
 
 ## The contract (`packages/protocol/src/orchestrator.ts`)
 

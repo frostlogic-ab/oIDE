@@ -43,7 +43,7 @@ export function App() {
       <ShortcutsOverlay />
       <DivergedDialog />
       <ApprovalPillHost />
-      {!isWebMode() && <VoicePillHost />}
+      <VoicePillHost />
       <VoiceOutHost />
       {isWebMode() && (
         <>

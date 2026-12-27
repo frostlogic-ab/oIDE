@@ -6,6 +6,7 @@ import { agents } from './mock/fixtures';
 import { useAgents } from '../stores/agents';
 import { connectOrchestrator, useOrchestrator } from '../stores/orchestrator';
 import { useRouter } from '../stores/router';
+import { useWall } from '../screens/Wall/wallState';
 import { connectNotifications, useUi } from '../stores/ui';
 
 const handlers = new Map<string, Set<(p: unknown) => void>>();
@@ -40,11 +41,21 @@ describe("the orchestrator's permission prompt (ADR 0059)", () => {
     for (const t of toasts()) useUi.getState().dismissToast(t.id);
     useAgents.setState({ byId: { o1: orch, a1: work }, order: ['a1', 'o1'], loaded: true });
     useRouter.setState({ route: { screen: 'wall', params: {} }, back: [], forward: [] });
+    useWall.setState({ view: 'active' });
     useOrchestrator.setState({ panel: 'closed' });
     // As startStores() wires them.
     offs = [connectNotifications(agentPromptOnScreen, () => false, toastOpenFor), connectOrchestratorToasts(), connectOrchestrator()];
   });
   afterEach(() => offs.forEach((off) => off()));
+
+  it('a new request of an agent is announced on the line and in Archived, and not over its own tile', () => {
+    for (const [view, announced] of [['line', ['a1']], ['archived', ['a1']], ['active', []]] as const) {
+      useWall.setState({ view });
+      prompt('a1', `r-${view}`);
+      expect(toasts().map((t) => t.agentId), view).toEqual(announced);
+      for (const t of toasts()) useUi.getState().dismissToast(t.id);
+    }
+  });
 
   it('panel closed, on the Wall: the toast shows with Open, which opens the panel and drops the toast', () => {
     prompt('o1', 'r1');

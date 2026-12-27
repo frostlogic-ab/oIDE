@@ -1,6 +1,6 @@
 import { rm } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
-import type { LaunchedApp } from './app';
+import { openTiles, type LaunchedApp } from './app';
 import { BOARD, CARD, gitIn, invoker, launchLineApp, makeLineRepo, openBoard, primaryNav, setupLine, type Agent, type Invoke } from './autopilot-setup';
 
 /**
@@ -43,7 +43,7 @@ async function runCardThroughLine(page: Page, invoke: Invoke, cardId: string): P
   await expect.poll(async () => (await agentOfCard())?.verification?.state, { timeout: 90_000, intervals: [250] }).toBe('verified');
   expect((await agentOfCard())?.verification).toMatchObject({ state: 'verified', round: 1 });
 
-  await primaryNav(page).getByRole('button', { name: 'Agents', exact: true }).click();
+  await openTiles(page);
   const tile = page.locator(`article[data-agent-id="${agent.id}"]`);
   await tile.getByRole('link', { name: 'Review diff' }).click();
   const summary = page.getByRole('complementary', { name: 'Review summary' });

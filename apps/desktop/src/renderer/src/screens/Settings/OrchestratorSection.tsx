@@ -12,6 +12,7 @@ import {
   STT_MODELS,
   VOICE_DICTATION_QUIET_MS,
   VOICE_MESSAGE_MAX_MS,
+  VOICE_PRESS_LINES,
   formatModelSize,
   realtimeVoiceNotice,
   type AgentProvider,
@@ -37,11 +38,12 @@ import { useOrchestrator } from '../../stores/orchestrator';
 import { settingsAnchorId } from '../../stores/router';
 import { toast } from '../../stores/ui';
 import { chooseMicrophone, microphoneName, realMicrophones, type ListedMicrophone } from '../../lib/voice/chooseMicrophone';
-import { listMicrophones } from '../../lib/voice/microphone';
+import { listMicrophones, microphoneNeedsHttps } from '../../lib/voice/microphone';
 import { useShortcutStatus } from '../../lib/voice/shortcutStatus';
 import { useVoiceOutAvailable } from '../../lib/voice/voiceOut';
 import { useVoiceAvailable, useVoiceSetup } from '../../lib/voice/voiceSetup';
 import { isWebMode } from '../../lib/web/bridge';
+import { overPlainHttp } from '../../lib/web/plainHttp';
 import { VoiceSetupHost } from '../../components/orchestrator/VoiceSetupLine';
 import { VoicePicker } from '../Artifacts/VoicePicker';
 import { ComboRecorder } from './ComboRecorder';
@@ -105,6 +107,9 @@ const VOICE_MODES: ReadonlyArray<{ value: OrchestratorVoiceMode; label: string; 
   { value: 'gemini-live', label: ORCHESTRATOR_REALTIME_LABELS['gemini-live'], desc: 'The fastest conversation, on your own Gemini API key.' },
 ];
 
+/** The local mode in web mode: the server's own models. */
+const SERVER_VOICE = { label: 'On the server', desc: 'Speech-to-text and the Kokoro voice run on your oIDE server. Audio goes only between it and your browser.' };
+
 /** The on-device speech-to-text models, smallest first, with their download sizes (`STT_MODELS`, voice-in). */
 const STT_HINT: Record<OrchestratorSttModel, string> = { 'whisper-tiny': 'fastest', 'whisper-base': 'balanced', 'whisper-small': 'most accurate' };
 export const STT_CHOICES: ReadonlyArray<{ value: OrchestratorSttModel; label: string; size: string }> = ORCHESTRATOR_STT_MODELS.map((id) => ({
@@ -124,8 +129,8 @@ const realtimeNameOk = (v: string) => OrchestratorSettings.shape.realtimeModel.s
 /**
  * Settings › Orchestrator (ADR 0059, wiki orchestrator.md): the agent the person talks to. Every control saves its own
  * `orchestrator.*` key on change; the on/off switch also starts or stops the service, and a cloud voice mode needs its
- * key stored first (`orchestrator.setRealtimeKey`, `safeStorage` in main; the key never comes back). Where main cannot
- * listen (web mode for now), one line stands in for Voice mode and Listening; Speaking stays, on the server's voice.
+ * key stored first (`orchestrator.setRealtimeKey`, `safeStorage` in main; the key never comes back). In web mode the texts
+ * say where the audio goes and where the key is kept: on the server.
  */
 export function OrchestratorSection({ settings }: { settings: Settings }) {
   const o = settings.orchestrator;
@@ -137,9 +142,8 @@ export function OrchestratorSection({ settings }: { settings: Settings }) {
   // A cloud mode picked without a stored key: shown (with its key field) but not saved until the key is.
   const [pending, setPending] = useState<OrchestratorRealtimeProvider | null>(null);
   const shownMode: OrchestratorVoiceMode = pending ?? o.voiceMode;
-  // Without voice in there is no cloud voice either: replies are spoken with Kokoro, whatever the mode says.
   const speakingMode: OrchestratorVoiceMode = voice ? shownMode : 'local';
-  // A tap that ends with the next press is transcribed on this computer in every voice mode.
+  // A tap that ends with the next press is transcribed by the speech model here in every voice mode.
   const transcribesHere = shownMode === 'local' || o.tapSend === 'press';
 
   useEffect(() => {
@@ -238,10 +242,11 @@ export function OrchestratorSection({ settings }: { settings: Settings }) {
       {voice ? (
         <>
           <Sec>Voice mode</Sec>
-          <VoiceModeRadios value={shownMode} onChange={pickMode} />
+          <VoiceModeRadios value={shownMode} web={web} onChange={pickMode} />
           {isCloud(shownMode) && (
             <CloudVoice
               provider={shownMode}
+              web={web}
               stored={keys[shownMode]}
               o={o}
               onKeySaved={() => {
@@ -256,19 +261,37 @@ export function OrchestratorSection({ settings }: { settings: Settings }) {
           )}
 
           <Sec>Listening</Sec>
-          <PushToTalkRow value={o.pushToTalk} />
+          {web && (
+            <Rd className="block mt-2">
+              Your browser sends what the microphone hears to your oIDE server while it listens.{' '}
+              {isCloud(shownMode) ? `The server passes your requests on to ${ORCHESTRATOR_REALTIME_LABELS[shownMode]} and stores no audio.` : 'It is turned into text there and is not stored.'}
+            </Rd>
+          )}
+          {web && microphoneNeedsHttps() && (
+            <p role="note" className="m-0 mt-2 p-3 rounded-lg border border-warn-line bg-warn-bg text-[12.5px] leading-[1.45] text-ink-2">
+              {VOICE_PRESS_LINES['mic-needs-https']} Open oIDE that way to talk to it; typing works here.
+            </p>
+          )}
+          <PushToTalkRow value={o.pushToTalk} web={web} />
           <Row
             title="When I tap to talk, send"
             desc={
               o.tapSend === 'press'
-                ? `Pauses do not send: press the shortcut again to send, or Esc to cancel. It stops by itself after ${VOICE_DICTATION_QUIET_MS / 60_000} minutes without speech, or ${VOICE_MESSAGE_MAX_MS / 60_000} minutes in all.${isCloud(shownMode) ? ' What you say after a tap is turned into text on this computer, with the speech model below.' : ''} Holding the shortcut still sends when you let go.`
+                ? `Pauses do not send: press the shortcut again to send, or Esc to cancel. It stops by itself after ${VOICE_DICTATION_QUIET_MS / 60_000} minutes without speech, or ${VOICE_MESSAGE_MAX_MS / 60_000} minutes in all.${isCloud(shownMode) ? ` What you say after a tap is turned into text on ${web ? 'the server' : 'this computer'}, with the speech model below.` : ''} Holding the shortcut still sends when you let go.`
                 : 'A tapped request is sent at your first pause. Choose “When I press again” to think aloud or dictate for minutes. Holding the shortcut sends when you let go.'
             }
           >
             {() => <Pills label="When I tap to talk, send" options={TAP_SENDS} value={o.tapSend} onChange={(v) => void save({ tapSend: v })} />}
           </Row>
           {shownMode === 'local' && o.tapSend === 'pause' && <TapPauseRow value={o.tapPauseMs} early={o.startOnPartial} />}
-          <Row title="Wake word" desc="Say “Hey oIDE” to start listening, without pressing a key. With voice on this computer only; it is heard there and nowhere else.">
+          <Row
+            title="Wake word"
+            desc={
+              web
+                ? 'Say “Hey oIDE” to start listening, without pressing a key. While this is on, your microphone stays open and its audio is streamed to your oIDE server all the time. Only the tab you used last listens.'
+                : 'Say “Hey oIDE” to start listening, without pressing a key. With voice on this computer only; it is heard there and nowhere else.'
+            }
+          >
             {({ titleId, descId }) => <Toggle aria-labelledby={titleId} aria-describedby={descId} checked={o.wakeWord} onChange={(v) => void save({ wakeWord: v })} />}
           </Row>
           <MicrophoneRow id={o.microphoneId} label={o.microphoneLabel} />
@@ -289,7 +312,7 @@ export function OrchestratorSection({ settings }: { settings: Settings }) {
             </Row>
           )}
           {transcribesHere && (
-            <Row title="Speech model" desc="Smaller is faster, larger is more accurate. It downloads once and runs only on this computer.">
+            <Row title="Speech model" desc={`Smaller is faster, larger is more accurate. It downloads once and runs only on ${web ? 'your oIDE server' : 'this computer'}.`}>
               {({ titleId, descId }) => (
                 <select aria-labelledby={titleId} aria-describedby={descId} className={inp} value={o.sttModel} onChange={(e) => void save({ sttModel: e.target.value })}>
                   {STT_CHOICES.map((m) => (
@@ -301,7 +324,7 @@ export function OrchestratorSection({ settings }: { settings: Settings }) {
               )}
             </Row>
           )}
-          {transcribesHere && <ModelStateRow model="stt" title="Speech model on this computer" />}
+          {transcribesHere && <ModelStateRow model="stt" title={web ? 'Speech model on the server' : 'Speech model on this computer'} />}
           <Row title="Start working before I finish talking" desc="Sends a clearly complete request before your pause ends, so the answer comes sooner. It may sometimes start on half a sentence.">
             {({ titleId, descId }) => <Toggle aria-labelledby={titleId} aria-describedby={descId} checked={o.startOnPartial} onChange={(v) => void save({ startOnPartial: v })} />}
           </Row>
@@ -309,14 +332,18 @@ export function OrchestratorSection({ settings }: { settings: Settings }) {
       ) : (
         <>
           <Sec>Voice</Sec>
-          <Rd className="block mt-2">Talking to the orchestrator is not available in the browser yet. Type to it in its panel.</Rd>
+          <Rd className="block mt-2">Talking to the orchestrator is not available here. Type to it in its panel.</Rd>
         </>
       )}
       {speaks && (
         <>
           <Sec>Speaking</Sec>
           {web && (
-            <Rd className="block mt-2">The voice model is stored and runs on the server. The server sends its audio to your browser, which plays it in the tab you used last.</Rd>
+            <Rd className="block mt-2">
+              {speakingMode === 'local'
+                ? 'The voice model is stored and runs on the server. The server sends its audio to your browser, which plays it in the tab you used last.'
+                : `The server passes the voice of ${ORCHESTRATOR_REALTIME_LABELS[speakingMode]} on to your browser, which plays it in the tab you talked in.`}
+            </Rd>
           )}
           <Row
             title="Speak replies"
@@ -465,20 +492,21 @@ function ModelSelect({ provider, model, labelledBy, describedById }: { provider:
   );
 }
 
-function VoiceModeRadios({ value, onChange }: { value: OrchestratorVoiceMode; onChange(mode: OrchestratorVoiceMode): void }) {
+function VoiceModeRadios({ value, web, onChange }: { value: OrchestratorVoiceMode; web: boolean; onChange(mode: OrchestratorVoiceMode): void }) {
   return (
     <div role="radiogroup" aria-label="Voice mode" className="flex flex-col gap-1 mt-2">
       {VOICE_MODES.map((m) => {
         const id = `orch-voice-${m.value}`;
+        const { label, desc } = web && m.value === 'local' ? SERVER_VOICE : m;
         return (
           <label key={m.value} htmlFor={id} className={cn('flex items-start gap-2.5 px-3 py-2.5 rounded-lg border cursor-pointer', value === m.value ? 'border-line-3 bg-selected' : 'border-line-2 bg-transparent hover:bg-raised')}>
             <input id={id} type="radio" name="orch-voice-mode" className="accent-accent mt-[3px]" checked={value === m.value} onChange={() => onChange(m.value)} aria-describedby={`${id}-d`} />
             <span className="flex flex-col gap-0.5">
               <span className="font-semibold text-[13px]">
-                {m.label}
+                {label}
                 {m.value === 'local' && <span className="ml-1.5 font-normal text-ink-3 text-[12px]">default</span>}
               </span>
-              <Rd id={`${id}-d`}>{m.desc}</Rd>
+              <Rd id={`${id}-d`}>{desc}</Rd>
             </span>
           </label>
         );
@@ -488,7 +516,7 @@ function VoiceModeRadios({ value, onChange }: { value: OrchestratorVoiceMode; on
 }
 
 /** A cloud voice mode: the notice, the person's own key (masked once stored, with Remove), the model and the voice. */
-function CloudVoice({ provider, stored, o, onKeySaved, onKeyRemoved }: { provider: OrchestratorRealtimeProvider; stored: boolean; o: O; onKeySaved(): void; onKeyRemoved(): void }) {
+function CloudVoice({ provider, web, stored, o, onKeySaved, onKeyRemoved }: { provider: OrchestratorRealtimeProvider; web: boolean; stored: boolean; o: O; onKeySaved(): void; onKeyRemoved(): void }) {
   const name = ORCHESTRATOR_REALTIME_LABELS[provider];
   const vendor = provider === 'openai-realtime' ? 'OpenAI' : 'Google';
   const [key, setKey] = useState('');
@@ -508,6 +536,11 @@ function CloudVoice({ provider, stored, o, onKeySaved, onKeyRemoved }: { provide
     }
   };
   const tooShort = key.trim().length > 0 && key.trim().length < 8;
+  const keyDesc = web
+    ? `${stored ? 'Stored' : `Paste your own ${vendor} API key. It is stored`} in an encrypted file in the server's profile, not in your browser, and sent only to ${vendor}. Everyone who can sign in to this oIDE server uses it.${stored ? ' oIDE never shows it again.' : ''}`
+    : stored
+      ? 'Stored in your system keychain. oIDE never shows it again.'
+      : `Paste your own ${vendor} API key. It is stored in your system keychain and sent only to ${vendor}.`;
 
   return (
     <div className="mt-2 flex flex-col">
@@ -515,9 +548,14 @@ function CloudVoice({ provider, stored, o, onKeySaved, onKeyRemoved }: { provide
         {realtimeVoiceNotice(provider)} The connection is open only while you talk. {name} only talks: every action still runs through your agent CLI, and approvals
         stay in oIDE. If the key is missing or refused, oIDE uses local voice.
       </div>
+      {web && !stored && overPlainHttp() && (
+        <p role="note" className="m-0 mt-2 p-3 rounded-lg border border-warn-line bg-warn-bg text-[12.5px] leading-[1.45] text-ink-2">
+          This page is not encrypted (plain HTTP), so others on the network can read the key when you save it. Open oIDE over HTTPS or on localhost first.
+        </p>
+      )}
       <Row
         title={`${name} API key`}
-        desc={stored ? 'Stored in your system keychain. oIDE never shows it again.' : `Paste your own ${vendor} API key. It is stored in your system keychain and sent only to ${vendor}.`}
+        desc={keyDesc}
         error={tooShort ? 'That key looks too short.' : undefined}
       >
         {({ titleId, descId, errorId }) =>
@@ -599,7 +637,8 @@ function RealtimeNameRow({ title, field, value, desc }: { title: string; field: 
   );
 }
 
-function PushToTalkRow({ value }: { value: string }) {
+/** `web`: a browser page hears keys only while it has the focus, so nothing is said about other apps. */
+function PushToTalkRow({ value, web }: { value: string; web: boolean }) {
   const mac = keymap.mac;
   const [recording, setRecording] = useState<{ combo?: string } | null>(null);
   const status = useShortcutStatus((s) => s.status);
@@ -611,7 +650,7 @@ function PushToTalkRow({ value }: { value: string }) {
       title="Push to talk"
       desc={
         <>
-          In oIDE, hold it to talk and let go to send, or tap it to start and again to stop.{!onlyInside && ' From another app, each press starts or stops listening.'}
+          In oIDE, hold it to talk and let go to send, or tap it to start and again to stop.{!onlyInside && !web && ' From another app, each press starts or stops listening.'}
           <span role="status" className={cn('block text-warn', onlyInside && 'mt-1')}>
             {state === 'taken' &&
               `${comboLabel(value, mac)} is used by another app, so push to talk works only inside oIDE. Choose another shortcut, or free it in that app: oIDE tries again each time you leave oIDE.`}

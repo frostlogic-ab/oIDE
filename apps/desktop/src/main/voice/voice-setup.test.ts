@@ -279,7 +279,7 @@ describe('VoiceSetupService', () => {
     expect((await service.status()).offer).toBe(false);
   });
 
-  it('a cloud voice mode and web mode never offer it, and Set up does nothing there', async () => {
+  it('a cloud voice mode, and a main without voice, never offer it, and Set up does nothing there', async () => {
     const h = hub(smallModels());
     for (const o of [
       { settings: { voiceMode: 'openai-realtime' as const } },

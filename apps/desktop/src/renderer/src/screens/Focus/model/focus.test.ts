@@ -96,10 +96,10 @@ describe('subagents', () => {
   });
   it('words permission prompts', () => {
     const req = { requestId: 'r', agentId: 'a', toolName: 'Bash', input: { command: 'npm install node-pty' }, summary: 'Run npm install', createdAt: 0 };
-    expect(permissionCopy(req)).toEqual({ verb: 'wants to run a command', detail: 'npm install node-pty' });
+    expect(permissionCopy(req)).toEqual({ verb: 'wants to run', detail: 'npm install node-pty' });
     expect(permissionCopy({ ...req, toolName: 'Write', input: { file_path: 'a.ts' } })).toEqual({ verb: 'wants to write a file', detail: 'a.ts' });
     // Antigravity's tools (agy 1.5.20 inputs).
-    expect(permissionCopy({ ...req, toolName: 'run_command', input: { CommandLine: 'git push', toolSummary: 'Push' } })).toEqual({ verb: 'wants to run a command', detail: 'git push' });
+    expect(permissionCopy({ ...req, toolName: 'run_command', input: { CommandLine: 'git push', toolSummary: 'Push' } })).toEqual({ verb: 'wants to run', detail: 'git push' });
     expect(permissionCopy({ ...req, toolName: 'edit_file', input: { Path: '/wt/a.ts', Target: 'a', Replacement: 'b' } })).toEqual({ verb: 'wants to edit a file', detail: '/wt/a.ts' });
     expect(permissionCopy({ ...req, toolName: 'write_file', input: { Path: '/wt/b.ts', Content: '' } })).toEqual({ verb: 'wants to write a file', detail: '/wt/b.ts' });
     expect(permissionCopy({ ...req, toolName: 'mcp_github_create_pr', input: {}, summary: 'github: create_pr' })).toEqual({ verb: 'wants to use MCP: github_create_pr', detail: 'github: create_pr' });

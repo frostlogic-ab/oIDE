@@ -91,7 +91,8 @@ is kept. When the server restarts, the banner offers **Reload**.
 
 ## The orchestrator
 
-Turn it on in **Settings > Orchestrator**, then click its button in the top bar and type. A server has one
+Turn it on in **Settings > Orchestrator**, then click its button in the top bar and type, or
+[talk to it](#use-the-microphone-https). A server has one
 orchestrator, shared by every tab: everyone sees the same conversation and the same countdowns, and anyone
 can press **Cancel** or **Now**. Keep a tab open while it works: with none, a step that needs a countdown is
 refused. It starts again with the server and goes on with the same conversation.
@@ -108,9 +109,67 @@ When it drives, it moves only the tab you asked in. A click, key press or scroll
 **Go on** or **Stop** in the banner. Other tabs stay where they are. If you close the driven tab, the rest of
 the request runs in the background, and your next request drives the tab you ask it in.
 
+## Use the microphone (HTTPS)
+
+You can talk to the orchestrator from the browser. Hold its button in the top bar, or `Ctrl+Space`, speak, and let
+go to send. A tap starts listening and a pause sends; Esc drops what you said. The first time, press **Set up** on
+**Set up voice** (about 315 MB, downloaded once to the server), and allow the microphone when the browser asks.
+
+**Browsers give the microphone only to pages on HTTPS or on localhost.** On an address like `http://my-server:8080`
+a press says so. Typing and spoken replies still work there. You have two ways to get it:
+
+- **Put HTTPS in front of oIDE.** With a domain name that points to the server, [Caddy](https://caddyserver.com) gets
+  and renews the certificate itself. In `.env`, publish oIDE to the server itself only, and name your address:
+
+  ```sh
+  OIDE_WEB_BIND=127.0.0.1
+  OIDE_WEB_ALLOWED_HOSTS=oide.example.com
+  ```
+
+  Run `docker compose up -d` again, and give Caddy this `Caddyfile`:
+
+  ```
+  oide.example.com {
+    reverse_proxy 127.0.0.1:8080
+  }
+  ```
+
+  Any other proxy works too. It must pass the `Host` header through and must not buffer responses.
+- **Use an SSH tunnel**, if only you use the server: run `ssh -L 8080:localhost:8080 my-server` on your computer and
+  open `http://localhost:8080`.
+
+What to know:
+
+- **Where your voice goes.** The browser sends what the microphone hears to your oIDE server while it listens. It is
+  turned into text there, on the server's own model, and is not stored. With a [cloud voice](#use-a-cloud-voice) the server
+  passes it on to the provider.
+- **The wake word** ("Hey oIDE", off by default) keeps the microphone open. While it is on, its audio is streamed to
+  the server all the time, from the tab you used last only.
+- **One person talks at a time.** A press in another tab, also someone else's, takes the microphone over, and what you
+  were saying is not sent. The tab says so.
+- **A bad connection.** If the connection drops or is too slow while you speak, nothing is sent and oIDE says so. The
+  same goes for a tab you close while you speak.
+- **If you refused the microphone**, allow it again in the browser's settings for this site.
+- The shortcut works while the page has the focus: not from another app, and not with the focus inside a preview.
+
+## Use a cloud voice
+
+The orchestrator can also talk through OpenAI Realtime or Gemini Live, on your own API key. In **Settings > Orchestrator >
+Voice mode**, pick one, paste the key and press **Save key**. Usage is billed to that key. You need the microphone, so
+[HTTPS or localhost](#use-the-microphone-https).
+
+- **Where your voice goes.** From your browser to your oIDE server, and from there to OpenAI or Google. The server must be
+  able to reach them.
+- **Where the key is kept.** In an encrypted file in the server's profile. It is never shown again. **Everyone who can sign in to
+  this server talks on that key**, and so on your bill.
+- **Save the key over HTTPS or on localhost.** The page sends it to the server. On plain HTTP others on the network could read
+  it, and Settings warns you before you save.
+- **Only the tab you talked in plays the answer.** If you close it, or its connection drops, the server ends the connection
+  to the provider at once.
+- **If the key is missing or refused**, oIDE says so and goes on with the server's own speech model.
+
 ## Not available in web mode
 
-- Talking to the orchestrator with your microphone. Type to it instead; it can speak its replies.
 - Desktop notifications.
 - Reveal in file manager and Open logs folder.
 - Dropping files from your computer onto a prompt. Use Attach file, which picks a file on the server.

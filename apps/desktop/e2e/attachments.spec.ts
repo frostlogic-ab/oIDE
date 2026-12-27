@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
-import { FAKE_CLAUDE, launchApp, type LaunchedApp } from './app';
+import { FAKE_CLAUDE, launchApp, openTiles, type LaunchedApp } from './app';
 
 /**
  * A screenshot pasted into the Focus composer reaches the CLI as a stream-json image content block
@@ -51,6 +51,7 @@ test('paste a screenshot into the Focus composer → delivered to the CLI as an 
     .toBe('turn-ended');
 
   // A click on the tile (outside its controls) opens Focus.
+  await openTiles(page);
   await page.getByRole('article', { name: 'E2E attach' }).getByRole('heading', { name: 'E2E attach' }).click();
   const composer = page.getByRole('combobox', { name: 'Message this agent' });
   await expect(composer).toBeEnabled();

@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
-import { FAKE_CLAUDE, launchApp, type LaunchedApp } from './app';
+import { FAKE_CLAUDE, launchApp, openTiles, type LaunchedApp } from './app';
 
 /**
  * Real Electron main process + renderer, with tools/fake-claude as the CLI (OIDE_CLAUDE_PATH) and
@@ -50,6 +50,7 @@ test('open project → spawn → tile shows the permission prompt → allow → 
   await invoke('settings.update', { patch: { claude: { extraFlags: '--fake-scenario review' } } });
   const project = (await invoke('projects.open', { path: repo })) as { id: string; trusted: boolean; name: string };
   expect(project.trusted).toBe(true);
+  await openTiles(page);
 
   const [agent] = (await invoke('agents.spawn', {
     projectId: project.id,

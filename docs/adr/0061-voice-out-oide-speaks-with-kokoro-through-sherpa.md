@@ -53,7 +53,7 @@ espeak-ng, and skips a word they lack. Those lists hold base forms but not every
 
 ## Amendment 2026-12-27: web mode speaks too
 Decision 7 said desktop only. The web server (ADR 0025) runs the same voice helper as a Node child process, and the audio
-is an ordinary event, so voice out now works in web mode. Voice in and voice setup stay desktop only: each part has its own
+is an ordinary event, so voice out now works in web mode. Voice in and voice setup followed the same day (ADR 0060, amendment 2026-12-27): each part has its own
 availability (`voiceAvailability`, `Services.voiceAvailable`).
 
 - **Where it runs.** The model is stored and runs on the server. Each sentence's audio is sent to the person's browser over
@@ -65,5 +65,5 @@ availability (`voiceAvailability`, `Services.voiceAvailable`).
 - **Autoplay.** Browsers block sound until the person clicks or presses a key in the page. The first input turns the output
   on. A line that comes before is dropped, not kept: a late reply out of context is worse than one to read in the panel. The
   page says that sound is blocked and how to turn it on, and the next line plays.
-- **Cloud voice.** Its connection belongs to voice in, so a cloud voice mode in the settings counts as local voice here.
+- **Cloud voice.** Not part of this change; it followed the same day (ADR 0059, amendment 2026-12-27).
 - **No telemetry**, as for the rest of web mode.

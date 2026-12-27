@@ -18,6 +18,7 @@ import {
   type VoiceState,
   type VoiceTrigger,
 } from '@oide/protocol';
+import type { BrowserTab } from '../context.js';
 import { IpcError } from '../ipc/router.js';
 import type { SttModelPaths, Transcriber } from './sherpa.js';
 import { EnergyVad, VAD_FRAME, type VadFrame } from './vad.js';
@@ -53,6 +54,9 @@ import type { RealtimeLink } from './realtime/realtime-voice.js';
  * available, the session carries on with local speech-to-text, starting with the audio the provider never got.
  * A hands-free tap (`tapSend: 'press'`) never streams: the provider would answer at a pause. A key press opens as `push`,
  * so with that setting its audio is kept here (`undecided`) until the press turns out to be a hold or a tap.
+ *
+ * In web mode a session belongs to the browser tab that opened it (`VoiceTab`): when that tab goes away, the session ends
+ * and nothing of it that is not sent yet is sent.
  */
 
 /** Quiet that ends a `wake` utterance, or one streamed to a cloud voice. A `toggle` heard here uses `tapPauseMs`. */
@@ -95,6 +99,12 @@ export function lengthBucket(msSpoken: number): LengthBucket {
   return msSpoken < 30_000 ? '<30s' : msSpoken < 120_000 ? '30s-2min' : msSpoken < 600_000 ? '2-10min' : '10min+';
 }
 
+/** Web mode: the browser tab that opened a session (`BrowserTab`; one object per open event stream). */
+export interface VoiceTab {
+  readonly id: string | undefined;
+  onGone(fn: () => void): () => void;
+}
+
 export interface VoiceInDeps {
   /** Settings › Orchestrator. */
   settings(): OrchestratorSettings;
@@ -109,8 +119,10 @@ export interface VoiceInDeps {
   };
   /** The engine with this model loaded (the speech helper process). */
   transcriber(paths: SttModelPaths): Promise<Transcriber>;
-  /** `orchestrator.send(text, 'voice')`. */
-  send(text: string): Promise<void>;
+  /** `orchestrator.send(text, 'voice', tab)`; `tab`: the id of the browser tab the person spoke in (web mode). */
+  send(text: string, tab?: string): Promise<void>;
+  /** Web mode: the connected tab used last. The wake word listens in that one. */
+  activeTab?(): VoiceTab | null;
   emit(e: VoiceEvent): void;
   track?(props: { trigger: VoiceTrigger; outcome: VoiceOutcome; early: boolean; latency: LatencyBucket; length: LengthBucket }): void;
   log?(message: string, detail?: unknown): void;
@@ -126,14 +138,15 @@ export interface VoiceInDeps {
    * talking at once (barge-in) so the new utterance is heard.
    */
   speechStarted?(): void;
-  /** False in web mode: every session is refused. */
+  /** False where voice in does not run: every session is refused. */
   available?(): boolean;
   /** The cloud realtime voice (`RealtimeVoiceService`): absent or `provider()` undefined means local voice. */
   realtime?: {
     provider(): OrchestratorRealtimeProvider | undefined;
-    open(sessionId: string, link: RealtimeLink, initial?: Float32Array[]): void;
+    /** `speaker`: the window or tab that hears the provider's voice. */
+    open(sessionId: string, link: RealtimeLink, initial?: Float32Array[], speaker?: BrowserTab): void;
     /** The person's words after the wake word, transcribed here; `fallback` when the provider is not available. */
-    ask(text: string, fallback: () => void): void;
+    ask(text: string, fallback: () => void, speaker?: BrowserTab): void;
     audio(sessionId: string, samples: Float32Array): void;
     close(sessionId: string, cancel: boolean): void;
   };
@@ -234,10 +247,17 @@ class Session {
    * model is ready, then transcribed and sent.
    */
   waitingForModel = false;
+  /** Utterances being transcribed or sent (`finish`). */
+  finishing = 0;
+  /** Stops watching the session's tab (web mode). */
+  leaveTab: (() => void) | undefined;
 
   constructor(
     readonly id: string,
     public trigger: VoiceTrigger,
+    readonly tab?: VoiceTab,
+    /** The window or tab that hears a cloud voice's answer. */
+    readonly speaker?: BrowserTab,
   ) {
     this.phase = trigger === 'wake' ? 'spotting' : 'listening';
   }
@@ -340,9 +360,30 @@ export class VoiceInService {
 
   constructor(private readonly d: VoiceInDeps) {}
 
-  /** Start a session. Any other open session ends without sending (one microphone, one session). */
-  async open(trigger: VoiceTrigger): Promise<{ sessionId: string }> {
-    if (this.d.available && !this.d.available()) throw new IpcError('Voice needs the desktop app.', 'unavailable');
+  /**
+   * Start a session. Any other open session ends without sending (one microphone, one session). `tab` (web mode): the
+   * tab that asked. Its wake word never takes over from a request spoken in another tab, nor from the wake word of the
+   * tab used last: refused with `conflict`. `speaker`: that tab, or the desktop window that asked, to hear a cloud voice.
+   */
+  async open(trigger: VoiceTrigger, tab?: VoiceTab, speaker?: BrowserTab): Promise<{ sessionId: string }> {
+    let opened: Session | undefined;
+    let gone = false;
+    const leaveTab = tab?.onGone(() => {
+      gone = true;
+      if (opened) this.abandon(opened);
+    });
+    try {
+      opened = await this.start(trigger, tab, speaker, () => gone);
+      opened.leaveTab = leaveTab;
+      return { sessionId: opened.id };
+    } catch (err) {
+      leaveTab?.();
+      throw err;
+    }
+  }
+
+  private async start(trigger: VoiceTrigger, tab: VoiceTab | undefined, speaker: BrowserTab | undefined, gone: () => boolean): Promise<Session> {
+    if (this.d.available && !this.d.available()) throw new IpcError('Voice is not available here.', 'unavailable');
     const o = this.d.settings();
     const press = o.tapSend === 'press';
     // A push or a tap talks to the cloud voice when one is chosen and available; the wake word is spotted locally, and
@@ -354,8 +395,13 @@ export class VoiceInService {
       download = trigger === 'wake' ? undefined : this.d.model.downloading?.(o.sttModel);
       if (!download) throw new IpcError('Download the speech model first.', 'needs_model');
     }
+    if (gone()) throw new IpcError('The browser tab is gone.', 'unavailable');
+    if (trigger === 'wake' && tab) {
+      const other = [...this.sessions.values()].find((s) => s.tab && s.tab !== tab);
+      if (other && (other.phase !== 'spotting' || this.d.activeTab?.() === other.tab)) throw new IpcError('Another tab is listening.', 'conflict');
+    }
     for (const s of [...this.sessions.values()]) this.drop(s, 'replaced');
-    const s = new Session(`v${(this.nextId++).toString(36)}`, trigger);
+    const s = new Session(`v${(this.nextId++).toString(36)}`, trigger, tab, speaker);
     if (!cloud) this.useLocal(s, download);
     s.handsFree = trigger === 'toggle' && press;
     this.sessions.set(s.id, s);
@@ -367,7 +413,13 @@ export class VoiceInService {
       s.held = [];
     } else if (cloud) this.toCloud(s, cloud, []);
     else if (trigger !== 'wake') this.mode('local');
-    return { sessionId: s.id };
+    return s;
+  }
+
+  /** The session's tab went away: it ends, and what it heard is dropped, also what is being transcribed. */
+  private abandon(s: Session): void {
+    s.cancelled = true;
+    if (!s.closed) void this.close(s.id, true);
   }
 
   /** One chunk of the session's microphone stream (base64 16-bit PCM). Chunks for a closed session are dropped. */
@@ -730,6 +782,27 @@ export class VoiceInService {
   private async finish(s: Session, early: boolean, text?: string, end = false): Promise<void> {
     if (s.done) return;
     s.done = true;
+    s.finishing++;
+    try {
+      await this.sendUtterance(s, early, text, end);
+    } finally {
+      s.finishing--;
+      this.release(s);
+    }
+  }
+
+  private sendFrom(s: Session, words: string): Promise<void> {
+    return s.tab ? this.d.send(words, s.tab.id) : this.d.send(words);
+  }
+
+  /** The session is over and nothing of it is still to be sent: its tab matters no more. */
+  private release(s: Session): void {
+    if (!s.closed || s.finishing) return;
+    s.leaveTab?.();
+    s.leaveTab = undefined;
+  }
+
+  private async sendUtterance(s: Session, early: boolean, text: string | undefined, end: boolean): Promise<void> {
     const m = s.message;
     m.sending = true;
     if (s.trigger !== 'wake') this.cut(s);
@@ -774,13 +847,14 @@ export class VoiceInService {
       if (words && s.ask && this.d.realtime) {
         // After the wake word with a cloud voice: the model gets the words, and answers or hands them on.
         const realtime = this.d.realtime;
-        realtime.ask(words, () => {
+        const direct = () => {
           this.mode('local');
-          void this.d.send(words).catch((err: unknown) => this.d.log?.('voice utterance failed', (err as Error).message));
-        });
+          void this.sendFrom(s, words).catch((err: unknown) => this.d.log?.('voice utterance failed', (err as Error).message));
+        };
+        realtime.ask(words, direct, s.speaker);
         outcome = 'sent';
       } else if (words) {
-        await this.d.send(words);
+        await this.sendFrom(s, words);
         outcome = 'sent';
       }
       this.d.emit({ kind: 'final', sessionId: s.id, text: words.slice(0, SHOWN_MAX), sent: outcome === 'sent' });
@@ -886,6 +960,7 @@ export class VoiceInService {
     if (s.vad.speaking) this.d.emit({ kind: 'speech', speaking: false });
     this.d.emit({ kind: 'state', sessionId: s.id, state: 'idle' });
     this.d.emit({ kind: 'closed', sessionId: s.id, reason });
+    this.release(s);
   }
 
   // ------------------------------------------------------------------ cloud realtime voice
@@ -931,6 +1006,7 @@ export class VoiceInService {
         fallback: (buffered) => void this.toLocal(s, buffered),
       },
       initial,
+      s.speaker,
     );
   }
 

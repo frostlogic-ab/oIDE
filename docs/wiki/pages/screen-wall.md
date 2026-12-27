@@ -1,6 +1,6 @@
 # Screen: the Wall (Mission Control)
 
-The main screen: every agent across every open project, as tiles or as [the line](#the-line). Design:
+The main screen, called Agents in the app: every agent across every open project, on [the line](#the-line) or as tiles. Design:
 [raw/design/Main.dc.html](../raw/design/Main.dc.html). Code: `apps/desktop/src/renderer/src/screens/Wall/`.
 Data: [agent-supervisor](agent-supervisor.md) (statuses, activity, context), [subagents](subagents.md)
 (chips), [desktop-shell](desktop-shell.md) (stores, keymap, mock bridge). Opened over by
@@ -30,9 +30,12 @@ the design's History), and Unarchive resumes it like any agent, so `video_export
 ## Views
 
 The switch next to the title reads **Line · Tiles · Archived (N)** (`WallView` in `wallState.ts`: `line`, `active` for
-Tiles, `archived`). Tiles is the default. The choice lasts for the session; "Go to Agents", "Search agents" and a spawn
-leave Archived for the live view the person last used (`showLive`), and never switch between Line and Tiles. A pick
-reports `wall_view_changed`. The rest of this page describes Tiles, except [The line](#the-line) and
+Tiles, `archived`). It opens on the Line, or on Tiles when that was picked last: `pickView` (`startView.ts`) keeps a pick
+of Line or Tiles in `settings.ui.agentsView` (`line` by default), and `connectStartView` applies it once, when a window has
+read the settings. Archived is never kept, and a pick in one window does not move another. "Show agents as tiles" / "Show
+agents on the line" in the command bar (`oide.wall.switchView`) switches between the two. "Go to Agents", "Search agents",
+a spawn and the orchestrator's `ui_open` leave Archived for the live view the person last used (`showLive`), and never
+switch between Line and Tiles. A pick reports `wall_view_changed`. The rest of this page describes Tiles, except [The line](#the-line) and
 [Archived agents](#archived-agents).
 
 ## Layout
@@ -82,7 +85,7 @@ The 92px body depends on `tileBodyKind(agent)`:
 | Kind | Body | Footer |
 | --- | --- | --- |
 | activity (running, starting, paused, stopped) | last 5 `activity` lines: `●` done, `◐` in progress (ends with "…", or a running subagent's line), `⎿` results, `↳ Subagent` lines, `+n −n` coloured | diff stat (`DiffStat`) or "No changes yet"; Resume for paused/stopped; Open |
-| permission | "Subagent *X* wants to run:" + the command (Bash), path (Edit/Write), URL (WebFetch) or summary, + the tool's description | Allow once · Always in *project* (tooltip shows the rule saved; greyed out when the request has no `suggestedRule`) · Deny · Open. Y / D hints show when the tile is focused. An agent start (`mcp__oide__agents_start`, ADR 0027) shows its title and "Open the agent to read the whole goal": no Allow or Always on the tile (and Y does nothing), only Deny and Open; it is allowed in Focus or the artifact's Agent panel, which show the whole goal (`allowedFromTile` in `logic.ts`). A plan (`ExitPlanMode`) works the same way: "has a plan ready:" + the plan's first line, approved in Focus or the Agent panel where the whole plan shows; the tile offers only **Keep planning** and Open. An `AskUserQuestion` reads "has a question:" + the first question and "Open the agent to answer": only Skip and Open, since an Allow would send no answers |
+| permission | "Subagent *X* wants to run:" + the command (Bash, PowerShell), path (Edit/Write), URL (WebFetch) or summary, + the tool's description | Allow once · Always in *project* (tooltip shows the rule saved; greyed out when the request has no `suggestedRule`) · Deny · Open. Y / D hints show when the tile is focused. An agent start (`mcp__oide__agents_start`, ADR 0027) shows its title and "Open the agent to read the whole goal": no Allow or Always on the tile (and Y does nothing), only Deny and Open; it is allowed in Focus or the artifact's Agent panel, which show the whole goal (`allowedFromTile` in `logic.ts`). A plan (`ExitPlanMode`) works the same way: "has a plan ready:" + the plan's first line, approved in Focus or the Agent panel where the whole plan shows; the tile offers only **Keep planning** and Open. An `AskUserQuestion` reads "has a question:" + the first question and "Open the agent to answer": only Skip and Open, since an Allow would send no answers |
 | question (has a question, turn ended) | `lastMessage` | inline reply box (amber for a question, neutral for a turn that ended) → `agents.send` text; paste a screenshot, drop files, the paperclip (Attach file) or the pencil ([Sketch](screen-artifacts.md#sketch)) to add attachments, shown as one compact chip row above the input (see [screen-focus](screen-focus.md#attachments)) |
 | job (waiting on a job) | `lastMessage` (two lines), then what it waits on: "Publish the emulator image · running 4m 10s" (its oldest running `backgroundCommands` entry, ticking each second), "· and 1 more" when several run; a click opens that command in Focus (`focus { agentId, commandId }`). None listed (the tracker did not recognise the tool that started it): "Waiting on a background job · 1m 5s", since `jobWaitSince` | the neutral inline reply box · Open |
 | review | `review.summary`, the checks oIDE ran (in a [landing batch](verification.md#landing-batches) "Landing: being checked with main and 2 others" instead; in a [gate batch](verification.md#gate-batches) the checks step reads "Checks: together with 3 others", "Checks: waiting up to 2 min for more submissions" or "Checks: finding which change failed") + diff stat | Review diff (→ Review) · Open PR (`git.openPr` then `shell.openExternal`; hidden when `git.prAvailable` says no) · with an open/draft PR: View PR #n + Push (`git.pushToPr`: follow-up commits and leftover files go to that PR; shown only when the worktree has some; see [Review](screen-review.md)). The buttons live in `components/ReviewActions.tsx`, shared with the suggestions above the Focus composer ([screen-focus](screen-focus.md)) |
@@ -203,7 +206,8 @@ view draws it; the tiles above do not use it.
 ### The Line view
 
 `screens/Wall/line/` ([ADR 0067](../../adr/0067-the-line-is-a-view-of-the-agents.md)). About thirty agents fit without
-scrolling. The page never scrolls; each column scrolls inside itself.
+scrolling. The page does not scroll; each column scrolls inside itself. In a narrow or zoomed window it is the other way
+round, see [below](#the-line-in-narrow-and-zoomed-windows).
 
 - **Bar** (`Wall/index.tsx`, shared with the other views): "The line", the view switch, a project picker (all or one, the
   shared scope the sidebar sets in Tiles), Search agents, Spawn agents. No Projects sidebar, Artifacts aside or filter
@@ -254,6 +258,69 @@ columns do, and subscribes to the counts only.
   status lights up or dims at once.
 - Shapes ease over 300 ms: every path keeps the same commands, so CSS can move `d`. With `prefers-reduced-motion` nothing
   moves.
+
+### What clears the most
+
+`line/AnswerStrip.tsx`, along the lower edge: what waits for an answer, one card per answer. `line/asks.ts` (pure) makes
+the groups from the agents the columns show (scope and search), the largest first, at most five; of one size merges,
+then requests, questions, errors, and last finished work for Review.
+
+| Card | Agents | Button |
+|---|---|---|
+| "3 want `pnpm install`" | The same request: same project, same tool, same input. One request is a card too | Allow, Allow for both, Allow for all 3 |
+| "2 have a question" | The question mark, and prompts `allowedFromTile` refuses: questions, plans, starting an agent. With a plan or a start among them: "2 wait for your answer" | Answer: the first one in Focus |
+| "1 stopped with an error" | Status `error` without `resumeBlocked`; not the ones paused or stopped by hand | Resume, for each of them |
+| "3 branches are ready" | Finished work of one project that can merge from here ([below](#merging-from-the-line)) | Merge, Merge all 3: a confirm first |
+| "2 are ready for review" | All other finished work, of every project | Review: opens the first one |
+
+- **The same input** (`requestKey`) is every field with its exact value. Left out is only what does not change what runs:
+  the agent's own description of a shell command (`description`, agy's `toolSummary`), and a `cwd` that is the agent's own
+  worktree (Codex names it, the other CLIs do not).
+- **Allow** (`allowAll` in `actions.ts`) gets the requests that were on the card, checks for each that it is still pending with the
+  same input, and sends one `agents.answerPermission` per agent with its own request id: allow once, never a rule. Who
+  joined later is not answered. One failure does not stop the rest; the toast says how many got it and names the others
+  with the reason.
+- **What is allowed is there in full**: a long command wraps, gets a wider card, and has "Show all" beside Allow while part of it is out of
+  view. A tool without words of its own (an MCP tool) shows its whole input, not the summary.
+- **Moving cards**: a pointer click within 500 ms after the cards changed does nothing, so a double click never allows the
+  card that slid under the pointer. After a keyboard answer the focus goes to the strip, on no button.
+- **Light**: hovering or focusing a card lights up its agents (`point` with their ids), and a lit chip lights up the cards of its agents.
+  Answered agents stay highlighted for 6 s (`flash`, which leaves the focus and the search alone). Focusing a card clears the selected row, so
+  Y and D answer nothing there.
+- **No Undo** on Allow or Resume: the CLI already has the answer ([ADR 0067](../../adr/0067-the-line-is-a-view-of-the-agents.md)).
+- Two projects with the same request: two cards, each naming its project. The next line never says what waits behind an agent;
+  oIDE cannot count that for every agent.
+  With merge cards for two projects, each names its project too.
+- **Nothing to answer**: "Nothing waits for you. The line runs on its own." Only when that is so: with a failed gate
+  or an error that cannot be resumed it says how many agents wait in another way, and with a search that none of those found waits.
+- A new request or question also shows its toast on the Line (`promptOnScreen` in `stores/ui.ts`): a row has only a mark, and a
+  card says how many ask, not who. On Tiles there is none, since the tile shows the request.
+- Toasts sit above the strip while it is at the bottom (`--toast-lift`, read by `components/frame/Toasts.tsx`).
+- A card that is partly out of view scrolls into view when the keyboard reaches it, never on a click.
+- A click sends `wall_line_answered` ([telemetry](telemetry.md#workspace-eventsworkspacets)); each answer is a `permission_answered` as well.
+
+#### Merging from the line
+
+`lib/mergeAgent.ts` holds the merge that Review and the line share (`mergeAgent`, `mergedToast`), and the rules of the line.
+
+- **What can merge** (`canMergeFromLine`, pure): Verified; needs no person; a branch of its own with commits; not pushed to another
+  branch; no open or draft pull request; the project's How work lands is Manual (a merge would race the pull requests or the merge
+  queue); `git.predictMerge` says clean, into a branch; and no changed file configures agents, git or MCP (`FileDiff.sensitive`, whose
+  warning only Review shows). What is not known counts as no. `line/useReadyWork.ts` asks git only about work the summary and the
+  settings do not rule out, and again on `git.changed`; until the first answer the strip says "Checking what can merge…".
+- **The confirm** (`line/MergeReadyDialog.tsx`) lists the titles, the branches and the target as they were on the card, and warns about
+  uncommitted changes in the main checkout. Nothing merges before its button.
+- **One after another**, oldest first (`mergeFromLine`). Right before each merge everything above is asked again with a fresh
+  prediction, because the merge before it moved main. A branch that would conflict, conflicts, fails or changed is skipped, stays as it is, and
+  the rest go on. So does everything when the main checkout is on another branch than the one confirmed. With Keep branches current on, a
+  merge can send the other branches back to their checks: those are skipped as not verified and can merge once they pass.
+- **Main has the last word**, because nobody read this work: `git.mergeLocal { unread: true }` (`unreadCommit` in
+  `main/services/git.ts`) refuses unless the worktree is still exactly what the gate verified (its fingerprint), it needs no person, and
+  git's own list of the commit's paths (both sides of a rename) has no file that configures agents, git or MCP. It merges
+  that commit, not whatever the branch points at a moment later. A merge from Review does not ask this: there a person read the diff.
+- One round per project at a time (`useLineMerges`), also when the Wall is left and opened again; the card says "Merging…".
+- **One toast at the end**: how many merged, which did not and why, the auto-stash note, and **Push** when the checkout has an upstream.
+  No Undo: `landing.revert` only knows merges the merge queue made.
 
 ### What landed and how long steps take
 
@@ -325,22 +392,40 @@ this filter" + Show all.
 
 ## Mock fixtures
 
-`pnpm --filter @oide/desktop dev:web` shows the six canvas agents. Add `?wall=states` for queued,
+`pnpm --filter @oide/desktop dev:web` shows the six canvas agents on the Line. `&view=tiles` or `&view=line` picks the view (`?wall=states` opens on Tiles, the rest on the Line). Add `?wall=states` for queued,
 rate-limited, error, paused, waiting-on-a-job and Bypass tiles; `?wall=line` for the Line view with about 30 agents in
-every state, what landed today and the runs behind the usual times, `?wall=line-held` for it with both banners (`&view=line` opens the Line with any other mock); `?wall=empty` and `?wall=no-projects` for the empty
+every state, what landed today and the runs behind the usual times, `?wall=line-held` for it with both banners; `?wall=empty` and `?wall=no-projects` for the empty
 states (`lib/mock/wall.ts`). `agents.spawn` in the mock creates queued agents that start under
 Max running and stream activity.
 
+### The line in narrow and zoomed windows
+
+Added 2026-12-27 (design: the 760px layout of the oIDE Design). At 200% zoom a 1100px window has room for 550px. When the
+screen is at most 704px wide (a 760px window less the rail; `@max-[705px]/wall`, a container query on the box around the
+Line's `<main>`), the page scrolls as a whole and stacks:
+
+- The bar wraps, its sentence last on a line of its own; notices show in full.
+- The river is 84px high. A chip is its mark and number. Checking's chips have no mark, so they go; Running's goes when
+  Working is under 240px wide (a window of about 610px).
+- The answer cards come next, a row of 210px cards that scrolls sideways.
+- The columns stack below, each with its heading and help on one line and its rows in two text columns.
+
+The cards stay after the columns in the DOM and move with CSS `order`; `reading-flow: flex-visual` on the Line makes Tab
+follow the screen. The strip has a box around it for that: Chromium's Tab passes by a `reading-flow` item with
+`tabindex="-1"` and everything in it.
+
 ## Tests
 
+`screens/Wall/startView.test.ts` (the view Agents opens on, over restarts, and with settings from before the Line),
 `screens/Wall/logic.test.ts` (summaries, activity parsing, permission view, filters, body kinds) and
 `screens/Wall/Wall.test.tsx` (jsdom: tile statuses, rate-limit/error tiles, live store updates,
 filters, Allow / Always / Deny and Y / D send the exact request id, reply, compact confirm, J / K / N /
 Enter / Esc; the tile's right-click menu (status-dependent items, Stop, Archive with Undo, Copy branch name); a subagent chip's
 right-click menu (Open and Stop subagent while it runs, no Stop once it is done, `agents.stopSubagent` with the agent and subagent ids,
 Copy name, never the tile's menu as well); artifact agents get no tile, count nowhere and are skipped by J / K / N, while a worktree agent an
-artifact agent started stays). `screens/Wall/line/LineView.test.tsx` covers the Line view: columns, counts, search, scope, rows,
-tooltip, menu, keys, notices, empty states, landed rows, usual times and the bar's sentence. `River.test.tsx` covers the picture's name, the chips, light, pin and Esc; `riverPath.test.ts` the shapes. `screens/Wall/line/useLineHistory.test.ts`
+artifact agent started stays). `screens/Wall/line/LineView.test.tsx` covers the Line view: a change to one of 60 agents renders its row only, columns, counts, search, scope, rows,
+tooltip, menu, keys, notices, empty states, landed rows, usual times and the bar's sentence. `River.test.tsx` covers the picture's name, the chips, light, pin and Esc; `riverPath.test.ts` the shapes. `asks.test.ts` covers which requests are the same, the order and the limit of the cards;
+`AnswerStrip.test.tsx` each kind of card, the confirm before a merge, projects that land another way (`lib/mergeAgent.test.ts`: each reason not to merge, the order, skipped branches and the toast), `allowAll` (skipped, late and failing agents), the double click, the light and the empty texts. `screens/Wall/line/useLineHistory.test.ts`
 covers what is read and when (today's merges, pages, scope, live archive, midnight, no repeated read) and the numbers.
 
 ## Archived agents
@@ -555,4 +640,4 @@ starts with the CLI that reviewed ("Reviewed by Antigravity", `reviewedByLine`).
 
 ## One-time teaching tips
 
-The first time they matter, one-time teaching tips ([design-system › Teaching tips](design-system.md#teaching-tips)) point at: `wall.keyboard` (filter chips: the triage keys), `wall.project-scope` (first project row: scope and right-click actions), `wall.archived` (the Archived switch), and on tiles `wall.permission`, `wall.review`, `wall.context` (the context ring past the warn level), `wall.subagents` and `wall.resume`. Tile tips are mounted on every tile; only the first copy shows.
+The first time they matter, one-time teaching tips ([design-system › Teaching tips](design-system.md#teaching-tips)) point at: `wall.keyboard` (the view switch, on the Line and Tiles: the triage keys), `wall.project-scope` (first project row: scope and right-click actions), `wall.archived` (the Archived switch), and on tiles `wall.permission`, `wall.review`, `wall.context` (the context ring past the warn level), `wall.subagents` and `wall.resume`. Tile tips are mounted on every tile; only the first copy shows.

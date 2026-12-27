@@ -8,8 +8,10 @@ Tokens and kit: [design-system](design-system.md).
 Route: `focus { agentId, subagentId?, commandId? }` (`commandId`: a [background command](#background-commands) open in the main pane). Code: `apps/desktop/src/renderer/src/screens/Focus/`.
 
 ```
-[Agents 216px] [header · transcript · permission prompt · composer] [Inspector 320px basis, max 340]
+[Agents 216px] [header · transcript · what it asks · composer] [Inspector 320px basis, max 340]
 ```
+
+In a narrow or zoomed window the two side panels [open over the session](#narrow-and-zoomed-windows) instead.
 
 ## Files
 
@@ -28,14 +30,16 @@ Route: `focus { agentId, subagentId?, commandId? }` (`commandId`: a [background 
 | `components/Streaming.tsx` | "Writing…" from `partial` deltas: listens to `agents.batch` itself (partials are not stored), flushes once per frame, re-renders only itself |
 | `components/Markdown.tsx` | `marked` → DOMPurify (no style/iframe/img/forms) → cached HTML; links open via `shell.openLink` (http/https; main confirms a site off the allow-list first, see [security](security.md#window-hardening)); a refused link shows a toast |
 | `components/AgentList.tsx` | [The agent list](#the-agent-list): the agents on the line as one-line rows (shared `components/LineRow.tsx` and `StatusMark.tsx`), grouped by what needs you and by step; the open agent shows its lead + subagent tree, then its [background commands](#background-commands) |
+| `components/SidePanels.tsx` | The agent list and the Inspector in [narrow and zoomed windows](#narrow-and-zoomed-windows): `useSidePanels` (which one is open, Esc, where the focus goes) and the buttons in the session headers |
 | `components/BackgroundCommand.tsx` | One background command's view (`BackgroundCommandView`: command, folder, started at, timeout countdown, status, exit code, output tail, Stop) and the shared `StopCommandDialog` |
 | `lib/background.ts` (renderer, shared with the Wall) | Background command helpers: label, status colour and text, elapsed / timeout left, running vs finished split, tool use id → command id |
 | `components/StepTracker.tsx` | The line's five steps under the title, see [Step, status and the next that needs you](#step-status-and-the-next-that-needs-you) |
 | `components/SessionHeader.tsx` | Lead header ([status, step and Next that needs you](#step-status-and-the-next-that-needs-you); project, worktree, "started by <agent>" for an agent another agent started (`AgentSummary.startedBy`, ADR 0027; hidden below 700px), mode menu (any mode at any time, e.g. Plan → Manual → Auto or Bypass; portalled `Menu` so the clipping meta line does not cut it; a streaming transcript does not close it; Bypass offered to project-folder agents too (ADR 0043); Allow Bypass and Auto follow the agent's own CLI, ADR 0030), model (for Antigravity agents "Antigravity ·" and a menu of agy's models, switched live with `agents.setModel`), when it was created, context ring → compact, Raw terminal, Pause/Resume, Run again (error / stopped), Archive, More actions, Stop; the title is renamable: pencil or double-click, see [Header extras](#header-extras)) and subagent header (breadcrumb, model/effort/route/status/tokens, own context ring, Stop subagent) |
-| `components/PermissionPrompt.tsx` | Pinned prompt; Y / Always in &lt;project&gt; / D answer the exact `requestId` once (`answerPermission`); an `agents_start` prompt (ADR 0027) reads "wants to start a new agent" with labelled rows (title, mode, starts from, model, card; `startAgentPrompt` in `model/focus.ts`, the title one clean line) and the whole goal in a scrollable box (never cut), never with Always. A plan (`ExitPlanMode`) is a plan approval, not a tool to allow: "This agent has a plan ready: approve it to start implementing", the whole plan as markdown in a scrollable box, then **Start, edit automatically** (Y; `implementIn: 'acceptEdits'`), **Start, ask before edits** (`implementIn: 'default'`) and **Keep planning** (D; denies with `KEEP_PLANNING_MESSAGE`, the agent stays in plan mode and waits for feedback in the composer). Answers are built by `permissionAnswer` in `model/focus.ts` (shared with the Wall). An `AskUserQuestion` gets `QuestionPrompt.tsx` instead: each question with its header, options (radio, or checkboxes for a multi-select) and an "Other" text field; Send answer(s) (enabled once every question has one) returns them as `updatedInput.answers` (`model/questions.ts`), Skip denies with `SKIPPED_QUESTIONS` (a note to carry on); no Allow/Always and no Y / D keys |
-| `components/Composer.tsx` | Enter or Ctrl/Cmd+Enter sends (the Send button's title names the platform's keys, `modEnterLabel()` in `lib/bridge.ts`), Shift+Enter newline, Shift+Tab switches mode (as in the CLI); `/` menu (shared `components/SlashMenu.tsx`); pasted screenshots, dropped files and Attach file (paperclip) as removable chips (shared `components/Attachments.tsx`); Attach artifact picker (shared `components/ArtifactPicker.tsx`, `artifacts.list`): ticks several at once, each a removable chip (the chips wrap and scroll past two lines), all sent as one `artifact` message with `artifactIds` in the order picked, up to `MESSAGE_ARTIFACT_LIMIT`; the agent's own artifact is never offered; disabled while queued. Unsent text is a per-agent draft (`composerDrafts.ts`, module-level, in memory only): switching agents or leaving Focus keeps it and coming back restores it; a successful `agents.send` removes the sent text and keeps only what was typed after it while the send was in flight (`afterSent`, so Enter can't send it twice; a composer mounted again for that agent meanwhile is told through `onDraftChange`), a failed one keeps it, and removing or archiving the agent drops it. The picked artifacts and attachments are still cleared on agent change and after a send |
+| `components/AskCard.tsx` | [The ask card](#the-ask-card) above the message field: what the agent waits for, with the answer on it. `askFrame.ts` holds its frame, shared with the two forms below |
+| `components/PermissionPrompt.tsx` (shared with the artifact Agent panel and the orchestrator) | The permission form: what it asks in full (a command keeps its line breaks and scrolls, never cut), the answers underneath; Y / Always in &lt;project&gt; / D answer the exact `requestId` once (`answerPermission`); an `agents_start` prompt (ADR 0027) reads "wants to start a new agent" with labelled rows (title, mode, starts from, model, card; `startAgentPrompt` in `model/focus.ts`, the title one clean line) and the whole goal in a scrollable box (never cut), never with Always. A plan (`ExitPlanMode`) is a plan approval, not a tool to allow: "Has a plan ready: approve it to start implementing", the whole plan as markdown in a scrollable box, then **Start, edit automatically** (Y; `implementIn: 'acceptEdits'`), **Start, ask before edits** (`implementIn: 'default'`) and **Keep planning** (D; denies with `KEEP_PLANNING_MESSAGE`, the agent stays in plan mode and waits for feedback in the composer). Answers are built by `permissionAnswer` in `model/focus.ts` (shared with the Wall). An `AskUserQuestion` gets `QuestionPrompt.tsx` instead: each question with its header, options (radio, or checkboxes for a multi-select) and an "Other" text field; Send answer(s) (enabled once every question has one) returns them as `updatedInput.answers` (`model/questions.ts`), Skip denies with `SKIPPED_QUESTIONS` (a note to carry on); no Allow/Always and no Y / D keys |
+| `components/Composer.tsx` | Enter or Ctrl/Cmd+Enter sends (the Send button's title names the platform's keys, `modEnterLabel()` in `lib/bridge.ts`), Shift+Enter newline, Shift+Tab switches mode (as in the CLI); `/` menu (shared `components/SlashMenu.tsx`); pasted screenshots, dropped files and Attach file (paperclip) as removable chips (shared `components/Attachments.tsx`); Attach artifact picker (shared `components/ArtifactPicker.tsx`, `artifacts.list`): ticks several at once, each a removable chip (the chips wrap and scroll past two lines), all sent as one `artifact` message with `artifactIds` in the order picked, up to `MESSAGE_ARTIFACT_LIMIT`; the agent's own artifact is never offered. When it cannot take messages it is disabled and says why (`disabledReason`; under a draft too, which hides the placeholder): "It can take messages once it starts" (queued) or "Merged. This session is read-only."; an agent archived another way has only its read-only line. Unsent text is a per-agent draft (`composerDrafts.ts`, module-level, in memory only): switching agents or leaving Focus keeps it and coming back restores it; a successful `agents.send` removes the sent text and keeps only what was typed after it while the send was in flight (`afterSent`, so Enter can't send it twice; a composer mounted again for that agent meanwhile is told through `onDraftChange`), a failed one keeps it, and removing or archiving the agent drops it. The picked artifacts and attachments are still cleared on agent change and after a send |
 | `components/AutoBlockedBanner.tsx` (shared with the artifact Agent panel) | While `summary.autoBlocked` is set ([agent-supervisor › What Auto mode blocked](agent-supervisor.md)) and no permission prompt is pending: a warn-bordered note above the composer, "Auto mode blocked &lt;summary&gt;." (the permission prompt's text for the call, else the tool; "It blocked N more actions before that." when `count` > 1). **Retry and ask me**: `agents.setMode` `default` (Manual, never Bypass, so Autopilot, planners and other no-Bypass agents keep their rule) then one `agents.send` text message asking the agent to retry that exact action (`autoBlockRetryMessage`); in Manual the CLI sends it to `mcp__oide__permission_prompt`, so the usual `PermissionPrompt` asks; the header's mode menu shows Manual and the person can set Auto back. **Dismiss**: hides it for that block (`agentId:toolUseId:at`, in memory, shared by Focus and the panel); the reducer clears `autoBlocked` on the person's next message or a mode change, and a new block shows it again. Never on an archived agent. Telemetry `auto_block_answered { action, surface }` |
-| `components/SuggestedActions.tsx` | Suggested next steps in a row above the composer, the same as the Wall tile's footer (shared `screens/Wall/components/ReviewActions.tsx`): Ready for review → Review diff, Open PR (hidden for project-folder work and when `git.prAvailable` says no) and, with an open/draft PR that lacks the worktree's newest work, Push (`git.pushToPr`); View PR stays in the header. An artifact agent's finished turn → Open artifact and Commit (only with uncommitted files). Hidden while a permission prompt is pending, in a subagent view and for archived agents |
+| `components/SuggestedActions.tsx` | Next steps for an agent with no branch to land, inside the ask card's place: a video export's takes; an artifact agent's finished turn → Open artifact and Commit (only with uncommitted files). Hidden while a permission prompt is pending, in a subagent view and for archived agents |
 | `components/WorktreeRecreatedNote.tsx` (shared) | Above the composer while `summary.worktreeRecreated` is set: "Worktree recreated from oide/&lt;slug&gt;; setup runs before the next turn" (Unarchive made the cleaned-up worktree again from its kept branch; the line goes once the setup ran, see [agent-supervisor](agent-supervisor.md)). An archived agent's read-only line (`archivedResumeNote`) promises a new worktree ("Unarchive makes it again from oide/&lt;slug&gt; when that branch is still there and its old folder is free") only when Unarchive may make one: worktree deleted, a session, a branch, its own old folder (not one the pool handed on) and a trusted project; otherwise "Its worktree was deleted, so it cannot be resumed." |
 | `components/QueuedGoal.tsx` | While the agent waits in the queue and never launched (`goalEditable`: queued or paused while queued, no worktree, not a reviewer): a "Waiting for a free slot" (or "Paused before it started") card above the composer with the goal it will start with (`agents.goal`), the model and effort it starts on (shared `components/ModelPickers.tsx`, `agents.setModel`) and Edit goal: a textarea, Ctrl/Cmd+Enter or Save goal saves through `agents.setGoal`, Esc or Cancel closes without a call. An open editor is kept per agent in memory, so switching agents or leaving Focus does not lose it. A `conflict` (it started meanwhile) closes the editor with the error toast; if it starts while an edit is unsaved (card on screen or not), the edit is dropped and a toast says to send the change as a message |
 | `components/CompactDialog.tsx` | "Compact this session?" → `agents.compact`; modal keymap scope |
@@ -166,7 +170,7 @@ Commands the agent left running (`AgentSummary.backgroundCommands`, ADR 0054: Cl
 ## Step, status and the next that needs you
 
 Added 2026-12-27 (design: the Focus header of the oIDE Design). The header has three rows: title, status and **Next that
-needs you**; what the agent is and its actions; its step on the line. They never wrap.
+needs you**; what the agent is and its actions; its step on the line. They wrap only where the session is [the only column](#narrow-and-zoomed-windows).
 
 - **Step** (`StepTracker`): Queued, Working, Checking, Ready to merge, Landed, an ordered list from `lineMarkOf`
   ([screen-wall › The line](screen-wall.md#the-line)). A done step is green with a check and reads "(done)"; the current one
@@ -183,9 +187,60 @@ needs you**; what the agent is and its actions; its step on the line. They never
   a kind stay unanswered, N goes back and forth between them; J and the list reach the others. The button keeps the
   keyboard focus from agent to agent. The app-wide command (`oide.nextNeedsYou`) still goes by order alone. Telemetry:
   `focus_next_needs_you { via, same_kind }`.
-- **Narrow** (session width under 700px, as at a 1100px window): only the current step keeps its text, the button reads
+- **Narrow** (session width under 700px): only the current step keeps its text, the button reads
   "Next · 4" (its accessible name stays whole) and the actions are icons. The mode and model menus are outside the meta
   text that gets cut, so they stay in reach.
+
+## Narrow and zoomed windows
+
+Added 2026-12-27 (design: the 1100px and 760px layouts of the oIDE Design). The window is never narrower than 1100px, but
+at 200% zoom it has room for 550px. The layouts are container queries on the screen (`@container/focus` in `index.tsx`), at
+the design's widths less the 56px rail, so a pinned orchestrator panel counts as well.
+
+| Window | Class | Layout |
+| --- | --- | --- |
+| up to 1100px | `@max-[1045px]/focus` | The Inspector is hidden. A button at the end of the header opens it over the right of the session |
+| up to 760px | `@max-[705px]/focus` | One column. **Agents**, the back button at the start of the header, opens the agent list over the whole session; its first row goes on to the Agents screen. The header's buttons have a row of their own and the title the full width under them (two lines at most). When the window is too low for all of it, the session scrolls and the transcript keeps 120px |
+
+- **One panel at a time** (`useSidePanels`, given to the headers through a context). Opening moves the keyboard to the
+  open agent's row or the selected tab. Esc, the panel's × and a pick in it (an agent, a subagent, a command) close it and
+  return the focus to its button; the next Esc leaves Focus. A click or focus in the session closes it too, and the focus
+  stays there. J and K walk the open list; the Inspector closes when another agent opens.
+- **Y and D answer nothing while a panel is open over the session** (`covers()`, read by `PermissionPrompt`): what is
+  allowed is what was shown. They work again once it is closed.
+- **Raw terminal** and **Comment on plan** open the Inspector on their tab where it is hidden. The shell does not take the
+  keyboard there (`TerminalTabs autoFocus`), so Esc closes the panel. Once in the shell, Esc and Tab are the shell's;
+  **F6** goes back to the tabs, and the panel says so.
+- Every session header has both buttons: lead, archived, subagent and background command.
+- Only CSS knows the layout. A panel can open when its button is visible (`checkVisibility`), so in a wide window nothing
+  opens and Esc goes straight back.
+- `reading-flow: flex-visual` keeps Tab in the order on screen where CSS `order` moves things.
+
+## The ask card
+
+`components/AskCard.tsx`, directly above the message field, shows one ask at a time, in this order; nothing while the agent
+works on its own. In a subagent's view only the first kind shows. The notes (Auto mode blocked, budget, card changed,
+stopped for its card, worktree recreated, queued goal) stay above it.
+
+1. **Permission, plan or question** (`PermissionPrompt.tsx`, `QuestionPrompt.tsx`). When other agents ask exactly the same,
+   **Allow for all 5 that ask this** ("for both") answers each with its own request id. The group is `askingTheSame` in
+   `Wall/line/asks.ts`: the rules of the [answer cards](screen-wall.md#what-clears-the-most), so never a plan, a question or
+   starting an agent, and only agents in the project scope. For a tool that is not a command, file or page the card then
+   shows the whole input. Y and D answer the open agent only.
+2. **Stopped with an error**: `summary.error` (else the exit code), "Its work is kept. Resume starts the session again where
+   it left off." and Resume. When `resumeBlocked` is set: why, and no claim that the work is kept. Over its budget as well:
+   the budget note's Continue is the only way to resume.
+3. **Finished work.** *Ready to merge* with **Merge** when `canMergeFromLine` allows it: the same confirm dialog and
+   `mergeFromLine` as [the line](screen-wall.md#what-clears-the-most), which checks everything again. Otherwise Review diff,
+   Open PR and Push as on the Wall tile, under what the work waits for ("Ready for review", "Needs a person", "In review",
+   "Gate failed", …), with how the project lands it (Review's `LandingNote`).
+   The card says only what is known: "Checks passed", "Review passed" or "Checks and review passed" from the gate's own steps
+   once it is done, "No checks ran" when they were skipped, and "No conflicts with main" only from a `git.predictMerge`
+   answer given since the card appeared and since the last `git.changed`, on a branch that has commits.
+
+**Focus after an answer.** The answered card goes away with its button, so the keyboard focus moves to the message field (to
+its box when it is disabled), unless the person already moved on. Y and D pressed outside the card leave the focus where it
+is: N and J then still go on to the next agent instead of typing into the field. Telemetry: `focus_ask_answered { ask, agents }`.
 
 ## Header extras
 
@@ -338,11 +393,9 @@ scrubbing (`components/TakeScenes.tsx`, wired in `TakePlayer`). Without scenes (
 - Inspector basis 320px (canvas 300); at its default 340px and below the tabs tighten their padding, and below 320px
   their text goes to 11.5px too (container queries), so all five stay on one row at the 300px minimum, also with a
   three-digit Subagents count. Should they still not fit (extension tabs), the row wraps; a tab name is never cut off.
-- At the 1100×700 minimum (session column < 700px, a container query on `<main>`): the header stays
-  one row (title and meta truncate, the model family and the word "worktree" drop, Raw terminal /
+- With a session column under 700px (a container query on `<main>`) the header's rows get shorter (title and meta truncate, the model family and the word "worktree" drop, Raw terminal /
   Pause / "Context" show only their icon with the words kept as accessible names); subagent cards
-  stay one row ("Subagent" and "routed as" drop, the name truncates); the permission prompt puts its
-  text above one row of buttons.
+  stay one row ("Subagent" and "routed as" drop, the name truncates).
 - The agent list is the oIDE Design's one-line rows, not the canvas's cards; the project, context meter and second line went
   with the cards (the tooltip, the header). The J / K / N hints, which the design leaves out, stay pinned at the bottom.
 - A subagent id the agent does not have falls back to the lead view (the route is replaced); so does a background command id.
@@ -469,7 +522,7 @@ A pretend shell answers `terminal.*`; `scripts.list` returns six pnpm scripts an
 `model/transcript.test.ts` (row mapping, Read merge, the recorded image Read giving no user row, `readImagePath`, subagent cards and filtering, steps, diff,
 5k events < 200 ms), `model/focus.test.ts` (composer shapes, mode cycle, token share,
 timeline, history merge), `Focus.test.tsx` (jsdom: permission answers use the exact id, Y/D once,
-composer sends text / command / artifact, suggested actions above the composer (Review diff, Open PR only once the work waits for review), composer drafts (kept across agent switches and remounts, cleared by a successful send, kept on failure, dropped with the agent), /compact asks, queued disables, Shift+Tab and the header mode menu → `agents.setMode`,
+composer sends text / command / artifact, Review diff and Open PR above the composer only once the work waits for review, composer drafts (kept across agent switches and remounts, cleared by a successful send, kept on failure, dropped with the agent), /compact asks, queued disables, Shift+Tab and the header mode menu → `agents.setMode`,
 subagent view and Stop subagent, a subagent row's right-click menu (no Stop once done; Stop marks the header's button), background commands (sidebar rows and Finished disclosure, the command view with output and Stop through the confirm, a finished one's exit code and no Stop, a failed Stop's error, the Subagents tab section and count, unknown id, a command row's menu), the agent list (groups and counts, scope and the open agent off the line, J and K order and scrolling, focus kept on a row and in the tree when an agent changes group, subagent counts), Back and Esc from each view, compact confirm, the queued goal card: shows and saves an edited goal,
 Esc cancels, a `conflict` closes the editor, an open edit survives switching agents and is dropped with a toast
 when the agent starts, model picker, paused before it started, not offered once it ran or for a reviewer). Virtualized rows do not render in jsdom;
@@ -480,6 +533,11 @@ disabled outside the worktree, Put in composer (fills the draft, keeps one alrea
 menu, and a right-click over selected text left to the native menu; `model/focus.test.ts` covers
 `toolCallTarget` and `worktreeRelativePath`.
 `components/AutoBlocked.test.tsx`: a tool line Auto mode blocked reads "Blocked by Auto mode" (from the `auto-denied` event or from `summary.autoBlocked` alone) with the classifier's reason when expanded, a person's deny does not; the banner's Retry and ask me sets `default` then sends one message (never `bypassPermissions`), Dismiss hides it until a new block, never on an archived agent. `Focus.test.tsx` shows the banner above the composer and hides it while a prompt waits.
+
+`components/AskCard.test.tsx` (the whole Focus screen): each ask and none, Y with the exact request id, the group button (each agent its own id, once; the scope; no group for a tool `allowedFromTile` refuses), the error's reason and why it cannot resume, the merge, what the ready card may claim (skipped checks, an old or withdrawn prediction, no commits), focus after an answer, and both reasons the message field is disabled.
+
+`SidePanels.test.tsx` (the whole Focus screen): each panel opens from its button, takes the focus, closes with Esc, × or a
+pick, and gives the focus back to its button; Esc leaves Focus only after that; nothing opens in a wide window; Y and D under an open panel; the shell's focus and F6.
 
 Slash menu and attachments: `lib/slash.test.ts` (grouping, labels, scoring, filter order),
 `components/Attachments.test.tsx` (pending image preview from the tray and the Spawn context row),
