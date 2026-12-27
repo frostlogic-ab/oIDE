@@ -13,6 +13,7 @@ import { OrchestratorPanel } from '../orchestrator/OrchestratorPanel';
 import { VoiceOutHost } from '../orchestrator/VoiceOutPill';
 import { VoicePillHost } from '../orchestrator/VoicePill';
 import { useVoiceSetup } from '../../lib/voice/voiceSetup';
+import { useVoiceIn, voiceIn } from '../../lib/voice/voiceIn';
 import { connectVoiceOut, type AudioOut } from '../../lib/voice/voiceOut';
 import { AppFrame } from './AppFrame';
 import { Header } from './Header';
@@ -290,6 +291,65 @@ describe('Orchestrator top bar button', () => {
     render(<OrchestratorPanel variant="sidebar" />);
     expect(screen.getByRole('complementary', { name: 'Orchestrator' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Unpin the orchestrator sidebar' }));
+    expect(useOrchestrator.getState().panel).toBe('open');
+  });
+});
+
+describe('The microphone button in the top bar', () => {
+  const touch = (on: boolean) => vi.stubGlobal('matchMedia', () => ({ matches: on, addEventListener: () => undefined, removeEventListener: () => undefined }));
+  const IDLE = { state: 'idle', opening: false, pressed: false } as const;
+  beforeEach(() => useVoiceIn.setState(IDLE));
+  afterEach(() => useVoiceIn.setState(IDLE));
+
+  it('is on every screen on a touch device, and on no screen without touch', () => {
+    for (const on of [true, false]) {
+      touch(on);
+      for (const id of Object.keys(SCREENS) as ScreenId[]) {
+        render(<Header def={SCREENS[id]} />);
+        expect(screen.queryAllByRole('button', { name: 'Talk to the orchestrator' }), id).toHaveLength(on ? 1 : 0);
+        cleanup();
+      }
+    }
+  });
+
+  it('is not there where voice is not available', () => {
+    touch(true);
+    useVoiceSetup.setState({ status: { available: false } as VoiceSetupStatus });
+    render(<Header def={SCREENS.wall} />);
+    expect(screen.queryByRole('button', { name: 'Talk to the orchestrator' })).toBeNull();
+  });
+
+  it('is a filled Stop while a press is heard, and not for the wake word', () => {
+    touch(true);
+    render(<Header def={SCREENS.wall} />);
+    const icon = screen.getByRole('button', { name: 'Talk to the orchestrator' }).innerHTML;
+    act(() => useVoiceIn.setState({ state: 'listening' }));
+    expect(screen.getByRole('button', { name: 'Talk to the orchestrator' })).toBeTruthy();
+    act(() => useVoiceIn.setState({ opening: true, pressed: true, state: 'idle' }));
+    expect(screen.getByRole('button', { name: 'Stop opening the microphone' })).toBeTruthy();
+    act(() => useVoiceIn.setState({ opening: false, state: 'listening' }));
+    const stop = screen.getByRole('button', { name: 'Stop and send' });
+    expect(stop.innerHTML).not.toBe(icon);
+    expect(stop.innerHTML).toContain('bg-accent');
+    // Sent: it can be pressed for the next request.
+    act(() => useVoiceIn.setState({ state: 'transcribing' }));
+    expect(screen.getByRole('button', { name: 'Talk to the orchestrator' })).toBeTruthy();
+  });
+
+  it('a tap starts to listen at once, and leaves the open panel open', () => {
+    touch(true);
+    render(
+      <>
+        <Header def={SCREENS.wall} />
+        <VoicePillHost />
+      </>,
+    );
+    const tap = vi.spyOn(voiceIn!, 'tap').mockImplementation(() => undefined);
+    fireEvent.click(button());
+    const mic = within(document.querySelector('header')!).getAllByRole('button', { name: 'Talk to the orchestrator' }).at(-1)!;
+    fireEvent.pointerDown(mic, { button: 0 });
+    fireEvent.click(mic);
+    expect(tap).toHaveBeenCalledTimes(1);
     expect(useOrchestrator.getState().panel).toBe('open');
   });
 });

@@ -1492,6 +1492,8 @@ Running counts (`onWall` in `stores/agents.ts`). It is reached only here and in 
 - **The tooltip** names the active plan and step ([Plans](#plans)) and the push-to-talk shortcut (Settings `orchestrator.pushToTalk`).
 - **Hold** it (300 ms, `PUSH_TO_TALK_HOLD_MS`) for push-to-talk, where voice is available (in [web mode](#web-mode) too): `setPushToTalk(down)` calls [voice in](voice-in.md)'s
   `voiceIn.hold(down)` (always a hold, never a tap); a hold never opens the panel.
+- **The microphone button** beside it on touch devices, and in the panel's message row everywhere, talks with one press
+  ([voice in](voice-in.md#the-microphone-button)).
 - **Click** opens its panel (`components/orchestrator/OrchestratorPanel.tsx`) under the button; a click outside or Esc
   closes it. A press on the countdown pill or the drive banner does not: the pill stands left of the open panel, and closing
   it would move the pill away before the click lands on Cancel. Its pin makes it a right sidebar beside every screen (`AppFrame`, kept in `localStorage`).

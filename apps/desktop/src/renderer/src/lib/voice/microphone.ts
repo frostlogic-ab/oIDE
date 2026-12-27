@@ -10,7 +10,9 @@ import type { ListedMicrophone } from './chooseMicrophone';
  * frame that is not oIDE's own page). `close()` stops every track, so the operating system's microphone light goes
  * off.
  *
- * In web mode the browser gives the microphone to HTTPS pages and localhost only (`microphoneNeedsHttps`).
+ * In web mode the browser gives the microphone to HTTPS pages and localhost only (`microphoneNeedsHttps`), and the
+ * audio context is made in the press itself (`prepareAudio`): Safari starts one only then, and the permission question
+ * comes between the press and the stream.
  */
 
 export interface MicrophoneStream {
@@ -65,9 +67,9 @@ interface AudioInput {
  * can refuse to connect a microphone that runs at another rate, so then the context runs at its default rate and
  * `resample` makes the 16 kHz.
  */
-function connectInput(stream: MediaStream, deps: MicrophoneDeps): AudioInput {
-  const connect = (options?: AudioContextOptions): AudioInput => {
-    const ctx = deps.createAudioContext(options);
+function connectInput(stream: MediaStream, deps: MicrophoneDeps, prepared?: AudioContext): AudioInput {
+  const connect = (options?: AudioContextOptions, ready?: AudioContext): AudioInput => {
+    const ctx = ready ?? deps.createAudioContext(options);
     try {
       return { ctx, source: ctx.createMediaStreamSource(stream) };
     } catch (err) {
@@ -76,13 +78,31 @@ function connectInput(stream: MediaStream, deps: MicrophoneDeps): AudioInput {
     }
   };
   try {
-    return connect({ sampleRate: VOICE_SAMPLE_RATE });
+    return connect({ sampleRate: VOICE_SAMPLE_RATE }, prepared);
   } catch {
     return connect();
   }
 }
 
-export async function openMicrophone(o: { deviceId?: string } = {}, deps: MicrophoneDeps = browserMicrophone): Promise<MicrophoneStream> {
+/** An audio context made while the person's press is handled, for the microphone that press opens. */
+export function prepareAudio(deps: Pick<MicrophoneDeps, 'createAudioContext'> = browserMicrophone): AudioContext | undefined {
+  try {
+    const ctx = deps.createAudioContext({ sampleRate: VOICE_SAMPLE_RATE });
+    if (ctx.state === 'suspended') void ctx.resume().catch(() => undefined);
+    return ctx;
+  } catch {
+    // `connectInput` tries again, also at the default rate.
+    return undefined;
+  }
+}
+
+export interface OpenMicrophoneOptions {
+  deviceId?: string;
+  /** Hands over the context of `prepareAudio`, once. Asked only when there is a stream for it; it closes with the microphone. */
+  audio?: () => AudioContext | undefined;
+}
+
+export async function openMicrophone(o: OpenMicrophoneOptions = {}, deps: MicrophoneDeps = browserMicrophone): Promise<MicrophoneStream> {
   const stream = await deps.getUserMedia({
     audio: {
       ...(o.deviceId ? { deviceId: { exact: o.deviceId } } : {}),
@@ -96,7 +116,7 @@ export async function openMicrophone(o: { deviceId?: string } = {}, deps: Microp
   let input: AudioInput | undefined;
   let proc: ScriptProcessorNode;
   try {
-    input = connectInput(stream, deps);
+    input = connectInput(stream, deps, o.audio?.());
     // ScriptProcessor, not an AudioWorklet: a worklet module would need a script URL the CSP does not allow.
     proc = input.ctx.createScriptProcessor(blockSize(input.ctx.sampleRate), 1, 1);
   } catch (err) {
@@ -118,9 +138,10 @@ export async function openMicrophone(o: { deviceId?: string } = {}, deps: Microp
     for (const cb of [...endedListeners]) cb();
   };
   for (const t of tracks) t.addEventListener('ended', onTrackEnded);
-  // A suspended context delivers no audio: it can start that way, or be suspended while the microphone stays open.
+  // A suspended context delivers no audio: it can start that way, or be suspended while the microphone stays open
+  // (Safari says `interrupted` when the system took the audio, as the permission question can).
   const keepRunning = () => {
-    if (!closed && ctx.state === 'suspended') void ctx.resume().catch(() => undefined);
+    if (!closed && ctx.state !== 'running' && ctx.state !== 'closed') void ctx.resume().catch(() => undefined);
   };
   // A browser keeps it suspended until the person clicks or presses a key in the page (the wake word starts without one).
   const page = typeof window === 'undefined' ? undefined : window;
