@@ -782,7 +782,7 @@ amendment 2026-12-22). Main's side is `OrchestratorCardApprovals` (`main/service
 
 In drive mode the window shows it ([Drive or background](#drive-or-background)). The panel's line reads "Approved *Fix
 login*" (opens the card) or "Approved *3 cards*" (opens the board), counting only the cards the answer says were approved;
-a call that approved nothing shows as failed, and one whose cards all were approved before reads "Already approved".
+a call that approved nothing reads "Could not approve …" with why, and one whose cards all were approved before reads "Already approved".
 
 Pre-allowed in every CLI like `prompt_answer`. Telemetry: `orchestrator_cards_approve`.
 
@@ -1408,9 +1408,19 @@ Running counts (`onWall` in `stores/agents.ts`). It is reached only here and in 
   Approved", "Opened *the Wall*", "Started agent *Fix it*", "Wrote to *Design chat*"). Reads (`board_read`,
   `oide_commands`, `artifacts.list`, `agent_read`, `result_read`, …) and the CLI's own tools make no line. Names come from ids and
   titles seen earlier in the same transcript. A line links to what it touched and routes as `ui_open` does
-  (`openUiRequest`); a refused or failed call says "Could not:" and has no link. A call whose permission prompt expired
+  (`openUiRequest`). A call whose permission prompt expired
   unanswered shows "The permission request expired before it was answered: Open Landing page" in place of its line, so it
   does not also read as a failure.
+- **A step that failed** or was refused reads "Could not change *Settings*" (`actionVerbText`; `ASKED_VERBS` has every
+  verb the lines use, and the type of a line's verb keeps it complete). Under it stands the `reason`: the message in the
+  answer (`error.message`, `reason`, `say`, or the text itself), as one line of plain text of at most 300 characters
+  (`ACTION_REASON_MAX`). [The thread tools](#looking-up-the-thread) and the handover note get the line without the reason.
+  It links to where the person can fix it (`failedOpen`): the setting, project, board or agent it was about. A refused
+  settings change always opens Settings, on the block that holds the setting (`settingsPlaceOf` in `orchestrator-drive.ts`:
+  How work lands, Checks or the panel of that project; Verify, Autopilot, …), also when a change that works links to the
+  Autopilot line. A `ui_open` that failed links to a card or agent only when the thread has named it, and nothing else
+  (a design, a screen) gets a link. The contract has the same rule for its words: when only the person can do a step, it
+  names it and opens the exact setting with `ui_open`.
 - **Its own permission prompt** or question, while one waits, sits between the transcript and the text box: Focus's
   `PermissionPrompt` with `shortcuts={false}` (beside the Wall, the Allow and Deny keys answer the focused tile) and
   `always={false}`. A second prompt shows once the first is answered. The panel being open or pinned is what
@@ -1453,8 +1463,8 @@ session cannot be resumed and a new agent takes over, the earlier lines stay and
 Tests: `components/frame/OrchestratorButton.test.tsx` (in the header on every screen, each look, the voice's level never over listening, click and hold, in web mode with and without voice, a press on the pill, pin,
 typing when off starts it, action lines link, Stop and Esc twice), `components/orchestrator/OrchestratorOrb.test.tsx`
 (scale by level while listening and speaking, what moves in each look, still shapes), `test/orchestrator-keyframes.test.ts`, `components/orchestrator/OrchestratorPanel.test.tsx`
-(waiting words, its own prompts, Bypass on, voice paused, the thread: opening past hidden events, scrolling up, days, a new agent, events missed while web mode's stream was down), `stores/orchestrator.test.ts` (what is loaded again then), `lib/boot.test.ts` (the prompt's toast and Open),
-`components/orchestrator/transcript.test.ts`, and
+(waiting words, a failed step's reason and link, its own prompts, Bypass on, voice paused, the thread: opening past hidden events, scrolling up, days, a new agent, events missed while web mode's stream was down), `stores/orchestrator.test.ts` (what is loaded again then), `lib/boot.test.ts` (the prompt's toast and Open),
+`components/orchestrator/transcript.test.ts`, `packages/protocol/src/orchestrator-transcript.test.ts` (failed steps: wording, reason, link), and
 `screens/Wall/Wall.test.tsx` (the orchestrator is not listed nor counted under Running). Telemetry:
 `orchestrator_panel`. In `pnpm dev:web`, `?orchestrator=idle|working|confirm` seeds its agent and a thread over several days and two agents
 (`confirm` with a pending prompt; `lib/mock/orchestrator.ts`), `&panel=open|pinned` opens the panel and

@@ -86,7 +86,7 @@ test('Cancel on the pill: the card stays in Proposed, and Autopilot starts nothi
 
   const lines = await transcript();
   await expect(lines.getByText('cards_approve: cancelled')).toBeVisible({ timeout: 30_000 });
-  await expect(lines.getByText(`Could not: Approved ${KEPT}`)).toBeVisible();
+  await expect(lines.getByRole('button', { name: `Could not approve ${KEPT}`, exact: true })).toBeVisible();
   expect(await columnOf(keptId)).toBe('Proposed');
   expect(await agentsOf(keptId)).toEqual([]);
   await invoke('settings.update', { patch: { orchestrator: { confirmSeconds: 3 } } });

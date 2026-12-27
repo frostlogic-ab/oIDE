@@ -141,6 +141,10 @@ describe('orchestratorContract', () => {
     expect(contract).toContain('5-second countdown');
   });
 
+  it('names a step only the person can do and opens its exact setting', () => {
+    expect(contract).toMatch(/When only the person can do a step, name it and open its exact setting with `ui_open`\./);
+  });
+
   it('finds commands with oide_commands and acts with oide_invoke', () => {
     expect(ORCHESTRATOR_TOOLS).toEqual({ commands: 'oide_commands', invoke: 'oide_invoke' });
     expect(contract).toContain('`oide_commands`');
