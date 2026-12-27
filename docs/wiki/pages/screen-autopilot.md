@@ -56,7 +56,10 @@ the controls, as on [Usage](screen-usage.md).
   are drawn anyway, so no count is lost. The screen-reader edge list adds the count, or "not taken".
 - **Empty states**: no project open → "Open a project to see its line" (with Open a project…) instead of the line;
   no runs in the range → "No Autopilot runs in the last 7 days" (30 days, the last year; "No runs" with Anyone) with
-  **Switch Autopilot on for a board…** (opens Artifacts), the line still drawn.
+  **Switch Autopilot on for a board…** (opens Artifacts), the line still drawn. With no board in the scope
+  (`artifacts.list`, read again on `artifacts.changed`) that button gives way to "Autopilot works through the cards you
+  approve on a board." and **Create a board…** (`CreateBoard.tsx`), which opens New artifact with Board chosen
+  ([screen-artifacts](screen-artifacts.md#new-board-from-anywhere)).
 
 ## Live agents
 
@@ -200,7 +203,7 @@ to main; the blocks take an optional `onSaved`, only for telemetry.
 
 | Stage | This project |
 | --- | --- |
-| Approved | The project's boards that have a queue column (`artifacts.list`, each read with `artifacts.get`), each with its Autopilot switch (`autopilot.setEnabled`: main's first-time native confirmation as from the board header; when it can't go on, the board header's reason and fix, `autopilotBlocker`) and Open board |
+| Approved | The project's boards that have a queue column (`artifacts.list`, each read with `artifacts.get`), each with its Autopilot switch (`autopilot.setEnabled`: main's first-time native confirmation as from the board header; when it can't go on, the board header's reason and fix, `autopilotBlocker`) and Open board. A project with no board shows what a board is for and **Create a board…** instead; one whose boards have no queue column says so, with Open Artifacts |
 | Setup | Keep up to N ready worktrees (`ProjectReadyWorktrees`) and the setup line in the readiness panel's words (its Checks station, from `checks.forProject`), once the project declares checks |
 | Build | Model Autopilot's agents start with (`ProjectAutopilotModels`, `agents.autopilot.models`): a preset or one model for Claude Code, a model for Codex and Antigravity ([the model a start uses](autopilot.md#the-model-a-start-uses)); Extensions Autopilot's agents may use (`ProjectAutopilotExtensions`, `agents.autopilot.extensions`): every one on for the project, or only the ticked ones ([the extensions a start may use](autopilot.md#the-extensions-a-start-may-use)) |
 | Checks | The declared checks, names and commands, read only; Accept when they are not accepted on this computer (`checks.accept`, main confirms natively); Edit checks… (Settings › Projects, `checks` anchor); Check submitted work together (`ProjectGateBatch`) |
