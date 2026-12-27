@@ -10,6 +10,7 @@ import { ARCHIVE_REASON_LABEL, formatEnded } from '../../../stores/archive';
 import { canArchive, shownPr } from '../../Wall/logic';
 import { PrLink } from '../../../components/PrLink';
 import { formatDuration, formatTokens } from '../../../lib/format';
+import { usePhone, useTouch } from '../../../lib/phone';
 import { lineMarkOf, type LinePlace } from '../../../lib/line';
 import { MARK_COLOR, statusTime } from '../../../lib/lineStatus';
 import type { WorktreeAction } from '../../../lib/telemetry';
@@ -19,7 +20,8 @@ import { MODE_LABEL, type ModeChoice, isSubagentActive, modelEffort, routeLabel,
 import { budgetTip, startedByAutopilotTip, startedByScheduleTip } from '../../../lib/badgeTips';
 // The status sets the header and the agent's right-click menu share.
 import { PAUSABLE, RERUNNABLE, RESUMABLE, STOPPABLE } from '../../../lib/agentMenu';
-import { AgentListButton, InspectorButton } from './SidePanels';
+import { MoreMenu, PhoneActions, copyItems, findItem } from './PhoneActions';
+import { AgentListButton, InspectorButton, useSidePanelsContext } from './SidePanels';
 import { StepTracker } from './StepTracker';
 
 const SEP = (
@@ -32,7 +34,7 @@ const SEP = (
  * The header's rows do not wrap (main is a size container, see index.tsx): below 700px of session width the title and
  * meta truncate, secondary meta drops, and Raw terminal / Pause / "Context" / "Own context" keep only their icon (the
  * words stay as the accessible name). Where the session is the only column (`NARROW_ROW`), the buttons are a row of their
- * own and the title gets the full width under them.
+ * own and the title gets the full width under them. On a phone that row is Agents, one action and More (PhoneActions.tsx).
  */
 export const HEADER_ROW = 'flex items-center gap-3 @max-[700px]:gap-2 px-5 py-3 border-b border-line min-w-0';
 /** `reading-flow`: Tab follows the order on screen. */
@@ -63,11 +65,15 @@ export interface LeadHeaderProps {
   modes: readonly ModeChoice[];
   onSetMode(mode: PermissionMode): void;
   needs?: NeedsYouNext;
+  /** Opens Find in transcript: in More on a phone and by touch, where there is no Ctrl+F. */
+  onFind?(): void;
   onCompact(): void;
   onRawTerminal(): void;
   onPause(): void;
   onResume(): void;
   onStop(): void;
+  /** Opens the diff: a phone's main action for work that is ready for review. */
+  onReview?(): void;
   /** Finished or stopped agents: move to Wall › Archived. */
   onArchive?(): void;
   /** Archived agent (read-only): back to the Wall, or delete permanently. */
@@ -114,13 +120,15 @@ function ModeMenu({ current, modes, shortcut, onSetMode }: { current: Permission
 /**
  * The agent's title. A pencil button or a double-click turns it into an input (also from the command
  * bar, through `useRenameRequest`): Enter or leaving the field saves, Esc cancels. Without `onRename` it is plain text.
+ * `noPencil`: a phone has Rename in More, which gets the focus back.
  */
-function AgentTitle({ agent, onRename }: { agent: AgentSummary; onRename?(title: string): void }) {
+function AgentTitle({ agent, onRename, noPencil }: { agent: AgentSummary; onRename?(title: string): void; noPencil?: boolean }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(agent.title);
   const finished = useRef(false);
   const refocus = useRef(false);
   const pencil = useRef<HTMLButtonElement>(null);
+  const panels = useSidePanelsContext();
   const nonce = useRenameRequest((s) => s.nonce);
 
   const start = () => {
@@ -139,9 +147,9 @@ function AgentTitle({ agent, onRename }: { agent: AgentSummary; onRename?(title:
   useEffect(() => {
     if (!editing && refocus.current) {
       refocus.current = false;
-      pencil.current?.focus();
+      (noPencil ? panels?.buttons.inspector : pencil)?.current?.focus();
     }
-  }, [editing]);
+  }, [editing, noPencil, panels]);
 
   const finish = (save: boolean, viaKeyboard: boolean) => {
     if (finished.current) return;
@@ -180,44 +188,14 @@ function AgentTitle({ agent, onRename }: { agent: AgentSummary; onRename?(title:
   return (
     <>
       <h1
-        className="m-0 min-w-0 text-[17px] font-semibold tracking-[-0.01em] truncate @max-[705px]/focus:whitespace-normal @max-[705px]/focus:line-clamp-2 @max-[705px]/focus:max-w-[calc(100%-32px)]"
+        className="m-0 min-w-0 text-[17px] font-semibold tracking-[-0.01em] truncate @max-[705px]/focus:whitespace-normal @max-[705px]/focus:line-clamp-2 @max-[705px]/focus:max-w-[calc(100%-32px)] phone:max-w-full!"
         title={agent.title}
         onDoubleClick={start}
       >
         {agent.title}
       </h1>
-      {onRename && <IconButton ref={pencil} icon="pencil" iconSize={14} size={28} aria-label="Rename agent" title="Rename agent" onClick={start} className="shrink-0 !w-6 !h-6" />}
+      {onRename && !noPencil && <IconButton ref={pencil} icon="pencil" iconSize={14} size={28} aria-label="Rename agent" title="Rename agent" onClick={start} className="shrink-0 !w-6 !h-6" />}
     </>
-  );
-}
-
-/** "···": copy the transcript, the branch and the worktree path, reveal or open the worktree. */
-function MoreMenu({ agent, onCopyTranscript, onWorktreeAction }: { agent: AgentSummary; onCopyTranscript?(): void; onWorktreeAction?(action: WorktreeAction): void }) {
-  const items: MenuItem[] = [];
-  if (onCopyTranscript) items.push({ id: 'transcript', label: 'Copy transcript as Markdown', icon: 'copy', onSelect: onCopyTranscript });
-  if (onWorktreeAction) {
-    const folderGone = Boolean(agent.archived?.worktreeRemoved);
-    if (agent.branch) items.push({ id: 'branch', label: 'Copy branch name', icon: 'branch', onSelect: () => onWorktreeAction('copy-branch') });
-    if (agent.worktreePath) {
-      items.push({ id: 'path', label: 'Copy worktree path', icon: 'copy', onSelect: () => onWorktreeAction('copy-path') });
-      if (!folderGone) {
-        items.push({ id: 'reveal', label: 'Reveal worktree folder', icon: 'folder', onSelect: () => onWorktreeAction('reveal') });
-        items.push({ id: 'files', label: 'Open worktree in Files', icon: 'file', onSelect: () => onWorktreeAction('open-files') });
-      }
-    }
-  }
-  if (!items.length) return null;
-  return (
-    <Menu
-      portal
-      align="end"
-      label="More actions"
-      triggerTitle="More actions"
-      className="shrink-0"
-      triggerClassName={`${ACTION} !w-[30px] !px-0 justify-center`}
-      trigger={<Icon name="more" size={16} />}
-      items={items}
-    />
   );
 }
 
@@ -231,24 +209,29 @@ function StartedBy({ id }: { id: string }) {
   );
 }
 
-/** Title, status and "Next that needs you"; then what it is and its actions (`children`); then its step on the line. */
-function HeaderFrame({ agent, onRename, status, needs, children }: { agent: AgentSummary; onRename?(title: string): void; status: ReactNode; needs?: NeedsYouNext; children: ReactNode }) {
+/**
+ * Title, status and "Next that needs you"; then what it is and its actions (`children`); then its step on the line.
+ * With `phoneActions` these stand beside Agents instead, for every action of the header.
+ */
+function HeaderFrame({ agent, onRename, status, needs, phoneActions, children }: { agent: AgentSummary; onRename?(title: string): void; status: ReactNode; needs?: NeedsYouNext; phoneActions?: ReactNode; children: ReactNode }) {
+  const touch = useTouch();
   return (
     <div className="flex flex-col gap-1.5 px-5 pt-3 pb-1 border-b border-line min-w-0">
       <div className={cn('flex items-center gap-2 min-w-0 h-[30px] @max-[705px]/focus:h-auto', NARROW_ROW)}>
         <AgentListButton />
         <div className={cn('flex-1 min-w-0 flex items-center gap-2 @max-[705px]/focus:flex-wrap @max-[705px]/focus:gap-y-0.5', NARROW_TITLE)}>
-          <AgentTitle agent={agent} onRename={onRename} />
+          <AgentTitle agent={agent} onRename={onRename} noPencil={!!phoneActions} />
           {status}
         </div>
-        {needs && needs.count > 0 && (
-          <Button ref={needs.buttonRef} size={28} className={ACTION} kbd={needs.shortcut} onClick={needs.onNext}>
+        {phoneActions}
+        {!phoneActions && needs && needs.count > 0 && (
+          <Button ref={needs.buttonRef} size={28} className={ACTION} kbd={touch ? undefined : needs.shortcut} onClick={needs.onNext}>
             <span>
               Next <span className={NARROW_LABEL}>that needs you</span> · {needs.count}
             </span>
           </Button>
         )}
-        <InspectorButton />
+        {!phoneActions && <InspectorButton />}
       </div>
       <div className="flex items-center gap-3 @max-[900px]:gap-2 @max-[700px]:gap-1.5 min-w-0 pb-1.5">{children}</div>
       <StepTracker agent={agent} />
@@ -267,17 +250,20 @@ function LineStatus({ place, time }: { place: LinePlace; time?: string }) {
   );
 }
 
-export function LeadHeader({ agent, project, now, warnAt, dangerAt, modeShortcut, modes, onSetMode, needs, onCompact, onRawTerminal, onPause, onResume, onStop, onArchive, onUnarchive, onDelete, onRename, onRunAgain, onCopyTranscript, onWorktreeAction }: LeadHeaderProps) {
+export function LeadHeader(props: LeadHeaderProps) {
+  const { agent, project, now, warnAt, dangerAt, modeShortcut, modes, onSetMode, needs, onFind, onCompact, onRawTerminal, onPause, onResume, onStop, onArchive, onUnarchive, onDelete, onRename, onRunAgain, onCopyTranscript, onWorktreeAction } = props;
+  const phoneActions = usePhone() ? <PhoneActions {...props} buttonClass={ACTION} /> : undefined;
+  const more = [...(useTouch() && onFind ? [findItem(onFind)] : []), ...copyItems(agent, onCopyTranscript, onWorktreeAction)];
   const worktree = agent.branch ? agent.branch.split('/').pop() : undefined;
   const resumeBlocked = RESUMABLE.has(agent.status) ? agent.resumeBlocked : undefined;
   const resumable = RESUMABLE.has(agent.status) && !resumeBlocked;
   if (agent.archived) {
-    return <ArchivedHeader agent={agent} project={project} worktree={worktree} needs={needs} onUnarchive={onUnarchive} onDelete={onDelete} onRename={onRename} onRunAgain={onRunAgain} onCopyTranscript={onCopyTranscript} onWorktreeAction={onWorktreeAction} />;
+    return <ArchivedHeader agent={agent} project={project} worktree={worktree} needs={needs} phoneActions={phoneActions} more={more} onUnarchive={onUnarchive} onDelete={onDelete} onRename={onRename} onRunAgain={onRunAgain} />;
   }
   const place = lineMarkOf(agent);
   const cliMenu = agent.provider === 'antigravity' || agent.provider === 'codex' ? agent.provider : undefined;
   return (
-    <HeaderFrame agent={agent} onRename={onRename} needs={needs} status={place && <LineStatus place={place} time={statusTime(agent, place.mark, now)} />}>
+    <HeaderFrame agent={agent} onRename={onRename} needs={needs} phoneActions={phoneActions} status={place && <LineStatus place={place} time={statusTime(agent, place.mark, now)} />}>
       <span className={cn(META, 'shrink-[9999]')}>
         <span className="shrink-0 @max-[700px]:shrink min-w-[3ch] truncate" title={project}>
           {project}
@@ -336,51 +322,55 @@ export function LeadHeader({ agent, project, now, warnAt, dangerAt, modeShortcut
           </>
         )}
       </span>
-      <ContextRingButton
-        variant="header"
-        used={contextFraction(agent.contextUsed, agent.contextWindow)}
-        warnAt={warnAt}
-        dangerAt={dangerAt}
-        tooltip={contextTooltip({ used: agent.contextUsed, window: agent.contextWindow, baseline: agent.contextBaseline, suffix: 'click to /compact this session' })}
-        onClick={onCompact}
-        className="shrink-0"
-        labelClassName={NARROW_LABEL}
-      />
-      <Button size={28} className={ACTION} icon="terminal" onClick={onRawTerminal} title="Raw terminal">
-        <span className={NARROW_LABEL}>Raw terminal</span>
-      </Button>
-      {resumable ? (
-        <Button size={28} className={ACTION} icon="play" onClick={onResume} title="Resume">
-          <span className={NARROW_LABEL}>Resume</span>
-        </Button>
-      ) : resumeBlocked ? (
-        // aria-disabled (not disabled) keeps the button focusable, so the reason is reachable by keyboard
-        // and read out by screen readers through the tooltip's aria-describedby.
-        <Tooltip content={resumeBlocked} placement="bottom-end">
-          <Button size={28} className={`${ACTION} opacity-50 cursor-not-allowed`} icon="play" aria-disabled="true" onClick={(e) => e.preventDefault()}>
-            <span className={NARROW_LABEL}>Resume</span>
+      {!phoneActions && (
+        <>
+          <ContextRingButton
+            variant="header"
+            used={contextFraction(agent.contextUsed, agent.contextWindow)}
+            warnAt={warnAt}
+            dangerAt={dangerAt}
+            tooltip={contextTooltip({ used: agent.contextUsed, window: agent.contextWindow, baseline: agent.contextBaseline, suffix: 'click to /compact this session' })}
+            onClick={onCompact}
+            className="shrink-0"
+            labelClassName={NARROW_LABEL}
+          />
+          <Button size={28} className={ACTION} icon="terminal" onClick={onRawTerminal} title="Raw terminal">
+            <span className={NARROW_LABEL}>Raw terminal</span>
           </Button>
-        </Tooltip>
-      ) : PAUSABLE.has(agent.status) ? (
-        <Button size={28} className={ACTION} icon="pause" onClick={onPause} disabled={agent.status === 'queued'} title={agent.status === 'queued' ? 'Queued: nothing to pause until it starts' : 'Pause'}>
-          <span className={NARROW_LABEL}>Pause</span>
-        </Button>
-      ) : null}
-      {shownPr(agent) && <PrLink pr={shownPr(agent)!} className="shrink-0 @max-[700px]:hidden" />}
-      {onRunAgain && RERUNNABLE.has(agent.status) && (
-        <Button size={28} className={ACTION} icon="refresh" onClick={onRunAgain} title="Run again: start a new agent with this goal">
-          <span className={NARROW_LABEL}>Run again</span>
-        </Button>
+          {resumable ? (
+            <Button size={28} className={ACTION} icon="play" onClick={onResume} title="Resume">
+              <span className={NARROW_LABEL}>Resume</span>
+            </Button>
+          ) : resumeBlocked ? (
+            // aria-disabled (not disabled) keeps the button focusable, so the reason is reachable by keyboard
+            // and read out by screen readers through the tooltip's aria-describedby.
+            <Tooltip content={resumeBlocked} placement="bottom-end">
+              <Button size={28} className={`${ACTION} opacity-50 cursor-not-allowed`} icon="play" aria-disabled="true" onClick={(e) => e.preventDefault()}>
+                <span className={NARROW_LABEL}>Resume</span>
+              </Button>
+            </Tooltip>
+          ) : PAUSABLE.has(agent.status) ? (
+            <Button size={28} className={ACTION} icon="pause" onClick={onPause} disabled={agent.status === 'queued'} title={agent.status === 'queued' ? 'Queued: nothing to pause until it starts' : 'Pause'}>
+              <span className={NARROW_LABEL}>Pause</span>
+            </Button>
+          ) : null}
+          {shownPr(agent) && <PrLink pr={shownPr(agent)!} className="shrink-0 @max-[700px]:hidden" />}
+          {onRunAgain && RERUNNABLE.has(agent.status) && (
+            <Button size={28} className={ACTION} icon="refresh" onClick={onRunAgain} title="Run again: start a new agent with this goal">
+              <span className={NARROW_LABEL}>Run again</span>
+            </Button>
+          )}
+          {onArchive && canArchive(agent) && (
+            <Button size={28} className={ACTION} icon="archive" onClick={onArchive} title="Archive">
+              <span className={NARROW_LABEL}>Archive</span>
+            </Button>
+          )}
+          <Button size={28} variant="danger" className={ACTION} onClick={onStop} disabled={!STOPPABLE.has(agent.status)} title={STOPPABLE.has(agent.status) ? 'Stop this agent' : 'Nothing to stop: the agent is not running'}>
+            Stop
+          </Button>
+          <MoreMenu items={more} className={ACTION} />
+        </>
       )}
-      {onArchive && canArchive(agent) && (
-        <Button size={28} className={ACTION} icon="archive" onClick={onArchive} title="Archive">
-          <span className={NARROW_LABEL}>Archive</span>
-        </Button>
-      )}
-      <Button size={28} variant="danger" className={ACTION} onClick={onStop} disabled={!STOPPABLE.has(agent.status)} title={STOPPABLE.has(agent.status) ? 'Stop this agent' : 'Nothing to stop: the agent is not running'}>
-        Stop
-      </Button>
-      <MoreMenu agent={agent} onCopyTranscript={onCopyTranscript} onWorktreeAction={onWorktreeAction} />
     </HeaderFrame>
   );
 }
@@ -391,19 +381,20 @@ function ArchivedHeader({
   project,
   worktree,
   needs,
+  phoneActions,
+  more,
   onUnarchive,
   onDelete,
   onRename,
   onRunAgain,
-  onCopyTranscript,
-  onWorktreeAction,
-}: { agent: AgentSummary; project: string; worktree?: string } & Pick<LeadHeaderProps, 'needs' | 'onUnarchive' | 'onDelete' | 'onRename' | 'onRunAgain' | 'onCopyTranscript' | 'onWorktreeAction'>) {
+}: { agent: AgentSummary; project: string; worktree?: string; phoneActions?: ReactNode; more: MenuItem[] } & Pick<LeadHeaderProps, 'needs' | 'onUnarchive' | 'onDelete' | 'onRename' | 'onRunAgain'>) {
   const info = agent.archived!;
   return (
     <HeaderFrame
       agent={agent}
       onRename={onRename}
       needs={needs}
+      phoneActions={phoneActions}
       status={
         <Badge tone={info.reason === 'merged' ? 'ok' : info.reason === 'completed' ? 'review' : 'neutral'} icon="archive" className="shrink-0">
           {ARCHIVE_REASON_LABEL[info.reason]}
@@ -433,19 +424,23 @@ function ArchivedHeader({
           <span className="shrink-0">Read only</span>
         </span>
       </span>
-      {shownPr(agent) && <PrLink pr={shownPr(agent)!} className="shrink-0" />}
-      {onRunAgain && (
-        <Button size={28} className={ACTION} icon="refresh" onClick={onRunAgain} title="Run again: start a new agent with this goal">
-          <span className={NARROW_LABEL}>Run again</span>
-        </Button>
+      {!phoneActions && (
+        <>
+          {shownPr(agent) && <PrLink pr={shownPr(agent)!} className="shrink-0" />}
+          {onRunAgain && (
+            <Button size={28} className={ACTION} icon="refresh" onClick={onRunAgain} title="Run again: start a new agent with this goal">
+              <span className={NARROW_LABEL}>Run again</span>
+            </Button>
+          )}
+          <Button size={28} className={ACTION} icon="archive" onClick={onUnarchive}>
+            Unarchive
+          </Button>
+          <Button size={28} variant="danger" className={ACTION} icon="trash" onClick={onDelete} title="Delete permanently">
+            <span className={NARROW_LABEL}>Delete permanently</span>
+          </Button>
+          <MoreMenu items={more} className={ACTION} />
+        </>
       )}
-      <Button size={28} className={ACTION} icon="archive" onClick={onUnarchive}>
-        Unarchive
-      </Button>
-      <Button size={28} variant="danger" className={ACTION} icon="trash" onClick={onDelete} title="Delete permanently">
-        <span className={NARROW_LABEL}>Delete permanently</span>
-      </Button>
-      <MoreMenu agent={agent} onCopyTranscript={onCopyTranscript} onWorktreeAction={onWorktreeAction} />
     </HeaderFrame>
   );
 }
@@ -457,9 +452,13 @@ export interface SubagentHeaderProps {
   onLead(): void;
   onStop(): void;
   stopRequested: boolean;
+  /** Find in transcript, on a phone and by touch. */
+  onFind?(): void;
 }
 
-export function SubagentHeader({ agent, sub, now, onLead, onStop, stopRequested }: SubagentHeaderProps) {
+export function SubagentHeader({ agent, sub, now, onLead, onStop, stopRequested, onFind }: SubagentHeaderProps) {
+  const phone = usePhone();
+  const touch = useTouch();
   const meta = subagentStatusMeta(sub.status);
   const subWindow = sub.contextWindow ?? agent.contextWindow;
   const used = contextFraction(sub.contextUsed ?? 0, subWindow);
@@ -517,6 +516,7 @@ export function SubagentHeader({ agent, sub, now, onLead, onStop, stopRequested 
         </Tooltip>
       )}
       {sub.status === 'done' && <Icon name="check" size={16} className="text-ok" title="Done" />}
+      {onFind && (phone || touch) && <IconButton icon="search" variant="outline" aria-label="Find in transcript" className="!rounded-[7px]" onClick={onFind} />}
       <InspectorButton />
     </div>
   );

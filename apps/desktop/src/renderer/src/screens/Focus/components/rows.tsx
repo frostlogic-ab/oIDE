@@ -11,9 +11,10 @@
  */
 import { createContext, memo, useContext, useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import type { AgentEvent, MessageAttachment, SubagentInfo } from '@oide/protocol';
-import { Button, Icon, subagentStatusMeta, useContextMenu, type ContextMenuBinding, type ContextMenuEntry } from '@oide/ui';
+import { Button, Icon, IconButton, cn, subagentStatusMeta, useContextMenu, type ContextMenuBinding, type ContextMenuEntry } from '@oide/ui';
 import { MessageAttachments } from '../../../components/Attachments';
 import { formatDuration, formatResetTime, formatTokens } from '../../../lib/format';
+import { useTouch } from '../../../lib/phone';
 import { trackContextMenuOpened } from '../../../lib/telemetry';
 import { useAgents } from '../../../stores/agents';
 import { useRouter } from '../../../stores/router';
@@ -166,11 +167,14 @@ const copy = (text: string) => void navigator.clipboard.writeText(text).catch(()
 /**
  * A message row's right-click menu: Copy text, Copy as Markdown and, on the user's own message, Put
  * in composer (fills the Composer draft, never sends). `rendered`: Copy text copies the text as shown
- * (the rendered Markdown), else the message text as is.
+ * (the rendered Markdown), else the message text as is. By touch a "…" under the message opens the same menu: a long
+ * press alone is invisible.
  */
 function MessageMenu({ agentId, text, markdown, rendered, toComposer, children }: { agentId: string; text: string; markdown: string; rendered?: boolean; toComposer?: boolean; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
+  const touch = useTouch();
   const cm = useContextMenu({ onOpen: (via) => trackContextMenuOpened('focus_message', via) });
+  const label = toComposer ? 'Actions for your message' : 'Actions for this message';
   const plain = () => (rendered ? ref.current?.innerText?.trim() || text : text);
   const items: ContextMenuEntry[] = [
     { id: 'copy', label: 'Copy text', icon: 'copy', onSelect: () => copy(plain()) },
@@ -193,7 +197,21 @@ function MessageMenu({ agentId, text, markdown, rendered, toComposer, children }
   return (
     <div ref={ref} {...rowBinding(cm.bind())} className={cm.open ? 'rounded-[10px] bg-selected' : undefined}>
       {children}
-      {cm.menu(items, toComposer ? 'Actions for your message' : 'Actions for this message')}
+      {touch && (
+        // 28px high in the layout; the finger's 44px reach into the gaps around it.
+        <div className={cn('flex h-7 mt-1', toComposer && 'justify-end')}>
+          <IconButton
+            icon="more"
+            iconSize={20}
+            aria-label={label}
+            aria-haspopup="menu"
+            aria-expanded={cm.open}
+            className="relative min-h-7! after:absolute after:inset-x-0 after:-inset-y-[9px]"
+            onClick={(e) => cm.openFrom(e.currentTarget)}
+          />
+        </div>
+      )}
+      {cm.menu(items, label)}
     </div>
   );
 }
@@ -235,7 +253,7 @@ function OideNoticeLine({ rowKey, line, text }: { rowKey: string; line: string; 
       <div className="flex items-center gap-2 text-[11.5px] text-ink-3">
         <Icon name="branch" size={12} />
         <span className="min-w-0 break-words">{line}</span>
-        <button type="button" aria-expanded={open} onClick={toggle} className="shrink-0 border-0 bg-transparent p-0 text-[11.5px] text-link hover:underline">
+        <button type="button" aria-expanded={open} onClick={toggle} className="shrink-0 border-0 bg-transparent p-0 touch:min-h-11 text-[11.5px] text-link hover:underline">
           {open ? 'Hide message' : 'Show message'}
         </button>
       </div>
@@ -265,7 +283,7 @@ function Thinking({ rowKey, text }: { rowKey: string; text: string }) {
   if (!has) return <span className="text-[12px] text-ink-3 italic">Thinking…</span>;
   return (
     <div className="flex flex-col gap-1.5">
-      <button type="button" aria-expanded={open} onClick={toggle} className="self-start flex items-center gap-1.5 border-0 bg-transparent p-0 text-[12px] text-ink-3 hover:text-ink-2">
+      <button type="button" aria-expanded={open} onClick={toggle} className="self-start flex items-center gap-1.5 border-0 bg-transparent p-0 touch:min-h-11 touch:pr-3 text-[12px] text-ink-3 hover:text-ink-2">
         <span aria-hidden="true" className="w-2.5 text-[11px]">
           {open ? '▾' : '▸'}
         </span>
@@ -343,7 +361,7 @@ function ToolLineView({ line, first, ctx }: { line: ToolLine; first: boolean; ct
         aria-expanded={canExpand ? open : undefined}
         onClick={canExpand ? toggle : undefined}
         aria-label={`${label}${meta.text ? `, ${meta.text}` : ''}${blockReason ? `: ${blockReason}` : ''}${state === 'need' ? ', waiting for your permission' : state === 'run' ? ', running' : ''}`}
-        className={`w-full flex items-center gap-2 px-3 py-[7px] border-0 bg-transparent font-mono text-[12px] text-ink-code text-left ${first ? '' : 'border-t border-solid border-line'} ${canExpand ? 'hover:bg-raised cursor-pointer' : 'cursor-default'}${lineMenu.open ? ' !bg-selected' : ''}`}
+        className={`w-full flex items-center gap-2 px-3 py-[7px] touch:min-h-11 border-0 bg-transparent font-mono text-[12px] text-ink-code text-left ${first ? '' : 'border-t border-solid border-line'} ${canExpand ? 'hover:bg-raised cursor-pointer' : 'cursor-default'}${lineMenu.open ? ' !bg-selected' : ''}`}
       >
         <span aria-hidden="true" style={{ color: dot.color }}>
           {dot.glyph}
@@ -388,7 +406,7 @@ function OpenCommandLink({ label, onOpen }: { label: string; onOpen(): void }) {
     <div className="flex items-center gap-2 pl-[30px] pr-3 pb-[6px] -mt-[3px] text-[11.5px] text-ink-3">
       <Icon name="terminal" size={12} className="shrink-0" />
       <span>Running in the background</span>
-      <button type="button" onClick={onOpen} aria-label={`Open background command ${label}`} className="border-0 bg-transparent p-0 text-link text-[11.5px] hover:text-link-hover hover:underline">
+      <button type="button" onClick={onOpen} aria-label={`Open background command ${label}`} className="border-0 bg-transparent p-0 touch:min-h-11 touch:min-w-11 text-link text-[11.5px] hover:text-link-hover hover:underline">
         Open
       </button>
     </div>
@@ -500,7 +518,7 @@ function InputBlock({ detail }: { detail: ToolInputDetail }) {
           type="button"
           onClick={copy}
           aria-label={`Copy ${what}`}
-          className="flex items-center gap-1 border-0 bg-transparent p-0 text-[11px] text-ink-3 hover:text-ink-2 cursor-pointer"
+          className="flex items-center gap-1 border-0 bg-transparent p-0 touch:min-h-11 touch:min-w-11 text-[11px] text-ink-3 hover:text-ink-2 cursor-pointer"
         >
           <Icon name={copied ? 'check' : 'copy'} size={12} />
           {copied ? 'Copied' : 'Copy'}
@@ -531,7 +549,7 @@ function DiffBlock({ lines, all, onToggle, preview }: { lines: DiffLine[]; all: 
         </div>
       ))}
       {lines.length > preview && (
-        <button type="button" onClick={onToggle} className="w-full px-3 py-1 border-0 border-t border-solid border-line bg-transparent text-left font-sans text-[11.5px] text-link hover:text-link-hover">
+        <button type="button" onClick={onToggle} className="w-full px-3 py-1 touch:min-h-11 border-0 border-t border-solid border-line bg-transparent text-left font-sans text-[11.5px] text-link hover:text-link-hover">
           {all ? 'Show less' : `Show all ${lines.length} lines`}
         </button>
       )}
@@ -560,7 +578,7 @@ function SubagentCard({ row, ctx }: { row: Extract<TranscriptRow, { kind: 'subag
           type="button"
           aria-expanded={open}
           onClick={toggle}
-          className="flex-1 min-w-0 flex items-center gap-2 border-0 bg-transparent px-1 py-0.5 text-ink text-left text-[12.5px] whitespace-nowrap overflow-hidden"
+          className="flex-1 min-w-0 flex items-center gap-2 border-0 bg-transparent px-1 py-0.5 touch:min-h-11 text-ink text-left text-[12.5px] whitespace-nowrap overflow-hidden"
         >
           <span aria-hidden="true" className="text-ink-3 w-2.5 text-[11px] shrink-0">
             {open ? '▾' : '▸'}
@@ -665,8 +683,8 @@ function ReviewCard({ summary, checks, onOpen }: { summary: string; checks: Arra
               <span aria-hidden="true" className={c.status === 'passed' ? 'text-ok' : c.status === 'failed' ? 'text-bad' : 'text-warn'}>
                 ●
               </span>
-              <span className="text-ink-2">{c.name}</span>
-              {c.detail && <span className="text-ink-3">· {c.detail}</span>}
+              <span className="min-w-0 wrap-anywhere text-ink-2">{c.name}</span>
+              {c.detail && <span className="min-w-0 wrap-anywhere text-ink-3">· {c.detail}</span>}
               <span className="sr-only">({c.status})</span>
             </li>
           ))}

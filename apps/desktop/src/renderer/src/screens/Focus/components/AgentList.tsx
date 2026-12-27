@@ -85,11 +85,11 @@ export const AgentList = memo(function AgentList({ groups, currentId, subagentId
       handleClassName="@max-[705px]/focus:hidden"
     >
       <div className="shrink-0 flex items-center gap-1 px-2 pt-2.5">
-        <button type="button" onClick={onBack} className="flex-1 min-w-0 h-7 flex items-center gap-1.5 px-1.5 border-0 rounded-md bg-transparent text-left text-[12px] text-ink-3 hover:bg-raised hover:text-ink">
+        <button type="button" onClick={onBack} className="flex-1 min-w-0 h-7 touch:h-11 flex items-center gap-1.5 px-1.5 border-0 rounded-md bg-transparent text-left text-[12px] text-ink-3 hover:bg-raised hover:text-ink">
           <Icon name="chevron-left" size={14} />
           <span className="flex-1">{backLabel}</span>
           {/* Over the session, Esc closes the list first. */}
-          <span className="flex @max-[705px]/focus:hidden">
+          <span className="flex @max-[705px]/focus:hidden touch:hidden">
             <Kbd>{labels.back}</Kbd>
           </span>
         </button>
@@ -126,7 +126,8 @@ export const AgentList = memo(function AgentList({ groups, currentId, subagentId
           ])}
         </ul>
       </div>
-      <div className="shrink-0 flex flex-col gap-1.5 px-3.5 pt-2 pb-4 text-[11.5px] text-ink-3">
+      {/* Keys only: nothing to say to a finger. */}
+      <div className="shrink-0 flex flex-col gap-1.5 px-3.5 pt-2 pb-4 text-[11.5px] text-ink-3 touch:hidden">
         <span className="flex justify-between">
           Next agent <Kbd>{labels.next}</Kbd>
         </span>
@@ -173,7 +174,7 @@ function SubTree({ agent, subagentId, commandId, onSelect, onSelectCommand, onSt
           type="button"
           aria-current={lead ? 'true' : undefined}
           onClick={() => onSelect(undefined)}
-          className={`h-[26px] flex items-center gap-1.5 px-1.5 border-0 rounded-sm text-ink text-[11.5px] text-left ${lead ? 'bg-selected' : 'bg-transparent hover:bg-raised'}`}
+          className={`h-[26px] touch:h-11 flex items-center gap-1.5 px-1.5 border-0 rounded-sm text-ink text-[11.5px] text-left ${lead ? 'bg-selected' : 'bg-transparent hover:bg-raised'}`}
         >
           <span className="flex-1">Lead agent</span>
           <span className="font-mono text-[9.5px] text-ink-3">{modelLetter(agent.model)}</span>
@@ -189,7 +190,7 @@ function SubTree({ agent, subagentId, commandId, onSelect, onSelectCommand, onSt
               aria-haspopup="menu"
               onClick={() => onSelect(s.id)}
               {...menu.bind(s.id)}
-              className={`h-[26px] flex items-center gap-1.5 px-1.5 border-0 rounded-sm text-[11.5px] text-left ${cur || menuOn ? 'bg-selected text-ink' : 'bg-transparent text-ink-2 hover:bg-raised'}`}
+              className={`h-[26px] touch:h-11 flex items-center gap-1.5 px-1.5 border-0 rounded-sm text-[11.5px] text-left ${cur || menuOn ? 'bg-selected text-ink' : 'bg-transparent text-ink-2 hover:bg-raised'}`}
             >
               <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full shrink-0" style={{ background: subagentStatusMeta(s.status).color }} />
               <span className="flex-1 truncate">{s.name}</span>
@@ -205,7 +206,7 @@ function SubTree({ agent, subagentId, commandId, onSelect, onSelectCommand, onSt
               type="button"
               aria-expanded={finishedOpen}
               onClick={() => setShowFinished(!finishedOpen)}
-              className="h-[22px] flex items-center gap-1 px-1.5 border-0 rounded-sm bg-transparent text-ink-3 text-[10.5px] text-left hover:bg-raised hover:text-ink-2"
+              className="h-[22px] touch:h-11 flex items-center gap-1 px-1.5 border-0 rounded-sm bg-transparent text-ink-3 text-[10.5px] text-left hover:bg-raised hover:text-ink-2"
             >
               <Icon name={finishedOpen ? 'chevron-down' : 'chevron-right'} size={12} />
               <span className="flex-1">Finished</span>
@@ -250,7 +251,7 @@ function CommandRow({ command: c, current, menuOpen, menu, onSelect }: { command
       onClick={() => onSelect(c.id)}
       {...menu}
       title={c.command}
-      className={`h-[26px] flex items-center gap-1.5 px-1.5 border-0 rounded-sm text-[11.5px] text-left ${current || menuOpen ? 'bg-selected text-ink' : 'bg-transparent text-ink-2 hover:bg-raised'} ${running || current ? '' : 'opacity-60'}`}
+      className={`h-[26px] touch:h-11 flex items-center gap-1.5 px-1.5 border-0 rounded-sm text-[11.5px] text-left ${current || menuOpen ? 'bg-selected text-ink' : 'bg-transparent text-ink-2 hover:bg-raised'} ${running || current ? '' : 'opacity-60'}`}
     >
       <Icon name="terminal" size={12} className="shrink-0 text-ink-3" />
       <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full shrink-0" style={{ background: meta.color }} />
