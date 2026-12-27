@@ -89,6 +89,7 @@ export const stateAgents: AgentSummary[] = [
     contextUsed: 22_000,
     diff: { files: 14, additions: 380, deletions: 371 },
     createdAt: ago(3),
+    runningSince: ago(3),
   },
   {
     // Budget per card (ADR 0039): an Autopilot card paused after the turn that took it over its tokens.
@@ -197,6 +198,7 @@ const asks = (title: string, askedAgo: number, command: string): LineSample => (
 const runs = (title: string, now: string, subagents: string[] = []): LineSample => ({
   title,
   status: 'running',
+  runningSince: ago(6),
   activity: [now],
   subagents: subagents.map((name, i) => ({ id: `${title}-${i}`, agentId: '', name, task: name, tier: 'standard', model: 'sonnet', status: 'running', startedAt: ago(3) })),
 });
@@ -216,7 +218,7 @@ const LINE_SAMPLES: LineSample[] = [
   { title: 'Idempotency keys', status: 'error', activity: ['Bash pnpm test'], error: 'The process exited', exitCode: 1 },
   { title: 'Speed up the CI pipeline', status: 'paused', activity: ['Read ci.yml'] },
   { title: 'Replay from the dashboard', status: 'stopped', activity: ['Edit replay.ts +40 −2'], interrupted: { at: ago(9), reason: 'restart' } },
-  { ...submitted('Pause landing on red main', 20, 'fixing', { checks: 'failed', fixing: 'checks', round: 1 }), status: 'running', activity: ['Fixing 1 failed check'] },
+  { ...submitted('Pause landing on red main', 20, 'fixing', { checks: 'failed', fixing: 'checks', round: 1 }), status: 'running', runningSince: ago(4), activity: ['Fixing 1 failed check'] },
   submitted('Update the pool settings', 40, 'failed', { checks: 'failed', round: 3, reason: 'The checks still fail after 3 rounds: Tests.' }),
   { title: 'Rewrite the slow report', status: 'rate-limited', activity: ['Comparing query plans'], rateLimitResetAt: now + 61 * MIN },
   { title: 'Set up the emulator in CI', status: 'waiting-on-job', activity: ['Bash docker buildx build --push'], jobWaitSince: ago(4) },
@@ -526,6 +528,7 @@ export function wallHandlers({ agents, emit, getSettings }: WallMockDeps): Handl
       set({
         ...cur,
         status: 'running',
+        runningSince: cur.runningSince ?? Date.now(),
         activity: [...cur.activity, line].slice(-6),
         contextUsed: cur.contextUsed + 9_000,
         diff: step > 2 ? { files: 1, additions: 24, deletions: 3 } : cur.diff,

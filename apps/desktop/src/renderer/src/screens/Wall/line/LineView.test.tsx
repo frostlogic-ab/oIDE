@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentSummary, LandingMode, LineRun, LocalLandingStatus, OideBridge, PermissionRequest } from '@oide/protocol';
 import { installFallbackBridge } from '../../../lib/bridge';
 import { keymap } from '../../../lib/keymap';
-import { LINE_MARKS, lineMarkOf, lineOrder, placeOf, type LineStep } from '../../../lib/line';
+import { LINE_MARKS, MARK_PHRASE, lineMarkOf, lineOrder, placeOf, type LineStep } from '../../../lib/line';
 import { projects, settings } from '../../../lib/mock/fixtures';
 import { lineAgents, lineLanded, lineRuns } from '../../../lib/mock/wall';
 import { trackContextMenuOpened, trackWallLimitOpened, trackWallView } from '../../../lib/telemetry';
@@ -16,7 +16,9 @@ import { useRouter } from '../../../stores/router';
 import { useScope } from '../../../stores/scope';
 import { useSettings } from '../../../stores/settings';
 import WallScreen from '../index';
+import { statusDetail } from '../logic';
 import { useWall } from '../wallState';
+import { useLineHistory } from './useLineHistory';
 
 vi.mock('../../../lib/telemetry', async (orig) => ({ ...(await orig<typeof import('../../../lib/telemetry')>()), trackContextMenuOpened: vi.fn(), trackWallView: vi.fn(), trackWallLimitOpened: vi.fn() }));
 
@@ -304,6 +306,44 @@ describe('The line: Projects sidebar', () => {
   });
 });
 
+describe('The line: legend', () => {
+  const marksIn = (el: Element) => new Set([...el.querySelectorAll<HTMLElement>('[data-mark]')].map((m) => m.dataset.mark));
+  const legend = () => screen.getByRole('list', { name: 'Legend' });
+  const onRows = () => new Set([...document.querySelectorAll('section[data-step]')].flatMap((c) => [...marksIn(c)]));
+
+  it('lists exactly the marks of the rows, landed ones too, each with its phrase, and follows search, scope and status', async () => {
+    past.landed = lineLanded();
+    render(<WallScreen />);
+    await act(async () => {});
+    expect(onRows()).toEqual(new Set(LINE_MARKS));
+    expect(within(legend()).getAllByRole('listitem').map((li) => li.textContent)).toEqual(LINE_MARKS.map((m) => MARK_PHRASE[m]));
+
+    search('tray');
+    expect([...onRows()]).toEqual(['landed']);
+    expect(marksIn(legend())).toEqual(onRows());
+
+    search('');
+    act(() => useScope.setState({ scope: 'billing-api' }));
+    expect(onRows().size).toBeLessThan(LINE_MARKS.length);
+    expect(marksIn(legend())).toEqual(onRows());
+
+    act(() => useScope.setState({ scope: 'all' }));
+    seed([byTitle('Apple Pay button')]);
+    act(() => useLineHistory.setState({ landed: [] }));
+    expect([...marksIn(legend())]).toEqual(['running']);
+    update('Apple Pay button', { status: 'has-question' });
+    expect([...marksIn(legend())]).toEqual(['question']);
+  });
+
+  it('draws checks and review with different shapes in the same colour', () => {
+    render(<WallScreen />);
+    const look = (mark: string) => legend().querySelector(`[data-mark=${mark}] > span`)!.className;
+    expect(look('checks')).not.toMatch(/\bbg-/);
+    expect(look('review')).toContain('bg-[linear-gradient(');
+    for (const mark of ['checks', 'review']) expect(look(mark)).toContain('border-ok');
+  });
+});
+
 describe('The line: what landed and how long steps take', () => {
   const MIN = 60_000;
   const help = (name: string) => within(column(name)).queryByTestId('line-help')?.textContent;
@@ -511,8 +551,24 @@ describe('The line: rows', () => {
     const running = row('Apple Pay button');
     fireEvent.pointerEnter(running);
     expect(tip(running).className).not.toContain('hidden');
-    // Its summary has no time for when it started running, so none is shown.
-    expect(tip(running).textContent).toBe('Apple Pay button Running Editing WalletButton.tsx Click to open in Focus');
+    expect(tip(running).textContent).toBe('Apple Pay button Running · 6m Editing WalletButton.tsx Click to open in Focus');
+  });
+
+  it('a running row shows the time of its tile: since this run began, and none when that is not known', () => {
+    const MIN = 60_000;
+    const now = Date.now();
+    const base = { ...byTitle('Apple Pay button'), createdAt: now - 24 * 60 * MIN };
+    const resumed = { ...base, id: 'resumed', title: 'Resumed', runningSince: now - MIN };
+    const older = { ...base, id: 'older', title: 'Older', runningSince: undefined };
+    const fixing = { ...byTitle('Pause landing on red main'), id: 'fixing', title: 'Sent back', runningSince: now - 3 * MIN };
+    seed([resumed, older, fixing]);
+    render(<WallScreen />);
+    const time = (title: string) => (act(() => row(title).focus()), /· (\d+\w+) /.exec(tip(row(title)).textContent!)?.[1]);
+    expect(time('Resumed')).toBe('1m');
+    expect(time('Older')).toBeUndefined();
+    expect(tip(row('Older')).textContent).toContain('Older Running Editing');
+    expect(time('Sent back')).toBe('3m');
+    for (const a of [resumed, older, fixing]) expect(statusDetail(a, now)).toBe(time(a.title));
   });
 
   it.each([

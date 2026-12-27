@@ -60,6 +60,7 @@ const rawAgents = [
       sub({ id: 'sa-tokens', name: 'Style tokens', task: 'Move colours into tokens.', tier: 'simple', model: 'haiku', effort: 'low', status: 'running', startedAt: ago(1), usage: tokens(6_000) }),
     ],
     createdAt: ago(14),
+    runningSince: ago(14),
   },
   {
     id: 'a-bridge',
@@ -137,6 +138,7 @@ const rawAgents = [
     diff: { files: 2, additions: 180, deletions: 0 },
     subagents: [sub({ id: 'sa-research', name: 'Research manifests', task: 'Survey extension manifests.', tier: 'simple', model: 'haiku', effort: 'low', status: 'done', startedAt: ago(6), endedAt: ago(3), usage: tokens(12_000) })],
     createdAt: ago(6),
+    runningSince: ago(6),
   },
   {
     id: 'a-webhook',
@@ -214,6 +216,7 @@ const rawAgents = [
       sub({ id: 'sa-shots', name: 'Screenshots', task: 'Refresh screenshots.', tier: 'standard', model: 'sonnet', effort: 'medium', status: 'queued' }),
     ],
     createdAt: ago(22),
+    runningSince: ago(4),
   },
 ] as const;
 
