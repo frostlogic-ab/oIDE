@@ -21,20 +21,20 @@ const ICONS: Partial<Record<LineMark, { icon?: IconName; size: number; className
   ready: { icon: 'check', size: 12, className: 'border-review bg-review text-on-accent' },
 };
 
-/** `checks` and `review` look alike, as in the design: the row's text says which. */
+/** `checks` is an empty ring and `review` a half-filled one: the same green, so the shape tells them apart. */
 const DOTS: Partial<Record<LineMark, string>> = {
   queued: 'border-dashed border-line-hover',
   ended: 'border-ink-3 bg-ink-3',
   running: 'border-[color-mix(in_srgb,var(--color-ok)_70%,var(--color-ground))] bg-[color-mix(in_srgb,var(--color-ok)_40%,var(--color-ground))]',
   checks: 'border-ok',
-  review: 'border-ok',
+  review: 'border-ok bg-[linear-gradient(90deg,var(--color-ok)_50%,transparent_50%)]',
   landed: 'border-line-3 bg-line-3',
 };
 
 /** Thicker than the icons' own stroke: they are drawn at 10 to 12px. Inline, because `.ico` sets a stroke width. */
 const STROKE: CSSProperties = { strokeWidth: 2.6 };
 
-/** An agent's status on the line and in Focus's agent list, 16px wide. Decorative: the row that shows it says the status in words. */
+/** An agent's status on the line and in Focus's agent list, 16px wide. Decorative: what shows it says the status in words. */
 export function StatusMark({ mark }: { mark: LineMark }) {
   const icon = ICONS[mark];
   return (

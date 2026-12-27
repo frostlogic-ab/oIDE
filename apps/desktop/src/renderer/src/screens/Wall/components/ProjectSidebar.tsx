@@ -7,9 +7,12 @@ import { useProjects } from '../../../stores/projects';
 import { openNewProject } from '../../../stores/newProject';
 import { useScope } from '../../../stores/scope';
 import { useWall } from '../wallState';
+import { useMarksShown } from '../line/useMarks';
 import { tileDomId } from './AgentTile';
 import { ResizableAside } from '../../../components/ResizableAside';
 import { OnceTip } from '../../../components/OnceTip';
+import { StatusMark } from '../../../components/StatusMark';
+import { MARK_PHRASE } from '../../../lib/line';
 import { PANELS } from '../../../lib/panels';
 import { agentMenuItems, agentMenuLabel } from '../../../lib/agentMenu';
 import { trackContextMenuOpened } from '../../../lib/telemetry';
@@ -35,6 +38,7 @@ export function openProject(): void {
 export function ProjectSidebar() {
   const projects = useProjects((s) => s.list);
   const scope = useScope((s) => s.scope);
+  const line = useWall((s) => s.view === 'line');
   const total = useAgents((s) => s.order.filter((id) => { const a = s.byId[id]; return !!a && onWall(a); }).length);
   // main fetches every project in the background; `behind` from git.sync drives each Pull button.
   useSyncStates(projects.map((p) => p.id));
@@ -67,16 +71,7 @@ export function ProjectSidebar() {
       ))}
 
       <div className="flex-1" />
-      <div className="flex flex-col gap-1.5 p-2.5 mt-3 border border-line-2 rounded-lg bg-card">
-        <SectionLabel>Legend</SectionLabel>
-        <LegendRow color="var(--color-ok)">Running</LegendRow>
-        <LegendRow color="var(--color-warn)">Waiting on you</LegendRow>
-        <LegendRow color="var(--color-review)">Ready for review</LegendRow>
-        <span className="flex items-center gap-2 text-ink-2 mt-1">
-          <span className="font-mono h-4 px-[5px] rounded-lg border border-line-4 text-[9.5px] text-ink-3 inline-flex items-center">S</span>
-          Subagent, letter = model
-        </span>
-      </div>
+      {line ? <LineLegend /> : <TilesLegend />}
       {dialog && <ProjectDialogs dialog={dialog} onClose={() => setDialog(undefined)} />}
     </ResizableAside>
   );
@@ -88,6 +83,44 @@ function ProjectDialogs({ dialog, onClose }: { dialog: ProjectDialog; onClose: (
   if (kind === 'remove') return <RemoveProjectDialog project={project} onClose={onClose} />;
   if (kind === 'delete') return <DeleteProjectDialog project={project} sync={sync} onClose={onClose} />;
   return <CommitDialog open onClose={onClose} projectId={project.id} projectName={project.name} branch={sync?.branch ?? 'main'} files={sync?.dirtyFiles ?? []} />;
+}
+
+const LEGEND = 'flex flex-col gap-1.5 p-2.5 mt-3 border border-line-2 rounded-lg bg-card';
+
+/** The line's legend: the marks its rows have now, drawn as the rows draw them. Nothing while the line has no rows. */
+function LineLegend() {
+  const scope = useScope((s) => s.scope);
+  const query = useWall((s) => s.query);
+  const marks = useMarksShown(scope, query);
+  if (marks.length === 0) return null;
+  return (
+    <div className={LEGEND}>
+      <SectionLabel>Legend</SectionLabel>
+      <ul aria-label="Legend" className="list-none m-0 p-0 flex flex-col gap-1.5">
+        {marks.map((mark) => (
+          <li key={mark} className="flex items-center gap-2 text-ink-2">
+            <StatusMark mark={mark} />
+            {MARK_PHRASE[mark]}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function TilesLegend() {
+  return (
+    <div className={LEGEND}>
+      <SectionLabel>Legend</SectionLabel>
+      <LegendRow color="var(--color-ok)">Running</LegendRow>
+      <LegendRow color="var(--color-warn)">Waiting on you</LegendRow>
+      <LegendRow color="var(--color-review)">Ready for review</LegendRow>
+      <span className="flex items-center gap-2 text-ink-2 mt-1">
+        <span className="font-mono h-4 px-[5px] rounded-lg border border-line-4 text-[9.5px] text-ink-3 inline-flex items-center">S</span>
+        Subagent, letter = model
+      </span>
+    </div>
+  );
 }
 
 function LegendRow({ color, children }: { color: string; children: string }) {

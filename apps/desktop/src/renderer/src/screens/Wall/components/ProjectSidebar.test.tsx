@@ -8,6 +8,9 @@ import { useProjects } from '../../../stores/projects';
 import { useUi } from '../../../stores/ui';
 import { useRouter } from '../../../stores/router';
 import { setupMockApp } from '../../SourceControl/testing';
+import { LINE_MARKS, MARK_PHRASE, lineMarkOf } from '../../../lib/line';
+import { lineAgents } from '../../../lib/mock/wall';
+import { useAgents } from '../../../stores/agents';
 import { useWall } from '../wallState';
 import { ProjectSidebar } from './ProjectSidebar';
 
@@ -45,6 +48,36 @@ describe('Projects sidebar Pull button', () => {
       bridge.emit('git.changed', { projectId: 'billing-api' });
     });
     expect(await within(billing).findByRole('button', { name: 'Pull 1 new commit into billing-api' })).toBeTruthy();
+  });
+});
+
+describe('Projects sidebar legend', () => {
+  const legend = () => screen.getByText('Legend').parentElement!;
+  const marks = () => [...legend().querySelectorAll<HTMLElement>('[data-mark]')].map((m) => [m.dataset.mark, m.parentElement!.textContent]);
+  const seed = (agents: ReturnType<typeof lineAgents>) => act(() => useAgents.setState({ byId: Object.fromEntries(agents.map((a) => [a.id, a])), order: agents.map((a) => a.id) }));
+  afterEach(() => act(() => useWall.setState({ view: 'line', query: '' })));
+
+  it('on the Line: a phrase for each mark that a row has, and no other mark', async () => {
+    await setupMockApp();
+    const sample = lineAgents();
+    seed(sample);
+    render(<ProjectSidebar />);
+    expect(marks()).toEqual(LINE_MARKS.filter((m) => m !== 'landed').map((m) => [m, MARK_PHRASE[m]]));
+    seed(sample.filter((a) => ['checks', 'review'].includes(lineMarkOf(a)!.mark)));
+    expect(marks()).toEqual([['checks', 'In checks'], ['review', 'In review']]);
+    seed([]);
+    expect(screen.queryByText('Legend')).toBeNull();
+  });
+
+  it('Tiles and Archived keep their own legend', async () => {
+    await setupMockApp();
+    for (const view of ['active', 'archived'] as const) {
+      useWall.setState({ view });
+      render(<ProjectSidebar />);
+      expect([...legend().children].map((c) => c.textContent)).toEqual(['Legend', 'Running', 'Waiting on you', 'Ready for review', 'SSubagent, letter = model']);
+      expect(marks()).toEqual([]);
+      cleanup();
+    }
   });
 });
 

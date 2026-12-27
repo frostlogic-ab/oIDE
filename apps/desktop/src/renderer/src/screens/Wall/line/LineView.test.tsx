@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentSummary, LandingMode, LineRun, LocalLandingStatus, OideBridge, PermissionRequest } from '@oide/protocol';
 import { installFallbackBridge } from '../../../lib/bridge';
 import { keymap } from '../../../lib/keymap';
-import { LINE_MARKS, lineMarkOf, lineOrder, placeOf, type LineStep } from '../../../lib/line';
+import { LINE_MARKS, MARK_PHRASE, lineMarkOf, lineOrder, placeOf, type LineStep } from '../../../lib/line';
 import { projects, settings } from '../../../lib/mock/fixtures';
 import { lineAgents, lineLanded, lineRuns } from '../../../lib/mock/wall';
 import { trackContextMenuOpened, trackWallView } from '../../../lib/telemetry';
@@ -17,6 +17,7 @@ import { useScope } from '../../../stores/scope';
 import { useSettings } from '../../../stores/settings';
 import WallScreen from '../index';
 import { useWall } from '../wallState';
+import { useLineHistory } from './useLineHistory';
 
 vi.mock('../../../lib/telemetry', async (orig) => ({ ...(await orig<typeof import('../../../lib/telemetry')>()), trackContextMenuOpened: vi.fn(), trackWallView: vi.fn() }));
 
@@ -250,6 +251,44 @@ describe('The line: Projects sidebar', () => {
     render(<WallScreen />);
     fireEvent.click(sidebar().getByRole('button', { name: 'Review: Apple Pay' }));
     expect(document.activeElement).toBe(row('Apple Pay button'));
+  });
+});
+
+describe('The line: legend', () => {
+  const marksIn = (el: Element) => new Set([...el.querySelectorAll<HTMLElement>('[data-mark]')].map((m) => m.dataset.mark));
+  const legend = () => screen.getByRole('list', { name: 'Legend' });
+  const onRows = () => new Set([...document.querySelectorAll('section[data-step]')].flatMap((c) => [...marksIn(c)]));
+
+  it('lists exactly the marks of the rows, landed ones too, each with its phrase, and follows search, scope and status', async () => {
+    past.landed = lineLanded();
+    render(<WallScreen />);
+    await act(async () => {});
+    expect(onRows()).toEqual(new Set(LINE_MARKS));
+    expect(within(legend()).getAllByRole('listitem').map((li) => li.textContent)).toEqual(LINE_MARKS.map((m) => MARK_PHRASE[m]));
+
+    search('tray');
+    expect([...onRows()]).toEqual(['landed']);
+    expect(marksIn(legend())).toEqual(onRows());
+
+    search('');
+    act(() => useScope.setState({ scope: 'billing-api' }));
+    expect(onRows().size).toBeLessThan(LINE_MARKS.length);
+    expect(marksIn(legend())).toEqual(onRows());
+
+    act(() => useScope.setState({ scope: 'all' }));
+    seed([byTitle('Apple Pay button')]);
+    act(() => useLineHistory.setState({ landed: [] }));
+    expect([...marksIn(legend())]).toEqual(['running']);
+    update('Apple Pay button', { status: 'has-question' });
+    expect([...marksIn(legend())]).toEqual(['question']);
+  });
+
+  it('draws checks and review with different shapes in the same colour', () => {
+    render(<WallScreen />);
+    const look = (mark: string) => legend().querySelector(`[data-mark=${mark}] > span`)!.className;
+    expect(look('checks')).not.toMatch(/\bbg-/);
+    expect(look('review')).toContain('bg-[linear-gradient(');
+    for (const mark of ['checks', 'review']) expect(look(mark)).toContain('border-ok');
   });
 });
 
