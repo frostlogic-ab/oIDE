@@ -64,14 +64,14 @@ export const artifacts: ObserverSection = {
     },
     'artifacts.importFiles': (ctx, { input, output }) => {
       // Never the paths, title or content: files or a folder, the kind, the entry's format, a file count.
-      const i = input as { filePaths?: string[]; folderPath?: string; url?: string };
+      const i = input as { filePaths?: string[]; folderPath?: string; uploads?: unknown[]; url?: string };
       const out = output as { kind?: unknown; entry?: unknown; fileCount?: unknown };
       const kind = out.kind;
       if (!isKind(kind)) return;
       const entry = typeof out.entry === 'string' ? out.entry : '';
       const format = kind === 'doc' ? 'markdown' : kind === 'whiteboard' ? 'excalidraw' : kind === 'board' ? 'kanban' : /\.(?:jsx|tsx)$/i.test(entry) ? 'react' : /\.svg$/i.test(entry) ? 'svg' : 'html';
       ctx.emit('artifact_imported', {
-        source: i.folderPath ? 'folder' : 'files',
+        source: i.folderPath ? 'folder' : i.uploads?.length ? 'device' : 'files',
         kind,
         linked: !!i.url,
         format,

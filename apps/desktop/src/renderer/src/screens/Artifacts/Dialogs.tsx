@@ -12,7 +12,9 @@
  *   the Figma tools of its connectors (ADR 0047), and hands the files back. A Figma frame is a design.
  * - Files: picked files or a folder (`dialog.pickArtifactFiles`) or dropped files, through
  *   `artifacts.importFiles`; dropped images (the drop bridge gives no path for them) are added with
- *   `artifacts.writeFiles` right after. Files dropped on the dialog (or the grid) open the import.
+ *   `artifacts.writeFiles` right after. Files dropped on the dialog (or the grid) open the import. In web mode
+ *   those pickers show the server's files, so a real file input beside them takes files of the phone or
+ *   computer the browser runs on (deviceFiles.ts, `uploads`).
  * The primary button stays disabled until the choice can go, with the reason beside it as its
  * `aria-describedby`.
  *
@@ -35,8 +37,10 @@ import { Button, Dialog, Icon, IconButton, cn, SegmentedControl, Select, Spinner
 import { AttachFileButton, AttachmentTray, SketchButton, useAttachments, type AttachmentsState } from '../../components/Attachments';
 import { isImageType } from '../../lib/attachments';
 import { ipcErrorMessage, modEnterLabel, oide } from '../../lib/bridge';
+import { isWebMode } from '../../lib/web/bridge';
 import { toast } from '../../stores/ui';
 import { useFileDrop, type DropResult, type DroppedFiles, type DroppedImage } from './drop';
+import { readDeviceFiles, type DeviceFile } from './deviceFiles';
 import { firstNames } from './selection';
 import { KIND_LABEL, baseName, derivedDesignTitle, entryCandidates, hasReference, kindFromFiles, referenceBrief, referenceFrom, validateTitle, type DesignReference } from './model';
 import { startDesign } from './startDesign';
@@ -70,7 +74,7 @@ export function LocationField({ value, onChange, hasProject, legend = 'Where it 
     <fieldset className="m-0 p-0 border-0 flex flex-col gap-2">
       <legend className="text-[12px] font-semibold text-ink-2 mb-2">{legend}</legend>
       {opts.map((o) => (
-        <label key={o.v} className={`flex items-start gap-2 text-[13px] ${o.disabled ? 'opacity-50' : 'cursor-pointer'}`}>
+        <label key={o.v} className={`flex items-start gap-2 text-[13px] touch:min-h-11 ${o.disabled ? 'opacity-50' : 'cursor-pointer'}`}>
           <input type="radio" name={name} value={o.v} checked={value === o.v} disabled={o.disabled} onChange={() => onChange(o.v)} className="accent-accent mt-[3px]" />
           <span className="flex flex-col gap-0.5">
             <span>{o.label}</span>
@@ -94,16 +98,18 @@ function ErrorLine({ children }: { children: ReactNode }) {
 interface Chosen {
   files: Array<{ path: string; name: string }>;
   images: DroppedImage[];
+  /** Web mode: files of the phone or computer the browser runs on (deviceFiles.ts). */
+  device: DeviceFile[];
   folder: string | null;
 }
-const NOTHING: Chosen = { files: [], images: [], folder: null };
+const NOTHING: Chosen = { files: [], images: [], device: [], folder: null };
 
 function withFiles(c: Chosen, files: Chosen['files'], images: DroppedImage[] = []): Chosen {
   const paths = new Set(c.files.map((f) => f.path));
   const names = new Set(c.images.map((i) => i.name));
   const newFiles = files.filter((f) => !paths.has(f.path) && Boolean(paths.add(f.path)));
   const newImages = images.filter((i) => !names.has(i.name) && Boolean(names.add(i.name)));
-  return { folder: null, files: [...c.files, ...newFiles], images: [...c.images, ...newImages] };
+  return { ...c, folder: null, files: [...c.files, ...newFiles], images: [...c.images, ...newImages] };
 }
 
 /** A claude.ai or Figma link checked live: the classifier's reason once it parses (or after blur), else nothing. */
@@ -200,6 +206,12 @@ export function NewArtifactDialog({ open, onClose, projects, defaultProjectId, d
   /** Retrieve anyway: the user goes on without the Figma connector the check did not find. */
   const [figmaOverride, setFigmaOverride] = useState(false);
   const formRef = useRef<HTMLFormElement>(null);
+  const deviceInput = useRef<HTMLInputElement>(null);
+  /** Files from this device being read. */
+  const [reading, setReading] = useState(false);
+  /** Counts resets: files still being read when the dialog closed are dropped. */
+  const use = useRef(0);
+  const web = isWebMode();
   /** The first field of the current choice (one stable ref, so switching choices doesn't move focus). */
   const firstField = useRef<HTMLElement | null>(null);
   /** Set when the user moves between creating and importing: the button they pressed goes away. */
@@ -241,6 +253,8 @@ export function NewArtifactDialog({ open, onClose, projects, defaultProjectId, d
   }, [from]);
 
   const reset = () => {
+    use.current++;
+    setReading(false);
     setUrl('');
     setUrlTouched(false);
     setCameFrom('');
@@ -292,6 +306,7 @@ export function NewArtifactDialog({ open, onClose, projects, defaultProjectId, d
     !chosen.folder &&
     !chosen.files.length &&
     !chosen.images.length &&
+    !chosen.device.length &&
     !locationPicked &&
     !describe &&
     !atts.items.length &&
@@ -307,7 +322,7 @@ export function NewArtifactDialog({ open, onClose, projects, defaultProjectId, d
   const derivedTitle = withAgent ? derivedDesignTitle(describe, imageNames) : '';
   const figmaBlocked = from === 'link' && linkCheck.figma && !linkCheck.error && !figmaOverride && figma.blocked;
 
-  const names = useMemo(() => [...chosen.files.map((f) => f.name), ...chosen.images.map((i) => i.name)], [chosen]);
+  const names = useMemo(() => [...chosen.files, ...chosen.device, ...chosen.images].map((f) => f.name), [chosen]);
   // A board.json may be a kanban board or an Excalidraw scene: unless a page makes it a design, main
   // decides from its content.
   const guess = names.length ? kindFromFiles(names) : undefined;
@@ -332,13 +347,17 @@ export function NewArtifactDialog({ open, onClose, projects, defaultProjectId, d
                 ? 'Connect Figma in Claude Code first, or retrieve anyway.'
                 : undefined
       : from === 'files'
-        ? !chosen.files.length && !chosen.folder
-          ? chosen.images.length
-            ? "Add a page or another file too, or use Choose files… for images: a drop doesn't give oIDE an image's file path."
-            : 'Choose or drop files first.'
-          : cameFromCheck.error
-            ? 'Fix the link it came from, or clear it.'
-            : undefined
+        ? reading
+          ? 'Reading the files…'
+          : !chosen.files.length && !chosen.device.length && !chosen.folder
+            ? chosen.images.length
+              ? "Add a page or another file too, or use Choose files… for images: a drop doesn't give oIDE an image's file path."
+              : web
+                ? 'Choose files first.'
+                : 'Choose or drop files first.'
+            : cameFromCheck.error
+              ? 'Fix the link it came from, or clear it.'
+              : undefined
         : !title.trim() && !withAgent
           ? startsFrom
             ? 'Give it a title, or describe it or add an image first.'
@@ -353,7 +372,7 @@ export function NewArtifactDialog({ open, onClose, projects, defaultProjectId, d
 
   // A drop of nothing but images starts a design (Start from), unless files are already chosen for an
   // import or a link is being imported; a drop with any other file opens the Files import.
-  const imagesStartDesign = from === 'blank' || (from === 'files' && !chosen.files.length && !chosen.folder && !chosen.images.length);
+  const imagesStartDesign = from === 'blank' || (from === 'files' && !chosen.files.length && !chosen.device.length && !chosen.folder && !chosen.images.length);
   const startDesignWith = () => {
     if (startsFrom) return;
     switchTo('blank');
@@ -403,8 +422,26 @@ export function NewArtifactDialog({ open, onClose, projects, defaultProjectId, d
     }
   };
 
+  /** Files from this device: added to the picked ones, instead of a chosen folder. */
+  const pickDevice = async (files: File[]) => {
+    if (!files.length) return;
+    const mine = use.current;
+    setError(null);
+    setReading(true);
+    const had = chosen.folder ? NOTHING : chosen;
+    const r = await readDeviceFiles(files, { names: [...had.files, ...had.device, ...had.images].map((f) => f.name), device: had.device });
+    if (mine !== use.current) return;
+    setReading(false);
+    setProblems(r.problems);
+    if (r.files.length) setChosen((c) => ({ ...c, folder: null, device: [...c.device, ...r.files] }));
+  };
+
   const removeChosen = (key: string) =>
-    setChosen((c) => (key === c.folder ? NOTHING : { ...c, files: c.files.filter((f) => f.path !== key), images: c.images.filter((i) => `image:${i.name}` !== key) }));
+    setChosen((c) =>
+      key === c.folder
+        ? NOTHING
+        : { ...c, files: c.files.filter((f) => f.path !== key), device: c.device.filter((f) => `device:${f.name}` !== key), images: c.images.filter((i) => `image:${i.name}` !== key) },
+    );
 
   const submit = async () => {
     setUrlTouched(true);
@@ -423,6 +460,7 @@ export function NewArtifactDialog({ open, onClose, projects, defaultProjectId, d
         meta = await oide.invoke('artifacts.importFiles', {
           filePaths: chosen.files.map((f) => f.path),
           ...(chosen.folder ? { folderPath: chosen.folder } : {}),
+          ...(chosen.device.length ? { uploads: chosen.device.map(({ name, dataBase64 }) => ({ name, dataBase64 })) } : {}),
           ...(pages.length > 1 && opensOn ? { entry: opensOn } : {}),
           ...(cameFromCheck.link ? { url: cameFromCheck.link } : {}),
           ...titled,
@@ -498,6 +536,7 @@ export function NewArtifactDialog({ open, onClose, projects, defaultProjectId, d
   const chosenRows = [
     ...(chosen.folder ? [{ key: chosen.folder, name: chosen.folder, title: chosen.folder }] : []),
     ...chosen.files.map((f) => ({ key: f.path, name: f.name, title: f.path })),
+    ...chosen.device.map((f) => ({ key: `device:${f.name}`, name: f.name, title: `${f.name} (from this device)` })),
     ...chosen.images.map((i) => ({ key: `image:${i.name}`, name: i.name, title: `${i.name} (dropped image)` })),
   ];
   const chosenSummary = chosen.folder
@@ -603,7 +642,7 @@ export function NewArtifactDialog({ open, onClose, projects, defaultProjectId, d
                   onOverride={() => setFigmaOverride(true)}
                 />
               )}
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-2 phone:grid-cols-1 gap-3">
                 <TextField label="Title (optional)" value={title} maxLength={200} onChange={(e) => setTitle(e.target.value)} placeholder={linkCheck.figma ? "Uses the frame's name" : "Uses the artifact's own title"} />
                 {linkCheck.figma ? (
                   <Select label="Kind" options={KIND_OPTIONS.filter((o) => o.value === 'design')} value="design" disabled onChange={() => undefined} />
@@ -618,13 +657,33 @@ export function NewArtifactDialog({ open, onClose, projects, defaultProjectId, d
             <>
               <div className="flex flex-col gap-2.5 rounded-lg border border-dashed border-line-3 px-3 py-3">
                 <div className="flex items-center gap-2 flex-wrap">
-                  <Button ref={setFirst} size={28} icon="file" onClick={() => void pick(false)}>
-                    Choose files…
+                  {web && (
+                    <>
+                      <Button ref={setFirst} size={28} icon="file" disabled={busy || reading} onClick={() => deviceInput.current?.click()} className="phone:w-full">
+                        Files from this device…
+                      </Button>
+                      <input
+                        ref={deviceInput}
+                        type="file"
+                        multiple
+                        hidden
+                        aria-label="Files from this device"
+                        onChange={(e) => {
+                          const files = Array.from(e.target.files ?? []);
+                          // The same file can be picked again after it was removed.
+                          e.target.value = '';
+                          void pickDevice(files);
+                        }}
+                      />
+                    </>
+                  )}
+                  <Button ref={web ? undefined : setFirst} size={28} icon="file" onClick={() => void pick(false)} className={web ? 'phone:flex-1' : undefined}>
+                    {web ? 'Files on the server…' : 'Choose files…'}
                   </Button>
-                  <Button size={28} icon="folder" onClick={() => void pick(true)}>
-                    Choose a folder…
+                  <Button size={28} icon="folder" onClick={() => void pick(true)} className={web ? 'phone:flex-1' : undefined}>
+                    {web ? 'Server folder…' : 'Choose a folder…'}
                   </Button>
-                  <span className="text-[12px] text-ink-3">or drop files here</span>
+                  {!web && <span className="text-[12px] text-ink-3">or drop files here</span>}
                 </div>
                 <span id={listId} className="text-[12px] text-ink-2" aria-live="polite">
                   {chosenSummary}
@@ -632,7 +691,7 @@ export function NewArtifactDialog({ open, onClose, projects, defaultProjectId, d
                 {chosenRows.length > 0 && (
                   <ul aria-labelledby={listId} className="m-0 p-0 list-none max-h-[132px] overflow-auto rounded-md border border-line-2 bg-chrome">
                     {chosenRows.map((r) => (
-                      <li key={r.key} className="flex items-center gap-2 pl-2.5 pr-0.5 h-7 border-b border-line-2 last:border-b-0">
+                      <li key={r.key} className="flex items-center gap-2 pl-2.5 pr-0.5 h-7 touch:h-11 border-b border-line-2 last:border-b-0">
                         <span className="flex-1 min-w-0 truncate font-mono text-[12px] text-ink-2" title={r.title}>
                           {r.name}
                         </span>
@@ -648,7 +707,7 @@ export function NewArtifactDialog({ open, onClose, projects, defaultProjectId, d
               {pages.length > 1 && (
                 <Select label="Opens on" hint="The page the preview shows first." options={pages.map((p) => ({ value: p, label: p }))} value={opensOn} onChange={(e) => setEntry(e.target.value)} />
               )}
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-2 phone:grid-cols-1 gap-3">
                 <TextField label="Title (optional)" value={title} maxLength={200} onChange={(e) => setTitle(e.target.value)} placeholder="From the files" />
                 <Select
                   label="Kind"
@@ -1274,7 +1333,7 @@ export function MoveToFolderDialog({ open, name, folders, current, moving, onClo
     >
       <div className="flex flex-col gap-2.5">
         <div className="flex items-center gap-2">
-          <label className="flex-1 flex items-center gap-1.5 h-8 px-2.5 rounded-md border border-line-3 bg-ground text-ink-3 focus-within:border-accent">
+          <label className="flex-1 flex items-center gap-1.5 h-8 touch:h-11 px-2.5 rounded-md border border-line-3 bg-ground text-ink-3 focus-within:border-accent">
             <Icon name="search" size={14} />
             <span className="sr-only">Search folders</span>
             <input
@@ -1288,7 +1347,7 @@ export function MoveToFolderDialog({ open, name, folders, current, moving, onClo
               aria-expanded="true"
               aria-controls={listId}
               aria-activedescendant={target !== undefined ? `${listId}-${target || 'root'}` : undefined}
-              className="flex-1 min-w-0 bg-transparent border-0 outline-none text-ink text-[12.5px] placeholder:text-ink-3"
+              className="flex-1 min-w-0 touch:h-11 touch:-my-px bg-transparent border-0 outline-none text-ink text-[12.5px] placeholder:text-ink-3"
             />
           </label>
           <Button size={32} icon="folder-plus" onClick={startNaming} disabled={busy || naming !== null}>
@@ -1315,7 +1374,7 @@ export function MoveToFolderDialog({ open, name, folders, current, moving, onClo
                   searchRef.current?.focus();
                 }
               }}
-              className="flex-1 h-8 px-2.5 rounded-md border border-line-3 bg-ground text-ink text-[12.5px] outline-none focus:border-accent"
+              className="flex-1 min-w-0 h-8 touch:h-11 px-2.5 rounded-md border border-line-3 bg-ground text-ink text-[12.5px] outline-none focus:border-accent"
             />
             <Button size={32} onClick={() => void create()} disabled={busy || !naming.trim()}>
               Create
@@ -1349,7 +1408,7 @@ export function MoveToFolderDialog({ open, name, folders, current, moving, onClo
                 }}
                 style={{ paddingLeft: 8 + r.depth * 16 }}
                 className={cn(
-                  'flex items-center gap-2 h-7 pr-2 rounded-md text-[12.5px]',
+                  'flex items-center gap-2 h-7 touch:h-11 pr-2 rounded-md text-[12.5px]',
                   off ? 'text-ink-4 cursor-default' : 'text-ink cursor-pointer hover:bg-raised',
                   on && 'bg-selected',
                 )}
