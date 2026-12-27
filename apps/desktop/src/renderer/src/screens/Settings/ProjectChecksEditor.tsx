@@ -1,9 +1,10 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { PROJECT_CHECK_LIMITS, type Project, type ProjectCheck, type ProjectScript } from '@oide/protocol';
 import { Icon, cn } from '@oide/ui';
 import { invokeOr, ipcErrorMessage, oide } from '../../lib/bridge';
+import { trackChecksSuggestion } from '../../lib/telemetry';
 import { toast } from '../../stores/ui';
-import { checkIdFromName, rerunFilesErrors, slowCheckHint, suggestChecks } from '../Review/checks';
+import { EXAMPLE_CHECK, checkIdFromName, rerunFilesErrors, slowCheckHint, suggestChecks } from '../Review/checks';
 import { ChecksAcceptBanner, type useProjectChecks } from '../Review/ProjectChecks';
 import { GroupHeading, Rd, inpSm, inpInvalid, outlineBtn } from './ui';
 
@@ -37,6 +38,9 @@ const toDraft = (c: ProjectCheck): Draft => ({
   rerunReport: c.rerunFiles?.report ?? '',
   ...(c.relatedFiles ? { relatedFiles: c.relatedFiles } : {}),
 });
+
+/** A new row, with no id until it is saved. */
+const newDraft = (c: { name: string; command: string }): Draft => ({ key: nextKey++, name: c.name, command: c.command, timeout: String(L.defaultTimeoutSec), rerunCommand: '', rerunReport: '' });
 
 /** The draft's rerun of failing test files, or none when both fields are empty. */
 const hasRerun = (d: Draft) => !!(d.rerunCommand.trim() || d.rerunReport.trim());
@@ -80,16 +84,20 @@ const same = (a: Draft[], b: Draft[]) =>
 /**
  * Settings › Projects › Checks (ADR 0033): the commands oIDE runs on an agent's worktree, kept in the
  * project's `.oide/checks.json` (main checkout). Trusted projects only. Save writes the file and
- * accepts it (main confirms in a native dialog); Suggest from scripts offers the project's own
- * typecheck, lint, test and build scripts. `checks` comes from the project's panel, which shows the count;
- * `onDirtyChange` tells it about unsaved edits, which keep the panel open.
+ * accepts it (main confirms in a native dialog). The project's own typecheck, lint, test and build
+ * scripts are suggested at once while it declares no checks (or an example when it has none of them),
+ * and on Suggest from scripts otherwise; adding them only fills the editor. `checks` comes from the
+ * project's panel, which shows the count; `onDirtyChange` tells it about unsaved edits, which keep the panel open.
  */
 export function ProjectChecksEditor({ project, checks, onDirtyChange }: { project: Project; checks: ProjectChecksState; onDirtyChange?: (dirty: boolean) => void }) {
   const { info, error, reload } = checks;
   const [drafts, setDrafts] = useState<Draft[]>([]);
   const saved = useRef<Draft[]>([]);
   const [busy, setBusy] = useState(false);
-  const [suggestions, setSuggestions] = useState<Array<{ name: string; command: string }> | null>(null);
+  const [scripts, setScripts] = useState<ProjectScript[] | null>(null);
+  const [scriptsError, setScriptsError] = useState<string>();
+  /** Suggest from scripts was clicked: its answer shows, also when there is nothing to add. */
+  const [asked, setAsked] = useState(false);
   const [loadingScripts, setLoadingScripts] = useState(false);
   const headingId = useId();
   /** Rows whose "Rerun only the failing test files" part is open (collapsed by default), by check id (a new row: its key), so a reload keeps it. */
@@ -108,6 +116,24 @@ export function ProjectChecksEditor({ project, checks, onDirtyChange }: { projec
 
   const dirty = !!info && !same(drafts, saved.current);
   useEffect(() => onDirtyChange?.(dirty), [dirty, onDirtyChange]);
+
+  const readScripts = useCallback(async () => {
+    setLoadingScripts(true);
+    try {
+      setScripts(await invokeOr('scripts.list', { root: project.path }, [] as ProjectScript[]));
+      setScriptsError(undefined);
+    } catch (err) {
+      setScriptsError(ipcErrorMessage(err));
+    } finally {
+      setLoadingScripts(false);
+    }
+  }, [project.path]);
+  // No checks declared (a file that can't be read is not that): suggest without a click.
+  const none = project.trusted && !!info?.trusted && info.checks.length === 0 && info.errors.length === 0;
+  useEffect(() => {
+    setAsked(false);
+    if (none) void readScripts();
+  }, [none, readScripts]);
 
   if (!project.trusted) return <Rd className="block mt-1.5">Checks need a trusted project: oIDE never runs commands from an untrusted one.</Rd>;
   if (error) return <Rd className="block mt-1.5 text-bad">Couldn't read the project's checks: {error}</Rd>;
@@ -131,8 +157,7 @@ export function ProjectChecksEditor({ project, checks, onDirtyChange }: { projec
       [next[i], next[j]] = [next[j]!, next[i]!];
       return next;
     });
-  const add = (c: { name: string; command: string } = { name: '', command: '' }) =>
-    setDrafts((ds) => (ds.length >= L.maxChecks ? ds : [...ds, { key: nextKey++, name: c.name, command: c.command, timeout: String(L.defaultTimeoutSec), rerunCommand: '', rerunReport: '' }]));
+  const add = (...rows: Array<{ name: string; command: string }>) => setDrafts((ds) => [...ds, ...rows.map(newDraft)].slice(0, L.maxChecks));
 
   const save = async () => {
     setBusy(true);
@@ -149,18 +174,11 @@ export function ProjectChecksEditor({ project, checks, onDirtyChange }: { projec
     }
   };
 
-  const suggest = async () => {
-    setLoadingScripts(true);
-    try {
-      const scripts = await invokeOr('scripts.list', { root: project.path }, [] as ProjectScript[]);
-      setSuggestions(suggestChecks(scripts, drafts));
-    } catch (err) {
-      toast(`Couldn't read the project's scripts: ${ipcErrorMessage(err)}`, 'error');
-    } finally {
-      setLoadingScripts(false);
-    }
+  const suggested = scripts && (none || asked) ? suggestChecks(scripts, drafts) : null;
+  const addSuggested = (how: 'one' | 'all', rows: Array<{ name: string; command: string }>) => {
+    add(...rows);
+    trackChecksSuggestion(how, rows.length, none);
   };
-  const shown = suggestions?.filter((s) => !drafts.some((d) => d.name.trim().toLowerCase() === s.name.toLowerCase() || d.command.trim() === s.command.trim())) ?? null;
 
   return (
     <section aria-labelledby={headingId} className="flex flex-col gap-2">
@@ -312,13 +330,36 @@ export function ProjectChecksEditor({ project, checks, onDirtyChange }: { projec
           })}
         </ol>
       )}
+      {scriptsError && (none || asked) && <Rd className="text-bad">Couldn't read the project's scripts: {scriptsError}</Rd>}
+      {suggested && suggested.length > 0 && <SuggestedChecks checks={suggested} room={L.maxChecks - drafts.length} onAdd={(c) => addSuggested('one', [c])} onAddAll={() => addSuggested('all', suggested)} />}
+      {suggested?.length === 0 && asked && !none && <Rd>No typecheck, lint, test or build scripts to add: none found at the project's root, or they are already in the list.</Rd>}
+      {suggested?.length === 0 && none && drafts.length === 0 && (
+        <div role="group" aria-label="Example of a check" className="flex flex-col gap-1.5 p-2.5 rounded-md border border-dashed border-line-3">
+          <Rd>oIDE found no typecheck, lint, test or build scripts at the project's root. Add a check with the command you run yourself, for example:</Rd>
+          <span className="flex items-baseline gap-2 flex-wrap text-[12px]">
+            <span className="text-ink">{EXAMPLE_CHECK.name}</span>
+            <code className="font-mono text-[11.5px] text-ink-2 break-all">{EXAMPLE_CHECK.command}</code>
+            <span className="text-ink-3">stopped after {L.defaultTimeoutSec} s</span>
+          </span>
+        </div>
+      )}
       <div className="flex items-center gap-2 flex-wrap">
-        <button type="button" className={outlineBtn} disabled={full} onClick={() => add()}>
+        <button type="button" className={outlineBtn} disabled={full} onClick={() => add({ name: '', command: '' })}>
           Add check
         </button>
-        <button type="button" className={outlineBtn} disabled={loadingScripts || full} onClick={() => void suggest()}>
-          {loadingScripts ? 'Reading scripts…' : 'Suggest from scripts'}
-        </button>
+        {(!none || scriptsError) && (
+          <button
+            type="button"
+            className={outlineBtn}
+            disabled={loadingScripts || full}
+            onClick={() => {
+              setAsked(true);
+              void readScripts();
+            }}
+          >
+            {loadingScripts ? 'Reading scripts…' : 'Suggest from scripts'}
+          </button>
+        )}
         <button type="button" className={cn(outlineBtn, 'ml-auto')} disabled={!dirty || busy} onClick={() => setDrafts(saved.current)}>
           Discard
         </button>
@@ -332,23 +373,38 @@ export function ProjectChecksEditor({ project, checks, onDirtyChange }: { projec
         </button>
       </div>
       {full && <Rd>A project can declare at most {L.maxChecks} checks.</Rd>}
-      {shown &&
-        (shown.length === 0 ? (
-          <Rd>No typecheck, lint, test or build scripts to add: none found at the project's root, or they are already in the list.</Rd>
-        ) : (
-          <ul aria-label="Suggested checks" className="list-none m-0 p-0 flex flex-col gap-1">
-            {shown.map((s) => (
-              <li key={s.name} className="flex items-center gap-2">
-                <button type="button" className={outlineBtn} disabled={full} aria-label={`Add ${s.name}: ${s.command}`} onClick={() => add(s)}>
-                  <Icon name="plus" size={14} className="mr-1" />
-                  {s.name}
-                </button>
-                <span className="font-mono text-[11.5px] text-ink-3 break-all">{s.command}</span>
-              </li>
-            ))}
-          </ul>
-        ))}
     </section>
+  );
+}
+
+/** The project's own scripts as checks to add. Adding only fills the editor: Save asks before anything may run. */
+function SuggestedChecks({ checks, room, onAdd, onAddAll }: { checks: Array<{ name: string; command: string }>; room: number; onAdd(c: { name: string; command: string }): void; onAddAll(): void }) {
+  const titleId = useId();
+  return (
+    <div role="group" aria-labelledby={titleId} className="flex flex-col gap-2 p-2.5 rounded-md border border-line-3 bg-panel">
+      <div className="flex items-center gap-2">
+        <span className="flex-1 min-w-0 flex flex-col">
+          <span id={titleId} className="text-[12.5px] font-semibold text-ink">
+            oIDE found these in your project
+          </span>
+          <Rd>Nothing runs until you save them and confirm the commands.</Rd>
+        </span>
+        <button type="button" className={outlineBtn} disabled={room < checks.length} onClick={onAddAll}>
+          Add all
+        </button>
+      </div>
+      <ul aria-label="Suggested checks" className="list-none m-0 p-0 flex flex-col gap-1">
+        {checks.map((c) => (
+          <li key={c.name} className="flex items-center gap-2">
+            <span className="w-[80px] shrink-0 text-[12.5px] text-ink">{c.name}</span>
+            <code className="flex-1 min-w-0 font-mono text-[11.5px] text-ink-2 break-all">{c.command}</code>
+            <button type="button" className={outlineBtn} disabled={room < 1} aria-label={`Add ${c.name}: ${c.command}`} onClick={() => onAdd(c)}>
+              Add
+            </button>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 
