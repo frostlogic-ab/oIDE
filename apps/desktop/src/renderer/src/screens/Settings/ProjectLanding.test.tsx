@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Settings } from '@oide/protocol';
 import { setupMockApp } from '../SourceControl/testing';
 import { useLanding } from '../../stores/landing';
 import { useProjects } from '../../stores/projects';
 import { useSettings } from '../../stores/settings';
-import { NO_CHECKS_FOR_MERGE_MAIN, ProjectLanding } from './ProjectLanding';
+import { CHECKS_NOT_ACCEPTED_FOR_MERGE_MAIN, NO_CHECKS_FOR_MERGE_MAIN, ProjectLanding } from './ProjectLanding';
 
 afterEach(() => {
   cleanup();
@@ -93,6 +93,62 @@ describe('Settings › Projects › How work lands', () => {
     await waitFor(() => expect(merge.disabled).toBe(true));
     expect(screen.getByText(NO_CHECKS_FOR_MERGE_MAIN)).toBeTruthy();
     expect(merge.getAttribute('aria-describedby') && document.getElementById(merge.getAttribute('aria-describedby')!)?.textContent).toContain(NO_CHECKS_FOR_MERGE_MAIN);
+  });
+
+  describe('Merge into main while the checks are not accepted', () => {
+    /** The declared checks, not accepted; `accept` answers `checks.accept` (main's native confirmation). */
+    async function notAccepted(accept: () => void, mode: 'manual' | 'pull_request' | 'merge_main' = 'merge_main') {
+      const { invoke, real, p } = await app();
+      let accepted = false;
+      invoke.mockImplementation(async (command, input) => {
+        if (command === 'checks.forProject') return { checks: [{ id: 'test', name: 'Tests', command: 'pnpm test', timeoutSec: 600 }], trusted: true, accepted, hash: 'h1', exists: true, errors: [] } as never;
+        if (command === 'checks.accept') {
+          accept();
+          accepted = true;
+          return { ok: true } as never;
+        }
+        return real(command, input) as never;
+      });
+      const onSaved = vi.fn();
+      render(<ProjectLanding project={p} settings={withMode(useSettings.getState().settings!, p.id, mode)} onSaved={onSaved} />);
+      const reads = () => invoke.mock.calls.filter(([c]) => c === 'checks.forProject').length;
+      return { invoke, p, onSaved, reads };
+    }
+
+    it('says that nothing lands yet, and accepting removes it without a reload', async () => {
+      const { invoke, p, onSaved } = await notAccepted(() => undefined);
+      // The queue's own hold says the same: one message, and none left over once accepted.
+      useLanding.setState({ status: { paused: false, projects: [{ projectId: p.id, push: true, queued: ['a1'], holding: 'no_checks' }] } });
+      expect(await screen.findByText(CHECKS_NOT_ACCEPTED_FOR_MERGE_MAIN)).toBeTruthy();
+      expect(screen.queryByText(/The queue is holding/)).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'Review and accept' }));
+      await waitFor(() => expect(screen.queryByText(CHECKS_NOT_ACCEPTED_FOR_MERGE_MAIN)).toBeNull());
+      expect(invoke).toHaveBeenCalledWith('checks.accept', { projectId: p.id, hash: 'h1' });
+      expect(screen.queryByRole('button', { name: 'Review and accept' })).toBeNull();
+      expect(screen.queryByText(/The queue is holding/)).toBeNull();
+      await waitFor(() => expect(onSaved).toHaveBeenCalledWith('checks_accept'));
+    });
+
+    it('cancelling the confirmation leaves the message and accepts nothing', async () => {
+      const { onSaved, reads } = await notAccepted(() => {
+        throw new Error('[forbidden] The checks were not accepted.');
+      });
+      const button = await screen.findByRole('button', { name: 'Review and accept' });
+      const before = reads();
+      fireEvent.click(button);
+      // Read again after the refusal, and still not accepted.
+      await waitFor(() => expect(reads()).toBeGreaterThan(before));
+      await waitFor(() => expect((screen.getByRole('button', { name: 'Review and accept' }) as HTMLButtonElement).disabled).toBe(false));
+      expect(screen.getByText(CHECKS_NOT_ACCEPTED_FOR_MERGE_MAIN)).toBeTruthy();
+      expect(onSaved).not.toHaveBeenCalled();
+    });
+
+    it('is not said under Manual', async () => {
+      const { reads } = await notAccepted(() => undefined, 'manual');
+      await waitFor(() => expect(reads()).toBe(1));
+      await waitFor(() => expect((screen.getByRole('radio', { name: /^Merge into main/ }) as HTMLInputElement).disabled).toBe(false));
+      expect(screen.queryByText(CHECKS_NOT_ACCEPTED_FOR_MERGE_MAIN)).toBeNull();
+    });
   });
 
   it('is not offered for an untrusted project', async () => {
