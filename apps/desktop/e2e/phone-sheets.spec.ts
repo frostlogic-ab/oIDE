@@ -36,8 +36,7 @@ const steps = (page: Page) => page.evaluate(() => (history.state as { oideBackSt
 const box = async (l: Locator) => (await l.boundingBox())!;
 
 async function openSheet(page: Page): Promise<void> {
-  // Its left end: the categories beside the list leave a phone no more of it.
-  await opener(page).tap({ position: { x: 20, y: 20 } });
+  await opener(page).tap();
   await expect(sheet(page)).toBeVisible();
   await expect.poll(() => steps(page)).toBe(1);
 }

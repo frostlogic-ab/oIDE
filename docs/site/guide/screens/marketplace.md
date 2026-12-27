@@ -24,6 +24,8 @@ some), and **Declared capabilities**.
 | read only | Pre-allowed for agents in projects where the extension is on |
 | asks first | Always shows a permission prompt on the agent's tile |
 
+On a phone, tap an extension to open its details, and tap a risk label to read what it means.
+
 ## SpannerCG
 
 **spannercg**, built in and turned off, gives agents an index of your project's code. Tick a project under **Enabled for**: oIDE
