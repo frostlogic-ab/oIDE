@@ -11,6 +11,7 @@ Data meaning: [git-worktrees](git-worktrees.md). Frame and stores: [desktop-shel
 - Main column: "All projects" (or the project name) with "N projects · M agent worktrees", the
   one-line explainer, then one card per project in scope.
 - Right column (`SidePanel.tsx`, `aria-label="Needs you"`): Ready to review, Heads-up, the shared-scope note.
+  On a phone it is a [sheet](phone.md#side-panels-are-sheets) that **Needs you** in the main column opens.
 
 ## Project card (`ProjectCard.tsx`)
 

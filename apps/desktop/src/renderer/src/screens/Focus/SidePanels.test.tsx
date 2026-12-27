@@ -161,6 +161,22 @@ describe('Focus: the Inspector over the session', () => {
     expect(route().screen).toBe('wall');
   });
 
+  it('stays its own overlay at phone width: no sheet around it, and nothing in the browser history', async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} }));
+    try {
+      render(<FocusScreen />);
+      fireEvent.click(inspectorButton());
+      const panel = screen.getByRole('complementary', { name: 'Inspector' });
+      expect(panel.style.width).not.toBe('');
+      expect(within(panel).getAllByRole('tab')[0]!.closest('.contents')).toBeNull();
+      expect(screen.queryByRole('dialog')).toBeNull();
+      await new Promise((r) => setTimeout(r, 20));
+      expect(window.history.state).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('gives Esc back to the screen when the window grew while it was open', () => {
     render(<FocusScreen />);
     fireEvent.click(inspectorButton());

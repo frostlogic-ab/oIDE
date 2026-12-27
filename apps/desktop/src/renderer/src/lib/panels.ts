@@ -49,6 +49,12 @@ export const PANELS = {
  */
 export const MAIN_MIN_WIDTH = 360;
 
+/**
+ * The minimum width of a screen's `<main>` whose panels are sheets on a phone (`ResizableAside`'s `sheet`): none there, so
+ * main takes the whole width. Not before all of them are: main would shrink to nothing beside a panel that stays.
+ */
+export const MAIN_MIN_CLASS = 'min-w-[360px] phone:min-w-0';
+
 /** Keyboard steps on a focused resize handle (Shift takes the big step). */
 export const PANEL_KEY_STEP = 16;
 export const PANEL_KEY_STEP_BIG = 64;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { PanelWidths, Settings } from '@oide/protocol';
-import { PANELS, PANEL_KEY_STEP, PANEL_KEY_STEP_BIG, clampPanelWidth, dragPanelWidth, keyPanelWidth, type PanelSpec } from './panels';
+import { MAIN_MIN_CLASS, MAIN_MIN_WIDTH, PANELS, PANEL_KEY_STEP, PANEL_KEY_STEP_BIG, clampPanelWidth, dragPanelWidth, keyPanelWidth, type PanelSpec } from './panels';
 
 const left: PanelSpec = PANELS.wallProjects;
 const right: PanelSpec = PANELS.focusInspector;
@@ -23,6 +23,12 @@ describe('panel registry', () => {
     expect(PANELS.wallArtifacts.defaultWidth).toBe(280);
     expect(PANELS.focusAgents.defaultWidth).toBe(216);
     expect(PANELS.settingsSections.defaultWidth).toBe(230);
+  });
+});
+
+describe('MAIN_MIN_CLASS', () => {
+  it('is the width resizing keeps for main, and nothing on a phone', () => {
+    expect(MAIN_MIN_CLASS.split(' ')).toEqual([`min-w-[${MAIN_MIN_WIDTH}px]`, 'phone:min-w-0']);
   });
 });
 
