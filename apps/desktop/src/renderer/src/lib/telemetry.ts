@@ -450,6 +450,12 @@ export function trackWallSearch(results: number, agents: number): void {
   send({ type: 'event', name: 'wall_search_used', props: { results: countBucket(results), agents: countBucket(agents) } });
 }
 
+/** The Agents screen's switch: Line, Tiles or Archived was picked. */
+export function trackWallView(view: 'line' | 'tiles' | 'archived'): void {
+  if (!usageOn()) return;
+  send({ type: 'event', name: 'wall_view_changed', props: { view } });
+}
+
 /** The orchestrator's top bar button (ADR 0059): its panel opened, pinned or unpinned, Stop, an action line followed, held to talk, or scrolled back to older messages. */
 export function trackOrchestratorPanel(action: 'open' | 'pin' | 'unpin' | 'stop' | 'link' | 'push-to-talk' | 'plan-step' | 'older'): void {
   if (!usageOn()) return;

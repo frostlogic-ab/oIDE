@@ -2,20 +2,22 @@
  * The Wall: Mission Control main screen (docs/wiki/raw/design/Main.dc.html).
  * Page: docs/wiki/pages/screen-wall.md.
  *
- * Projects sidebar (scope switcher) · Active / Archived (N) · filter chips · one tile per agent ·
+ * Line / Tiles / Archived (N) switch the view. Tiles: Projects sidebar (scope switcher) · filter chips · one tile per agent ·
  * (work that lands in a repository: artifact agents live in their artifact's Agent panel, `onWall`) ·
  * search box · Artifacts / Marketplace teasers. Archived shows finished, merged and discarded agents as a list.
- * Keys: J / K move between tiles, N jumps to the next tile that needs you, / searches, Enter opens
- * Focus, Y / D answer the focused tile's permission prompt, Esc clears the selection.
+ * Line (./line/LineView.tsx, ADR 0067): one row per agent in five columns, with a project picker in the bar.
+ * Keys, on tiles and rows alike: J / K move between agents, N jumps to the next one that needs you, / searches, Enter
+ * opens Focus, Y / D answer the focused agent's permission prompt, Esc clears the selection.
  *
  * Re-render budget: this component subscribes to the visible id list and the counts (both
  * shallow-compared), so an activity line on one agent re-renders only that agent's tile.
  */
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import type { AgentSummary } from '@oide/protocol';
-import { Button, EmptyState, FilterChip, Icon, SegmentedControl, TextField, cn } from '@oide/ui';
-import { trackWallSearch } from '../../lib/telemetry';
+import type { AgentSummary, Scope } from '@oide/protocol';
+import { Button, EmptyState, FilterChip, Icon, Menu, SegmentedControl, TextField, cn } from '@oide/ui';
+import { lineOrder } from '../../lib/line';
+import { trackWallSearch, trackWallView } from '../../lib/telemetry';
 import { useKeymapScope } from '../../lib/useKeymap';
 import { nextNeedsYou, onWall, stepAgent, useAgents } from '../../stores/agents';
 import { useArchive } from '../../stores/archive';
@@ -34,7 +36,8 @@ import { ProjectSidebar, openProject } from './components/ProjectSidebar';
 import { openNewProject } from '../../stores/newProject';
 import { OnceTip } from '../../components/OnceTip';
 import { useShortcutLabel } from '../../lib/useKeymap';
-import { allowedFromTile, filterCounts, matchesFilter, matchesQuery, queryWords } from './logic';
+import { LineView } from './line/LineView';
+import { allowedFromTile, filterCounts, inWallView, matchesFilter, queryWords } from './logic';
 import { useWall, type WallFilter, type WallView } from './wallState';
 
 /** Wait this long after the last keystroke before counting a search as used. */
@@ -47,7 +50,7 @@ const FILTERS: Array<{ id: WallFilter; label: string; tone?: 'warn' }> = [
   { id: 'review', label: 'Review' },
 ];
 
-/** Move DOM focus (and the selection) to a tile. */
+/** Move DOM focus (and the selection) to an agent's tile, or its row on the line. */
 export function focusTile(agentId: string): void {
   useWall.getState().setFocused(agentId);
   const el = document.getElementById(tileDomId(agentId));
@@ -57,26 +60,23 @@ export function focusTile(agentId: string): void {
   }
 }
 
+/** The agents a view shows, in the order J and K walk them. The line has no filter chips: its columns sort by step. */
+function shownAgents(agents: Pick<ReturnType<typeof useAgents.getState>, 'byId' | 'order'>, what: { line: boolean; filter: WallFilter } & Parameters<typeof inWallView>[1]): AgentSummary[] {
+  const all = agents.order.map((id) => agents.byId[id]).filter((a) => inWallView(a, what));
+  return what.line ? lineOrder(all) : all.filter((a) => matchesFilter(a, what.filter));
+}
+
 /** Visible agents in display order (scope + filter + search), read at call time for key handlers. Artifact agents are never on the Wall. */
 function visibleAgents(): AgentSummary[] {
-  const { byId, order } = useAgents.getState();
-  const scope = useScope.getState().scope;
-  const { filter, query } = useWall.getState();
-  const words = queryWords(query);
-  const projects = words.length ? useProjects.getState().list : [];
-  const out: AgentSummary[] = [];
-  for (const id of order) {
-    const a = byId[id];
-    if (a && onWall(a) && (scope === 'all' || a.projectId === scope) && matchesFilter(a, filter) && matchesQuery(a, projectName(projects, a.projectId), words)) out.push(a);
-  }
-  return out;
+  const { filter, query, view } = useWall.getState();
+  return shownAgents(useAgents.getState(), { line: view === 'line', filter, scope: useScope.getState().scope, words: queryWords(query), projects: useProjects.getState().list });
 }
 
 /** N: the next agent that needs you, after the focused one. Widens the filter if it hides them. */
 export function jumpToNextNeedsYou(): boolean {
   const focused = useWall.getState().focusedId ?? undefined;
   let next = nextNeedsYou(visibleAgents(), focused);
-  if (!next && useWall.getState().filter !== 'all') {
+  if (!next && useWall.getState().view !== 'line' && useWall.getState().filter !== 'all') {
     useWall.getState().setFilter('all');
     next = nextNeedsYou(visibleAgents(), focused);
   }
@@ -102,14 +102,9 @@ export default function WallScreen() {
   const projects = useProjects((s) => s.list);
   const projectsLoaded = useProjects((s) => s.loaded);
   const words = queryWords(query);
-  const ids = useAgents(
-    useShallow((s) =>
-      s.order.filter((id) => {
-        const a = s.byId[id];
-        return !!a && onWall(a) && (scope === 'all' || a.projectId === scope) && matchesFilter(a, filter) && matchesQuery(a, projectName(projects, a.projectId), words);
-      }),
-    ),
-  );
+  const line = view === 'line';
+  const archived = view === 'archived';
+  const ids = useAgents(useShallow((s) => shownAgents(s, { line, filter, scope, words, projects }).map((a) => a.id)));
   const searchRef = useRef<HTMLInputElement>(null);
   const filterRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<HTMLDivElement>(null);
@@ -168,7 +163,7 @@ export default function WallScreen() {
       const active = document.activeElement as HTMLElement | null;
       if (active?.closest('[data-agent-id]')) active.blur();
     },
-  }, { enabled: keysReady && view === 'active' });
+  }, { enabled: keysReady && !archived });
   // Archived view: "/" goes to that view's own search box.
   useKeymapScope('wall-archived', {
     'wall.search': () => {
@@ -176,11 +171,10 @@ export default function WallScreen() {
       archiveSearchRef.current.focus();
       archiveSearchRef.current.select();
     },
-  }, { enabled: keysReady && view === 'archived' });
+  }, { enabled: keysReady && archived });
 
-  const title = scope === 'all' ? 'All agents' : projectName(projects, scope);
+  const title = line ? 'The line' : scope === 'all' ? 'All agents' : projectName(projects, scope);
   const noProjects = projectsLoaded && projects.length === 0;
-  const archived = view === 'archived';
 
   // Search box: "/" and the "Search agents" command focus it; Esc clears the text and leaves it.
   const searchShown = !noProjects && !archived && counts.all > 0;
@@ -224,23 +218,58 @@ export default function WallScreen() {
       focusTile(ids[0]);
     }
   };
+  const pickView = (v: WallView) => {
+    if (v !== view) trackWallView(v === 'active' ? 'tiles' : v);
+    useWall.getState().setView(v);
+  };
   const viewOptions: Array<{ value: WallView; label: string }> = [
-    { value: 'active', label: 'Active' },
+    { value: 'line', label: 'Line' },
+    { value: 'active', label: 'Tiles' },
     { value: 'archived', label: archivedCount === undefined ? 'Archived' : `Archived (${archivedCount})` },
   ];
 
+  const notices = (
+    <>
+      {/* A failed agents.list never looks like an empty Wall (it retries with backoff in stores/agents). */}
+      {loadError && !archived && (
+        <div role="alert" className="flex items-center gap-3 px-3.5 py-2.5 rounded-lg border border-bad-line bg-bad-bg text-[12.5px] text-ink-2">
+          <span className="flex-1 min-w-0">
+            <span className="text-bad font-semibold">Couldn't load your agents from oIDE.</span> They keep running in the background. {loadError}
+            {agentsLoading ? ' Retrying…' : ''}
+          </span>
+          <Button disabled={agentsLoading} onClick={() => void useAgents.getState().load()}>
+            Retry
+          </Button>
+        </div>
+      )}
+
+      {/* One alarm for the line: agents held because they failed in the same test files (verification.md). */}
+      {(line || (!archived && (filter === 'all' || filter === 'needs'))) && <LineAlarmBanners scope={scope} />}
+      {/* One notice per project whose checks list changed: its held agents count once (verification.md). */}
+      {(line || (!archived && (filter === 'all' || filter === 'needs'))) && <ChecksListHeldBanners scope={scope} />}
+    </>
+  );
+  const noMatch = (
+    <div className={cn('flex items-center gap-3 text-[12.5px] text-ink-3', !line && 'py-6')} role="status">
+      {words.length ? <span className="min-w-0 break-words">No agents match &ldquo;{query.trim()}&rdquo;</span> : 'No agents match this filter.'}
+      {words.length > 0 && <Button onClick={() => useWall.getState().setQuery('')}>Clear search</Button>}
+      {filter !== 'all' && !line && <Button onClick={() => useWall.getState().setFilter('all')}>Show all</Button>}
+    </div>
+  );
+
   return (
     <>
-      <ProjectSidebar />
-      <main className="flex-1 min-w-[360px] overflow-y-auto flex flex-col gap-3.5 px-5 py-[18px] box-border" aria-label="Agents">
+      {!line && <ProjectSidebar />}
+      <main className={cn('flex-1 min-w-[360px] flex flex-col box-border', line ? 'overflow-hidden' : 'overflow-y-auto gap-3.5 px-5 py-[18px]')} aria-label="Agents">
         {/* One row down to the 1100px window minimum. */}
-        <div className="flex items-center gap-3 flex-nowrap min-w-0 min-h-8">
+        <div className={cn('flex items-center gap-3 flex-nowrap min-w-0 min-h-8', line && 'shrink-0 px-5 py-3')}>
           <h1 className="m-0 min-w-0 truncate text-[18px] font-semibold tracking-[-0.01em]">{title}</h1>
           {!noProjects && (
             <div ref={viewRef} className="shrink-0 flex">
-              <SegmentedControl label="Show agents" options={viewOptions} value={view} onChange={(v) => useWall.getState().setView(v)} size={28} className="shrink-0" />
+              <SegmentedControl label="Show agents" options={viewOptions} value={view} onChange={pickView} size={28} className="shrink-0" />
             </div>
           )}
+          {line && !noProjects && <ProjectPicker />}
           {archived && (
             <TextField
               ref={archiveSearchRef}
@@ -255,7 +284,7 @@ export default function WallScreen() {
               autoComplete="off"
             />
           )}
-          <div ref={filterRef} role="group" aria-label="Filter" className={cn('flex gap-1.5 flex-wrap shrink-0', (counts.all === 0 || archived) && 'hidden')}>
+          <div ref={filterRef} role="group" aria-label="Filter" className={cn('flex gap-1.5 flex-wrap shrink-0', (counts.all === 0 || view !== 'active') && 'hidden')}>
             {FILTERS.map((f) => (
               <FilterChip key={f.id} selected={filter === f.id} tone={f.tone} onClick={() => useWall.getState().setFilter(f.id)}>
                 {f.label} · {counts[f.id]}
@@ -300,28 +329,20 @@ export default function WallScreen() {
           {/* Spawn needs a project: with none open, the empty state offers the New project options instead. */}
           {!noProjects && (
             <Button variant="primary" size={32} icon="plus" className="text-[13px]! px-3.5! rounded-md! shrink-0" onClick={() => navigate('spawn', scope === 'all' ? {} : { projectId: scope })}>
-              Spawn agent
+              {line ? 'Spawn agents' : 'Spawn agent'}
             </Button>
           )}
         </div>
 
-        {/* A failed agents.list never looks like an empty Wall (it retries with backoff in stores/agents). */}
-        {loadError && !archived && (
-          <div role="alert" className="flex items-center gap-3 px-3.5 py-2.5 rounded-lg border border-bad-line bg-bad-bg text-[12.5px] text-ink-2">
-            <span className="flex-1 min-w-0">
-              <span className="text-bad font-semibold">Couldn't load your agents from oIDE.</span> They keep running in the background. {loadError}
-              {agentsLoading ? ' Retrying…' : ''}
-            </span>
-            <Button disabled={agentsLoading} onClick={() => void useAgents.getState().load()}>
-              Retry
-            </Button>
+        {line ? (
+          // The line's page never scrolls: many notices scroll in their own box, so the columns keep their room.
+          <div className="shrink-0 max-h-1/2 overflow-y-auto flex flex-col gap-2.5 px-5 pb-3 empty:hidden">
+            {notices}
+            {counts.all > 0 && ids.length === 0 && words.length > 0 && noMatch}
           </div>
+        ) : (
+          notices
         )}
-
-        {/* One alarm for the line: agents held because they failed in the same test files (verification.md). */}
-        {!archived && (filter === 'all' || filter === 'needs') && <LineAlarmBanners scope={scope} />}
-        {/* One notice per project whose checks list changed: its held agents count once (verification.md). */}
-        {!archived && (filter === 'all' || filter === 'needs') && <ChecksListHeldBanners scope={scope} />}
 
         {archived ? (
           <ArchivedList scope={scope} />
@@ -362,12 +383,10 @@ export default function WallScreen() {
               </div>
             }
           />
+        ) : line ? (
+          <LineView scope={scope} query={query} />
         ) : ids.length === 0 ? (
-          <div className="flex items-center gap-3 text-[12.5px] text-ink-3 py-6" role="status">
-            {words.length ? <span className="min-w-0 break-words">No agents match &ldquo;{query.trim()}&rdquo;</span> : 'No agents match this filter.'}
-            {words.length > 0 && <Button onClick={() => useWall.getState().setQuery('')}>Clear search</Button>}
-            {filter !== 'all' && <Button onClick={() => useWall.getState().setFilter('all')}>Show all</Button>}
-          </div>
+          noMatch
         ) : (
           <div className={cn('grid gap-3 grid-cols-[repeat(auto-fill,minmax(300px,1fr))] content-start')}>
             {ids.map((id) => (
@@ -376,9 +395,9 @@ export default function WallScreen() {
           </div>
         )}
       </main>
-      <ArtifactsAside />
+      {!line && <ArtifactsAside />}
       <CompactDialog />
-      <OnceTip id="wall.keyboard" anchorRef={filterRef} when={!archived && counts.all >= 2} placement="bottom" width={300} title="Triage from the keyboard">
+      <OnceTip id="wall.keyboard" anchorRef={filterRef} when={view === 'active' && counts.all >= 2} placement="bottom" width={300} title="Triage from the keyboard">
         {keys.next} / {keys.prev} move between agents, {keys.needs} jumps to the next one that needs you, {keys.allow} / {keys.deny}{' '}
         allow or deny its request, Enter opens it. Press {keys.help} for every shortcut.
       </OnceTip>
@@ -397,8 +416,36 @@ function TileSlot({ agentId }: { agentId: string }) {
   return <AgentTile agentId={agentId} projectName={name} />;
 }
 
+/** The line's project switch: the scope the sidebar sets in Tiles, so Files and Source control follow it too. */
+function ProjectPicker() {
+  const projects = useProjects((s) => s.list);
+  const scope = useScope((s) => s.scope);
+  const name = scope === 'all' ? 'All projects' : projectName(projects, scope);
+  const pick = (to: Scope) => void useScope.getState().setScope(to);
+  return (
+    <Menu
+      label={`Project: ${name}`}
+      triggerTitle="Scopes the line, Files and Source control"
+      className="shrink min-w-0"
+      triggerClassName="min-w-0 max-w-[200px]"
+      trigger={
+        <>
+          <span className="truncate">{name}</span>
+          <Icon name="chevron-down" size={12} className="text-ink-3" />
+        </>
+      }
+      items={[
+        { id: 'all', label: 'All projects', checked: scope === 'all', onSelect: () => pick('all') },
+        ...projects.map((p) => ({ id: `project:${p.id}`, label: p.name, checked: scope === p.id, onSelect: () => pick(p.id) })),
+      ]}
+    />
+  );
+}
+
 function answerFocused(choice: 'allow' | 'deny'): boolean | void {
-  const id = useWall.getState().focusedId;
+  const { focusedId: id, view } = useWall.getState();
+  // On the line, only for a row that is there to see: a search or another project can hide the focused one.
+  if (view === 'line' && !visibleAgents().some((a) => a.id === id)) return false;
   const agent = id ? useAgents.getState().byId[id] : undefined;
   const req = agent?.status === 'needs-permission' ? agent.pendingPermission : undefined;
   if (!agent || !req) return false;

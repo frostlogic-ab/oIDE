@@ -1,11 +1,12 @@
 /**
  * Pure helpers for the Wall (docs/wiki/pages/screen-wall.md). No React, no stores: easy to test.
  */
-import { ASK_USER_QUESTION_TOOL, askedQuestions, EXIT_PLAN_TOOL, isOverBudget, type AgentSummary, type PermissionMode, type PermissionRequest, type SubagentInfo } from '@oide/protocol';
+import { ASK_USER_QUESTION_TOOL, askedQuestions, EXIT_PLAN_TOOL, isOverBudget, type AgentSummary, type PermissionMode, type PermissionRequest, type Project, type Scope, type SubagentInfo } from '@oide/protocol';
 import { modelFamily } from '@oide/ui';
 import { formatDuration } from '../../lib/format';
 import { matchesWords, queryWords } from '../../lib/search';
-import { firstOfLine, isNeedsYou, isReview, isRunning, isVerifying } from '../../stores/agents';
+import { firstOfLine, isNeedsYou, isReview, isRunning, isVerifying, onWall } from '../../stores/agents';
+import { projectName } from '../../stores/projects';
 import type { WallFilter } from './wallState';
 
 export function matchesFilter(a: AgentSummary, filter: WallFilter): boolean {
@@ -24,7 +25,7 @@ export function matchesFilter(a: AgentSummary, filter: WallFilter): boolean {
 export { queryWords };
 
 /** The agent's latest activity line without its marker ("⎿ 0 errors" → "0 errors"). */
-function latestActivity(a: Pick<AgentSummary, 'activity'>): string {
+export function latestActivity(a: Pick<AgentSummary, 'activity'>): string {
   const line = a.activity.at(-1) ?? '';
   return line.replace(/^\s*[⎿↳]\s*/, '');
 }
@@ -36,6 +37,11 @@ function latestActivity(a: Pick<AgentSummary, 'activity'>): string {
 export function matchesQuery(a: Pick<AgentSummary, 'title' | 'branch' | 'activity'>, projectName: string, query: string | string[]): boolean {
   const words = typeof query === 'string' ? queryWords(query) : query;
   return matchesWords([a.title, a.branch ?? '', projectName, latestActivity(a)], words);
+}
+
+/** What the Line and the tiles show: Wall agents in the project scope that match the search (`words` from `queryWords`). */
+export function inWallView(a: AgentSummary | undefined, { scope, words, projects }: { scope: Scope; words: string[]; projects: Project[] }): a is AgentSummary {
+  return !!a && onWall(a) && (scope === 'all' || a.projectId === scope) && matchesQuery(a, projectName(projects, a.projectId), words);
 }
 
 export interface FilterCounts {

@@ -1,6 +1,6 @@
 # Screen: the Wall (Mission Control)
 
-The main screen: one tile per agent across every open project. Design:
+The main screen: every agent across every open project, as tiles or as [the line](#the-line). Design:
 [raw/design/Main.dc.html](../raw/design/Main.dc.html). Code: `apps/desktop/src/renderer/src/screens/Wall/`.
 Data: [agent-supervisor](agent-supervisor.md) (statuses, activity, context), [subagents](subagents.md)
 (chips), [desktop-shell](desktop-shell.md) (stores, keymap, mock bridge). Opened over by
@@ -27,12 +27,20 @@ across restarts until the user archives it; **Archive** asks first ("Archive *ti
 `agents.listArchived` keeps `spec.purpose = 'video-export'` rows with `artifactAgents: false` and leaves them out of
 the design's History), and Unarchive resumes it like any agent, so `video_export_finish` works again.
 
+## Views
+
+The switch next to the title reads **Line · Tiles · Archived (N)** (`WallView` in `wallState.ts`: `line`, `active` for
+Tiles, `archived`). Tiles is the default. The choice lasts for the session; "Go to Agents", "Search agents" and a spawn
+leave Archived for the live view the person last used (`showLive`), and never switch between Line and Tiles. A pick
+reports `wall_view_changed`. The rest of this page describes Tiles, except [The line](#the-line) and
+[Archived agents](#archived-agents).
+
 ## Layout
 
 | Part | What it shows | Source |
 | --- | --- | --- |
 | Projects sidebar (248px) | "All projects" + each project with its agent count and, when its main checkout is behind its upstream after the background fetch, an amber **Pull N** button (`git.pull` with `from: 'sidebar'`, fast-forward only; a toast says what was pulled or why git refused; when the checkout also has unpushed commits it opens the rebase-or-merge dialog instead, see [screen-source-control](screen-source-control.md); sync state from `useSyncStates`, one `git.sync` per project, refreshed on `git.changed`), and an icon while an extension works on it, needs the person or failed there (`ProjectStatusIcon`, [extensions](extensions.md#status-ctx-status)); agent rows with status dot (click selects the tile); New project (+, opens the [New project](new-project.md) dialog); Legend. **Right click on a project** (or the Menu key / Shift+F10 on it) opens its context menu (`ProjectMenu.tsx`, `ContextMenu` from `@oide/ui`): New agent… (Spawn on the project); Fetch, Pull (count behind), Commit… (the Source control Commit dialog with the main checkout's uncommitted files; off when there are none), Push (count ahead), Open in Source control; Open terminal (a shell in the project folder, Files terminal panel), Reveal in File Explorer / Finder, Copy path; **Remove from oIDE…** (`projects.remove`: the folder stays; asks first only when the project has agents, which go with it, their worktree folders kept) and **Remove & delete folder…** (`projects.delete`: the user types the project name, main checks it again, removes the project with its agents *and their worktrees*, then moves the folder to the Recycle Bin / Trash; never a filesystem root or the home folder; the dialog lists uncommitted files and unpushed commits; if only the trash step fails, a warning says so and the project stays removed) | `useProjects`, `useAgents`; "All projects" and project headers set the shared scope (`useScope.setScope`), so they double as the project scope switcher for Files and Source control |
-| Header row | "All agents" or the project name; filter chips All / Needs you / Running / Review with counts; **Search agents** (Active view with agents only: title, branch, project name and latest activity line, case-insensitive, every word must match in any order, `-` and `_` read as spaces (`lib/search.ts`, shared with Settings, board cards and the Marketplace); combines with the chips and scope, the chip counts ignore it; query in `wallState.ts`, cleared by Spawn; `matchesQuery` in `logic.ts`; no match → "No agents match …" with Clear search; `wall_search_used` 1.5 s after typing stops, once per distinct query per visit); Spawn agent | counts from `filterCounts()` over agents in scope |
+| Header row | "All agents" or the project name; filter chips All / Needs you / Running / Review with counts; **Search agents** (Line and Tiles, with agents only: title, branch, project name and latest activity line, case-insensitive, every word must match in any order, `-` and `_` read as spaces (`lib/search.ts`, shared with Settings, board cards and the Marketplace); combines with the chips and scope, the chip counts ignore it; query in `wallState.ts`, cleared by Spawn; `matchesQuery` in `logic.ts`; no match → "No agents match …" with Clear search; `wall_search_used` 1.5 s after typing stops, once per distinct query per visit); Spawn agent | counts from `filterCounts()` over agents in scope |
 | Tile grid | `repeat(auto-fill, minmax(300px, 1fr))`, gap 12 | one `AgentTile` per visible id |
 | Artifacts aside (280px, hidden under 1280px) | three newest artifacts in scope with 72px thumbnails (design snapshots, doc excerpts) (the shared `ArtifactThumbnail` from the Artifacts screen; the stylised kind blocks until it loads or when there is nothing to show), "used by N agents" / "being written now"; the promo card (`PromoCard.tsx`): oIDE's own promos, not ads, rotating in queue order every 30 minutes on wall-clock slots (every window and restart agree), with dots to switch by hand until the next slot. Queue: Marketplace (Browse extensions), Find us on Product Hunt (the website's "Find us on" badge drawn inline, no request to Product Hunt; opens `producthunt.com/products/oide` in the browser), Join our Discord (Discord's logo drawn inline; opens oIDE's invite `discord.gg/CNJC7vt9K5` in the browser). Add a promo by adding to `PROMOS` and to the `wall_promo_clicked` enum in [telemetry](telemetry.md) | `artifacts.list`, `artifacts.uses` (reloads on `artifacts.changed`) |
 | Compact confirm | "Compact this session?" with the 44px ring | opened by a tile's context ring |
@@ -152,8 +160,8 @@ The compact confirm pushes a modal scope so J/K/N/Y/D do nothing while it is ope
 ## The line
 
 The five steps work goes through, and each agent's small status mark: one pure module, `lib/line.ts`
-(`apps/desktop/src/renderer/src/lib/line.ts`), so the line, the river, the answer cards and Focus always agree. No
-screen draws it yet; the tiles above do not use it.
+(`apps/desktop/src/renderer/src/lib/line.ts`), so the line, the river, the answer cards and Focus always agree. The Line
+view draws it; the tiles above do not use it.
 
 | Agent | Step | Mark | Text |
 |---|---|---|---|
@@ -188,6 +196,33 @@ screen draws it yet; the tiles above do not use it.
 - `lineOrder(agents)`: what J and K walk on the line, the columns left to right and each from top to bottom, without
   Landed.
 - A new `AgentStatus` or gate state does not compile, and fails `lib/line.test.ts`, until it has a mark.
+
+### The Line view
+
+`screens/Wall/line/` ([ADR 0067](../../adr/0067-the-line-is-a-view-of-the-agents.md)). About thirty agents fit without
+scrolling. The page never scrolls; each column scrolls inside itself.
+
+- **Bar** (`Wall/index.tsx`, shared with the other views): "The line", the view switch, a project picker (all or one, the
+  shared scope the sidebar sets in Tiles), Search agents, Spawn agents. No Projects sidebar, Artifacts aside or filter
+  chips; the chip picked in Tiles does not apply.
+- **Above the columns**: the load error, `LineAlarmBanners`, `ChecksListHeldBanners` and "No agents match …". When they
+  need more than half the height they scroll in their own box. "No agents yet" and "Start a project" replace the columns.
+- **Columns** (`LineColumn.tsx`): Queued, Working, Checking, Ready to merge, Landed today, as wide as 1, 3, 1, 1, 1. Each
+  has its heading, how many agents it shows (after scope and search), a line of help and its rows. Working flows in three
+  text columns. Landed today is only its heading until its own card fills it.
+- **Rows** (`LineRow.tsx`): a 26px `<button>` with the 16px `StatusMark` and the title, named "*title*: *status*". Click
+  or Enter opens Focus. A right-click, the Menu key or Shift+F10 opens the tile's menu (surface `wall_line`). A row keeps
+  the focus when its agent moves to another column.
+- **Tooltip**, on hover and keyboard focus: the title, the status with its time, what the agent asks or its latest
+  activity line, and "Click to open in Focus". A time shows only where the summary records when the status began:
+  `pendingPermission.createdAt`, `jobWaitSince`, the gate's start (checking) or end (failed, ready), `review.submittedAt`
+  without a gate, the budget hit, the interruption; a plan limit shows when it resets. Running has none.
+- **Marks** (`StatusMark.tsx`): 16px with an icon for permission, question, stopped, failing and ready; a 10px dot for
+  queued (dashed), running (filled green), checks and review (green ring) and landed (grey).
+- **Keys**: the ones in the table above. J and K walk `lineOrder`; N takes the next agent that needs you in that order.
+  Y and D answer only the focused row's own request, follow `allowedFromTile`, and do nothing while a search or the scope
+  hides that row. New agents light up and take the focus, as on tiles.
+- Rows carry the tile's DOM id (`tileDomId`), so N and the banners' agent buttons work in both views.
 
 ## Data and performance
 
@@ -238,7 +273,8 @@ this filter" + Show all.
 ## Mock fixtures
 
 `pnpm --filter @oide/desktop dev:web` shows the six canvas agents. Add `?wall=states` for queued,
-rate-limited, error, paused, waiting-on-a-job and Bypass tiles; `?wall=empty` and `?wall=no-projects` for the empty
+rate-limited, error, paused, waiting-on-a-job and Bypass tiles; `?wall=line` for the Line view with about 30 agents in
+every state, `?wall=line-held` for it with both banners (`&view=line` opens the Line with any other mock); `?wall=empty` and `?wall=no-projects` for the empty
 states (`lib/mock/wall.ts`). `agents.spawn` in the mock creates queued agents that start under
 Max running and stream activity.
 
@@ -250,13 +286,14 @@ filters, Allow / Always / Deny and Y / D send the exact request id, reply, compa
 Enter / Esc; the tile's right-click menu (status-dependent items, Stop, Archive with Undo, Copy branch name); a subagent chip's
 right-click menu (Open and Stop subagent while it runs, no Stop once it is done, `agents.stopSubagent` with the agent and subagent ids,
 Copy name, never the tile's menu as well); artifact agents get no tile, count nowhere and are skipped by J / K / N, while a worktree agent an
-artifact agent started stays).
+artifact agent started stays). `screens/Wall/line/LineView.test.tsx` covers the Line view: columns, counts, search, scope, rows,
+tooltip, menu, keys, notices and empty states.
 
 ## Archived agents
 
 Finished agents leave the tile grid for **Wall › Archived** instead of disappearing (ADR
 [0010](../../adr/0010-archive-agents-instead-of-deleting.md)). The toggle next to the title reads
-"Active · Archived (N)" (N for the current project scope); the command bar has "Show archived agents".
+"Line · Tiles · Archived (N)" (N for the current project scope); the command bar has "Show archived agents".
 
 | Goes to Archived | Reason | Worktree |
 | --- | --- | --- |
