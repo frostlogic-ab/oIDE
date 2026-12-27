@@ -33,6 +33,12 @@ async function boot() {
       const projectId = q.get('project');
       useRouter.getState().replace('settings', { section, ...(anchor ? { anchor } : {}), ...(projectId ? { projectId } : {}) });
     }
+    // `?focus=<agentId>` opens Focus on that agent (dev screenshots; `a-invoice` gets a card and a to-do list).
+    const focus = q.get('focus');
+    if (focus) {
+      const { useRouter } = await import('./stores/router');
+      useRouter.getState().replace('focus', { agentId: focus });
+    }
     // `?review=<agentId>` and `?usage=<range>` open Review or Usage (dev screenshots).
     const review = q.get('review');
     const usage = q.get('usage');

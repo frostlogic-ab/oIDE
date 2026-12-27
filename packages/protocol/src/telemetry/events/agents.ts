@@ -161,7 +161,7 @@ export const AGENT_EVENTS = {
   }),
   plan_feedback_sent: def({
     from: 'main',
-    question: "Do people comment on an agent's plan in the Plan tab, and how many comments go at once?",
+    question: "Do people comment on an agent's plan in the Details tab, and how many comments go at once?",
     props: z.object({ comments: CountBucket, has_note: z.boolean() }),
   }),
   attachments_sent: def({

@@ -194,7 +194,7 @@ describe('extension UI', () => {
       id: 'browserPreview.panel',
     });
     // Switching away keeps the frame mounted (hidden), so the preview keeps its page.
-    fireEvent.click(screen.getByRole('tab', { name: 'Plan' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Details' }));
     expect(screen.getByTitle('Preview')).toBeTruthy();
   });
 
