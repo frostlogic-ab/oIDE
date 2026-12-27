@@ -616,11 +616,10 @@ describe('LocalLandingService (local landing, ADR 0038)', { timeout: 360_000 }, 
     expect(t.notices[0]!.message).toMatch(/push to main was refused: .*main is protected/s);
     expect(t.notices[0]!.message).toMatch(/choose Pull request/);
     expect(t.landing.status().projects[0]).toMatchObject({ holding: 'push_refused', queued: ['a1', 'a2'] });
-    // The remote accepts pushes again and a person resumes landing: the queue goes on.
+    // The remote accepts pushes again and a person chooses Try again: the queue goes on.
     rmSync(hook);
-    t.landing.setPaused(true);
-    t.landing.setPaused(false);
-    await vi.waitFor(() => expect(t.tracked).toEqual(['push_failed', 'pushed', 'pushed']), WAIT);
+    t.landing.retryPush('p1');
+    await vi.waitFor(() => expect(t.tracked).toEqual(['push_failed', 'push_retried', 'pushed', 'pushed']), WAIT);
     expect(t.merged).toEqual(['a1', 'a2']);
     await t.dispose();
   });
@@ -901,8 +900,9 @@ describe('baseBranchOf', () => {
  */
 describe('LocalLandingService holds explain themselves', () => {
   function stub(
-    over: { git?: Partial<LocalLandingServiceOptions['git']>; verified?: LocalLandingServiceOptions['verified']; reverify?: LocalLandingServiceOptions['reverify']; push?: boolean; fixesMain?: LocalLandingServiceOptions['fixesMain'] } = {},
+    over: { git?: Partial<LocalLandingServiceOptions['git']>; verified?: LocalLandingServiceOptions['verified']; reverify?: LocalLandingServiceOptions['reverify']; push?: boolean; projects?: string[]; fixesMain?: LocalLandingServiceOptions['fixesMain'] } = {},
   ) {
+    const projects = over.projects ?? ['p1'];
     let now = 1_000_000;
     let check: Awaited<ReturnType<LocalLandingServiceOptions['git']['mainCheck']>> = { ok: false, hold: 'main_dirty', detail: { operation: 'merge', files: ['.oide/config.json'] } };
     let agents: AgentSummary[] = [
@@ -917,7 +917,7 @@ describe('LocalLandingService holds explain themselves', () => {
         verification: { state: 'verified', round: 0, maxRounds: 3, checks: 'passed', reviewer: 'off', fingerprint: 'fp', startedAt: 1, finishedAt: 2 },
       } as AgentSummary,
     ];
-    const settings = { agents: { landing: { mode: { p1: 'merge_main' }, localMerge: { p1: { push: over.push ?? false } } } } } as unknown as Settings;
+    const settings = { agents: { landing: { mode: Object.fromEntries(projects.map((p) => [p, 'merge_main'])), localMerge: Object.fromEntries(projects.map((p) => [p, { push: over.push ?? false }])) } } } as unknown as Settings;
     const logs: Array<{ msg: string; data: Record<string, unknown> }> = [];
     const notices: Array<{ level: string; message: string; showChanges?: { projectId: string } }> = [];
     const held: Array<{ reason?: string; queued?: number }> = [];
@@ -925,7 +925,7 @@ describe('LocalLandingService holds explain themselves', () => {
     const landing = new LocalLandingService({
       settings: () => settings,
       kv: { get: () => undefined, set: () => {} },
-      project: (id) => (id === 'p1' ? { path: '/p1', trusted: true, name: 'Proj' } : undefined),
+      project: (id) => (projects.includes(id) ? { path: `/${id}`, trusted: true, name: 'Proj' } : undefined),
       agents: () => agents,
       agent: (id) => agents.find((a) => a.id === id),
       verified: over.verified ?? (async () => undefined),
@@ -1033,6 +1033,60 @@ describe('LocalLandingService holds explain themselves', () => {
     s.advance(10 * 60_000);
     await s.landing.evaluate();
     expect(s.notices.map((n) => n.message)).toEqual(['Landing holds in Proj: the branch develop does not exist on this computer. 1 Verified agent waits. Create that branch here, and the queue goes on.']);
+  });
+
+  it('Try again after a refused push pushes once for that project only, and holds again when refused', async () => {
+    const pushes: string[] = [];
+    const s = stub({
+      push: true,
+      projects: ['p1', 'p2'],
+      verified: async () => 'fp',
+      git: {
+        land: async (id) => {
+          pushes.push(id);
+          return { ok: false, reason: 'push_refused', error: 'main is protected' };
+        },
+      },
+    });
+    const base = { projectId: 'p1', title: 'T', status: 'ready-for-review', baseRef: 'main', verification: { state: 'verified', round: 0, maxRounds: 3, checks: 'passed', reviewer: 'off', fingerprint: 'fp', startedAt: 1, finishedAt: 2 } };
+    s.setAgents([
+      { ...base, id: 'a1', branch: 'oide/a1', worktreePath: '/wt/a1' } as AgentSummary,
+      { ...base, id: 'b1', projectId: 'p2', branch: 'oide/b1', worktreePath: '/wt/b1' } as AgentSummary,
+    ]);
+    s.setCheck({ ok: true, head: 'h'.repeat(40) });
+    const holds = () => s.landing.status().projects.map((p) => p.holding);
+    await s.landing.evaluate();
+    await s.landing.evaluate();
+    expect([...pushes].sort()).toEqual(['a1', 'b1']);
+    expect(holds()).toEqual(['push_refused', 'push_refused']);
+
+    // Still refused: one more push for p1, none for p2, and the next looks push nothing.
+    pushes.length = 0;
+    s.landing.retryPush('p1');
+    s.landing.retryPush('p1');
+    await vi.waitFor(() => expect(s.tracked.filter((o) => o === 'push_failed')).toHaveLength(3));
+    for (let i = 0; i < 3; i++) await s.landing.evaluate();
+    expect(pushes).toEqual(['a1']);
+    expect(holds()).toEqual(['push_refused', 'push_refused']);
+    expect(s.tracked.filter((o) => o === 'push_retried')).toHaveLength(1);
+
+    // Paused, or a project whose queue is not on: nothing is tried.
+    pushes.length = 0;
+    s.landing.setPaused(true);
+    s.landing.retryPush('p1');
+    s.landing.retryPush('nope');
+    await s.landing.evaluate();
+    expect(pushes).toEqual([]);
+  });
+
+  it('only a hold with something to see in the project folder offers Show changes in its warning', async () => {
+    const s = stub({ push: true });
+    s.setCheck({ ok: false, hold: 'no_upstream' });
+    await s.landing.evaluate();
+    s.advance(10 * 60_000);
+    await s.landing.evaluate();
+    expect(s.notices).toHaveLength(1);
+    expect(s.notices[0]).not.toHaveProperty('showChanges');
   });
 
   it('git failing to look at the target right before the merge lands nothing and claims no hold', async () => {

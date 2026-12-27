@@ -81,7 +81,19 @@ describe('askGroups: the cards', () => {
       agent({ status: 'has-question', reviewOf: 'x' }),
       agent({}),
     ];
-    expect(askGroups(agents).map((g) => [g.kind, g.agents.length])).toEqual([['question', 2], ['stopped', 1]]);
+    expect(askGroups(agents).map((g) => [g.kind, g.agents.length])).toEqual([['question', 1], ['stopped', 1]]);
+  });
+
+  it('a turn that asked nothing gets no card, unless Auto mode stopped it', () => {
+    const autoBlocked: AgentSummary['autoBlocked'] = { count: 1, last: { toolUseId: 't', tool: 'Bash', summary: 'x', at: 1 } };
+    const ended = [agent({ status: 'turn-ended' }), agent({ status: 'turn-ended' })];
+    expect(askGroups(ended)).toEqual([]);
+    expect(countWaiting(ended)).toBe(0);
+    const [group, ...rest] = askGroups([...ended, agent({ id: 'blocked', status: 'turn-ended', autoBlocked })]);
+    expect(rest).toEqual([]);
+    expect([group!.kind, group!.agents.map((a) => a.id)]).toEqual(['question', ['blocked']]);
+    const [asked] = askGroups([...ended, agent({ status: 'has-question' })]);
+    expect(askText(asked!)).toMatchObject({ title: '1 has a question', button: 'Answer' });
   });
 
   it('the largest first; of one size requests, questions, errors, and the oldest agent’s request first', () => {

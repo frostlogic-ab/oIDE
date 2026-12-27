@@ -14,6 +14,7 @@ import {
   type LocalLandingStep,
   landingBatchOf,
   landingModeOf,
+  localLandingHoldActions,
   localLandingHoldDetailText,
   localLandingBehindText,
   type Settings,
@@ -106,7 +107,8 @@ export type LocalLandingOutcome =
   | 'checkout_followed'
   | 'checkout_behind'
   | 'remote_moved'
-  | 'fixer_passed';
+  | 'fixer_passed'
+  | 'push_retried';
 
 /** Tries per (agent, fingerprint) for work skipped for a reason that clears, the first one included. */
 export const RETRY_MAX = 3;
@@ -155,7 +157,7 @@ function holdNextStep(reason: HoldReason): string {
     case 'no_checks':
       return 'Declare checks in .oide/checks.json and accept them, and the queue goes on.';
     case 'push_refused':
-      return 'Choose Pull request in Settings › Projects › How work lands, or resume landing once the remote accepts the push.';
+      return 'Choose Pull request in Settings › Projects › How work lands, or Try again on the board or in Review once the remote accepts the push.';
   }
 }
 
@@ -373,7 +375,7 @@ export class LocalLandingService {
   private readonly holds = new Map<string, HoldRecord>();
   /**
    * Projects whose last push the remote refused (nothing landed), with the target then: the queue stops there until
-   * the remote's branch moves, push is turned off or a person resumes landing.
+   * the remote's branch moves, push is turned off, or a person tries again (`retryPush`) or resumes landing.
    */
   private readonly pushRefused = new Map<string, string>();
   /** Push on: the project folder's checkout of the base branch stayed behind a landing (said once, in the status). */
@@ -517,6 +519,18 @@ export class LocalLandingService {
     if (!paused) this.pushRefused.clear();
     this.emitIfChanged();
     if (!paused) this.poke();
+    return this.status();
+  }
+
+  /**
+   * Try again after the remote refused a push, for this project only: its queue runs once more. Refused again, the
+   * queue holds again on the same target (`refusedPush`), so one click is one push. No refused push: nothing to do.
+   */
+  retryPush(projectId: string): LocalLandingStatus {
+    if (this.stillOn(projectId) && this.pushRefused.delete(projectId)) {
+      this.o.track('push_retried');
+      void this.run(projectId);
+    }
     return this.status();
   }
 
@@ -670,7 +684,7 @@ export class LocalLandingService {
         this.hold(projectId, main.hold, main.detail);
         return;
       }
-      // A refused push holds until the remote's branch moves (or push is off, or a person resumed landing).
+      // A refused push holds until the remote's branch moves (or push is off, or a person tried again or resumed landing).
       const refused = this.pushRefused.get(projectId);
       if (refused !== undefined) {
         if (push && refused === main.head) {
@@ -1028,7 +1042,7 @@ export class LocalLandingService {
     this.o.track('push_failed');
     this.o.notify({
       level: 'warning',
-      message: `oIDE did not land ${what}: the push to ${base} was refused: ${error.replace(/[.\s]*$/, '.')} Nothing was merged. oIDE stopped landing on ${base} for this project; resume landing once the remote accepts the push. If ${base} is protected, choose Pull request in Settings › Projects › How work lands.`,
+      message: `oIDE did not land ${what}: the push to ${base} was refused: ${error.replace(/[.\s]*$/, '.')} Nothing was merged. oIDE stopped landing on ${base} for this project; choose Try again on the board or in Review once the remote accepts the push. If ${base} is protected, choose Pull request in Settings › Projects › How work lands.`,
       agentId,
     });
   }
@@ -1343,7 +1357,7 @@ export class LocalLandingService {
     this.o.notify({
       level: 'warning',
       message: `Landing holds${name ? ` in ${name}` : ''}: ${localLandingHoldDetailText(reason, d)}. ${queued} Verified ${queued === 1 ? 'agent waits' : 'agents wait'}. ${holdNextStep(reason)}`,
-      ...(reason !== 'no_checks' ? { showChanges: { projectId } } : {}),
+      ...(localLandingHoldActions(reason).includes('show_changes') ? { showChanges: { projectId } } : {}),
     });
   }
 

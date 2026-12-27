@@ -1,7 +1,7 @@
 /**
  * A reviewer's answers to the acceptance criteria (kanban-boards.md › Acceptance criteria): "3 of 4
  * criteria met", then each criterion with met / not met and the reviewer's note. Shown in Review's
- * verdict and on the board card of the agent. Criteria and notes are untrusted text: plain text only.
+ * card block (with the verdict for work without a card) and on the board card of the agent. Criteria and notes are untrusted text: plain text only.
  */
 import { Icon, cn } from '@oide/ui';
 import type { ReviewVerdict } from '@oide/protocol';

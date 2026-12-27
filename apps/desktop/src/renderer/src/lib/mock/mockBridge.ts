@@ -526,6 +526,7 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
       emit('landing.changed', st);
       return st;
     },
+    'landing.retry': () => landingStatus(),
     'landing.revert': () => ({ sha: '0'.repeat(40), pushed: false }),
     'schedules.list': () => schedules,
     'schedules.save': (input) => {
