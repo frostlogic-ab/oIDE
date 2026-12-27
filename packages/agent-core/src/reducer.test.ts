@@ -404,6 +404,8 @@ describe('AgentReducer', () => {
     const again = run([...first, ev({ type: 'result', subtype: 'success', isError: true, apiErrorStatus: 429 }), ev({ type: 'rate-limit', message: 'limit' })]).s;
     expect(again.status).toBe('rate-limited');
     expect(again.rateLimitResetAt).toBeUndefined();
+    // Resume can wait in the queue, relaunch, or be paused before a turn runs: the wait is not over.
+    for (const st of ['queued', 'starting', 'paused', 'stopped'] as const) expect(run([first[0]!, ev({ type: 'status', status: st })]).s.rateLimitResetAt).toBe(1234);
     // Nor that of a plan window that has reset already.
     expect(run([ev({ type: 'plan-usage', status: 'allowed', resetsAt: 1 }), ev({ type: 'rate-limit', message: 'limit' })]).s.rateLimitResetAt).toBeUndefined();
   });

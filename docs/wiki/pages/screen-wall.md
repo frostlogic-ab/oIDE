@@ -290,8 +290,8 @@ last whatever their size: their card clears nothing, so it never takes the place
   view. A tool without words of its own (an MCP tool) shows its whole input, not the summary.
 - **Plan limits** ([constraints](constraints.md), rule 6): nothing resumes without the click. The shared 30 s clock (`useNow`) only
   changes the card once the time has passed. Resume asks `canResume` again for each agent on the card, so one that hit its limit again
-  meanwhile is left alone. The reducer drops `rateLimitResetAt` when an agent leaves `rate-limited`, so a later limit without a
-  time never shows an old one that has passed.
+  meanwhile is left alone. Each of the others starts a new turn, or waits for a slot under Max running ([agent-supervisor](agent-supervisor.md)).
+  The reducer drops `rateLimitResetAt` once a turn runs, so a later limit without a time never shows an old one that has passed.
 - **Moving cards**: a pointer click within 500 ms after the cards changed does nothing, so a double click never allows the
   card that slid under the pointer. After a keyboard answer the focus goes to the strip, on no button.
 - **Light**: hovering or focusing a card lights up its agents (`point` with their ids), and a lit chip lights up the cards of its agents.

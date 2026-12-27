@@ -622,8 +622,9 @@ export class AgentReducer {
         break;
     }
 
-    // The reset time belongs to this wait: a later limit without one must not show it.
-    if (s.status !== 'rate-limited') delete s.rateLimitResetAt;
+    // The reset time belongs to one wait, which ends when a turn runs again (not while it is queued, starting or paused): a
+    // later limit without a time must not show it.
+    if (s.status === 'running') delete s.rateLimitResetAt;
 
     // The last command it waited on ended (or its process did): the CLI wakes the agent next, or nothing does.
     if (s.status === 'waiting-on-job' && !this.jobLive(s)) s.status = 'turn-ended';

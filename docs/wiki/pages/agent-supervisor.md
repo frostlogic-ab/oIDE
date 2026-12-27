@@ -183,7 +183,11 @@ Injected interfaces (`ports.ts`):
   and sends `agent_setup { ms (bucket), how, outcome }` ([telemetry](telemetry.md)).
 - The first launch uses `--session-id <uuid>` (generated at spawn, shown on the tile at once). Every later
   launch of the same agent uses `--resume <sessionId>` (stop → resume, crash → resume, mode fallback, restart).
-- Rate limit: status `rate-limited` with `rateLimitResetAt` (only while it is `rate-limited`, and only a time the CLI gave); the supervisor never retries by itself.
+- Rate limit: status `rate-limited` with `rateLimitResetAt` (only a time the CLI gave; kept while it is
+  queued, starting or paused, dropped once a turn runs); the supervisor never retries by itself. **Resume by the person** (`resume(id, { byPerson: true })`,
+  passed only by the `agents.resume` command) starts a new turn: it sends one `oide-notice` `resume` ("carry on with your task where
+  you left off"; Focus shows it as an oIDE line) through `send`, so a live process, a dead one and Max running work as for any
+  message. A second click adds nothing. Any other caller of `resume` never starts one: the agent stays `rate-limited`.
 - Crash: non-zero exit → `error` with `exitCode` and the last stderr line; Resume respawns with `--resume`.
 - Pause: interrupt the turn, status `paused`, hold messages; resume flushes them (or respawns if needed).
 - Restore: live statuses become `stopped` (their process is gone) with `summary.interrupted`
@@ -236,7 +240,7 @@ Injected interfaces (`ports.ts`):
 | rate-limited | `rate-limit` event (rejected `rate_limit_event`, assistant `error:"rate_limit"`, or `api_error_status` 429). |
 | error | Non-zero exit during a turn, auth error (`error` code `auth`, API 401), `model_not_found`, or a launch failure. An exit after the turn settled (has-question, turn-ended, ready-for-review, done; `waiting-on-job` becomes `turn-ended`) keeps that status: the process went away between turns (on Windows an idle CLI ended by a console close exits `0xC000013A`), the work did not fail. |
 
-Resume with nothing to send (Resume on a stopped, paused or errored tile) relaunches with `--resume` and goes
+Resume with nothing to send (Resume on a stopped, paused or errored tile; a rate-limited one gets a message, above) relaunches with `--resume` and goes
 back to what the last turn left: `ready-for-review` when it submitted for review and no message was sent
 since (`AgentReducer.reviewStands`), otherwise `has-question` when its last message asks something, else `turn-ended`
 (`AgentReducer.settledStatus`, worked out when it is needed). `restore()` and `unarchive()` turn a stored `has-question`
