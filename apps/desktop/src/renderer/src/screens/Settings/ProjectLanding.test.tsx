@@ -1,16 +1,18 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { Settings } from '@oide/protocol';
+import type { CommandOutput, Settings } from '@oide/protocol';
 import { setupMockApp } from '../SourceControl/testing';
 import { useLanding } from '../../stores/landing';
+import { usePrAvailabilityStore } from '../../stores/prAvailability';
 import { useProjects } from '../../stores/projects';
 import { useSettings } from '../../stores/settings';
-import { CHECKS_NOT_ACCEPTED_FOR_MERGE_MAIN, NO_CHECKS_FOR_MERGE_MAIN, ProjectLanding } from './ProjectLanding';
+import { ADD_REMOTE_COMMAND, CHECKS_NOT_ACCEPTED_FOR_MERGE_MAIN, NO_CHECKS_FOR_MERGE_MAIN, ProjectLanding } from './ProjectLanding';
 
 afterEach(() => {
   cleanup();
   useLanding.setState({ status: { paused: false, projects: [] } });
+  usePrAvailabilityStore.setState({ byProject: {} });
 });
 
 const withMode = (s: Settings, projectId: string, mode: 'manual' | 'pull_request' | 'merge_main', extra: Partial<Settings['agents']['landing']> = {}): Settings => ({
@@ -148,6 +150,69 @@ describe('Settings › Projects › How work lands', () => {
       await waitFor(() => expect(reads()).toBe(1));
       await waitFor(() => expect((screen.getByRole('radio', { name: /^Merge into main/ }) as HTMLInputElement).disabled).toBe(false));
       expect(screen.queryByText(CHECKS_NOT_ACCEPTED_FOR_MERGE_MAIN)).toBeNull();
+    });
+  });
+
+  describe('whether a pull request can be opened, under Pull request', () => {
+    const NO_REMOTE = { available: false, reason: 'This project has no git remote to open a pull request against.', missing: 'remote' } as const;
+    const NO_GH = { available: false, reason: 'The GitHub CLI (gh) is not installed or not signed in.', missing: 'gh' } as const;
+
+    async function answering(answer: CommandOutput<'git.prAvailable'>, mode: 'manual' | 'pull_request' | 'merge_main' = 'manual') {
+      const { invoke, real, p } = await app();
+      invoke.mockImplementation(async (command, input) => (command === 'git.prAvailable' ? answer : real(command, input)) as never);
+      render(<ProjectLanding project={p} settings={withMode(useSettings.getState().settings!, p.id, mode)} />);
+      await waitFor(() => expect(usePrAvailabilityStore.getState().byProject[p.id]).toEqual(answer));
+      const radio = screen.getByRole('radio', { name: /^Pull request/ }) as HTMLInputElement;
+      return { invoke, p, radio, described: () => document.getElementById(radio.getAttribute('aria-describedby')!)?.textContent };
+    }
+    const help = () => screen.queryByRole('group', { name: 'Without a git remote' });
+
+    it('asks about this project, before Pull request is chosen', async () => {
+      const { invoke, p, radio } = await answering({ available: true });
+      expect(radio.checked).toBe(false);
+      expect(invoke.mock.calls.filter(([c]) => c === 'git.prAvailable').map(([, i]) => i)).toEqual([{ projectId: p.id }]);
+    });
+
+    it('without a remote, says so before it is chosen, with both ways forward', async () => {
+      const { invoke, radio, described } = await answering(NO_REMOTE);
+      expect(radio.checked).toBe(false);
+      expect(described()).toContain(NO_REMOTE.reason);
+      expect(described()).not.toContain('Idle:');
+      expect(help()?.textContent).toContain('add a remote');
+      expect(screen.getByText(ADD_REMOTE_COMMAND).tagName).toBe('CODE');
+      expect(help()?.textContent).toContain('choose Merge into main, then turn off "And push main"');
+      // Copy copies the exact command, and does not choose the option it stands under.
+      const writeText = vi.fn(async () => undefined);
+      vi.stubGlobal('navigator', Object.assign(Object.create(navigator) as Navigator, { clipboard: { writeText } }));
+      try {
+        fireEvent.click(screen.getByRole('button', { name: 'Copy the command that adds a remote' }));
+        await waitFor(() => expect(writeText).toHaveBeenCalledWith('git remote add origin <url>'));
+      } finally {
+        vi.unstubAllGlobals();
+      }
+      expect(invoke).not.toHaveBeenCalledWith('settings.update', expect.anything());
+    });
+
+    it('without a remote, once chosen, says that it is idle and keeps both ways forward', async () => {
+      const { described } = await answering(NO_REMOTE, 'pull_request');
+      expect(described()).toContain(`Idle: ${NO_REMOTE.reason}`);
+      expect(help()).not.toBeNull();
+    });
+
+    it.each(['manual', 'pull_request'] as const)('with a remote and a signed-in CLI, shows no warning (%s)', async (mode) => {
+      const { described } = await answering({ available: true }, mode);
+      expect(described()).toMatch(/take over from there\.$/);
+      expect(help()).toBeNull();
+      expect(screen.queryByText(/Idle:/)).toBeNull();
+    });
+
+    it.each([
+      ['manual', NO_GH.reason],
+      ['pull_request', `Idle: ${NO_GH.reason}`],
+    ] as const)('a missing or signed-out GitHub CLI shows its own reason, without the remote help (%s)', async (mode, text) => {
+      await answering(NO_GH, mode);
+      expect(screen.getByText(text)).toBeTruthy();
+      expect(help()).toBeNull();
     });
   });
 
