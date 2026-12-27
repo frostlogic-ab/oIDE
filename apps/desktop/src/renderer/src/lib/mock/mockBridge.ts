@@ -360,7 +360,7 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
       plans = { activeId: plans.activeId === id ? null : plans.activeId, plans: plans.plans.map((p) => (p.id === id ? { ...p, ended: true } : p)) };
       return plans;
     },
-    // Drive mode (`?drive=driving|paused`): Pause, Go on and Stop answer as main would.
+    // Drive mode (`?drive=driving|paused`): the person's input, Show me again and Stop answer as main would.
     'orchestrator.drive': ({ action }) => {
       emit('orchestrator.event', { kind: 'drive', state: action === 'pause' ? 'paused' : action === 'resume' ? 'driving' : 'off' });
       return { ok: true as const };

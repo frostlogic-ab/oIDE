@@ -51,7 +51,7 @@ export const ORCHESTRATOR_EVENTS = {
   orchestrator_drive: def({
     from: 'main',
     question:
-      "When the orchestrator drives the window, how often do people take it over (pause: their own click, key or scroll), hand it back (Go on) or stop the drive (Stop, Esc twice)? One per action; never where it drove or what it did.",
+      "When the orchestrator drives the window, how often do people take it over (pause: their own click, key or scroll), hand it back (Show me again) or stop the drive (Stop, Esc twice)? One per action; never where it drove or what it did.",
     props: z.object({ action: z.enum(['pause', 'resume', 'stop']) }),
   }),
   orchestrator_agent_tool: def({
@@ -69,7 +69,7 @@ export const ORCHESTRATOR_EVENTS = {
   orchestrator_cards_approve: def({
     from: 'main',
     question:
-      'Do people approve board cards by asking the orchestrator, how many at once, and what stops it: a card that changed since it was read, a cancelled or unseen countdown, a card that cannot be approved, a turn the person did not start, or the person taking over the window in drive mode? One per cards_approve call that reaches main. Never an id or a title.',
+      'Do people approve board cards by asking the orchestrator, how many at once, and what stops it: a card that changed since it was read, a cancelled or unseen countdown, a card that cannot be approved, or a turn the person did not start? One per cards_approve call that reaches main. Never an id or a title.',
     props: z.object({ outcome: CardsApproveTracked, cards: CountBucket }),
   }),
   orchestrator_ui_open: def({

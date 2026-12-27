@@ -60,7 +60,7 @@ export function registerOrchestratorHandlers(router: IpcRouter, s: Services, _ct
     if (!s.confirmations.answer(id, action)) throw new IpcError('No approval countdown with that id is running.', 'not_found');
     return { ok: true as const };
   });
-  // Drive mode: the person's own input pauses it (the window sends it), Go on resumes, Stop or Esc twice ends it.
+  // Drive mode: the person's own input takes the window (the window sends it), Show me again hands it back, Stop or Esc twice ends it.
   // In web mode only the driven tab's count.
   router.register('orchestrator.drive', async ({ action }, { tab }) => {
     if (action === 'pause') s.drive.pause(tab);
