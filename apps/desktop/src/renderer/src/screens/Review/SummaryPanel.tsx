@@ -30,8 +30,7 @@ import { useProjectChecks } from './ProjectChecks';
 import { KeptBothNote } from './KeptBothNote';
 import { EvidenceBlock } from './EvidenceBlock';
 import { AUTO_MERGE_BY_OIDE, OPENED_BY_OIDE, openPrPage } from '../../components/PrLink';
-import { holdShowsChanges, useLandingHold } from '../Artifacts/Board/LandingHoldBar';
-import { showMainChanges } from '../../lib/showChanges';
+import { LandingHoldActions, useLandingHold } from '../Artifacts/Board/LandingHoldBar';
 
 /**
  * Auto-merge through the forge (ADR 0038): oIDE asked GitHub to merge this open PR once its checks
@@ -453,14 +452,7 @@ export function LandingNote({ agent, base }: { agent: AgentSummary; base: string
     return (
       <span className="text-[11.5px] text-warn leading-[1.45]" data-testid="landing-note">
         {hold.line}
-        {holdShowsChanges(hold.reason) && (
-          <>
-            {' '}
-            <button type="button" className="bg-transparent border-0 p-0 text-link hover:text-link-hover hover:underline cursor-pointer text-[11.5px]" onClick={() => showMainChanges(agent.projectId)}>
-              Show changes
-            </button>
-          </>
-        )}
+        <LandingHoldActions projectId={agent.projectId} reason={hold.reason} className="text-[11.5px]" />
       </span>
     );
   }

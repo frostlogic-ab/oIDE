@@ -1284,6 +1284,11 @@ export const Commands = {
   /** Pause (or resume) the local merge queue of every project, at once. A step already running finishes. */
   'landing.pause': cmd(z.object({ paused: z.boolean() }), LocalLandingStatus),
   /**
+   * Try again after the remote refused a push (`push_refused`): this project's queue runs once more, every other
+   * project's is left alone. Refused again, it holds again. Nothing happens when no refused push holds it, or while paused.
+   */
+  'landing.retry': cmd(z.object({ projectId: Id }), LocalLandingStatus),
+  /**
    * The toast's Revert this merge: a revert commit (`git revert -m 1`, never a reset) of a merge the queue
    * made, named by the id main gave it (only the last 20 are known). Pushed when that merge was pushed.
    * Refused when the main checkout has local changes (`conflict`) or the revert conflicts.
