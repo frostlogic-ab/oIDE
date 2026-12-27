@@ -2,7 +2,7 @@ import { existsSync, statSync } from 'node:fs';
 import { lstat, mkdir, readdir, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
-import { Git, GitError, GitNotFoundError, adoptInstalledGit, cloneRepo, isMissingIdentity, pathKey, removeTree, samePath, type GhCli } from '@oide/git';
+import { Git, GitNotFoundError, adoptInstalledGit, cloneRepo, isMissingIdentity, pathKey, removeTree, samePath, type GhCli } from '@oide/git';
 import { folderNameProblem, type CloneProgress, type GithubRepo, type Project } from '@oide/protocol';
 import type { Store } from '@oide/store';
 import type { MainContext } from '../context.js';

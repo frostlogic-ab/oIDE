@@ -220,6 +220,8 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
   const landingBatch = typeof location !== 'undefined' && new URLSearchParams(location.search).get('landing') === 'batch';
   // `?landing=hold`: the same project's queue holds on local changes in the main checkout (the board strip, Review).
   const landingHold = typeof location !== 'undefined' && new URLSearchParams(location.search).get('landing') === 'hold';
+  // `?landing=identity`: it holds for want of a git identity; `?landing=retry`: one agent waits for its next try, one was stopped.
+  const landingWhy = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('landing') : null;
   const landingHoldSince = Date.now() - 12 * 60_000;
   const landingStatus = () => ({
     paused: landingPaused,
@@ -236,6 +238,15 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
         const [first, ...rest] = p.queued;
         // Every agent of the project stands in for the Verified work the hold keeps waiting.
         if (landingHold && !landingPaused) return { ...p, queued: [...agents.values()].filter((a) => a.projectId === p.projectId).map((a) => a.id), holding: 'main_dirty' as const, holdingSince: landingHoldSince, holdingDetail: { operation: 'merge' as const, files: ['.oide/config.json'] } };
+        const all = [...agents.values()].filter((a) => a.projectId === p.projectId).map((a) => a.id);
+        if (landingWhy === 'identity' && !landingPaused) return { ...p, queued: all, holding: 'no_identity' as const, holdingSince: landingHoldSince };
+        if (landingWhy === 'retry')
+          return {
+            ...p,
+            queued: all.slice(2),
+            retrying: all.slice(0, 1).map((agentId) => ({ agentId, error: 'index.lock exists', tries: 1, maxTries: 3, nextAt: landingHoldSince + 27 * 60_000 })),
+            stopped: all.slice(1, 2).map((agentId) => ({ agentId, why: 'tries' as const, error: 'EBUSY: resource busy or locked', tries: 3 })),
+          };
         if (landingBatch) {
           const together = [...agents.values()].filter((a) => a.projectId === p.projectId).map((a) => a.id).slice(0, 3);
           if (together.length > 1) return { ...p, current: { agentId: together[0]!, step: 'batch-checking' as const }, batch: together, queued: p.queued.filter((id) => !together.includes(id)) };
@@ -270,7 +281,7 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
   let projectList = seedProjects(fx.projects, wallMode);
   const landingDemoProject = [...agents.values()].find((a) => a.status === 'ready-for-review')?.projectId ?? projectList[0]?.id;
   // The hold shows on the Product Backlog board, whose project is oide.
-  if (landingHold) settings = deepMerge(settings, { agents: { landing: { mode: { oide: 'merge_main' }, localMerge: { oide: { push: false } } } } }) as typeof settings;
+  if (landingHold || landingWhy === 'identity' || landingWhy === 'retry') settings = deepMerge(settings, { agents: { landing: { mode: { oide: 'merge_main' }, localMerge: { oide: { push: false } } } } }) as typeof settings;
   if ((landingDemo || landingBatch) && landingDemoProject) settings = deepMerge(settings, { agents: { landing: { mode: { [landingDemoProject]: 'merge_main' }, localMerge: { [landingDemoProject]: { push: true } } } } }) as typeof settings;
   const dropProject = (projectId: string) => {
     projectList = projectList.filter((p) => p.id !== projectId);
