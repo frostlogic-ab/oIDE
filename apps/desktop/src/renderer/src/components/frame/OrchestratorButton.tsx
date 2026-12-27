@@ -29,8 +29,8 @@ const LOOK_LABEL: Record<OrchestratorLook, string> = {
  * unlike every other header control: its label and tooltip name the state. The circle draws the look (idle, listening,
  * thinking, speaking, off); the button adds the ring while it drives (green) or is paused (dashed) and the badge while
  * it waits for a confirmation (amber) or stopped after an error (red). Only the drawing grows with the microphone, never
- * the click area. A click opens its panel under it; holding it is push-to-talk, where voice is
- * available (not in the browser yet: there a hold is a click, and nothing names the shortcut).
+ * the click area. A click opens its panel under it; holding it is push-to-talk, in web mode too. Where voice is not
+ * available a hold is a click, and nothing names the shortcut.
  */
 export function OrchestratorButton() {
   const panel = useOrchestrator((s) => s.panel);

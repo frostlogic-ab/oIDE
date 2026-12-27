@@ -1,4 +1,4 @@
-import { VOICE_SAMPLE_RATE } from '@oide/protocol';
+import { VOICE_PRESS_LINES, VOICE_SAMPLE_RATE } from '@oide/protocol';
 import type { ListedMicrophone } from './chooseMicrophone';
 
 /**
@@ -9,6 +9,8 @@ import type { ListedMicrophone } from './chooseMicrophone';
  * `getUserMedia` asks for audio only (the Electron permission handler refuses anything else, and anything from a
  * frame that is not oIDE's own page). `close()` stops every track, so the operating system's microphone light goes
  * off.
+ *
+ * In web mode the browser gives the microphone to HTTPS pages and localhost only (`microphoneNeedsHttps`).
  */
 
 export interface MicrophoneStream {
@@ -27,11 +29,17 @@ export interface MicrophoneStream {
 /** What `openMicrophone` needs of the browser (tests pass fakes). */
 export interface MicrophoneDeps {
   getUserMedia(constraints: MediaStreamConstraints): Promise<MediaStream>;
-  createAudioContext(options: AudioContextOptions): AudioContext;
+  createAudioContext(options?: AudioContextOptions): AudioContext;
 }
 
+/** This page may not ask for a microphone at all: a plain HTTP address has no `navigator.mediaDevices`. */
+export const microphoneNeedsHttps = (): boolean => typeof navigator !== 'undefined' && !navigator.mediaDevices;
+
 export const browserMicrophone: MicrophoneDeps = {
-  getUserMedia: (c) => navigator.mediaDevices.getUserMedia(c),
+  getUserMedia: async (c) => {
+    if (microphoneNeedsHttps()) throw new Error(VOICE_PRESS_LINES['mic-needs-https']);
+    return navigator.mediaDevices.getUserMedia(c);
+  },
   createAudioContext: (o) => new AudioContext(o),
 };
 
@@ -44,8 +52,35 @@ export async function listMicrophones(): Promise<ListedMicrophone[]> {
   }
 }
 
-/** Samples per processing block (2048 at 16 kHz: 128 ms). */
-const BLOCK = 2048;
+/** Samples per processing block: 2048 at 16 kHz (128 ms), 4096 at 44.1 or 48 kHz (about 90 ms). */
+const blockSize = (rate: number) => (rate >= 2 * VOICE_SAMPLE_RATE ? 4096 : 2048);
+
+interface AudioInput {
+  ctx: AudioContext;
+  source: MediaStreamAudioSourceNode;
+}
+
+/**
+ * The microphone in an audio context. Chromium resamples it to the context's rate: 16 kHz is what Whisper takes. Firefox
+ * can refuse to connect a microphone that runs at another rate, so then the context runs at its default rate and
+ * `resample` makes the 16 kHz.
+ */
+function connectInput(stream: MediaStream, deps: MicrophoneDeps): AudioInput {
+  const connect = (options?: AudioContextOptions): AudioInput => {
+    const ctx = deps.createAudioContext(options);
+    try {
+      return { ctx, source: ctx.createMediaStreamSource(stream) };
+    } catch (err) {
+      void ctx.close().catch(() => undefined);
+      throw err;
+    }
+  };
+  try {
+    return connect({ sampleRate: VOICE_SAMPLE_RATE });
+  } catch {
+    return connect();
+  }
+}
 
 export async function openMicrophone(o: { deviceId?: string } = {}, deps: MicrophoneDeps = browserMicrophone): Promise<MicrophoneStream> {
   const stream = await deps.getUserMedia({
@@ -58,17 +93,19 @@ export async function openMicrophone(o: { deviceId?: string } = {}, deps: Microp
     },
     video: false,
   });
-  let ctx: AudioContext;
+  let input: AudioInput | undefined;
+  let proc: ScriptProcessorNode;
   try {
-    // Chromium resamples the microphone to the context's rate: 16 kHz is what Whisper takes.
-    ctx = deps.createAudioContext({ sampleRate: VOICE_SAMPLE_RATE });
+    input = connectInput(stream, deps);
+    // ScriptProcessor, not an AudioWorklet: a worklet module would need a script URL the CSP does not allow.
+    proc = input.ctx.createScriptProcessor(blockSize(input.ctx.sampleRate), 1, 1);
   } catch (err) {
+    // Never leave the microphone on.
     for (const t of stream.getTracks()) t.stop();
+    void input?.ctx.close().catch(() => undefined);
     throw err;
   }
-  const source = ctx.createMediaStreamSource(stream);
-  // ScriptProcessor, not an AudioWorklet: a worklet module would need a script URL the CSP does not allow.
-  const proc = ctx.createScriptProcessor(BLOCK, 1, 1);
+  const { ctx, source } = input;
   const listeners = new Set<(s: Float32Array) => void>();
   let level = 0;
   let closed = false;
@@ -85,6 +122,9 @@ export async function openMicrophone(o: { deviceId?: string } = {}, deps: Microp
   const keepRunning = () => {
     if (!closed && ctx.state === 'suspended') void ctx.resume().catch(() => undefined);
   };
+  // A browser keeps it suspended until the person clicks or presses a key in the page (the wake word starts without one).
+  const page = typeof window === 'undefined' ? undefined : window;
+  for (const type of ['pointerdown', 'keydown']) page?.addEventListener(type, keepRunning, { capture: true, passive: true });
   ctx.addEventListener('statechange', keepRunning);
   proc.onaudioprocess = (e) => {
     if (closed) return;
@@ -119,6 +159,7 @@ export async function openMicrophone(o: { deviceId?: string } = {}, deps: Microp
       endedListeners.clear();
       for (const t of tracks) t.removeEventListener('ended', onTrackEnded);
       ctx.removeEventListener('statechange', keepRunning);
+      for (const type of ['pointerdown', 'keydown']) page?.removeEventListener(type, keepRunning, { capture: true });
       proc.onaudioprocess = null;
       try {
         source.disconnect();

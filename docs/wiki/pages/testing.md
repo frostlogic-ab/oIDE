@@ -311,7 +311,8 @@ Vitest's name filter is a substring of the path, with the same trap. The launch 
 `tools/fake-claude/bin/fake-claude.cmd` on Windows, `.mjs` elsewhere) and `OIDE_E2E_TRUST=trust|untrusted`
 (answers the first-open trust dialog; honoured only by unpackaged builds). `OIDE_E2E_STT=<text>` (unpackaged builds
 only) makes every utterance with speech transcribe to that text with no speech model, for a voice e2e that plays a
-WAV fixture through the microphone path ([orchestrator](orchestrator.md#end-to-end-create-a-design-for-this-brief)).
+WAV fixture through the microphone path ([orchestrator](orchestrator.md#end-to-end-create-a-design-for-this-brief));
+the web server reads it too, from a source checkout on loopback only ([web mode](web-mode.md#end-to-end-tests)).
 `OIDE_E2E_RENEW_AT=<tokens>` (unpackaged builds only) renews the orchestrator's session after every turn above that size.
 `launchApp` also sets `OIDE_E2E_TIPS=off` (unpackaged builds only): main marks every one-time teaching
 tip seen before the window opens, so a tip never covers what a test looks for (a tip is a non-modal

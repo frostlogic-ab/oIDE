@@ -30,6 +30,15 @@ describe('readWebConfig', () => {
     expect(c.logLevel).toBeUndefined();
   });
 
+  it('reads OIDE_E2E_STT only when it runs from the source checkout on loopback (the e2e), never in the Docker image', () => {
+    const env = { OIDE_E2E_STT: 'Open the board.' };
+    expect(read(env).scriptedStt).toBe('Open the board.');
+    expect(read().scriptedStt).toBeUndefined();
+    expect(read({ ...env, OIDE_WEB_HOST: '0.0.0.0' }).scriptedStt).toBeUndefined();
+    rmSync(join(dir, 'pnpm-workspace.yaml'));
+    expect(read(env).scriptedStt).toBeUndefined();
+  });
+
   it('derives the build and repo paths from the server folder', () => {
     const c = read();
     expect(c.rendererDir).toBe(join(dir, 'out', 'renderer'));
