@@ -74,6 +74,17 @@ export async function expectInReach(scope: Page | Locator): Promise<void> {
   expect(lost, 'controls a finger cannot reach').toEqual([]);
 }
 
+/** Every visible field in `scope` has text of 16px or more, whatever classes it has: an iPhone zooms the page for a smaller one. */
+export async function expectFieldText(scope: Page | Locator): Promise<void> {
+  const sizes = await scope.locator('input:visible, select:visible, textarea:visible').evaluateAll((fields) =>
+    (fields as HTMLInputElement[])
+      .filter((f) => !f.closest('.monaco-editor, .excalidraw') && !['checkbox', 'radio'].includes(f.type))
+      .map((f) => ({ name: f.getAttribute('aria-label') ?? f.labels?.[0]?.textContent ?? f.id, size: parseFloat(getComputedStyle(f).fontSize) })),
+  );
+  expect(sizes.length, 'visible fields').toBeGreaterThan(0);
+  expect(sizes.filter((f) => f.size < 16), 'fields with text under 16px').toEqual([]);
+}
+
 /** A finger hits the control over at least 44px of height: its own box, or the hit area around it. */
 export async function expectFingerSize(control: Locator): Promise<void> {
   await control.scrollIntoViewIfNeeded();

@@ -10,3 +10,5 @@ oIDE had no phone styles. The shared parts now have them, with the rules for eve
 - A long press opens every right-click menu; `context_menu_opened` takes `via: touch` ([telemetry](../pages/telemetry.md)).
 - `launchWebApp(env, { phone: true })`, `e2e/phone.ts` and `phone-controls.spec.ts` ([testing](../pages/testing.md)).
 - Not checked on a real iPhone: the Safari part is covered by unit tests only.
+- After review: the 16px rule is `!important` in the base layer, so it also beats a caller's `text-[13px]!` (the Commit message had
+  one), and `Dialog` drops a caller's minimum size on a phone (Sketch).

@@ -1,7 +1,8 @@
-import { rm } from 'node:fs/promises';
+import { rm, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { invoker, makeLineRepo, primaryNav } from './autopilot-setup';
-import { expectFingerSize, expectInReach, middleOf, phoneShot, touch } from './phone';
+import { expectFieldText, expectFingerSize, expectInReach, middleOf, phoneShot, touch } from './phone';
 import { launchWebApp, type LaunchedWebApp } from './web-app';
 
 /**
@@ -21,8 +22,10 @@ let repo: string;
 
 test.describe.configure({ timeout: 90_000 });
 
-test.beforeAll(() => {
+test.beforeAll(async () => {
   repo = makeLineRepo('oide-e2e-phone-');
+  // Something to commit, for the Commit dialog.
+  await writeFile(join(repo, 'notes.txt'), 'notes\n');
 });
 test.afterAll(() => rm(repo, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }));
 
@@ -72,26 +75,37 @@ test.describe('by touch', () => {
 
   test('shared controls are 44px high for a finger, and fields have 16px text', async () => {
     const dialog = await newArtifact(page);
-    for (const field of [dialog.getByLabel('Title'), dialog.getByLabel('Project', { exact: true })]) {
-      expect(await textSize(field)).toBeGreaterThanOrEqual(16);
-      await expectFingerSize(field);
-    }
+    await expectFieldText(dialog);
+    for (const field of [dialog.getByLabel('Title'), dialog.getByLabel('Project', { exact: true })]) await expectFingerSize(field);
     for (const option of await dialog.getByRole('radiogroup', { name: 'Kind' }).getByRole('radio').all()) await expectFingerSize(option);
     for (const name of ['Close', 'Cancel', 'Create', 'Files']) await expectFingerSize(dialog.getByRole('button', { name, exact: true }));
     await dialog.getByRole('button', { name: 'Cancel' }).tap();
 
     await goTo(page, 'Agents');
     await page.getByRole('button', { name: /Spawn agent/ }).first().tap();
-    const goal = page.getByRole('dialog').getByLabel('Goal');
-    expect(await textSize(goal)).toBeGreaterThanOrEqual(16);
-    await expectFingerSize(goal);
-    await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).tap();
+    const spawn = page.getByRole('dialog', { name: 'Spawn an agent' });
+    await expectFingerSize(spawn.getByLabel('Goal'));
+    // A field whose own class sets an important text size (`text-[12.5px]!`).
+    await spawn.getByRole('button', { name: '+ Artifact, file or URL' }).tap();
+    await spawn.getByRole('radio', { name: 'File', exact: true }).tap();
+    await expect(spawn.getByLabel('File path in the project')).toBeVisible();
+    await expectFieldText(spawn);
+    await spawn.getByRole('button', { name: 'Close' }).tap();
 
-    // Every field on the page, shared or not: an iPhone zooms in on any of them.
+    // So has the message of the Commit dialog, which gets the focus as the dialog opens.
+    await touch(page, await middleOf(projectRow(page)), { holdMs: 700 });
+    await projectMenu(page).getByRole('menuitem', { name: 'Commit…' }).tap();
+    const commit = page.getByRole('dialog', { name: /^Commit to / });
+    await expect(commit.getByLabel('Commit message')).toBeFocused();
+    await expectFieldText(commit);
+    await expectFingerSize(commit.getByLabel('Commit message'));
+    for (const file of await commit.getByRole('checkbox').all()) await expectFingerSize(file);
+    await commit.getByRole('button', { name: 'Cancel' }).tap();
+
+    // Fields outside the kit too.
     await openSettings(page, 'Orchestrator');
     await expectFingerSize(page.getByRole('switch').first());
-    const small = await page.locator('input, select, textarea').evaluateAll((all) => all.filter((f) => parseFloat(getComputedStyle(f).fontSize) < 16).length);
-    expect(small).toBe(0);
+    await expectFieldText(page);
     await openSettings(page, 'Claude Code');
     for (const tab of await page.getByRole('tablist').getByRole('tab').all()) await expectFingerSize(tab);
   });
@@ -131,6 +145,27 @@ test.describe('by touch', () => {
     await expect(project).toBeInViewport({ ratio: 1 });
     await expectInReach(dialog);
     await dialog.getByRole('button', { name: 'Close' }).tap();
+  });
+
+  test('a dialog with a minimum size of its own still fits (Sketch)', async () => {
+    await page.getByRole('button', { name: /Spawn agent/ }).first().tap();
+    const spawn = page.getByRole('dialog', { name: 'Spawn an agent' });
+    await spawn.getByRole('button', { name: 'Sketch', exact: true }).tap();
+    const sketch = page.getByRole('dialog', { name: 'Sketch', exact: true });
+    await expect(sketch.locator('canvas').first()).toBeVisible({ timeout: 20_000 });
+    for (const size of [PHONE, KEYBOARD]) {
+      await page.setViewportSize(size);
+      await expect.poll(() => sketch.boundingBox()).toMatchObject({ x: 8, width: size.width - 16 });
+      const box = (await sketch.boundingBox())!;
+      expect(box.y).toBeGreaterThanOrEqual(8);
+      expect(box.y + box.height).toBeLessThanOrEqual(size.height - 8);
+      for (const name of ['Close', 'Cancel', /^Attach sketch/]) await expect(sketch.getByRole('button', { name, ...(typeof name === 'string' ? { exact: true } : {}) })).toBeInViewport({ ratio: 1 });
+      await phoneShot(page, AREA, 'sketch');
+    }
+    await sketch.getByRole('button', { name: 'Cancel' }).tap();
+    await expect(sketch).toHaveCount(0);
+    await page.setViewportSize(PHONE);
+    await spawn.getByRole('button', { name: 'Close' }).tap();
   });
 
   test('a long press opens the right-click menu once; a tap and a scroll do not', async () => {
@@ -255,7 +290,10 @@ test('with a mouse at 1280px the sizes are the desktop ones', async () => {
     await projectRow(page).click({ button: 'right' });
     await expect(projectMenu(page)).toBeVisible();
     expect(await heightOf(projectMenu(page).getByRole('menuitem').first())).toBe(28);
-    await page.keyboard.press('Escape');
+    await projectMenu(page).getByRole('menuitem', { name: 'Commit…' }).click();
+    const commit = page.getByRole('dialog', { name: /^Commit to / });
+    expect(await textSize(commit.getByLabel('Commit message'))).toBe(13);
+    await commit.getByRole('button', { name: 'Cancel' }).click();
     await page.getByRole('button', { name: 'Notifications' }).click();
     expect(await heightOf(page.getByRole('menu', { name: 'Notifications' }).getByRole('menuitem').first())).toBe(32);
     await page.keyboard.press('Escape');

@@ -14,8 +14,10 @@ describe('phone rules', () => {
   });
 
   it('every field has 16px text by touch, over its own text size (no zoom on iPhones)', () => {
-    // Outside the layers, or a field's `text-[13px]` utility would win.
-    expect(css).toMatch(/^@media \(pointer: coarse\) \{\s*input,\s*select,\s*textarea \{\s*font-size: 16px;/m);
+    // In the base layer and important: only that beats every utility, `text-[13px]!` included. Outside the layers, or
+    // without `!important`, a caller's class would win. e2e/phone-controls.spec.ts measures fields that have one.
+    const base = /^@layer base \{\r?\n([\s\S]*?)^\}/m.exec(css)?.[1];
+    expect(base).toMatch(/@media \(pointer: coarse\) \{\s*:is\(input, select, textarea\)[^{]*\{\s*font-size: 16px !important;/);
   });
 
   it('the page makes room for the keyboard in Chrome', () => {

@@ -125,7 +125,7 @@ export function Dialog({
         tabIndex={-1}
         onKeyDown={onKeyDown}
         className={cn(
-          'flex flex-col max-w-full max-h-full phone:w-full! bg-card border border-line-3 shadow-dialog box-border outline-none',
+          'flex flex-col max-w-full max-h-full phone:w-full! phone:min-w-0 phone:min-h-0 touch:min-h-0 bg-card border border-line-3 shadow-dialog box-border outline-none',
           position === 'center' ? 'gap-3.5 p-5 phone:p-4 rounded-2xl' : 'rounded-3xl overflow-hidden',
           className,
         )}

@@ -61,5 +61,7 @@ describe('Dialog body', () => {
     const dialog = screen.getByRole('dialog');
     expect(dialog.style.width).toBe('720px');
     expect(dialog.className).toContain('phone:w-full!');
+    // Nor does a caller's minimum (Sketch: `min-w-[640px] min-h-[480px]`) hold there.
+    expect(dialog.className.split(' ')).toEqual(expect.arrayContaining(['phone:min-w-0', 'phone:min-h-0', 'touch:min-h-0']));
   });
 });

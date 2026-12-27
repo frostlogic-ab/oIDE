@@ -25,8 +25,10 @@ may change: with a mouse at 1280px every size stays as it is on the canvas.
   neighbours must not overlap, and a box that clips cuts them.
 - **`touch:min-w-11` in a flex row needs `touch:shrink-0`.** It replaces the automatic minimum, so a label is squeezed
   instead of the row scrolling.
-- **16px text in every field**, or an iPhone zooms the page when the field gets the focus. One rule in `tokens.css`, outside
-  the layers, does this for every `input`, `select` and `textarea`, shared or not. Never beat it with `!important`.
+- **16px text in every field**, or an iPhone zooms the page when the field gets the focus. One rule in `tokens.css` does
+  this for every `input`, `select` and `textarea`, shared or not. It is `!important` in the base layer, so it also beats a
+  caller's `text-[13px]!` (between important rules the earlier layer wins): a field needs no class for it. Only Monaco's and
+  Excalidraw's own fields keep their size.
 - `SegmentedControl` scrolls sideways inside itself when it does not fit, with the picked option in view.
 
 ## The visible window
@@ -44,7 +46,7 @@ it sets both variables, which size the app's root, and brings the focused field 
 two-finger zoom, and does nothing without touch. Do not listen to `visualViewport` anywhere else.
 
 **Dialogs.** `Dialog` fits the visible window: title and footer always show, the body scrolls. On `phone:` it takes the full
-width, 8px from the edges, whatever its `width`. Put the actions in `footer`, not at the end of the body.
+width, 8px from the edges, whatever its `width` or its minimum size (Sketch has one). Put the actions in `footer`, not at the end of the body.
 
 ## Long press and menus
 
@@ -73,6 +75,7 @@ mobile viewport. `apps/desktop/e2e/phone.ts` has:
 - `phoneShot(page, area, name)`: saves `test-results/phone/<area>/<name>-<width>x<height>.png`.
 - `expectInReach(pageOrBox)`: no visible button, link or field lies outside the window, or is cut off by a box that does
   not scroll to it.
+- `expectFieldText(pageOrBox)`: every visible field has text of 16px or more. Call it on each form your card touches.
 - `expectFingerSize(control)`: 44px high, or a hit area of that height.
 - `touch(page, at, { path, holdMs })`: a real finger: tap, scroll or long press. `locator.tap()` is enough for a tap.
 

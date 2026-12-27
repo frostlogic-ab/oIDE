@@ -251,15 +251,13 @@
     scrollbar-color: #343a44 transparent;
     scrollbar-width: thin;
   }
-}
-
-/* An iPhone zooms the page when a field with text under 16px gets the focus. Outside the layers, so it wins over every
-   field's own text size, shared or not. */
-@media (pointer: coarse) {
-  input,
-  select,
-  textarea {
-    font-size: 16px;
+  /* An iPhone zooms the page when a field with text under 16px gets the focus. It holds for every field, whatever classes
+     it has: between `!important` rules the earlier layer wins, so this one beats a `text-[13px]!` utility too.
+     Monaco and Excalidraw size their own fields to the text they lie on. */
+  @media (pointer: coarse) {
+    :is(input, select, textarea):not(:is(.monaco-editor, .excalidraw) *) {
+      font-size: 16px !important;
+    }
   }
 }
 
