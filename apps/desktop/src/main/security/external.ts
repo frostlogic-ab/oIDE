@@ -30,6 +30,8 @@ const EXACT_PAGES: ReadonlyArray<{ host: string; path: string }> = [
   { host: 'discord.gg', path: '/CNJC7vt9K5' },
   // git's download page (New project, when git is not installed).
   { host: 'git-scm.com', path: '/downloads' },
+  // How to install the Antigravity CLI (Settings › Antigravity, `AGENT_CLI_INSTALL`).
+  { host: 'antigravity.google', path: '/docs/cli' },
 ];
 
 /**

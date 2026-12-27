@@ -25,6 +25,7 @@
  * - a past run opened on the Autopilot screen (how it ended, its send-backs as a bucket);
  * - a sketch attached or discarded (where, an element count bucket, whether it was edited again);
  * - the Auto-mode block banner answered (Retry and ask me or Dismiss, in Focus or an artifact's Agent panel);
+ * - the install help of a missing agent CLI used in Settings (which CLI, command copied or page opened);
  * - uncaught errors and unhandled rejections (main scrubs them before anything leaves).
  *   Screen error boundaries already report through `app.reportError`.
  */
@@ -131,6 +132,11 @@ export function takePerfSummary(windowMin: number): Record<string, number | stri
 export function trackCommand(id: string, source: 'core' | 'extension' | undefined): void {
   if (source !== 'core' || !usageOn() || !(BUILTIN_COMMAND_IDS as readonly string[]).includes(id)) return;
   send({ type: 'event', name: 'command_palette_used', props: { command: id } });
+}
+
+/** The install help of a missing agent CLI (Settings › Agent CLIs) was used. */
+export function trackCliInstallHelp(provider: AgentProvider, action: 'copy_command' | 'open_page'): void {
+  if (usageOn()) send({ type: 'event', name: 'cli_install_help_used', props: { provider, action } });
 }
 
 /**

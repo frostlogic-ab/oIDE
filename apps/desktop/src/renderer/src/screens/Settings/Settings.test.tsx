@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { BUILTIN_HUMAN_PATHS, CustomModel, Settings, type OideBridge } from '@oide/protocol';
+import { BUILTIN_HUMAN_PATHS, CustomModel, Settings, type CliInfo, type OideBridge } from '@oide/protocol';
 import { installFallbackBridge } from '../../lib/bridge';
 import { builtInPresets, builtInTechniques, seedLibrarySettings } from '../../lib/mock/library';
 import { useRouter } from '../../stores/router';
@@ -57,6 +57,10 @@ const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> =
         ...(project ? { project: projectHumanPaths, projectTrusted: project.trusted } : {}),
       };
     }
+    case 'cli.detect':
+      return claudeInfo;
+    case 'shell.openExternal':
+      return { ok: true };
     case 'git.prAvailable':
       return ghAvailable;
     case 'settings.saveProjectConfig':
@@ -66,6 +70,7 @@ const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> =
       throw new Error(`[not_implemented] ${command}`);
   }
 });
+const claudeInfo: CliInfo = { provider: 'claude', found: true, path: '/home/me/.local/bin/claude', version: '2.1.325', inTestedRange: true, signedIn: 'yes', features: {} };
 let projectHumanPaths: string[] = [];
 let failSettingsUpdate = false;
 let ghAvailable: { available: boolean; reason?: string } = { available: true };
@@ -91,6 +96,48 @@ beforeEach(() => {
 afterEach(() => cleanup());
 
 const updates = () => invoke.mock.calls.filter(([c]) => c === 'settings.update').map(([, i]) => (i as { patch: unknown }).patch);
+
+describe('Settings › Claude Code, CLI not found', () => {
+  const missing: CliInfo = { provider: 'claude', found: false, inTestedRange: false, signedIn: 'unknown', features: {} };
+  afterEach(() => useCli.setState({ info: null, detected: false }));
+
+  it.each([
+    ['win32', 'irm https://claude.ai/install.ps1 | iex'],
+    ['darwin', 'curl -fsSL https://claude.ai/install.sh | bash'],
+    ['linux', 'curl -fsSL https://claude.ai/install.sh | bash'],
+  ])('shows the install command for %s and copies it', async (platform, command) => {
+    const writeText = vi.fn(async () => undefined);
+    vi.stubGlobal('navigator', Object.assign(Object.create(navigator) as Navigator, { clipboard: { writeText } }));
+    try {
+      installFallbackBridge({ ...bridge, platform });
+      useCli.setState({ info: missing, detected: true });
+      open('cli');
+      expect(screen.getByText(command)).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: 'Copy the Claude Code install command' }));
+      await waitFor(() => expect(writeText).toHaveBeenCalledWith(command));
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('opens the vendor’s page, and Check again finds a CLI installed meanwhile and drops the help', async () => {
+    useCli.setState({ info: missing, detected: true });
+    open('cli');
+    fireEvent.click(screen.getByRole('link', { name: 'Claude Code install instructions' }));
+    expect(invoke).toHaveBeenCalledWith('shell.openExternal', { url: 'https://code.claude.com/docs/en/setup' });
+    fireEvent.click(screen.getByRole('button', { name: 'Check again' }));
+    await waitFor(() => expect(screen.getByText('/home/me/.local/bin/claude · 2.1.325')).toBeTruthy());
+    expect(screen.queryByRole('link', { name: 'Claude Code install instructions' })).toBeNull();
+  });
+
+  it('says that a CLI path set below is the only place it looks', () => {
+    useCli.setState({ info: missing, detected: true });
+    useSettings.setState({ settings: { ...current, claude: { ...current.claude, cliPath: '/old/claude' } } });
+    open('cli');
+    expect(screen.getByText('/old/claude')).toBeTruthy();
+    expect(screen.getByText(/Clear it to find a new install/)).toBeTruthy();
+  });
+});
 
 describe('Settings screen', () => {
   it('opens on a block named by the route (the Autopilot readiness actions), focuses it, then drops the anchor', async () => {
