@@ -768,6 +768,12 @@ export class AgentsService {
       o.accounts.observe(this.accountOf(e.agentId) ?? DEFAULT_ACCOUNT, e);
     }
     switch (e.type) {
+      case 'model-changed': {
+        // Whoever changed it (the window, the orchestrator's settings): a restart of oIDE keeps it.
+        const spec = this.supervisor.spec(e.agentId);
+        if (spec) o.store.agents.saveSpec(e.agentId, spec);
+        break;
+      }
       case 'usage':
         o.store.usage.add({ agentId: e.agentId, ...(e.parentToolUseId ? { subagentId: e.parentToolUseId } : {}), ts: e.ts, ...(e.model ? { model: e.model } : {}), usage: e.usage });
         break;
@@ -1429,7 +1435,7 @@ export class AgentsService {
     if (!ok) throw new IpcError('No pending permission request with that id for this agent.', 'not_found');
   }
 
-  /** Another model or effort, from the next turn (supervisor.setModel). The spec is stored, so a restart keeps it. */
+  /** Another model or effort, from the next turn (supervisor.setModel). The spec is stored (`onEvent`), so a restart keeps it. */
   async setModel(agentId: string, model: string, effort?: Effort): Promise<void> {
     const a = this.require(agentId);
     try {
@@ -1438,8 +1444,6 @@ export class AgentsService {
       if (err instanceof LaunchError) throw new IpcError(err.message, 'conflict');
       throw err;
     }
-    const spec = this.supervisor.spec(agentId);
-    if (spec && this.ensureRow(agentId)) this.o.store.agents.saveSpec(agentId, spec);
     this.o.ctx.telemetry?.service.track('agent_model_changed', { model: modelFamilyOf(model), effort: effort ?? 'default', artifact_agent: a.workIn === 'artifact-folder' });
   }
 

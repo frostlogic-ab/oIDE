@@ -18,7 +18,7 @@
  * - While notifications are paused (and voice is available): one line that its voice is paused and until when. Text only; the status bar bell resumes.
  * - Voice setup: once it is on with local voice and a model missing, the one offer to download both (`VoiceSetupLine`).
  */
-import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { Fragment, memo, useEffect, useLayoutEffect, useRef, type KeyboardEvent } from 'react';
 import { Button, Icon, IconButton, SegmentedControl, Spinner, cn } from '@oide/ui';
 import { actionVerbText, ESC_TWICE_MS, type OrchestratorPresentation, type OrchestratorState, type UiOpenRequest } from '@oide/protocol';
 import { formatDay, formatResetTime } from '../../lib/format';
@@ -85,14 +85,19 @@ export function OrchestratorPanel({ variant }: { variant: 'popover' | 'sidebar' 
   const stateLabel = state === 'error' && status?.stopKind === 'plan-limit' ? 'Plan limit reached' : STATE_LABEL[state];
   const presentation: OrchestratorPresentation = next ?? status?.presentation ?? 'drive';
 
-  const [draft, setDraft] = useState('');
-  const [sending, setSending] = useState(false);
+  const draft = useOrchestrator((s) => s.draft);
+  const sending = useOrchestrator((s) => s.sendingDraft);
   const lastEsc = useRef(0);
   const listRef = useRef<HTMLOListElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
+  // A kept draft shows from its start, with the cursor at its end. Focus scrolls to the cursor, so the scroll comes last.
   useEffect(() => {
-    if (variant === 'popover') inputRef.current?.focus();
+    const el = inputRef.current;
+    if (!el) return;
+    el.setSelectionRange(el.value.length, el.value.length);
+    if (variant === 'popover') el.focus();
+    el.scrollTop = 0;
   }, [variant]);
 
   // Follow the newest line while the person is at the end, and take them there when they said something. Otherwise keep
@@ -134,13 +139,7 @@ export function OrchestratorPanel({ variant }: { variant: 'popover' | 'sidebar' 
     if (!atEnd.current) loadOlder();
   };
 
-  const send = async () => {
-    if (sending || !draft.trim()) return;
-    setSending(true);
-    const ok = await useOrchestrator.getState().send(draft);
-    setSending(false);
-    if (ok) setDraft('');
-  };
+  const send = () => void useOrchestrator.getState().sendDraft();
 
   const onKeyDown = (e: KeyboardEvent<HTMLElement>) => {
     if (e.key !== 'Escape') return;
@@ -302,16 +301,16 @@ export function OrchestratorPanel({ variant }: { variant: 'popover' | 'sidebar' 
             rows={2}
             aria-label="Message the orchestrator"
             placeholder={state === 'off' ? 'Type to start the orchestrator…' : state === 'error' ? 'Type to start it again with a message…' : 'Ask the orchestrator…'}
-            onChange={(e) => setDraft(e.target.value)}
+            onChange={(e) => useOrchestrator.getState().setDraft(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault();
-                void send();
+                send();
               }
             }}
             className="flex-1 min-w-0 resize-none rounded-md bg-card border border-line-2 px-2.5 py-2 text-[13px] text-ink placeholder:text-ink-4 focus:border-accent outline-none"
           />
-          <IconButton icon="arrow-up" variant="accent" size={32} aria-label="Send" title="Send (Enter)" disabled={sending || !draft.trim()} onClick={() => void send()} />
+          <IconButton icon="arrow-up" variant="accent" size={32} aria-label="Send" title="Send (Enter)" disabled={sending || !draft.trim()} onClick={send} />
         </div>
       </div>
     </section>

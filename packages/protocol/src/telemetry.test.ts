@@ -318,6 +318,13 @@ describe('telemetry helpers', () => {
     expect(cliVersionBucket('garbage')).toBe('unknown');
   });
 
+  it('orchestrator_agent_changed takes what changed, never the model', () => {
+    const props = { change: 'cli', provider: 'codex', new_session: true, ok: false };
+    expect(validateTelemetryEvent('orchestrator_agent_changed', props)?.props).toEqual(props);
+    expect(validateTelemetryEvent('orchestrator_agent_changed', { ...props, change: 'haiku' })).toBeNull();
+    expect(validateTelemetryEvent('orchestrator_agent_changed', { ...props, model: 'haiku' })?.props ?? {}).not.toHaveProperty('model');
+  });
+
   it('orchestrator_session_renewed takes the reason, a context bucket and the outcome, never a number or the note', () => {
     const props = { reason: 'large', before: contextBucket(274_600), ok: true };
     expect(validateTelemetryEvent('orchestrator_session_renewed', props)?.props).toEqual({ reason: 'large', before: '250k+', ok: true });
