@@ -1822,7 +1822,7 @@ export const Commands = {
   'orchestrator.endPlan': cmd(OrchestratorPlanIdInput, OrchestratorPlans),
   /**
    * The person's controls over a drive (drive mode): `pause` (their own click, key or scroll in the window while it
-   * drives), `resume` (Go on) and `stop` (Stop, or Esc twice: the drive ends and the running turn stops).
+   * drives: the window is theirs and the request goes on in the background), `resume` (Show me again) and `stop` (Stop, or Esc twice: the drive ends and the running turn stops).
    */
   'orchestrator.drive': cmd(OrchestratorDriveInput, Ok),
 } as const;

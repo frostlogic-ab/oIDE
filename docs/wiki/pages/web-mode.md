@@ -167,7 +167,7 @@ the server turns it into text. How it works, and what happens on a bad connectio
 - The [orchestrator](orchestrator.md#web-mode) runs on the server, one for all tabs: you type or [talk](#the-microphone), and it [speaks its replies](voice-out.md#web-mode). `server/index.ts` makes the
   router and sets `ctx.invoke` before the services, as it can start inside `createCoreServices`. When a dropped stream is
   back, its status, plans and thread are loaded again, so a missed reply shows without a reload. Drive mode moves only the
-  tab the person asked in, and only input there pauses it; closing that tab ends the drive. Anyone who passes the
+  tab the person asked in, and only input there takes the window from it; closing that tab ends the drive. Anyone who passes the
   proxy can use it, including its Bypass all permissions.
 
 ## End-to-end tests
@@ -201,7 +201,7 @@ pnpm exec playwright test e2e/web-voice.spec.ts
   picker and "Trust project".
 
 `web-orchestrator.spec.ts` covers the [orchestrator](orchestrator.md#web-mode): switched on in Settings, a typed request
-and its reply, a countdown cancelled and one that runs out, a drive that moves the tab, a click that pauses one, the
+and its reply, a countdown cancelled and one that runs out, a drive that moves the tab, a click after which one goes on in the background, the
 conversation after a restart, and no console errors.
 
 `server/realtime-tabs.test.ts` covers [the cloud voice](#the-cloud-voice) with two tabs and a fake provider.

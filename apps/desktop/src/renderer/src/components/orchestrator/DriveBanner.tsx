@@ -5,15 +5,16 @@ import { useOrchestrator } from '../../stores/orchestrator';
 
 /**
  * Drive mode (ADR 0059, wiki orchestrator.md › Drive or background): a thin banner at the top of the content area
- * while the orchestrator drives the window ("The orchestrator is driving · Stop"), or after the person took it over
- * ("Paused: you took over · Go on · Stop"). While it shows, the person's own click, key press or scroll anywhere in the
- * window (not in the orchestrator's own UI) pauses the drive, and Esc twice stops it.
+ * while the orchestrator drives the window ("The orchestrator is driving · Stop"), or while the person has it and the
+ * request goes on ("You have the window. It goes on in the background. · Show me again · Stop"). While it shows, the
+ * person's own click, key press or scroll anywhere in the window (not in the orchestrator's own UI) takes the window, and
+ * Esc twice stops the drive and the turn.
  */
 export function DriveBanner({ trusted }: { trusted?: DriveInputHandlers['trusted'] }) {
   const drive = useOrchestrator((s) => s.drive);
   const act = useOrchestrator((s) => s.driveAction);
 
-  // One watcher for the whole drive (driving and paused alike), so Esc twice spans the pause the first Esc makes.
+  // One watcher for the whole drive (driving, and while the person has the window), as the first of two Esc takes the window.
   const on = drive !== 'off';
   useEffect(() => {
     if (!on) return;
@@ -21,20 +22,20 @@ export function DriveBanner({ trusted }: { trusted?: DriveInputHandlers['trusted
   }, [on, act, trusted]);
 
   if (drive === 'off') return null;
-  const paused = drive === 'paused';
+  const yours = drive === 'paused';
   return (
     <div
       role="status"
       aria-live="polite"
       data-orchestrator-ui=""
       data-testid="drive-banner"
-      className="absolute top-2 left-1/2 -translate-x-1/2 z-40 flex items-center gap-1.5 h-8 pl-3 pr-0.5 rounded-full border border-line-3 bg-card shadow-lg text-[12px] text-ink-2 whitespace-nowrap"
+      className="absolute top-2 left-1/2 -translate-x-1/2 z-40 max-w-[calc(100%-16px)] flex items-center gap-1.5 h-8 pl-3 pr-0.5 rounded-full border border-line-3 bg-card shadow-lg text-[12px] text-ink-2 whitespace-nowrap"
     >
-      <span aria-hidden="true" className={paused ? 'size-1.5 rounded-full bg-warn' : 'size-1.5 rounded-full bg-accent motion-safe:animate-pulse'} />
-      <span>{paused ? 'Paused: you took over' : 'The orchestrator is driving'}</span>
-      {paused && (
+      <span aria-hidden="true" className={yours ? 'shrink-0 size-1.5 rounded-full bg-ink-4' : 'shrink-0 size-1.5 rounded-full bg-accent motion-safe:animate-pulse'} />
+      <span className="min-w-0 truncate">{yours ? 'You have the window. It goes on in the background.' : 'The orchestrator is driving'}</span>
+      {yours && (
         <Button variant="ghost" onClick={() => void act('resume')}>
-          Go on
+          Show me again
         </Button>
       )}
       <Button variant="ghost" title="Stop (Esc twice)" onClick={() => void act('stop')}>
