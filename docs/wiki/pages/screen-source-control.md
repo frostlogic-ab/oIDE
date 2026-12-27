@@ -62,7 +62,8 @@ Status column collapses needs-permission / has-question / error / rate-limited i
 `useGit` keeps `ProjectGit` per project (`sync`, `worktrees`, `log`, `overlaps`, `prAvailable`,
 `error`, `loadedAt`), loaded with five parallel calls (not-implemented answers become empty state;
 other errors show in the card). `useGitData(projectIds)` loads them and reloads a project on
-`git.changed { projectId }`. Review and Files reuse the same store (`findWorktree`, `useProjectGit`).
+`git.changed { projectId }`. A load asked for while one runs makes one more follow: the running one may have read git before the
+change (a commit). Review and Files reuse the same store (`findWorktree`, `useProjectGit`).
 
 ## Tests
 

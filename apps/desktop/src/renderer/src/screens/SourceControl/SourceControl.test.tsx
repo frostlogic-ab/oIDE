@@ -276,6 +276,26 @@ describe('Source control while git state loads (m2)', () => {
   });
 });
 
+describe('Source control git state', () => {
+  it('a change during a load is read by one more load: the state from before it does not stay', async () => {
+    const { invoke, real } = await setupMockApp();
+    const answers: Array<(dirtyFiles: string[]) => void> = [];
+    invoke.mockImplementation((async (name: string, input: unknown) =>
+      name === 'git.sync'
+        ? new Promise((resolve) => answers.push((dirtyFiles) => resolve(SyncState.parse({ branch: 'main', ahead: 0, behind: 0, dirtyFiles }))))
+        : (real as (n: string, i: unknown) => Promise<unknown>)(name, input)) as never);
+    const before = useGit.getState().load('oide');
+    // A commit ends while that load has read git already: it, and the change event after it, ask again.
+    const after = Promise.all([useGit.getState().load('oide'), useGit.getState().load('oide')]);
+    answers[0]!(['committed.txt']);
+    await waitFor(() => expect(answers).toHaveLength(2));
+    answers[1]!([]);
+    await Promise.all([before, after]);
+    expect(useGit.getState().byProject.oide!.sync!.dirtyFiles).toEqual([]);
+    expect(answers).toHaveLength(2);
+  });
+});
+
 describe('Source control labels', () => {
   it('maps sync state to the label and action from the canvas', () => {
     expect(syncView({ branch: 'main', upstream: 'origin/main', ahead: 0, behind: 2, dirtyFiles: [] })).toMatchObject({ label: '2 behind origin', action: 'Pull' });

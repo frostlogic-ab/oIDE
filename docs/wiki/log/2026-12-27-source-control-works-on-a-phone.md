@@ -9,5 +9,6 @@ On a phone a worktree row lost Review and ···, and the names shrank to nothin
   dialog. Switch branch does not open the keyboard by touch.
 - `phone-sheets.spec.ts` needed another screen: the Marketplace's details are a sheet now (opened by tapping an extension). The rest
   of the Marketplace on a phone is its own card.
+- `gitStore.ts`: a commit during a running refresh left the committed files on the card (older than this change; the new spec hit it).
 - `phone-source-control.spec.ts`. At 1280px the page and its four dialogs were compared with the build before, pixel by pixel: the
   same. Not checked on a real iPhone or Android phone. No telemetry event: the actions are the ones already counted.
