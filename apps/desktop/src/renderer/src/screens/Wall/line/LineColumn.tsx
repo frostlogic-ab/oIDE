@@ -8,6 +8,7 @@ import { useAgent, useAgents } from '../../../stores/agents';
 import { useProjects } from '../../../stores/projects';
 import { navigate } from '../../../stores/router';
 import { tileDomId } from '../components/AgentTile';
+import { QueueHelp } from '../components/RunningLimit';
 import { inWallView, queryWords } from '../logic';
 import { rowLight, useWall } from '../wallState';
 import { useReadyWait } from './LineSentence';
@@ -39,7 +40,7 @@ export function LineColumn({ step, scope, query }: { step: Exclude<LineStep, 'la
   );
   const { help } = COLUMNS[step];
   return (
-    <StepColumn step={step} help={step === 'queued' ? help : <StepHelp step={step} scope={scope} fallback={help} />}>
+    <StepColumn step={step} help={step === 'queued' ? ids.length > 0 ? <QueueHelp /> : help : <StepHelp step={step} scope={scope} fallback={help} />}>
       {ids.map((id) => (
         <ColumnRow key={id} agentId={id} />
       ))}
