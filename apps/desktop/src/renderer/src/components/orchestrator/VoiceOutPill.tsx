@@ -25,8 +25,8 @@ function SpeakerIcon({ className = '' }: { className?: string }) {
   );
 }
 
-const SHELL = 'fixed left-1/2 -translate-x-1/2 z-50 flex items-center gap-3 max-w-[min(640px,calc(100vw-32px))] rounded-[10px] border bg-card px-3 py-1.5 shadow-lg text-[13px] text-ink';
-/** Above voice in's pill, which sits at 38px: an offer can show while the person talks. */
+const SHELL = 'fixed left-1/2 -translate-x-1/2 z-50 flex items-center gap-3 max-w-[min(640px,calc(100vw-32px))] rounded-[10px] border bg-card px-3 py-1.5 shadow-lg text-[13px] text-ink phone:relative phone:left-0 phone:bottom-0 phone:translate-x-0 phone:shrink-0 phone:pointer-events-auto';
+/** Above voice in's pill, which sits at 38px: an offer can show while the person talks. On a phone BottomLines.tsx stacks them. */
 const OFFER = `${SHELL} bottom-[84px]`;
 
 export interface VoiceOutPillProps {

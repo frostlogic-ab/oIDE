@@ -1,5 +1,7 @@
 import { useEffect } from 'react';
 import { AppFrame } from './components/frame/AppFrame';
+import { BottomLines } from './components/frame/BottomLines';
+import { Toasts } from './components/frame/Toasts';
 import { TelemetryConsent } from './components/TelemetryConsent';
 import { WhatsNew } from './components/WhatsNew';
 import { NewProjectDialog } from './components/NewProjectDialog';
@@ -45,14 +47,13 @@ export function App() {
       <ShortcutsOverlay />
       <DivergedDialog />
       <ApprovalPillHost />
-      <VoicePillHost />
-      <VoiceOutHost />
-      {isWebMode() && (
-        <>
-          <WebDialogs />
-          <WebConnectionBanner />
-        </>
-      )}
+      {isWebMode() && <WebDialogs />}
+      <BottomLines>
+        <VoicePillHost />
+        <VoiceOutHost />
+        {isWebMode() && <WebConnectionBanner />}
+        <Toasts />
+      </BottomLines>
     </>
   );
 }
