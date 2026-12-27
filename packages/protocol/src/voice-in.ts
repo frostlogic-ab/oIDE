@@ -5,7 +5,8 @@ import { ORCHESTRATOR_STT_MODELS, OrchestratorSttModel } from './orchestrator.js
  * Voice in (ADR 0059 Decision 9, ADR 0060, wiki voice-in.md): the person talks to the orchestrator. The renderer
  * captures the microphone (one 16 kHz mono stream, `lib/voice/microphone.ts`) and streams it to main, where an
  * on-device Whisper model (sherpa-onnx, in its own utility process) turns it into text. Only the final transcript
- * reaches the orchestrator (`orchestrator.send(text, 'voice')`); in local mode no audio is stored or sent anywhere.
+ * reaches the orchestrator (`orchestrator.send(text, 'voice')`); in local mode no audio is stored or sent anywhere. In
+ * web mode the browser streams it to the oIDE server, where main runs, and it goes no further.
  */
 
 /** The sample rate of every voice stream: what Whisper takes. */
@@ -164,7 +165,7 @@ export const VoiceShortcutStatus = z.object({ combo: z.string().min(1).max(40), 
 export type VoiceShortcutStatus = z.infer<typeof VoiceShortcutStatus>;
 
 export const VoiceStatus = z.object({
-  /** False in web mode and where the speech engine cannot load on this computer. */
+  /** False where voice in does not run. */
   available: z.boolean(),
   model: VoiceModelStatus,
   /** Unset: not tried yet, or the orchestrator is off. */
@@ -253,6 +254,7 @@ export const VoicePressOutcome = z.enum([
   'mic-blocked',
   'no-mic',
   'mic-not-opened',
+  'mic-needs-https',
   'released-early',
   'no-window',
   'failed',
@@ -272,9 +274,15 @@ export const VOICE_PRESS_LINES: Readonly<Record<VoicePressFailure, string>> = {
   'mic-blocked': 'oIDE may not use the microphone. Allow it in your system settings, then try again.',
   'no-mic': 'No microphone was found.',
   'mic-not-opened': 'The microphone did not open. Check that it is connected, or pick another in Settings › Orchestrator.',
+  'mic-needs-https': 'The browser allows the microphone only over HTTPS or on localhost.',
   'released-early': 'The microphone was still opening. Hold the key until you see Listening.',
   'no-window': 'No oIDE window is open. Open oIDE, then press again.',
   failed: 'Voice could not start. Try again.',
+};
+
+/** The lines that differ in web mode, where the browser guards the microphone. */
+export const VOICE_PRESS_LINES_WEB: Readonly<Partial<Record<VoicePressFailure, string>>> = {
+  'mic-blocked': "The browser does not let oIDE use the microphone. Allow it for this site in the browser's site settings, then try again.",
 };
 
 /** `voice.pressed`: enums only, never what was said, an error's text or the microphone's name. Main finds `no-window` itself. */

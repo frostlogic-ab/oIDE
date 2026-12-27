@@ -3,7 +3,7 @@ import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_ORCHESTRATOR_SETTINGS, VOICE_NOTICE_LINES, VOICE_PRESS_LINES, type OideBridge, type OrchestratorSettings, type VoiceEvent, type VoiceModelStatus, type VoicePressFailure } from '@oide/protocol';
 import { installFallbackBridge } from '../../lib/bridge';
-import { useVoiceIn, VoiceInController, type VoiceInView } from '../../lib/voice/voiceIn';
+import { useVoiceIn, voiceIn, VoiceInController, type VoiceInView } from '../../lib/voice/voiceIn';
 import type { MicrophoneStream } from '../../lib/voice/microphone';
 import { useSettings } from '../../stores/settings';
 import { lastWords, NOTICE_MS, spokenTime, VoicePill, VoicePillHost } from './VoicePill';
@@ -14,6 +14,22 @@ const MODEL: VoiceModelStatus = { model: 'whisper-base', label: 'Whisper base', 
 const DOWNLOADING: VoiceModelStatus = { ...MODEL, installed: false, download: { received: 50, total: 100 } };
 const IDLE: VoiceInView = { state: 'idle', opening: false, partial: '', pressSends: false, spoken: 0, notices: [], last: null, level: 0, model: MODEL, needsModel: false, declined: false, waiting: false, error: null, micNotice: null };
 const nothing = () => undefined;
+
+/** The window is a browser tab of the web server. */
+let web = false;
+vi.mock('../../lib/web/bridge', async (original) => ({ ...(await original<typeof import('../../lib/web/bridge')>()), isWebMode: () => web }));
+/** What `openMicrophone` uses of an audio context. */
+class FakeAudio {
+  state = 'running';
+  sampleRate = 16_000;
+  destination = {};
+  createMediaStreamSource = () => ({ connect: nothing, disconnect: nothing });
+  createScriptProcessor = () => ({ connect: nothing, disconnect: nothing, onaudioprocess: null });
+  createGain = () => ({ connect: nothing, disconnect: nothing, gain: { value: 1 } });
+  addEventListener = nothing;
+  removeEventListener = nothing;
+  close = async () => undefined;
+}
 
 function Pill() {
   const view = useVoiceIn();
@@ -118,6 +134,20 @@ describe('VoicePill: another microphone listens', () => {
   });
 });
 
+describe('VoicePill in web mode', () => {
+  it('the speech model offer says that speech is turned into text on the server and is not stored', () => {
+    const offer = (web: boolean) => {
+      render(<VoicePill view={{ ...IDLE, needsModel: true }} web={web} shortcut="Ctrl Space" onDownload={nothing} onCancelDownload={nothing} onDismiss={nothing} onDismissError={nothing} />);
+      const text = screen.getByRole('dialog', { name: 'Download the speech model' }).textContent!;
+      cleanup();
+      return text;
+    };
+    expect(offer(true)).toMatch(/to your oIDE server\)\. What you say is turned into text on that server and is not stored\./);
+    expect(offer(true)).not.toMatch(/this computer|on-device/);
+    expect(offer(false)).toContain('What you say never leaves this computer.');
+  });
+});
+
 describe('VoicePill: a long message', () => {
   it('shows the last words heard and the time spoken', () => {
     const words = Array.from({ length: 200 }, (_, i) => `word${i}`).join(' ');
@@ -154,6 +184,38 @@ describe('VoicePill: a long message', () => {
 });
 
 describe('VoicePillHost', () => {
+  it('web mode: a tab that is closed while the key is down drops what was said, though it then loses the focus', async () => {
+    web = true;
+    useSettings.setState({ settings: { orchestrator: { ...DEFAULT_ORCHESTRATOR_SETTINGS, enabled: true } } as never });
+    const closes: unknown[] = [];
+    installFallbackBridge({
+      invoke: (async (command: string, input: unknown) => {
+        if (command === 'voice.close') closes.push(input);
+        return command === 'voice.open' ? { sessionId: 'v1' } : command === 'voice.status' ? { available: true, model: MODEL } : { ok: true };
+      }) as never,
+      on: () => nothing,
+    } as unknown as OideBridge);
+    vi.stubGlobal('AudioContext', FakeAudio);
+    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: async () => ({ getTracks: () => [], getAudioTracks: () => [] }), enumerateDevices: async () => [] } });
+    try {
+      render(<VoicePillHost />);
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      act(() => voiceIn!.push(true));
+      await act(() => vi.advanceTimersByTimeAsync(1000));
+      expect(useVoiceIn.getState().state).toBe('listening');
+      act(() => {
+        window.dispatchEvent(new Event('pagehide'));
+        window.dispatchEvent(new Event('blur'));
+      });
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      expect(closes).toEqual([{ sessionId: 'v1', cancel: true }]);
+    } finally {
+      web = false;
+      delete (navigator as { mediaDevices?: unknown }).mediaDevices;
+      vi.unstubAllGlobals();
+    }
+  });
+
   /** The pill as App mounts it, on a bridge that answers what `voice.*` needs. */
   async function host(orchestrator: Partial<OrchestratorSettings>) {
     installFallbackBridge({ invoke: async () => Promise.reject(new Error('[unavailable]')), on: () => nothing } as unknown as OideBridge);

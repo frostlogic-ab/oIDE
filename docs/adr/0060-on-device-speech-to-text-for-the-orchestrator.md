@@ -46,7 +46,7 @@ and Linux on npm (`sherpa-onnx-node`, with ONNX Runtime inside, MIT), and loads 
 7. **The microphone permission** is granted to oIDE's own top-level page only, for audio only
    (`security/permissions.ts`). The CSP is unchanged: `getUserMedia` is not a CSP fetch, and the stream is read with a
    `ScriptProcessorNode`, so no worklet script URL or `blob:` source has to be allowed.
-8. **Desktop only.** In web mode every `voice.*` command answers `unavailable` (the window is in another computer's
+8. **Desktop only (web mode too since 2026-12-27, see the amendment).** In web mode every `voice.*` command answers `unavailable` (the window is in another computer's
    browser).
 9. **Telemetry** (ADR 0011): `voice_utterance` (trigger, outcome, sent early, a latency bucket) and
    `voice_model_download` (model, outcome). Never text or audio.
@@ -64,3 +64,26 @@ and Linux on npm (`sherpa-onnx-node`, with ONNX Runtime inside, MIT), and loads 
   and the pill shows when the microphone is open.
 - Ctrl+Space also opens completion in the editor; while the orchestrator is on, push-to-talk takes it (the shortcut is
   set in Settings › Orchestrator).
+
+## Amendment 2026-12-27: web mode listens too
+Decision 8 said desktop only. Voice in and voice setup now work in web mode (ADR 0025): the microphone is the browser's, and
+Whisper runs on the server in the same helper as on the desktop.
+
+- **Where the audio goes.** Over the network to the person's own oIDE server, and nowhere else. It is held in memory until it
+  is text and never stored, logged or counted, as in Decision 4. "Nothing leaves this computer" is not true there, so web mode
+  never says it: Settings, the download offers and voice setup name the server. With the wake word on, the microphone's audio
+  is streamed to the server all the time, and Settings says so beside the switch.
+- **In order, or not at all.** Separate HTTP requests can overtake each other, so the page sends one of a session's commands
+  at a time and joins the audio that waits. A failed request, an answer that takes over 10 seconds or more than 10 seconds of
+  waiting audio ends the session: the person is told, and nothing is sent. Half a request is worse than none. A WebSocket would
+  keep the order too, but needs a second authenticated channel through every proxy.
+- **A session belongs to its tab** (the open event stream). When the tab closes or its stream drops, the server ends the
+  session and drops what it had not sent yet.
+- **One microphone per server**, as on the desktop: a press in one tab takes over from another tab, maybe another person's,
+  and that tab says so. The wake word listens only in the tab used last, which the server decides.
+- **HTTPS.** Browsers give the microphone only to pages on HTTPS or localhost. Elsewhere a press and Settings say so;
+  oIDE makes no certificate of its own.
+- **Not there**: the shortcut from another app (a page gets no keys without the focus) or inside a preview, and the cloud
+  realtime voice: a cloud mode in the settings counts as local voice.
+- **The scripted transcript** of the tests (`OIDE_E2E_STT`) is read by the web server only when it runs from a source checkout
+  and listens on loopback.

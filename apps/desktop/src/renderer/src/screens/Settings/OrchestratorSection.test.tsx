@@ -30,7 +30,7 @@ let current: Settings;
 let keys: OrchestratorStatus['realtimeKeys'];
 /** Which models are on this computer (voice setup): speech models by id, and the Kokoro voice. */
 let have: { stt: Set<string>; tts: boolean };
-/** What main reports: false in web mode. */
+/** What main reports. */
 let voiceAvailable = true;
 /** The window is a browser tab of the web server. */
 let web = false;
@@ -442,10 +442,44 @@ describe('Settings › Orchestrator', () => {
     expect(useOrchestrator.getState().status?.state).toBe('off');
   });
 
-  it('web mode: one line stands in for talking to it; Speaking stays, with the voice model on the server', async () => {
+  it('web mode: Listening and Speaking with the models on the server, no cloud voice, and no word of this computer', async () => {
+    web = true;
+    useVoiceOut.setState({ available: true });
+    seed({ enabled: true, voiceMode: 'gemini-live' });
+    await open();
+    await waitFor(() => expect(useVoiceSetup.getState().status?.available).toBe(true));
+    const headings = screen.getAllByRole('heading').map((h) => h.textContent);
+    expect(headings).toEqual(expect.arrayContaining(['Listening', 'Speaking']));
+    expect(headings).not.toContain('Voice mode');
+    expect(screen.getByText(/It is turned into text there and is not stored\./)).toBeTruthy();
+    expect(screen.getByText('Speech model on the server')).toBeTruthy();
+    expect(screen.getByText('Voice model on the server')).toBeTruthy();
+    const wake = screen.getByRole('switch', { name: 'Wake word' });
+    expect(document.getElementById(wake.getAttribute('aria-describedby')!)!.textContent).toMatch(/audio is streamed to your oIDE server all the time\. Only the tab you used last listens\./);
+    expect(screen.queryByText(/From another app/)).toBeNull();
+    expect(screen.queryByText(/this computer/)).toBeNull();
+  });
+
+  it('web mode on a plain HTTP address says that the microphone needs HTTPS; a secure page does not', async () => {
+    web = true;
+    // The browser leaves `mediaDevices` out of a page that is not secure (as jsdom does).
+    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { enumerateDevices: async () => [], addEventListener: () => {}, removeEventListener: () => {} } });
+    const line = /The browser allows the microphone only over HTTPS or on localhost\./;
+    try {
+      const secure = await open();
+      expect(screen.queryByText(line)).toBeNull();
+      secure.unmount();
+    } finally {
+      delete (navigator as { mediaDevices?: unknown }).mediaDevices;
+    }
+    await open();
+    expect(screen.getByText(line)).toBeTruthy();
+  });
+
+  it('web mode without voice in: one line stands in for talking to it; Speaking stays, with the voice model on the server', async () => {
     const VOICE = ['Voice mode', 'Listening', 'Speaking'];
     const headings = () => screen.getAllByRole('heading').map((h) => h.textContent);
-    const line = /Talking to the orchestrator is not available in the browser yet/;
+    const line = /Talking to the orchestrator is not available here/;
     // The desktop: every control, no line.
     const desktop = await open();
     await waitFor(() => expect(useVoiceSetup.getState().status?.available).toBe(true));

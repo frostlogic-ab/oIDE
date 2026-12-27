@@ -22,12 +22,15 @@ import {
  *   can load and still not speak). Then the status says ready ("Voice is ready" in the panel), and it is said aloud when
  *   replies are spoken (`announce`).
  * - A failure: one readable line, Set up retries. Typing to the orchestrator never waits for any of it.
- * - Cloud voice modes and web mode never offer it.
+ * - Cloud voice modes never offer it. Web mode does: the models go to the server.
  */
 
 /** What the person sees when the voice is in but makes no audio; the engine's own reason goes to the log only. */
 export const VOICE_CHECK_FAILED_MESSAGE =
   'Voice is downloaded, but it could not speak on this computer. Typing to the orchestrator still works.';
+/** The same in web mode, where the voice runs on the server. */
+export const VOICE_CHECK_FAILED_ON_SERVER_MESSAGE =
+  'Voice is downloaded, but it could not speak on the oIDE server. Typing to the orchestrator still works.';
 
 export interface VoiceSetupModels {
   stt: {
@@ -46,8 +49,9 @@ export interface VoiceSetupModels {
 
 export interface VoiceSetupDeps extends VoiceSetupModels {
   settings(): OrchestratorSettings;
-  /** False in web mode. */
   available: boolean;
+  /** Web mode: the voice runs on the server, not on the computer the person sits at. */
+  server?: boolean;
   emit(e: VoiceSetupEvent): void;
   /** Load both engines once both models are in (`VoiceInService.prewarm`, `VoiceOutService.prewarm`). */
   prewarm(): Promise<void>;
@@ -180,7 +184,7 @@ export class VoiceSetupService {
       try {
         await this.d.check();
       } catch (err) {
-        this.error = VOICE_CHECK_FAILED_MESSAGE;
+        this.error = this.d.server ? VOICE_CHECK_FAILED_ON_SERVER_MESSAGE : VOICE_CHECK_FAILED_MESSAGE;
         this.d.log?.('voice check failed', (err as Error)?.message);
         return;
       }

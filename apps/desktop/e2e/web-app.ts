@@ -26,6 +26,8 @@ export interface LaunchedWebApp {
   userData: string;
   /** Every console error and uncaught exception of every page so far, across restarts. */
   consoleErrors: string[];
+  /** A second tab in the same window, on this address (default: `url`). The caller closes it. */
+  openTab(url?: string): Promise<Page>;
   /** Closes the tab, stops the server, starts it again on the same profile (another port) and opens a new tab. */
   restart(): Promise<void>;
   /** Closes the browser, stops the server and deletes the profile. */
@@ -36,9 +38,11 @@ export interface LaunchedWebApp {
  * The web counterpart of `launchApp` (app.ts): the built web server (out/server/index.js, `pnpm run build:web`) on a
  * free loopback port with a throwaway profile and the fake Claude CLI, its page open in a headless Chromium. The
  * browser is the machine's own Chrome, Chromium or Edge (`findChromium`; `OIDE_WEB_CHROMIUM` picks another): Playwright
- * downloads none. `env` adds or replaces variables of the server. `OIDE_E2E_HEADED=1` shows the browser.
+ * downloads none. `extraEnv` adds or replaces variables of the server, `browserArgs` adds switches of the browser, and
+ * `hosts` are more names the server answers to, on its own port (the browser finds them with `--host-resolver-rules`).
+ * `OIDE_E2E_HEADED=1` shows the browser.
  */
-export async function launchWebApp(extraEnv: Record<string, string> = {}): Promise<LaunchedWebApp> {
+export async function launchWebApp(extraEnv: Record<string, string> = {}, { browserArgs = [], hosts = [] }: { browserArgs?: string[]; hosts?: string[] } = {}): Promise<LaunchedWebApp> {
   if (!existsSync(serverEntry)) throw new Error(`No web server at ${serverEntry}. Run \`pnpm run build:web\` in apps/desktop first.`);
   const executablePath = findChromium(process.env.OIDE_WEB_CHROMIUM, process.platform);
   if (!executablePath) throw new Error('No Chrome, Chromium or Edge on this machine. Install one, or set OIDE_WEB_CHROMIUM to its path.');
@@ -49,8 +53,9 @@ export async function launchWebApp(extraEnv: Record<string, string> = {}): Promi
   let server: WebServer | undefined;
   let browser: Browser | undefined;
 
-  const openPage = async (url: string): Promise<Page> => {
-    const page = await browser!.newPage({ viewport: { width: 1440, height: 900 } });
+  const openPage = async (url: string, beside?: Page): Promise<Page> => {
+    const context = beside?.context() ?? (await browser!.newContext({ viewport: { width: 1440, height: 900 } }));
+    const page = await context.newPage();
     page.on('console', (msg) => {
       if (msg.type() === 'error') consoleErrors.push(`${msg.text()} (${msg.location().url})`);
     });
@@ -72,19 +77,20 @@ export async function launchWebApp(extraEnv: Record<string, string> = {}): Promi
   };
 
   try {
-    server = await startServer(env);
+    server = await startServer(env, hosts);
     await markTipsSeen(server.url);
-    browser = await chromium.launch({ executablePath, headless: process.env.OIDE_E2E_HEADED !== '1' });
+    browser = await chromium.launch({ executablePath, headless: process.env.OIDE_E2E_HEADED !== '1', args: browserArgs });
     const launched: LaunchedWebApp = {
       page: await openPage(server.url),
       url: server.url,
       userData,
       consoleErrors,
+      openTab: (url) => openPage(url ?? launched.url, launched.page),
       restart: async () => {
         // The tab first: one left open logs its lost event stream as an error.
         await launched.page.close();
         await server!.stop();
-        server = await startServer(env);
+        server = await startServer(env, hosts);
         launched.url = server.url;
         launched.page = await openPage(server.url);
       },
@@ -125,9 +131,10 @@ interface WebServer {
 }
 
 /** Starts the server on a free port and waits for its health check. */
-async function startServer(env: Record<string, string>): Promise<WebServer> {
+async function startServer(env: Record<string, string>, hosts: string[]): Promise<WebServer> {
   const port = await freePort();
-  const child = spawn(process.execPath, [serverEntry], { cwd: appDir, env: { ...env, OIDE_WEB_PORT: String(port) }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+  const allowed = hosts.length ? { OIDE_WEB_ALLOWED_HOSTS: ['127.0.0.1', ...hosts].map((h) => `${h}:${port}`).join(',') } : {};
+  const child = spawn(process.execPath, [serverEntry], { cwd: appDir, env: { ...env, OIDE_WEB_PORT: String(port), ...allowed }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
   let output = '';
   const keep = (chunk: Buffer) => (output = (output + chunk.toString('utf8')).slice(-OUTPUT_TAIL));
   child.stdout.on('data', keep);

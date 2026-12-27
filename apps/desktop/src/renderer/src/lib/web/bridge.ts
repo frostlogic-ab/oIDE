@@ -1,4 +1,5 @@
 import { Commands, Events, type IpcResult, type OideBridge } from '@oide/protocol';
+import { connectionLost, isQueuedVoiceCommand, VoiceQueue, WebCallError } from './voiceQueue';
 
 /**
  * `window.oide` in web mode (ADR 0025): the same OideBridge as preload, over HTTP to the oIDE web
@@ -12,6 +13,8 @@ import { Commands, Events, type IpcResult, type OideBridge } from '@oide/protoco
  * What the browser does itself: `shell.openExternal` and the server's `web.openUrl` open a new tab;
  * `app.newWindow` opens this page again. Connection trouble is reported (`onState`), never answered
  * with an automatic reload. Open dialogs are kept for a listener that subscribes late.
+ *
+ * A voice session's commands go out one after another (`voiceQueue.ts`): separate requests can arrive out of order.
  */
 
 export interface WebMarker {
@@ -41,6 +44,11 @@ const TAB_USED_MS = 5_000;
 function newTabId(): string {
   return [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
+
+/** How long `voice.open` waits for a page that has just loaded to connect its event stream. */
+const CONNECT_MS = 10_000;
+/** How long `voice.open` waits for the server to hear that this tab got focus. */
+const USE_REPORT_MS = 2_000;
 
 type Listener = (payload: unknown) => void;
 
@@ -96,9 +104,12 @@ export function createWebBridge(marker: WebMarker, opts: { fetch?: typeof fetch;
   // new token, or a proxy answered an error) is not retried: poll the health check, then say a reload
   // is needed (`restarted`; a 401 means the proxy wants the password again, which a reload asks for).
   let state: WebConnectionState = 'connecting';
+  /** Calls that wait for the first connection. */
+  const connecting = new Set<() => void>();
   const setState = (next: WebConnectionState) => {
     if (next === state) return;
     state = next;
+    for (const go of [...connecting]) go();
     opts.onState?.(next);
   };
   let connected = false;
@@ -118,10 +129,11 @@ export function createWebBridge(marker: WebMarker, opts: { fetch?: typeof fetch;
   const source = new ES(`/_oide/events?token=${encodeURIComponent(marker.token)}&tab=${tabId}`);
 
   let reportedAt = -Infinity;
+  let report: Promise<unknown> = Promise.resolve();
   const reportUse = () => {
     reportedAt = performance.now();
     // Only a hint: a lost report is made good by the next one.
-    doFetch('/_oide/tab', { method: 'POST', headers: { 'x-oide-token': marker.token, 'x-oide-tab': tabId }, credentials: 'same-origin', cache: 'no-store' }).catch(() => undefined);
+    report = doFetch('/_oide/tab', { method: 'POST', headers: { 'x-oide-token': marker.token, 'x-oide-tab': tabId }, credentials: 'same-origin', cache: 'no-store' }).catch(() => undefined);
   };
   const onInput = () => {
     if (performance.now() - reportedAt >= TAB_USED_MS) reportUse();
@@ -165,7 +177,7 @@ export function createWebBridge(marker: WebMarker, opts: { fetch?: typeof fetch;
     } else if (connected) setState('interrupted');
   });
 
-  const call = async (command: string, input: unknown): Promise<unknown> => {
+  const call = async (command: string, input: unknown, signal?: AbortSignal): Promise<unknown> => {
     let res: Response;
     try {
       res = await doFetch('/_oide/invoke', {
@@ -174,9 +186,10 @@ export function createWebBridge(marker: WebMarker, opts: { fetch?: typeof fetch;
         body: JSON.stringify({ command, input }),
         credentials: 'same-origin',
         cache: 'no-store',
+        ...(signal ? { signal } : {}),
       });
     } catch {
-      throw new Error('[unavailable] The oIDE server cannot be reached');
+      throw new WebCallError('[unavailable] The oIDE server cannot be reached', false);
     }
     let result: IpcResult<unknown> | null = null;
     try {
@@ -185,8 +198,30 @@ export function createWebBridge(marker: WebMarker, opts: { fetch?: typeof fetch;
       /* not JSON (a proxy error page) */
     }
     if (result && result.ok) return result.value;
-    if (result && !result.ok) throw new Error(`[${result.error.code ?? 'internal'}] ${result.error.message}`);
-    throw new Error(res.status === 401 || res.status === 403 ? '[forbidden] Sign in to this oIDE server again (reload the page)' : `[unavailable] The oIDE server answered ${res.status}`);
+    if (result && !result.ok) throw new WebCallError(`[${result.error.code ?? 'internal'}] ${result.error.message}`, true);
+    throw new WebCallError(res.status === 401 || res.status === 403 ? '[forbidden] Sign in to this oIDE server again (reload the page)' : `[unavailable] The oIDE server answered ${res.status}`, false, res.status);
+  };
+
+  const voice = new VoiceQueue(call);
+  /**
+   * Before `voice.open`. A voice session lives as long as this tab's event stream, so the stream must be up; and the
+   * server lets the wake word listen in the tab used last, so it must have heard that this one got focus.
+   */
+  const readyForVoice = async () => {
+    if (state === 'connecting')
+      await new Promise<void>((resolve) => {
+        const go = () => {
+          clearTimeout(timer);
+          connecting.delete(go);
+          resolve();
+        };
+        const timer = setTimeout(go, CONNECT_MS);
+        connecting.add(go);
+      });
+    if (state !== 'live' && state !== 'resumed') throw connectionLost('There is no connection to the oIDE server. Try again when it is back.');
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([report, new Promise((r) => (timer = setTimeout(r, USE_REPORT_MS)))]);
+    clearTimeout(timer);
   };
 
   return {
@@ -198,6 +233,8 @@ export function createWebBridge(marker: WebMarker, opts: { fetch?: typeof fetch;
         openTab(location.href.split('#')[0] ?? location.href);
         return { ok: true } as never;
       }
+      if (isQueuedVoiceCommand(command)) return (await voice.send(command, input as { sessionId: string })) as never;
+      if (command === 'voice.open') await readyForVoice();
       const value = await call(command, input);
       if (command === 'shell.openExternal') openTab((input as { url: string }).url);
       if (command === 'shell.openLink' && (value as { opened?: boolean } | undefined)?.opened) openTab((input as { url: string }).url);
