@@ -4,7 +4,7 @@ title: The verification gate
 summary: When an agent submits, oIDE runs the project's accepted checks and an optional independent reviewer, sends failures back to the agent, and marks passing work Verified.
 areas: [checks, verification]
 screens: [review, settings]
-commands: [checks.forProject, checks.accept, checks.save, checks.run, checks.cancel, checks.output, checks.changed, verification.changed, verification.rerunLine, review.requestReview, review.reviewerState]
+commands: [checks.forProject, checks.accept, checks.save, settings.saveProjectSetup, checks.run, checks.cancel, checks.output, checks.changed, verification.changed, verification.rerunLine, review.requestReview, review.reviewerState]
 tools: [oide_invoke, agent_read, ui_open]
 stations: [checks, gate]
 guide: [worktrees-and-review.md]
@@ -33,6 +33,7 @@ Checks run on this computer, at most two runs at once. Each send-back is a norma
 - `checks.forProject`: the declared checks; accepted here or not.
 - `checks.accept`: accept the shown list; waits for the person's confirmation. Never accept commands they have not seen.
 - `checks.save`: write the project's checks list and accept it; confirmed by the person.
+- `settings.saveProjectSetup`: set the command that prepares each new worktree (for example npm install), or clear it with null; confirmed by the person. `checks.forProject` shows the current one under `setup`.
 - `checks.run` and `checks.cancel`: run the checks now on an agent's worktree (confirmed), or cancel.
 - `checks.output`: the end of one check's output.
 - `checks.changed` and `verification.changed`: did the worktree change since the last run or since Verified.

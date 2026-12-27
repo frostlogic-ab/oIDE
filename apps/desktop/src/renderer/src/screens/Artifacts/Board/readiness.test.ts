@@ -121,10 +121,14 @@ describe('readinessStations (autopilot.md › Setup)', () => {
         expect(s).toMatchObject({
           state: 'missing',
           text: 'No setup: checks run in worktrees without dependencies, so they may fail on main for no reason.',
-          action: { label: 'Open project checks…', do: { kind: 'checks' } },
+          action: { label: 'Set a setup command…', do: { kind: 'setup' } },
         });
-        expect(s.detail).toContain('.oide/config.json');
+        expect(s.detail).toMatch(/set a setup command/i);
       }
+      // Once the command is set, nothing is left to do.
+      const set = accepted({ kind: 'declared', command: 'npm install' });
+      expect(set.state).toBe('ready');
+      expect(set.action).toBeUndefined();
       expect(accepted({ kind: 'none', reason: 'opted-out' }).detail).toContain('installDependencies');
     });
 

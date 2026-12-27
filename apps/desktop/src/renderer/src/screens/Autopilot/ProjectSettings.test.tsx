@@ -215,6 +215,8 @@ describe("Autopilot inspector › a project's settings", () => {
     show('setup');
     expect((await within(part()).findByTestId('setup-line')).textContent).toContain('Worktrees install with `pnpm install` (from pnpm-lock.yaml)');
     expect(within(part()).getByRole('combobox', { name: 'Keep up to N ready worktrees' })).toBeTruthy();
+    fireEvent.click(within(part()).getByRole('button', { name: 'Set a setup command…' }));
+    expect(useRouter.getState().route).toEqual({ screen: 'settings', params: { section: 'projects', anchor: 'setup', projectId: PROJECT.id } });
   });
 
   it('Build: a preset saves for this project, and telemetry gets the stage and the setting only', async () => {
