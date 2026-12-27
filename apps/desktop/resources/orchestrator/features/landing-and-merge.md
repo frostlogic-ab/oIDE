@@ -4,7 +4,7 @@ title: Landing and merging work
 summary: How finished or Verified work reaches main: by hand, as a pull request oIDE opens, or merged into main by oIDE's local queue, with GitHub auto-merge and main CI watched.
 areas: [landing, git]
 screens: [review, settings]
-commands: [settings.get, settings.update, git.mergeLocal, git.predictMerge, git.askToResolve, git.openPr, git.pushToPr, git.prAvailable, git.autoMergeGuard, git.autoMergeOff, git.mainCi, landing.status, landing.pause, landing.retry, landing.revert]
+commands: [settings.get, settings.update, checks.accept, git.mergeLocal, git.predictMerge, git.askToResolve, git.openPr, git.pushToPr, git.prAvailable, git.autoMergeGuard, git.autoMergeOff, git.mainCi, landing.status, landing.pause, landing.retry, landing.revert]
 tools: [oide_invoke, agent_read, ui_open]
 stations: [landing, merge, main-ci]
 guide: [worktrees-and-review.md, screens/review.md]

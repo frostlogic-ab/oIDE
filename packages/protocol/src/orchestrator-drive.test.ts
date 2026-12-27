@@ -32,6 +32,7 @@ describe('drivePlanFor: where drive mode takes the window', () => {
       highlight: { kind: 'settings', section: 'orchestrator' },
     });
     expect(drivePlanFor('settings.saveProjectConfig', { projectId: 'prj-1' })).toMatchObject({ route: { to: 'settings', section: 'projects', anchor: 'project', projectId: 'prj-1' } });
+    expect(drivePlanFor('settings.saveProjectSetup', { projectId: 'prj-1', setup: 'npm ci' })).toMatchObject({ route: { to: 'settings', section: 'projects', anchor: 'setup', projectId: 'prj-1' } });
   });
 
   it("accepting or saving a project's checks opens that project's Checks block", () => {

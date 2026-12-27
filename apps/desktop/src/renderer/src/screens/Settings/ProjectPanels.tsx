@@ -4,7 +4,7 @@
  * Checks, Autopilot, Landing, Designs and Branches and worktrees sit in the body, collapsed by default. See
  * docs/wiki/pages/screen-settings.md.
  */
-import { useCallback, useId, useLayoutEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useState } from 'react';
 import { create } from 'zustand';
 import { landingModeOf, type Project, type Settings } from '@oide/protocol';
 import { Icon, Tooltip, cn } from '@oide/ui';
@@ -23,6 +23,7 @@ import { ProjectLeftovers } from './ProjectLeftovers';
 import { ProjectGateBatch } from './ProjectGateBatch';
 import { ProjectLanding } from './ProjectLanding';
 import { ProjectReadyWorktrees } from './ProjectReadyWorktrees';
+import { ProjectSetupCommandField } from './ProjectSetupCommandField';
 import { ProjectDesignRules } from './ProjectDesignRules';
 import { GroupHeading, Rd, inp, outlineBtn } from './ui';
 
@@ -69,6 +70,7 @@ export const useProjectPanels = create<{
 const PROJECT_ANCHORS: ReadonlySet<SettingsAnchor> = new Set([
   'project',
   'checks',
+  'setup',
   'landing',
   'keep-both',
   'leftovers',
@@ -242,12 +244,14 @@ function ProjectPanel({
   const checks = useProjectChecks(p.id, p.trusted);
   const [rulesUnreadable, setRulesUnreadable] = useState(false);
   const hold = useLanding((s) => s.status.projects.find((x) => x.projectId === p.id)?.holding);
-  const onDirtyChange = useCallback((d: boolean) => onDirty(p.id, d), [onDirty, p.id]);
+  const [checksDirty, setChecksDirty] = useState(false);
+  const [setupDirty, setSetupDirty] = useState(false);
+  useEffect(() => onDirty(p.id, checksDirty || setupDirty), [onDirty, p.id, checksDirty, setupDirty]);
 
   const toggle = () => {
-    // Unsaved check edits keep the panel open: closing it would hide them.
+    // Unsaved edits of the checks or the setup command keep the panel open: closing it would hide them.
     if (expanded && dirty) {
-      toast(`Save or discard the check edits in ${p.name} first`, 'info');
+      toast(`Save or discard the edits in ${p.name} first`, 'info');
       return;
     }
     onExpanded(!expanded);
@@ -393,12 +397,14 @@ function ProjectPanel({
             ))}
           </div>
         )}
+        {!p.trusted && <ProjectSetupCommandField project={p} checks={checks} onDirtyChange={setSetupDirty} />}
         {p.trusted && (
           <>
             <div id={settingsAnchorId('checks', p.id)} tabIndex={-1} className="outline-none scroll-mt-4">
-              <ProjectChecksEditor project={p} checks={checks} onDirtyChange={onDirtyChange} />
+              <ProjectChecksEditor project={p} checks={checks} onDirtyChange={setChecksDirty} />
               {settings && <ProjectGateBatch project={p} settings={settings} />}
             </div>
+            <ProjectSetupCommandField project={p} checks={checks} onDirtyChange={setSetupDirty} />
             {settings && (
               <section aria-labelledby={autopilotId}>
                 <GroupHeading id={autopilotId}>Autopilot</GroupHeading>

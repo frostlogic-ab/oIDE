@@ -210,6 +210,7 @@ export function drivePlanFor(command: string, input: unknown): DrivePlan | undef
     const projectId = str(i.projectId);
     return projectId ? settingsPlan('projects', 'checks', projectId) : settingsPlan('projects');
   }
+  if (command === 'settings.saveProjectSetup') return settingsPlan('projects', 'setup', str(i.projectId));
   if (command === 'settings.saveProjectPermissions') return settingsPlan('perms');
   if (command === 'settings.saveTechnique' || command === 'settings.deleteTechnique') return settingsPlan('tech');
   if (command === 'settings.saveCustomModel' || command === 'settings.deleteCustomModel' || command === 'settings.testCustomModel') return settingsPlan('models');

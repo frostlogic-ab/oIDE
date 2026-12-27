@@ -297,6 +297,11 @@ export const SOURCE_CONTROL_EVENTS = {
       builders: CountBucket,
     }),
   }),
+  project_setup_saved: def({
+    from: 'main',
+    question: 'Do people set the command that prepares new worktrees in Settings, or clear it? Never the command or the project.',
+    props: z.object({ action: z.enum(['set', 'cleared']) }),
+  }),
   checks_suggestion_added: def({
     from: 'renderer',
     question: "Do people take the checks oIDE suggests from a project's scripts, one at a time or all at once, and is it how a project gets its first checks? Never a check's name or command.",

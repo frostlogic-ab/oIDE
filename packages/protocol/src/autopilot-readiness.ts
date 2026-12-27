@@ -155,6 +155,7 @@ export type ReadinessAction =
   | { kind: 'roles' }
   | { kind: 'card'; cardId: string }
   | { kind: 'checks' }
+  | { kind: 'setup' }
   | { kind: 'accept-checks'; hash: string }
   | { kind: 'gate' }
   | { kind: 'human-paths' }
@@ -548,9 +549,9 @@ function acceptedChecksStation(checks: ChecksInfo): Station {
     text: 'No setup: checks run in worktrees without dependencies, so they may fail on main for no reason.',
     detail:
       setup.reason === 'opted-out'
-        ? 'This project turned the lockfile install off ("installDependencies": false). Set "setup" in .oide/config.json.'
-        : 'Set "setup" in .oide/config.json, or commit a lockfile (pnpm, npm, Yarn or Bun).',
-    action: { label: 'Open project checks…', do: { kind: 'checks' } },
+        ? 'This project turned the lockfile install off ("installDependencies": false in .oide/config.json). Set a setup command instead.'
+        : 'Set a setup command, for example npm install, or commit a lockfile (pnpm, npm, Yarn or Bun).',
+    action: { label: 'Set a setup command…', do: { kind: 'setup' } },
   };
 }
 

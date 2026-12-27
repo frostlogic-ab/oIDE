@@ -613,8 +613,13 @@ oIDE runs the commands in a project's `.oide/checks.json` in an agent's worktree
   removed, and on quit.
 - Check output is untrusted text: stored as a file under `<userData>/check-output/<agentId>/`, rendered
   as plain text only, deleted with the agent, never logged or sent in telemetry.
+- <a id="setup-command"></a>Saving a setup command from Settings › Projects (`settings.saveProjectSetup`, `handlers/settings.ts`) needs a
+  trusted project and, for a new command, a native confirmation in main that shows all of it (`safeDialogText`, not
+  shortened): it runs in every new worktree with the person's rights, so a compromised renderer cannot set one on its own.
+  Trust and the file are checked again after the dialog. Clearing it asks nothing. One line, at most 2000 characters. The
+  orchestrator reaches it only through its countdown (`CONFIRM_COMMANDS`).
 - Same exposure as `.oide/setup`: setup runs from the main checkout of a trusted project with no
-  per-machine acceptance. Measured checks do not change that; they add the acceptance for themselves
+  per-machine acceptance (a command that arrives with a pull is not confirmed). Measured checks do not change that; they add the acceptance for themselves
   only.
 - What a check command calls (a `package.json` script, a `Makefile`) comes from the worktree, so an
   agent's own changes can run when the checks do. That is what a check measures, and the diff is what
