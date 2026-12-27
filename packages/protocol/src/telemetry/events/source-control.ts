@@ -11,12 +11,14 @@ export const SOURCE_CONTROL_EVENTS = {
   agent_merged: def({
     from: 'main',
     question:
-      'How often does agent work get merged locally, and how often does it conflict? How often were uncommitted main-checkout files in the way (stashed, and put back or kept in the stash)? How long does Merge keep the person waiting?',
+      'How often does agent work get merged locally, and how often does it conflict? How often were uncommitted main-checkout files in the way (stashed, and put back or kept in the stash)? How long does Merge keep the person waiting? How often do people merge work that is not Verified?',
     props: z.object({
       result: z.enum(['merged', 'conflicts']),
       local_changes: z.enum(['none', 'stashed_restored', 'stashed_kept']).optional(),
       /** From the click's IPC call to Merge's answer (commit of leftovers, merge, archive; never the worktree delete). */
       duration_ms: Ms.optional(),
+      /** What the verification gate last said about the work (`none`: it never looked at it); absent when main has not reported the agent since it started. */
+      gate: z.enum(['verified', 'not_verified', 'none']).optional(),
     }),
   }),
   merge_conflict_predicted: def({

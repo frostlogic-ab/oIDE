@@ -23,7 +23,9 @@ agent revises and submits again. Unsent comments can be deleted.
   it in your browser. With an existing PR the button reads "View pull request #n". It is disabled,
   with the reason, when `gh` is not installed or not signed in.
 - **Merge worktree into main locally** first predicts whether the merge would conflict (with
-  `git merge-tree`, nothing is touched) and lists any uncommitted files in the main checkout. If it
+  `git merge-tree`, nothing is touched) and lists any uncommitted files in the main checkout. When the
+  project has checks and the work is not Verified, it says why ("Its checks failed") and the button reads
+  **Merge anyway**. If it
   merges cleanly, Merge commits any uncommitted changes in the worktree on the agent's behalf, then
   runs `git merge --no-ff`. If it would conflict, the dialog names the files and its main action is
   **Ask agent to resolve**: oIDE sends the agent a message (marked "Sent by oIDE" in the transcript)

@@ -3,6 +3,7 @@ import { Badge, Button, Dialog, Icon } from '@oide/ui';
 import { formatDuration, plural } from '../../lib/format';
 import { fileList, freshnessText } from '../../stores/mergePrediction';
 import { useNow } from '../Wall/actions';
+import { mergeGate, type MergeGateFacts } from './verification';
 
 export interface MergeDialogState {
   step: 'confirm' | 'busy' | 'conflicts' | 'asking';
@@ -25,6 +26,8 @@ export interface MergeDialogProps {
   sensitiveFiles: Array<{ path: string; reason: string }>;
   /** The work touches paths that always need a person (ADR 0035), whatever the gate said. */
   needsPerson?: NeedsPerson;
+  /** What the gate and the checks say about the work: anything but Verified warns, and Merge reads Merge anyway. */
+  gate: MergeGateFacts;
   onClose(): void;
   onMerge(): void;
   onAsk(from: 'prediction' | 'merge'): void;
@@ -35,9 +38,10 @@ export interface MergeDialogProps {
  * "Merge into main?": predicts first (git merge-tree, no checkout touched). When the merge would
  * conflict, the primary action is "Ask agent to resolve" and "Merge anyway" is secondary; when
  * the real merge stops on conflicts (prediction missed them or could not run), the result offers
- * the same action. Merging never happens on its own: the user clicks Merge again.
+ * the same action. Work that is not Verified warns too, unless the merge would conflict (then nothing
+ * lands anyway). Merging never happens on its own: the user clicks Merge again.
  */
-export function MergeDialog({ state, agentTitle, branch, target, prediction, predicting, resolving, sensitiveFiles, needsPerson, onClose, onMerge, onAsk, onHandOff }: MergeDialogProps) {
+export function MergeDialog({ state, agentTitle, branch, target, prediction, predicting, resolving, sensitiveFiles, needsPerson, gate, onClose, onMerge, onAsk, onHandOff }: MergeDialogProps) {
   const step = state?.step;
   const busy = step === 'busy' || step === 'asking';
   const isResult = step === 'conflicts' || (step === 'asking' && state?.from === 'merge');
@@ -48,13 +52,14 @@ export function MergeDialog({ state, agentTitle, branch, target, prediction, pre
   // The note above the buttons names the agent.
   const askLabel = step === 'asking' ? 'Sending…' : 'Ask agent to resolve';
   const sha = prediction?.target?.sha.slice(0, 7);
+  const gateNote = isResult || predicted ? undefined : mergeGate(gate);
 
   let description: string;
   if (isResult) description = `Nothing changed in ${target}: oIDE aborted the merge.`;
   else if (!prediction && predicting) description = `Checking whether ${branch} merges cleanly into ${target}…`;
   else if (predicted) description = `Merging will conflict in ${plural(predicted.files.length, 'file')}: ${fileList(predicted.files)}.`;
-  else if (prediction?.status === 'clean') description = `Runs git merge --no-ff ${branch} in the main checkout. It merges cleanly into ${target}${sha ? ` @ ${sha}` : ''}.`;
-  else description = `Runs git merge --no-ff ${branch} in the main checkout. It stops on conflicts and leaves ${target} as it was.`;
+  else if (prediction?.status === 'clean') description = `Puts this work into ${target} on this computer. It merges cleanly.`;
+  else description = `Puts this work into ${target} on this computer. If it conflicts, the merge stops and ${target} stays as it was.`;
 
   const askNote = canAsk
     ? `oIDE sends ${agentTitle} the conflicts as a message, to resolve in its own worktree. Merge again once it submits for review.`
@@ -103,13 +108,14 @@ export function MergeDialog({ state, agentTitle, branch, target, prediction, pre
               Cancel
             </Button>
             <Button variant="primary" size={32} disabled={busy} onClick={onMerge}>
-              {step === 'busy' ? 'Merging…' : 'Merge'}
+              {step === 'busy' ? 'Merging…' : gateNote?.warn ? 'Merge anyway' : 'Merge'}
             </Button>
           </>
         )
       }
     >
       <div className="flex flex-col gap-2.5 wrap-anywhere">
+        {gateNote && <GateNote {...gateNote} target={target} />}
         {!isResult && needsPerson && needsPerson.count > 0 && <NeedsPersonNote info={needsPerson} />}
         {!isResult && sensitiveFiles.length > 0 && <SensitiveWarning files={sensitiveFiles} />}
         {!isResult && <MainDirtyNote files={prediction?.mainDirty} />}
@@ -124,8 +130,31 @@ export function MergeDialog({ state, agentTitle, branch, target, prediction, pre
             )}
           </>
         )}
+        {!isResult && !predicted && (
+          <span className="text-[11.5px] text-ink-3 leading-normal">
+            Runs <code className="font-mono">git merge --no-ff {branch}</code> in the main checkout{sha ? `, on ${target === sha ? sha : `${target} @ ${sha}`}` : ''}.
+          </span>
+        )}
       </div>
     </Dialog>
+  );
+}
+
+/** The work is not Verified (amber), or there are no checks that could say (neutral). */
+function GateNote({ warn, text, target }: { warn: boolean; text: string; target: string }) {
+  if (!warn)
+    return (
+      <span role="note" aria-label="Checks" className="text-[12.5px] text-ink-3 leading-normal">
+        {text}.
+      </span>
+    );
+  return (
+    <div role="note" aria-label="Not verified" className="flex gap-2 items-start p-2.5 rounded-md border border-warn-line bg-warn-bg text-[12.5px] leading-normal text-ink-2">
+      <Icon name="warning" size={16} className="text-warn mt-px shrink-0" />
+      <span>
+        <span className="font-semibold text-warn">{text}.</span> You can still merge it, but it may break {target}.
+      </span>
+    </div>
   );
 }
 
