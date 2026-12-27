@@ -9,7 +9,7 @@ which did the shared parts (`@oide/ui`); each screen's own layout is its own car
 | Question | Class variant | In code | Decides |
 | --- | --- | --- | --- |
 | Is the window narrower than 700px? | `phone:` | `usePhone()` (`renderer/src/lib/phone.ts`), `isPhone()` | size and layout |
-| Is the main pointer a finger (`pointer: coarse`)? | `touch:` | `isTouch()` | hit areas, press handling |
+| Is the main pointer a finger (`pointer: coarse`)? | `touch:` | `useTouch()` (`renderer/src/lib/phone.ts`), `isTouch()` | hit areas, press handling |
 
 Do not mix them up: a tablet has a finger and a wide window, a narrow desktop window has a mouse. The variants are in
 `packages/ui/src/tokens.css`, the same queries for code in `packages/ui/src/touch.ts` (`test/phone-rules.test.ts` keeps

@@ -20,7 +20,7 @@ const STOP_MS = 20_000;
 const OUTPUT_TAIL = 4_000;
 
 /** An iPhone 14's window, in Chromium: `(pointer: coarse)`, touch events and the page's own viewport tag. */
-const PHONE = { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true };
+export const PHONE = { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true };
 
 export interface LaunchedWebApp {
   /** The tab. `restart` replaces it, so read it from here each time. */

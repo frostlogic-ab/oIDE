@@ -108,11 +108,11 @@ each in its own helper process, so a crash of the native engine never stops the 
 
 ## The microphone
 
-The person holds or taps the shortcut or the orchestrator button, or says "Hey oIDE", as on the desktop; the browser records and
+The person holds or taps the shortcut, holds the orchestrator button, presses the [microphone button](voice-in.md#the-microphone-button) (a phone has no shortcut), or says "Hey oIDE", as on the desktop; the browser records and
 the server turns it into text. How it works, and what happens on a bad connection: [voice in › Web mode](voice-in.md#web-mode).
 
 - **It needs HTTPS or localhost.** Browsers give no microphone to any other page. On `http://my-server:8080` a press and Settings
-  say "The browser allows the microphone only over HTTPS or on localhost."; typing and spoken replies still work. Put a
+  say "The browser allows the microphone only over HTTPS or on localhost. Open oIDE at an https:// address to talk to it."; typing and spoken replies still work. Put a
   proxy with a certificate in front of `web`, or reach it as localhost through an SSH tunnel (`ssh -L 8080:localhost:8080
   my-server`). Steps: [the guide](../../site/guide/run-on-a-server.md#use-the-microphone-https).
 - **Permission** is the browser's own, per site. A refused one is changed in the browser's site settings.
@@ -208,7 +208,9 @@ conversation after a restart, and no console errors.
 
 `web-voice.spec.ts` covers [the microphone](#the-microphone), with a recorded request as Chromium's fake microphone: held and
 tapped, by button and shortcut, Esc, a tab closed while it listens, two tabs with the wake word on, and a plain HTTP address
-(a made-up host name mapped to loopback), where a cloud voice's key field shows its warning, and a cloud voice without a key.
+(a made-up host name mapped to loopback), where a cloud voice's key field shows its warning, and a cloud voice without a key. With a phone's window (390 × 844, touch) it covers the microphone button: in view on
+every screen down to 360 px, a tap ended by a pause, Send or a second tap, Cancel also while the microphone opens, the page hidden,
+the chat's button, a refused permission, plain HTTP, and the orchestrator off.
 
 ## The cloud voice
 

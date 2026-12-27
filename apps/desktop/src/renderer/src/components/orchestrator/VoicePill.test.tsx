@@ -6,6 +6,8 @@ import { installFallbackBridge } from '../../lib/bridge';
 import { ORCHESTRATOR_UI, watchPersonInput } from '../../lib/drive';
 import { useVoiceIn, voiceIn, VoiceInController, type VoiceInView } from '../../lib/voice/voiceIn';
 import type { MicrophoneStream } from '../../lib/voice/microphone';
+import { useOrchestrator } from '../../stores/orchestrator';
+import { useRouter } from '../../stores/router';
 import { useSettings } from '../../stores/settings';
 import { lastWords, NOTICE_MS, spokenTime, VoicePill, VoicePillHost } from './VoicePill';
 
@@ -13,7 +15,7 @@ import { lastWords, NOTICE_MS, spokenTime, VoicePill, VoicePillHost } from './Vo
 
 const MODEL: VoiceModelStatus = { model: 'whisper-base', label: 'Whisper base', bytes: 160_609_290, installed: true };
 const DOWNLOADING: VoiceModelStatus = { ...MODEL, installed: false, download: { received: 50, total: 100 } };
-const IDLE: VoiceInView = { state: 'idle', opening: false, partial: '', pressSends: false, spoken: 0, notices: [], last: null, level: 0, model: MODEL, needsModel: false, declined: false, waiting: false, error: null, micNotice: null };
+const IDLE: VoiceInView = { state: 'idle', opening: false, pressed: false, partial: '', pressSends: false, spoken: 0, notices: [], last: null, level: 0, model: MODEL, needsModel: false, declined: false, waiting: false, error: null, micNotice: null };
 const nothing = () => undefined;
 
 /** The window is a browser tab of the web server. */
@@ -34,7 +36,7 @@ class FakeAudio {
 
 function Pill() {
   const view = useVoiceIn();
-  return <VoicePill view={view} shortcut="Ctrl Space" onDownload={nothing} onCancelDownload={nothing} onDismiss={nothing} onDismissError={nothing} />;
+  return <VoicePill view={view} shortcut="Ctrl Space" onDownload={nothing} onCancelDownload={nothing} onDismiss={nothing} onDismissError={nothing} onSend={nothing} onCancel={nothing} onSettings={nothing} />;
 }
 
 beforeEach(() => {
@@ -140,7 +142,7 @@ describe('VoicePill while the orchestrator drives', () => {
 
 const NOTICE = "USB microphone isn't connected. Listening with Headset instead.";
 const show = (view: Partial<VoiceInView>) => {
-  render(<VoicePill view={{ ...useVoiceIn.getState(), micNotice: NOTICE, ...view }} shortcut="Ctrl Space" onDownload={nothing} onCancelDownload={nothing} onDismiss={nothing} onDismissError={nothing} />);
+  render(<VoicePill view={{ ...useVoiceIn.getState(), micNotice: NOTICE, ...view }} shortcut="Ctrl Space" onDownload={nothing} onCancelDownload={nothing} onDismiss={nothing} onDismissError={nothing} onSend={nothing} onCancel={nothing} onSettings={nothing} />);
 };
 
 describe('VoicePill: another microphone listens', () => {
@@ -163,7 +165,7 @@ describe('VoicePill: another microphone listens', () => {
 describe('VoicePill in web mode', () => {
   it('the speech model offer says that speech is turned into text on the server and is not stored', () => {
     const offer = (web: boolean) => {
-      render(<VoicePill view={{ ...IDLE, needsModel: true }} web={web} shortcut="Ctrl Space" onDownload={nothing} onCancelDownload={nothing} onDismiss={nothing} onDismissError={nothing} />);
+      render(<VoicePill view={{ ...IDLE, needsModel: true }} web={web} shortcut="Ctrl Space" onDownload={nothing} onCancelDownload={nothing} onDismiss={nothing} onDismissError={nothing} onSend={nothing} onCancel={nothing} onSettings={nothing} />);
       const text = screen.getByRole('dialog', { name: 'Download the speech model' }).textContent!;
       cleanup();
       return text;
@@ -206,6 +208,70 @@ describe('VoicePill: a long message', () => {
     show({ state: 'listening', notices: ['gap'], partial: 'and then' });
     expect(screen.getByText(VOICE_NOTICE_LINES.gap)).toBeTruthy();
     expect(screen.getByText('and then')).toBeTruthy();
+  });
+});
+
+describe('VoicePill: its buttons', () => {
+  const pill = (view: Partial<VoiceInView>, props: Partial<Parameters<typeof VoicePill>[0]> = {}) => {
+    const on = { onSend: vi.fn(), onCancel: vi.fn(), onSettings: vi.fn(), onDismissError: vi.fn() };
+    const { container } = render(<VoicePill view={{ ...IDLE, ...view }} shortcut="Ctrl Space" onDownload={nothing} onCancelDownload={nothing} onDismiss={nothing} {...on} {...props} />);
+    return { ...on, text: container.textContent };
+  };
+  const names = () => screen.queryAllByRole('button').map((b) => b.textContent);
+
+  it('Send and Cancel while it listens, only Cancel while it opens or works it out', () => {
+    const on = pill({ state: 'listening', pressed: true });
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    expect(on.onSend).toHaveBeenCalledTimes(1);
+    expect(on.onCancel).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(on.onCancel).toHaveBeenCalledTimes(1);
+    // The spoken line is without them, or a screen reader would read them with every word.
+    expect(screen.getByRole('status').querySelector('button')).toBeNull();
+    for (const view of [{ opening: true, pressed: true }, { state: 'transcribing', pressed: true }] as const) {
+      cleanup();
+      pill(view);
+      expect(names()).toEqual(['Cancel']);
+    }
+    // The wake word's request ends at its pause: these could not act on it.
+    cleanup();
+    pill({ state: 'listening' });
+    expect(names()).toEqual([]);
+  });
+
+  it('shows the level while it listens', () => {
+    pill({ state: 'listening', pressed: true, level: 0.2 });
+    expect((screen.getByTestId('voice-level').firstElementChild as HTMLElement).style.height).toBe('50%');
+  });
+
+  it('names no key on a touch device', () => {
+    const states: Array<Partial<VoiceInView>> = [
+      { opening: true, pressed: true },
+      { state: 'listening', pressed: true },
+      { state: 'listening', pressed: true, pressSends: true },
+      { state: 'transcribing', pressed: true },
+      { state: 'spotting' },
+      ...Object.values(VOICE_PRESS_LINES).map((error) => ({ error })),
+    ];
+    for (const view of states) {
+      expect(pill(view, { touch: true }).text).not.toMatch(/Esc|Ctrl|the key/);
+      cleanup();
+    }
+    expect(pill({ state: 'listening', pressed: true }).text).toContain('Esc cancels · Ctrl Space');
+  });
+
+  it('a missing switch or model leads to Settings, the other reasons do not', () => {
+    for (const reason of ['off', 'needs-model', 'not-set-up'] as const) {
+      const on = pill({ error: VOICE_PRESS_LINES[reason] });
+      fireEvent.click(screen.getByRole('button', { name: 'Open Settings' }));
+      expect(on.onSettings).toHaveBeenCalledTimes(1);
+      cleanup();
+    }
+    for (const reason of ['mic-blocked', 'mic-needs-https', 'no-mic', 'failed'] as const) {
+      pill({ error: VOICE_PRESS_LINES[reason] });
+      expect(names()).toEqual(['Dismiss']);
+      cleanup();
+    }
   });
 });
 
@@ -279,5 +345,34 @@ describe('VoicePillHost', () => {
     expect(screen.queryByRole('alert')).toBeNull();
     act(() => useVoiceIn.setState({ error: VOICE_PRESS_LINES.off }));
     expect(screen.getByRole('alert').textContent).toContain(VOICE_PRESS_LINES.off);
+  });
+
+  it('Open Settings goes to the orchestrator section and takes the line and the open panel away', async () => {
+    await host({ enabled: false });
+    useOrchestrator.setState({ panel: 'open' });
+    act(() => useVoiceIn.setState({ error: VOICE_PRESS_LINES.off }));
+    fireEvent.click(screen.getByRole('button', { name: 'Open Settings' }));
+    expect(useRouter.getState().route).toEqual({ screen: 'settings', params: { section: 'orchestrator' } });
+    expect(useOrchestrator.getState().panel).toBe('closed');
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it.each([true, false])('a hidden page ends the session on a touch device only (touch: %s)', async (touch) => {
+    vi.stubGlobal('matchMedia', () => ({ matches: touch, addEventListener: nothing, removeEventListener: nothing }));
+    const visible = vi.spyOn(document, 'visibilityState', 'get');
+    try {
+      await host({ enabled: true });
+      const leave = vi.spyOn(voiceIn!, 'leave');
+      const back = vi.spyOn(voiceIn!, 'comeBack');
+      visible.mockReturnValue('hidden');
+      document.dispatchEvent(new Event('visibilitychange'));
+      expect(leave).toHaveBeenCalledTimes(touch ? 1 : 0);
+      visible.mockReturnValue('visible');
+      document.dispatchEvent(new Event('visibilitychange'));
+      expect(back).toHaveBeenCalledTimes(1);
+    } finally {
+      visible.mockRestore();
+      vi.unstubAllGlobals();
+    }
   });
 });
