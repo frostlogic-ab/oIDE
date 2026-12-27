@@ -154,6 +154,14 @@ describe('Settings screen', () => {
     expect(useRouter.getState().route).toEqual({ screen: 'settings', params: { section: 'agents' } });
   });
 
+  it('opens on the "Max agents running at once" row (Change the limit, on the Line and on a queued tile)', async () => {
+    Element.prototype.scrollIntoView = () => undefined;
+    act(() => useRouter.setState({ route: { screen: 'settings', params: { section: 'agents', anchor: 'max-running' } }, back: [], forward: [] }));
+    render(<SettingsScreen />);
+    await waitFor(() => expect(document.activeElement?.id).toBe('settings-max-running'));
+    expect(within(document.activeElement as HTMLElement).getByRole('spinbutton', { name: 'Max agents running at once' })).toBeTruthy();
+  });
+
   it('Permissions opens on the project the route names (Human paths, Edit)', async () => {
     Element.prototype.scrollIntoView = () => undefined;
     useProjects.setState({

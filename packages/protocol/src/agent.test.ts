@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AGENT_TITLE_MAX, AgentSpec, ATTACHMENT_LIMITS, isArtifactConversation, takesRunningSlot, MESSAGE_ARTIFACT_LIMIT, AgentSummary, answeredQuestionInput, artifactConversationCapMessage, MAX_LIVE_ARTIFACT_CONVERSATIONS, askedQuestions, cleanAgentTitle, GateProducedBy, gateProducedByLine, repairAgentSummary, shortCliVersion } from './agent.js';
+import { AGENT_TITLE_MAX, AgentSpec, AgentStatus, holdsRunningSlot, ATTACHMENT_LIMITS, isArtifactConversation, takesRunningSlot, MESSAGE_ARTIFACT_LIMIT, AgentSummary, answeredQuestionInput, artifactConversationCapMessage, MAX_LIVE_ARTIFACT_CONVERSATIONS, askedQuestions, cleanAgentTitle, GateProducedBy, gateProducedByLine, repairAgentSummary, shortCliVersion } from './agent.js';
 import { Commands, Events } from './ipc.js';
 
 const base = { id: 'a1', projectId: 'p1', title: 'T', status: 'running', mode: 'auto', model: 'opus', createdAt: 1, updatedAt: 2 };
@@ -214,6 +214,14 @@ describe('video export agents (ADR 0052)', () => {
     const spec = AgentSpec.parse({ projectId: 'p1', title: 'Video', goal: 'Make it', workIn: 'artifact-folder', artifactId: 'art-1', purpose: 'video-export', strategy: { kind: 'single', lead: { model: 'sonnet' } } });
     expect(takesRunningSlot(spec)).toBe(true);
     expect(takesRunningSlot({ ...spec, purpose: undefined })).toBe(false);
+  });
+
+  it('holdsRunningSlot: starting, running and needs-permission hold a slot, unless the agent takes none', () => {
+    const holding = AgentStatus.options.filter((status) => holdsRunningSlot({ status }));
+    expect(new Set(holding)).toEqual(new Set(['starting', 'running', 'needs-permission']));
+    expect(holdsRunningSlot({ status: 'running', workIn: 'artifact-folder' })).toBe(false);
+    expect(holdsRunningSlot({ status: 'running', workIn: 'artifact-folder', purpose: 'video-export' })).toBe(true);
+    expect(holdsRunningSlot({ status: 'running', kind: 'orchestrator' })).toBe(false);
   });
 
   it('is not one of its design’s conversations; purpose and videoExport are on the summary', () => {

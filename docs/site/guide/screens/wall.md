@@ -36,7 +36,7 @@ The body depends on the state:
 | Waiting on a job | The agent's last message; a command it started still runs in the background | Inline reply box |
 | Ready for review | The agent's summary and diff stat | **Review diff**, **Open PR** (when `gh` is set up) |
 | Ready for review (artifact agent) | What it changed and, for an artifact stored in the repository, how many files are uncommitted | **Open artifact**, **Commit** (only the artifact's folder), Archive |
-| Queued | "Waiting for a free slot" | Open |
+| Queued | "Waiting for a free slot", and a link to the limit in Settings > Agents | Open |
 | Rate limited | The reset time; oIDE does not retry on its own | Resume (manual) |
 | Error | The exit code and the last error line | Resume (restarts the session with `--resume`) |
 
@@ -52,7 +52,8 @@ red with "/compact suggested" at the compact level (both in Settings > Agents). 
 
 One short row per agent, in five columns by the step its work is in: **Queued**, **Working**, **Checking**, **Ready to
 merge** and **Landed today**. About thirty agents fit on one screen, and the counts show where work piles up. In
-Working, what needs you comes first.
+Working, what needs you comes first. While agents are queued, that column says how many run out of how many may, with a
+link to change the limit.
 
 Point at a row, or move to it with the keyboard, to read its status and what the agent does or asks. Click it to open
 Focus; right-click it for the same menu as a tile. The Projects sidebar works as it does on
