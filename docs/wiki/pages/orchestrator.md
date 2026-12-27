@@ -44,6 +44,7 @@ no slot, launch, attention): [agent-supervisor](agent-supervisor.md#the-orchestr
   idle, and a turn that runs long while words wait gets one nudge: [A dispatcher, not a worker](#a-dispatcher-not-a-worker).
 - **Its session is renewed by itself** when its context is large or its cache cold, between two turns; the agent and the
   thread stay: [Renewing the session](#renewing-the-session-mainservicesorchestrator-contextts).
+- **Another CLI, model or effort** in Settings takes effect by itself: [below](#another-model-effort-or-cli).
 - **`stop()`** ends its CLI; the session stays resumable and the next `start()` resumes it.
 - **When its CLI exits** on its own (not stopped or paused, not a rate limit: hard rule 6), it is resumed after 2 s,
   and its next message starts with `ORCHESTRATOR_RESTART_NOTE` (then [what changed](#what-changed-since-its-last-message-mainservicesorchestrator-live-statets)). At most `RESTART_LIMIT` (3) times in 10 minutes; then
@@ -74,6 +75,29 @@ Tests (fake CLI): `apps/desktop/src/main/services/orchestrator.test.ts` (startin
 toward Max running while an agent it starts does; text sent mid-turn arrives in the next turn; "stop"; the session
 resumes after a restart; stop then start resumes; the nudge; the recorded background subagent run) and
 `main/handlers/orchestrator.test.ts`.
+
+### Another model, effort or CLI
+
+Settings › Orchestrator › CLI, Model and Effort apply without a restart of oIDE. `settingsChanged` (every settings save) and
+`start()` compare them with the agent it has (`supervisor.spec`), so a choice made while it was off counts too.
+
+- **Model or effort**: `supervisor.setModel` on the same agent and session. Idle, Claude Code starts again at once
+  with the new flags (no crash, no restart note); in a turn, when the turn ends. Words sent meanwhile go to the new
+  process. Background subagents its turn left are waited for, as with Bypass. Codex and Antigravity switch the live session. Only
+  Claude Code takes the effort. The stored spec follows (`model-changed` in `AgentsService.onEvent`).
+- **Another CLI**, or a model `setModel` refuses (back to Codex's or Antigravity's default, a custom model): a new agent
+  takes over (`replace`). Never in a turn: it waits until the turn ends. Background work the old one left is waited
+  for only until the person asks something: that request is for the new CLI, so the old one ends then. One paused in
+  Focus is replaced after it is resumed.
+- **Order**: the new agent is started first and says it is ready, then the old one is stopped (not archived). The person's words that wait stay in the service (`waiting` in the panel) until the new CLI
+  is idle, and go out after [the handover note](#the-handover-note). The panel's [thread](#one-continuous-thread)
+  joins every orchestrator agent, so earlier messages stay.
+- **When the new CLI cannot start** the state is `error` with the reason and `stopKind`, as for any start, and the words
+  still wait. Start again tries once more; another choice in Settings tries that one by itself. Words the old CLI was sent but never got (its launch
+  had failed) move to the new agent as well (`undelivered`).
+- **Telemetry**: `orchestrator_agent_changed`; a new agent also sends `orchestrator_started`.
+
+Tests: "another model, effort or CLI" in `orchestrator.test.ts`.
 
 ## A dispatcher, not a worker
 
@@ -1346,7 +1370,7 @@ On a real CLI: cases 17 to 20 of the [manual eval](#manual-eval).
 
 What a fresh session has to know so that "yes, do that" still works. oIDE writes the note itself from what it has in
 structured form: no model call, and the same on every CLI. It goes first in the first message of a
-[renewed session](#renewing-the-session-mainservicesorchestrator-contextts). `orchestratorHandover(input)` (`packages/protocol/src/orchestrator-handover.ts`)
+[renewed session](#renewing-the-session-mainservicesorchestrator-contextts), and of the agent that takes over after [another CLI](#another-model-effort-or-cli) was picked. `orchestratorHandover(input)` (`packages/protocol/src/orchestrator-handover.ts`)
 is a pure function; `OrchestratorHandoverService.note()` (`main/services/orchestrator-handover.ts`) gathers its input.
 `renewed(agentId)` marks the note as due (in `ui_state`, `orchestrator-handover`, so also after oIDE restarts), and
 `pending(agentId)` gives it with a `sent()` that ends that.
@@ -1487,6 +1511,11 @@ Running counts (`onWall` in `stores/agents.ts`). It is reached only here and in 
   setup offer waits until it is gone (both would push the text box out of the panel).
 - **The text box** sends with `orchestrator.send { source: 'text' }`; when it is off or stopped, the message starts it (its
   placeholder says so).
+- **A half-written message** stays when the panel closes, is pinned or unpinned, and on every screen: the draft is in
+  `stores/orchestrator.ts` (`draft`), shared by the popover and the sidebar. Opened again, the box shows the start of the
+  text with the cursor at its end. Only a message that was sent leaves it (`sendDraft`): a failed send keeps it, words
+  typed after it while it was on its way stay, and a panel opened again meanwhile cannot send it twice. It is in the
+  window's memory only (a reload or restart drops it), never in settings, logs or telemetry.
 - **Stop** (and Esc twice within a second, `ESC_TWICE_MS`, in the panel or anywhere in the window) sends
   `orchestrator.interrupt` while a turn runs or it speaks: [voice out](voice-out.md#stopping) stops speaking and main
   ends the turn. It never starts an orchestrator that is off.
@@ -1519,9 +1548,10 @@ session cannot be resumed and a new agent takes over, the earlier lines stay and
 - The orchestrator itself is refused `orchestrator.thread` (`ORCHESTRATOR_LEFT_OUT`): it would fill its context.
 
 Tests: `components/frame/OrchestratorButton.test.tsx` (in the header on every screen, each look, the voice's level never over listening, click and hold, in web mode with and without voice, a press on the pill, pin,
+a half-written message kept over a click outside, pinning and screens and never stored or logged,
 typing when off starts it, action lines link, Stop and Esc twice), `components/orchestrator/OrchestratorOrb.test.tsx`
 (scale by level while listening and speaking, what moves in each look, still shapes), `test/orchestrator-keyframes.test.ts`, `components/orchestrator/OrchestratorPanel.test.tsx`
-(waiting words, a failed step's reason and link, its own prompts, Bypass on, voice paused, the thread: opening past hidden events, scrolling up, days, a new agent, events missed while web mode's stream was down), `stores/orchestrator.test.ts` (what is loaded again then), `lib/boot.test.ts` (the prompt's toast and Open),
+(waiting words, the draft over a send that works, fails or is under way, a failed step's reason and link, its own prompts, Bypass on, voice paused, the thread: opening past hidden events, scrolling up, days, a new agent, events missed while web mode's stream was down), `stores/orchestrator.test.ts` (what is loaded again then), `lib/boot.test.ts` (the prompt's toast and Open),
 `components/orchestrator/transcript.test.ts`, `packages/protocol/src/orchestrator-transcript.test.ts` (failed steps: wording, reason, link), and
 `screens/Wall/Wall.test.tsx` (the orchestrator is not listed nor counted under Running). Telemetry:
 `orchestrator_panel`. In `pnpm dev:web`, `?orchestrator=idle|working|confirm|stopped|limit|signed-out` seeds its agent and a thread over several days and two agents
@@ -1622,6 +1652,6 @@ Tests: `apps/desktop/e2e/web-orchestrator.spec.ts` and `web-voice.spec.ts`, in a
 ### Telemetry
 
 `orchestrator_started`, `orchestrator_turn`, `orchestrator_notice_turn` (quiet or told), both with a bucket of how full
-its context is, `orchestrator_session_renewed`, `orchestrator_invoke` (the registered command name only), `orchestrator_wish`,
+its context is, `orchestrator_session_renewed`, `orchestrator_agent_changed`, `orchestrator_invoke` (the registered command name only), `orchestrator_wish`,
 `orchestrator_confirmation` and `orchestrator_notice` (events per notice, whether Needs you was in it, how it was delivered); see [telemetry](telemetry.md#orchestrator-eventsorchestratorts). Never transcript text,
 replies, command input or the key.

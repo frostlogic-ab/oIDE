@@ -19,6 +19,10 @@ import { OrchestratorLiveState } from './orchestrator-live-state.js';
 const FAKE_CLAUDE = fileURLToPath(new URL('../../../../../tools/fake-claude/bin/fake-claude.mjs', import.meta.url));
 const fakeCli = CliInfo.parse({ found: true, path: FAKE_CLAUDE, version: '2.1.325', inTestedRange: true, features: {} });
 
+/** Replays real `codex app-server` recordings: it answers with what Codex said then, whatever it is asked. */
+const CODEX_REPLAY = fileURLToPath(new URL('../../../../../tools/codex-fixtures/bin/codex-replay.mjs', import.meta.url));
+const codexCli = CliInfo.parse({ provider: 'codex', found: true, path: CODEX_REPLAY, version: '0.172.0', inTestedRange: true, signedIn: 'yes' });
+
 const tempDir = (prefix: string) => mkdtempSync(join(tmpdir(), prefix));
 
 async function waitFor<T>(fn: () => T | undefined | false, what: string, ms = 15_000): Promise<T> {
@@ -70,12 +74,16 @@ async function harness(opts: { maxRunning?: number; restore?: Array<{ spec: Agen
   const saved = new Map<string, AgentSummary>();
   const sink: EventSink = { append: (e) => void events.push(e), saveSummary: (s) => void saved.set(s.id, s) };
   /** Set: every launch fails before its process starts, as when oIDE does not find the CLI. */
-  const launchFails: { with?: string | undefined } = {};
+  const launchFails: { with?: string | undefined; codex?: string | undefined } = {};
   const provider: SettingsProvider = {
     get: () => settings,
     cli: () => {
       if (launchFails.with) throw new Error(launchFails.with);
       return fakeCli;
+    },
+    providerCli: () => {
+      if (launchFails.codex) throw new Error(launchFails.codex);
+      return codexCli;
     },
     project: () => ({ path: '/repo', name: 'repo', trusted: true, rules: { allow: [], deny: [] } }),
     orchestratorBypass: () => settings.orchestrator.bypassApprovals,
@@ -662,6 +670,252 @@ describe('OrchestratorService: Bypass all permissions', { timeout: 30_000 }, () 
       expect(args).not.toContain('--dangerously-skip-permissions');
     }
     expect(h.tracked[0]).toEqual(['orchestrator_started', expect.objectContaining({ bypass_approvals: true })]);
+  });
+});
+
+describe('OrchestratorService: another model, effort or CLI', { timeout: 30_000 }, () => {
+  type Harness = Awaited<ReturnType<typeof harness>>;
+  const flag = (args: string[], name: string) => args[args.indexOf(name) + 1]!;
+  const launchesOf = (h: Harness, id: string) => h.launches.filter((l) => l.agentId === id).map((l) => l.args);
+  const pick = (h: Harness, patch: Partial<Settings['orchestrator']>) => {
+    Object.assign(h.settings.orchestrator, patch);
+    h.svc.settingsChanged();
+  };
+  const CODEX = { provider: 'codex', model: 'default' } as const;
+  const repliesOf = (h: Harness, id: string) => h.events.filter((e) => e.agentId === id && e.type === 'assistant-text' && e.text.trim()).length;
+  const changes = (h: Harness) => h.tracked.filter(([n]) => n === 'orchestrator_agent_changed').map(([, p]) => p);
+  /** With the real handover note, from the events the supervisor stored. */
+  async function withNote(opts: Parameters<typeof harness>[0] = {}) {
+    const stored: AgentEvent[] = [];
+    const handover = new OrchestratorHandoverService({
+      agents: () => [...new Set(stored.map((e) => e.agentId))],
+      events: (id) => stored.filter((e) => e.agentId === id),
+      plans: () => ({ activeId: null, plans: [] }),
+      handedOff: { has: () => false },
+      summaries: () => [],
+      wishes: () => [],
+    });
+    const h = await harness({ ...opts, deps: { handover, ...opts.deps } });
+    h.sup.on('event', (e) => void stored.push(e));
+    return h;
+  }
+  /** The agent that took over from `old`, once it is the one the service talks to and idle. */
+  const successor = async (h: Harness, old: string) => {
+    const id = await waitFor(() => h.svc.status().agentId !== old && h.svc.status().agentId, 'the new agent');
+    await h.idle();
+    return id;
+  };
+
+  it('a model and effort picked while idle: the next request runs with them, on the same session, and it is no crash', async () => {
+    const h = await harness();
+    await h.svc.send('Hello.', 'text');
+    await h.idle();
+    const { id, sessionId } = h.orchestrators()[0]!;
+    pick(h, { model: 'haiku', effort: 'high' });
+    // At once: the words wait for the new process.
+    await h.svc.send('Open the board.', 'text');
+    await waitFor(() => h.userTexts(id).length === 2, 'the next request');
+    await h.idle();
+    const args = launchesOf(h, id);
+    expect(args).toHaveLength(2);
+    expect([flag(args[1]!, '--model'), flag(args[1]!, '--effort'), flag(args[1]!, '--resume')]).toEqual(['haiku', 'high', sessionId]);
+    expect(h.userTexts(id)).toEqual(['Hello.', 'Open the board.']);
+    expect(h.orchestrators()).toHaveLength(1);
+    expect(changes(h)).toEqual([{ change: 'model', provider: 'claude', new_session: false, ok: true }]);
+    // More changes than crashes are forgiven, then one of the effort alone, then a save that changes nothing here.
+    for (const model of ['sonnet', 'opus', 'sonnet', 'haiku']) {
+      const n = launchesOf(h, id).length;
+      pick(h, { model });
+      await waitFor(() => launchesOf(h, id).length === n + 1, `the restart on ${model}`);
+      await h.idle();
+    }
+    pick(h, { effort: 'low' });
+    await waitFor(() => launchesOf(h, id).length === 7, 'the restart on low effort');
+    await h.idle();
+    pick(h, { driveSpeed: 'fast' });
+    await h.svc.send('And the Wall.', 'text');
+    await waitFor(() => h.userTexts(id).at(-1) === 'And the Wall.', 'the last request, with no restart note');
+    await h.idle();
+    expect(launchesOf(h, id)).toHaveLength(7);
+    expect(flag(launchesOf(h, id)[6]!, '--effort')).toBe('low');
+    expect(changes(h).at(-1)).toMatchObject({ change: 'effort' });
+  });
+
+  it('a model picked during a turn does not cut it; the words that waited run on the new model', async () => {
+    const h = await harness();
+    await h.svc.send('[fake-scenario:permission] Run the tests.', 'text');
+    const id = h.orchestrators()[0]!.id;
+    const s = await h.statusOf(id, 'needs-permission');
+    pick(h, { model: 'haiku' });
+    await h.svc.send('And the lint?', 'text');
+    await new Promise((r) => setTimeout(r, 100));
+    expect(h.sup.get(id)!.status).toBe('needs-permission');
+    expect(launchesOf(h, id)).toHaveLength(1);
+    await h.sup.answerPermission(id, { requestId: s.pendingPermission!.requestId, behavior: 'allow', always: false });
+    await waitFor(() => h.userTexts(id).includes('And the lint?'), 'the words that waited');
+    await h.idle();
+    expect(h.pushed.some((e) => e.kind === 'reply' && e.text.startsWith('Tests ran'))).toBe(true);
+    expect(h.events.some((e) => e.agentId === id && e.type === 'result' && e.isError)).toBe(false);
+    const order = h.events.filter((e) => e.agentId === id && (e.type === 'result' || e.type === 'exit' || (e.type === 'user-text' && e.text === 'And the lint?'))).map((e) => e.type);
+    expect(order.slice(0, 3)).toEqual(['result', 'exit', 'user-text']);
+    expect(flag(launchesOf(h, id)[1]!, '--model')).toBe('haiku');
+  });
+
+  it('a model picked while it was off counts at the next start, also one left from an earlier run of oIDE', async () => {
+    const first = await harness();
+    await first.svc.send('Hello.', 'text');
+    await first.idle();
+    const { id } = first.orchestrators()[0]!;
+    await first.svc.stop();
+    pick(first, { model: 'haiku' });
+    await first.svc.start();
+    await first.idle();
+    expect(flag(launchesOf(first, id).at(-1)!, '--model')).toBe('haiku');
+    const spec = first.sup.spec(id)!;
+    await first.sup.shutdown();
+
+    const second = await harness({ restore: [{ spec, summary: first.saved.get(id)! }] });
+    second.settings.orchestrator.model = 'opus';
+    await second.svc.start();
+    await second.svc.send('Are you there?', 'text');
+    await waitFor(() => second.userTexts(id).length === 1, 'the request');
+    expect(flag(launchesOf(second, id).at(-1)!, '--model')).toBe('opus');
+    expect(second.orchestrators()).toHaveLength(1);
+  });
+
+  it('another CLI: a new agent answers the next request, after the handover note, and the old thread stays', async () => {
+    const h = await withNote();
+    await h.svc.send('Plan the login page.', 'text');
+    await h.idle();
+    const old = h.orchestrators()[0]!.id;
+    const thread = h.events.filter((e) => e.agentId === old && e.type !== 'exit').length;
+    pick(h, CODEX);
+    const id = await successor(h, old);
+    expect(h.sup.get(id)!.provider).toBe('codex');
+    await h.statusOf(old, 'stopped');
+    const before = repliesOf(h, id);
+    await h.svc.send('Yes, do that.', 'text');
+    await waitFor(() => repliesOf(h, id) > before, "Codex's reply");
+    await h.idle();
+    const [hello, next] = h.userTexts(id);
+    expect(hello).toBe(ORCHESTRATOR_HELLO);
+    expect(next).toContain('Person (already handled): Plan the login page.');
+    expect(next!.endsWith('\n\nYes, do that.')).toBe(true);
+    // The old agent is stopped, not archived or removed: the panel's thread joins both.
+    expect(h.sup.get(old)!.archived).toBeUndefined();
+    expect(h.events.filter((e) => e.agentId === old).length).toBeGreaterThanOrEqual(thread);
+    expect(h.userTexts(old)).toEqual(['Plan the login page.']);
+    expect(changes(h)).toEqual([{ change: 'cli', provider: 'codex', new_session: true, ok: true }]);
+  });
+
+  it('another CLI picked during a turn: the turn ends first, then the words that waited go to the new one', async () => {
+    const h = await withNote();
+    await h.svc.send('[fake-scenario:permission] Run the tests.', 'text');
+    const old = h.orchestrators()[0]!.id;
+    const s = await h.statusOf(old, 'needs-permission');
+    pick(h, CODEX);
+    await h.svc.send('And the lint?', 'text');
+    await new Promise((r) => setTimeout(r, 100));
+    expect(h.orchestrators()).toHaveLength(1);
+    expect(h.sup.get(old)!.status).toBe('needs-permission');
+    await h.sup.answerPermission(old, { requestId: s.pendingPermission!.requestId, behavior: 'allow', always: false });
+    const id = await successor(h, old);
+    await waitFor(() => h.userTexts(id).length === 2, 'the words that waited');
+    expect(h.pushed.some((e) => e.kind === 'reply' && e.text.startsWith('Tests ran'))).toBe(true);
+    expect(h.events.some((e) => e.agentId === old && e.type === 'result' && e.isError)).toBe(false);
+    expect(h.userTexts(old)).toEqual(['[fake-scenario:permission] Run the tests.']);
+    expect(h.userTexts(id)[1]!.endsWith('\n\nAnd the lint?')).toBe(true);
+    expect(h.svc.status().waiting).toBeUndefined();
+  });
+
+  it('a new CLI that cannot start says why; what the person said waits, and goes to the CLI they pick next', async () => {
+    const h = await withNote({ deps: { cliFound: (p) => p !== 'codex' } });
+    await h.svc.send('Plan the login page.', 'text');
+    await h.idle();
+    const old = h.orchestrators()[0]!.id;
+    h.launchFails.codex = 'The Codex CLI (codex) was not found.';
+    pick(h, CODEX);
+    await waitFor(() => h.svc.status().state === 'error', 'the error');
+    expect(h.svc.status()).toMatchObject({ stopKind: 'cli-missing', error: expect.stringContaining('was not found') });
+    expect(h.userTexts(old)).toEqual(['Plan the login page.']);
+    const failed = h.svc.status().agentId!;
+    await h.svc.send('Yes, do that.', 'text');
+    await h.statusOf(failed, 'error');
+    await waitFor(() => h.svc.status().state === 'error', 'the error again');
+    expect(h.svc.status().waiting).toEqual(['Yes, do that.']);
+
+    pick(h, { provider: 'claude', model: 'sonnet' });
+    const id = await waitFor(() => ![old, failed].includes(h.svc.status().agentId!) && h.svc.status().agentId, 'the third agent');
+    await waitFor(() => h.userTexts(id).length === 2, 'the words');
+    await h.idle();
+    expect(h.userTexts(id)[1]).toContain('Person (already handled): Plan the login page.');
+    expect(h.userTexts(id)[1]!.endsWith('\n\nYes, do that.')).toBe(true);
+  });
+
+  it('a new agent oIDE cannot start at all leaves the old one as it was; Start again, or another choice, goes on', async () => {
+    const h = await withNote();
+    await h.svc.send('Hello.', 'text');
+    await h.idle();
+    const old = h.orchestrators()[0]!.id;
+    const spawn = vi.spyOn(h.sup, 'spawn').mockRejectedValue(new Error('oIDE is not ready.'));
+    pick(h, CODEX);
+    await waitFor(() => h.svc.status().state === 'error', 'the error');
+    expect(h.svc.status()).toMatchObject({ error: 'oIDE is not ready.', agentId: old });
+    expect(h.sup.get(old)!.status).toBe('turn-ended');
+    await h.svc.start({ byPerson: true });
+    expect(h.svc.status().error).toBe('oIDE is not ready.');
+    // A save of something else does not try again by itself.
+    const tries = spawn.mock.calls.length;
+    pick(h, { driveSpeed: 'fast' });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(spawn.mock.calls).toHaveLength(tries);
+    // Back to the CLI it has: nothing to replace.
+    pick(h, { provider: 'claude', model: 'sonnet' });
+    expect(await h.idle()).not.toHaveProperty('error');
+    await h.svc.send('And now?', 'text');
+    await waitFor(() => h.userTexts(old).length === 2, 'the request');
+    expect(changes(h)).toEqual([
+      { change: 'cli', provider: 'codex', new_session: true, ok: false },
+      { change: 'cli', provider: 'codex', new_session: true, ok: false },
+    ]);
+  });
+
+  it("a model its session cannot switch to (back to Codex's default) starts a new one", async () => {
+    const h = await withNote();
+    Object.assign(h.settings.orchestrator, { provider: 'codex', model: 'gpt-5.6-terra' });
+    await h.svc.start();
+    await h.idle();
+    const old = h.orchestrators()[0]!.id;
+    pick(h, { model: 'default' });
+    const id = await successor(h, old);
+    expect(h.sup.spec(id)!.strategy.lead.model).toBe('default');
+    expect(changes(h)).toEqual([{ change: 'model', provider: 'codex', new_session: true, ok: true }]);
+  });
+
+  it('a plan limit or a CLI that is gone: words the old one never got move to the new one', async () => {
+    const h = await withNote();
+    await h.svc.send('[fake-scenario:rate-limit] Hello.', 'text');
+    const old = h.orchestrators()[0]!.id;
+    await h.statusOf(old, 'rate-limited');
+    await h.sup.stop(old);
+    h.launchFails.with = 'The CLI was not found.';
+    await h.svc.send('Open the board.', 'text');
+    await h.statusOf(old, 'error');
+    pick(h, CODEX);
+    const id = await waitFor(() => h.svc.status().agentId !== old && h.svc.status().agentId, 'the new agent');
+    await waitFor(() => h.userTexts(id).length === 2, 'the words');
+    expect(h.userTexts(id)[1]!.endsWith('\n\nOpen the board.')).toBe(true);
+    expect(h.userTexts(old)).not.toContain('Open the board.');
+  });
+
+  it('turned off while the new agent starts: both stay down', async () => {
+    const h = await withNote();
+    await h.svc.send('Hello.', 'text');
+    await h.idle();
+    pick(h, CODEX);
+    await h.svc.stop();
+    await waitFor(() => h.orchestrators().length === 2 && h.orchestrators().every((a) => a.status === 'stopped'), 'both stopped');
+    expect(h.svc.status().state).toBe('off');
   });
 });
 

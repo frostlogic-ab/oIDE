@@ -52,7 +52,7 @@ beforeEach(() => {
   invoke.mockClear();
   stored = [];
   useAgents.setState({ byId: {}, order: [], events: { o1: [said(1, 'Write a feature card for offline sync.')] } });
-  useOrchestrator.setState({ status: status(), plans: null });
+  useOrchestrator.setState({ status: status(), plans: null, draft: '', sendingDraft: false });
 });
 afterEach(() => cleanup());
 
@@ -78,6 +78,58 @@ describe('OrchestratorPanel: words that wait for the running turn', () => {
     });
     expect(transcript().queryByText(WAITING_MARK)).toBeNull();
     expect(transcript().getAllByText('Also research how other editors sync.')).toHaveLength(1);
+  });
+});
+
+describe('OrchestratorPanel: the draft', () => {
+  const box = () => screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Message the orchestrator' });
+  const type = (text: string) => fireEvent.change(box(), { target: { value: text } });
+  const enter = () => fireEvent.keyDown(box(), { key: 'Enter' });
+  const sends = () => invoke.mock.calls.filter(([c]) => c === 'orchestrator.send').map(([, input]) => (input as { text: string }).text);
+  /** The next command (the send) waits until the test answers it. */
+  const holdSend = () => {
+    let answer!: { ok(): void; fail(): void };
+    invoke.mockImplementationOnce(() => new Promise((resolve, reject) => (answer = { ok: () => resolve({ ok: true }), fail: () => reject(new Error('offline')) })));
+    return { ok: () => act(async () => answer.ok()), fail: () => act(async () => answer.fail()) };
+  };
+
+  it('a sent message clears it, also when the panel closed meanwhile', async () => {
+    const { unmount } = render(<OrchestratorPanel variant="sidebar" />);
+    type('Tidy the board');
+    const main = holdSend();
+    enter();
+    unmount();
+    await main.ok();
+    render(<OrchestratorPanel variant="popover" />);
+    expect(sends()).toEqual(['Tidy the board']);
+    expect(box().value).toBe('');
+  });
+
+  it('a failed send keeps it, and it can be sent again', async () => {
+    render(<OrchestratorPanel variant="sidebar" />);
+    type('Tidy the board');
+    const main = holdSend();
+    enter();
+    await main.fail();
+    expect(box().value).toBe('Tidy the board');
+    await act(async () => void enter());
+    expect(sends()).toEqual(['Tidy the board', 'Tidy the board']);
+    expect(box().value).toBe('');
+  });
+
+  it('opened again while it is being sent, it is not sent twice, and words typed after it stay', async () => {
+    const { unmount } = render(<OrchestratorPanel variant="sidebar" />);
+    type('Tidy the board');
+    const main = holdSend();
+    enter();
+    unmount();
+    render(<OrchestratorPanel variant="popover" />);
+    expect(screen.getByRole('button', { name: 'Send' })).toHaveProperty('disabled', true);
+    enter();
+    type('Tidy the board and then');
+    await main.ok();
+    expect(sends()).toEqual(['Tidy the board']);
+    expect(box().value).toBe(' and then');
   });
 });
 

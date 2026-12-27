@@ -42,6 +42,12 @@ export const ORCHESTRATOR_EVENTS = {
       'Does oIDE keep the orchestrator’s context small by itself: how often does it give it a fresh session, because its context was large, its cache cold or the person began another topic, how full was the context before, and how often is the renewal refused or does it fail? One per attempt. Never the handover note, a topic or an id.',
     props: z.object({ reason: OrchestratorRenewalReason, before: ContextBucket, ok: z.boolean() }),
   }),
+  orchestrator_agent_changed: def({
+    from: 'main',
+    question:
+      'Do people change the CLI, model or effort of an orchestrator they already talk to, how often does that need a new session (another CLI, or a model its session cannot switch to), and how often can the new one not be started? One per change that was applied or failed. Never the model.',
+    props: z.object({ change: z.enum(['cli', 'model', 'effort']), provider: AgentProvider, new_session: z.boolean(), ok: z.boolean() }),
+  }),
   orchestrator_invoke: def({
     from: 'main',
     question:
