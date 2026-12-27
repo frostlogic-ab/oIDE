@@ -45,10 +45,11 @@ async function knownState(page: Page): Promise<void> {
   await expect(page.getByRole('navigation', { name: 'Primary' })).toBeVisible();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   const toasts = page.getByRole('region', { name: 'Notifications' }).getByRole('button', { name: /^Dismiss: / });
-  for (let n = await toasts.count(); n > 0; n--) {
-    await toasts.first().click();
-    await expect(toasts).toHaveCount(n - 1);
-  }
+  // A toast may close by itself while it is being clicked (the keychain notice on a machine with no keyring): look again.
+  await expect(async () => {
+    if (await toasts.count()) await toasts.first().click({ timeout: 1_000 });
+    await expect(toasts).toHaveCount(0, { timeout: 500 });
+  }).toPass({ timeout: 20_000 });
   await page.evaluate(() => (document.activeElement instanceof HTMLElement ? document.activeElement.blur() : undefined));
   await expect(page.locator('body')).toBeFocused();
 }
