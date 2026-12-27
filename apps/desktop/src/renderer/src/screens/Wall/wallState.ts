@@ -19,6 +19,12 @@ export type LiveView = Exclude<WallView, 'archived'>;
 /** The agents that light up on the line while the other rows are dimmed: all with one mark, or these ids. */
 export type LitGroup = LineMark | readonly string[];
 
+/** A request whose whole text was on screen: it fits on its tile, or the person opened all of it there (Show all, Y). */
+export interface SeenRequest {
+  requestId: string;
+  how: 'fits' | 'opened';
+}
+
 export const HIGHLIGHT_MS = 6000;
 
 interface WallState {
@@ -41,6 +47,10 @@ interface WallState {
   /** The status chip a click keeps lit. */
   pinned: ChipMark | null;
   compactFor: string | null;
+  /** By agent id, for the tiles. A tile offers to allow only the request that is here, so a new one starts unseen. */
+  seen: Record<string, SeenRequest>;
+  /** The request open in the Line's dialog (WholeRequest.tsx). */
+  reading: { agentId: string; requestId: string } | null;
   setView(view: WallView): void;
   /** Leave Archived for the live view the person last used; the Line and Tiles stay as they are. */
   showLive(): void;
@@ -60,6 +70,8 @@ interface WallState {
   pin(mark: ChipMark | null): void;
   openCompact(agentId: string): void;
   closeCompact(): void;
+  setSeen(agentId: string, seen: SeenRequest | null): void;
+  read(reading: WallState['reading']): void;
 }
 
 let highlightTimer: ReturnType<typeof setTimeout> | undefined;
@@ -87,6 +99,8 @@ export const useWall = create<WallState>()((set, get) => ({
   pointed: null,
   pinned: null,
   compactFor: null,
+  seen: {},
+  reading: null,
   setView: (view) => set((s) => (s.view === view ? s : { view, lastLive: liveView(s), focusedId: null })),
   showLive: () => get().setView(liveView(get())),
   setArchiveQuery: (archiveQuery) => set({ archiveQuery }),
@@ -104,6 +118,12 @@ export const useWall = create<WallState>()((set, get) => ({
   pin: (pinned) => set({ pinned }),
   openCompact: (compactFor) => set({ compactFor }),
   closeCompact: () => set({ compactFor: null }),
+  setSeen: (agentId, request) =>
+    set((s) => {
+      const { [agentId]: _, ...others } = s.seen;
+      return { seen: request ? { ...others, [agentId]: request } : others };
+    }),
+  read: (reading) => set({ reading }),
 }));
 
 /** Whether an agent's row is lit or dimmed; undefined while no group is lit. */
@@ -112,6 +132,12 @@ export function rowLight(s: Pick<WallState, 'pointed' | 'pinned'>, agentId: stri
   if (group === null) return undefined;
   return (typeof group === 'string' ? group === mark : group.includes(agentId)) ? 'lit' : 'dimmed';
 }
+
+/** What the tile has shown in full of this request, if it has. */
+export const seenOf = (s: Pick<WallState, 'seen'>, agentId: string, requestId: string): SeenRequest['how'] | undefined => {
+  const seen = s.seen[agentId];
+  return seen?.requestId === requestId ? seen.how : undefined;
+};
 
 /** Non-hook helper for Spawn: highlight the new tiles on the Wall. */
 export function highlightTiles(ids: string[]): void {

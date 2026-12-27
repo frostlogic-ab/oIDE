@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from 'react';
-import { LOCAL_LANDING_BATCH_MAX, landingBatchOf, landingModeOf, localLandingHoldText, type LandingMode, type Project, type Settings } from '@oide/protocol';
+import { LOCAL_LANDING_BATCH_MAX, landingBatchOf, landingModeOf, localLandingHoldDetailText, type LandingMode, type Project, type Settings } from '@oide/protocol';
 import { Toggle, cn } from '@oide/ui';
 import { invokeOr } from '../../lib/bridge';
 import { useLanding } from '../../stores/landing';
@@ -63,7 +63,8 @@ export function ProjectLanding({
   useEffect(() => {
     if (!showForge) onRulesUnreadable?.(false);
   }, [showForge, onRulesUnreadable]);
-  const hold = useLanding((s) => s.status.projects.find((p) => p.projectId === project.id)?.holding);
+  const held = useLanding((s) => s.status.projects.find((p) => p.projectId === project.id));
+  const hold = held?.holding;
   const groupId = useId();
   const name = `landing-mode-${project.id}`;
 
@@ -169,7 +170,7 @@ export function ProjectLanding({
           {(hold || noChecks) && (
             <div className="py-3 border-b border-line-6 flex flex-col gap-1" aria-live="polite">
               {noChecks && <Rd className="text-warn">{NO_CHECKS_FOR_MERGE_MAIN} Until then nothing is merged.</Rd>}
-              {hold && !noChecks && <Rd className="text-warn">The queue is holding: {localLandingHoldText(hold)}.</Rd>}
+              {hold && !noChecks && <Rd className="text-warn">The queue is holding: {localLandingHoldDetailText(hold, held.holdingDetail)}.</Rd>}
             </div>
           )}
         </div>
