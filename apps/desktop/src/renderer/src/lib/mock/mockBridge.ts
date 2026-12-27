@@ -37,7 +37,7 @@ import { libraryHandlers, mockTriage, seedLibrarySettings } from './library';
 import { createScmHandlers } from './scm';
 import { mockSubscriptionUsage, mockUsageStats } from './usage';
 import { useWall } from '../../screens/Wall/wallState';
-import { opensOnLine, seedAgents, seedArchived, seedArtifactConversations, seedLiveArtifactConversations, seedProjects, seedVideoEvents, seedVideoSessions, wallHandlers, wallMockMode } from './wall';
+import { lineLanded, lineRuns, opensOnLine, seedAgents, seedArchived, seedArtifactConversations, seedLiveArtifactConversations, seedProjects, seedVideoEvents, seedVideoSessions, wallHandlers, wallMockMode } from './wall';
 import { MOCK_EARLIER_ORCHESTRATOR_ID, MOCK_ORCHESTRATOR_ID, orchestratorMockPlans, orchestratorMockState, orchestratorMockStatus, orchestratorMockThread, seedEarlierOrchestrator, seedOrchestrator, shortcutMockStatus } from './orchestrator';
 import { voiceSetupMock } from './voiceSetup';
 
@@ -101,7 +101,8 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
     events.set(MOCK_EARLIER_ORCHESTRATOR_ID, seedEarlierOrchestrator());
   }
   // Wall › Archived: a few finished agents (dev:web), newest first.
-  const archived = new Map<string, AgentSummary>([...seedArchived(fx.agents), ...seedArtifactConversations()].map((a) => [a.id, a]));
+  const lineMock = wallMode === 'line' || wallMode === 'line-held';
+  const archived = new Map<string, AgentSummary>([...(lineMock ? lineLanded() : seedArchived(fx.agents)), ...seedArtifactConversations()].map((a) => [a.id, a]));
   let scope: Scope = 'all';
   // A browser preview shows the teaching tips (the shared fixture marks them seen for unit tests).
   let settings = seedLibrarySettings({ ...structuredClone(fx.settings), ui: { ...fx.settings.ui, tipsSeen: [] } });
@@ -488,7 +489,7 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
     'accounts.usage': () => accountUsage(),
     // Autopilot (ADR 0039): the switch and Pause only; the mock never starts agents on its own.
     'autopilot.status': (input) => autopilotStatus(input?.boardId),
-    'autopilot.runs': (input) => mockAutopilotRuns(input),
+    'autopilot.runs': (input) => ({ ...mockAutopilotRuns(input), ...(lineMock && input.startedBy === 'any' ? { runs: lineRuns(input.projectId) } : {}) }),
     'autopilot.lineChanges': (input) => mockLineChanges(input),
     'autopilot.setEnabled': ({ boardId, enabled }) => {
       if (enabled) autopilot.boards.add(boardId);

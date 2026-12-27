@@ -13,7 +13,7 @@
  * stream a few activity lines; `projects.open` answers null (no folder picker in a browser).
  * Every value goes through the protocol schemas.
  */
-import { AgentEvent, AgentSpec, AgentSummary, type AgentEventDraft, type CommandInput, type CommandName, type CommandOutput, type EventName, type EventPayload, type Project, type Settings } from '@oide/protocol';
+import { AgentEvent, AgentSpec, AgentSummary, type AgentEventDraft, type CommandInput, type CommandName, type CommandOutput, type EventName, type EventPayload, type LineRun, type Project, type Settings } from '@oide/protocol';
 
 const MIN = 60_000;
 const now = Date.now();
@@ -245,7 +245,7 @@ const HELD_SAMPLES: LineSample[] = [
 ];
 
 export function lineAgents(held = false): AgentSummary[] {
-  const projects = ['oide', 'billing-api', 'docs-site'];
+  const projects = LINE_PROJECTS;
   return [...LINE_SAMPLES, ...(held ? HELD_SAMPLES : [])].map((sample, i) => {
     const id = `line-${i}`;
     const projectId = projects[i % projects.length]!;
@@ -266,6 +266,51 @@ export function lineAgents(held = false): AgentSummary[] {
       ...(sample.subagents && { subagents: sample.subagents.map((x) => ({ ...x, agentId: id })) }),
     });
   });
+}
+
+/** What landed today on `?wall=line`, newest first (the design's sample work). */
+const LANDED_SAMPLES = ['Fix the tray icon on Linux', 'Shorter tile titles', 'Retry on a lost sign-in', 'Faster diff for big files', 'Swedish date formats', 'Coupon price rounding', 'Refund webhook', 'Drop the old index', 'Search by branch name', 'Sort by last activity', 'Better empty Wall', 'Links in tool output'];
+const LINE_PROJECTS = ['oide', 'billing-api', 'docs-site'];
+
+export function lineLanded(at = Date.now()): AgentSummary[] {
+  return LANDED_SAMPLES.map((title, i) => {
+    const landedAt = at - (4 + i * 15) * MIN;
+    const projectId = LINE_PROJECTS[i % LINE_PROJECTS.length]!;
+    return AgentSummary.parse({
+      id: `landed-${i}`,
+      projectId,
+      title,
+      status: 'ready-for-review',
+      mode: 'auto',
+      model: 'claude-opus-5-6',
+      branch: `${projectId}/${slug(title)}`,
+      createdAt: landedAt - 61 * MIN,
+      updatedAt: landedAt,
+      archived: { at: landedAt, reason: 'merged', worktreeRemoved: true },
+    });
+  });
+}
+
+/** `autopilot.runs` on `?wall=line`: the runs of what landed (48m of work, 7m of checks, 6m to merge) and of what waits to merge. */
+export function lineRuns(projectId?: string, at = Date.now()): LineRun[] {
+  const base = (a: AgentSummary) => ({ agentId: a.id, projectId: a.projectId, title: a.title, provider: 'claude' as const, startedBy: 'hand' as const, gate: 'verified' as const, rounds: 0, sentBack: { checks: 0, review: 0, conflicts: 0, unknown: 0 }, msByNode: {} });
+  const step = (node: LineRun['steps'][number]['node'], from: number, minutes?: number) => ({ node, kind: 'flow' as const, at: from, ...(minutes ? { ms: minutes * MIN } : {}) });
+  const landed = lineLanded(at).map((a): LineRun => {
+    const end = a.archived!.at;
+    return {
+      ...base(a),
+      outcome: 'merged',
+      endedAt: end,
+      steps: [step('build', end - 61 * MIN, 48), step('checks', end - 13 * MIN, 4), step('review', end - 9 * MIN, 3), step('verified', end - 6 * MIN), step('landing', end - 6 * MIN, 6), step('shipped', end)],
+    };
+  });
+  const waiting = lineAgents().flatMap((a): LineRun[] => {
+    const since = a.verification?.finishedAt;
+    if (!since || (a.verification!.state !== 'verified' && a.verification!.state !== 'needs-person')) return [];
+    const verified = a.verification!.state === 'verified';
+    return [{ ...base(a), outcome: 'open', gate: verified ? 'verified' : 'needs_person', steps: [step('checks', since - 5 * MIN, 5), { ...step(verified ? 'landing' : 'needs_you', since), ms: at - since }] }];
+  });
+  return [...waiting, ...landed].filter((r) => !projectId || r.projectId === projectId);
 }
 
 export function seedAgents(base: AgentSummary[], mode: WallMockMode): AgentSummary[] {
