@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_ORCHESTRATOR_SETTINGS, VOICE_PRESS_LINES, VOICE_PRESS_LINES_WEB, type OrchestratorSettings, type VoiceEvent, type VoiceModelStatus } from '@oide/protocol';
 import type { ListedMicrophone } from './chooseMicrophone';
 import type { MicrophoneStream } from './microphone';
-import { LEFT_THE_PAGE, MIC_DISCONNECTED, MIC_NOT_OPENED, MIC_OPEN_MS, MIC_REOPEN_MS, MIC_STILL_OPENING, OPENED_TOO_LATE, OPENING_MAX_MS, OTHER_TAB_LISTENS, TAP_MS, useVoiceIn, VOICE_NOT_SET_UP, VoiceInController, WAKE_STOPPED } from './voiceIn';
+import { LEFT_THE_PAGE, MIC_DISCONNECTED, MIC_NOT_OPENED, MIC_OPEN_MS, MIC_REOPEN_MS, MIC_STILL_OPENING, OPENED_TOO_LATE, OPENING_MAX_MS, OTHER_TAB_LISTENS, TAP_MS, useVoiceIn, VOICE_NOT_SET_UP, VoiceInController, WAKE_FOCUS_MS, WAKE_STOPPED } from './voiceIn';
 import { connectionLost, VOICE_LOST, VOICE_MAYBE_LOST } from '../web/voiceQueue';
 
 /**
@@ -12,7 +12,7 @@ import { connectionLost, VOICE_LOST, VOICE_MAYBE_LOST } from '../web/voiceQueue'
 
 const MODEL: VoiceModelStatus = { model: 'whisper-base', label: 'Whisper base', bytes: 160_609_290, installed: true };
 
-function setup(o: { settings?: Partial<OrchestratorSettings>; /** False: settings are not loaded until `load()`. */ loaded?: boolean; installed?: boolean; devices?: ListedMicrophone[]; web?: boolean; needsHttps?: boolean } = {}) {
+function setup(o: { settings?: Partial<OrchestratorSettings>; /** False: settings are not loaded until `load()`. */ loaded?: boolean; installed?: boolean; devices?: ListedMicrophone[]; web?: boolean; needsHttps?: boolean; prepareAudio?: () => AudioContext } = {}) {
   let t = 0;
   let settings: OrchestratorSettings = { ...DEFAULT_ORCHESTRATOR_SETTINGS, enabled: true, ...o.settings };
   let loaded = o.loaded ?? true;
@@ -80,6 +80,7 @@ function setup(o: { settings?: Partial<OrchestratorSettings>; /** False: setting
     listMicrophones: async () => devices ?? [],
     isMac: false,
     ...(o.web ? { web: true, needsHttps: () => o.needsHttps ?? false } : {}),
+    ...(o.prepareAudio ? { prepareAudio: o.prepareAudio } : {}),
     now: () => t,
   });
   const flush = async () => {
@@ -1562,6 +1563,38 @@ describe('VoiceInController: web mode', () => {
   });
 });
 
+describe('VoiceInController: another tab takes the wake word', () => {
+  const replaced = async (h: ReturnType<typeof setup>, sessionId: string) => {
+    h.emit({ kind: 'closed', sessionId, reason: 'replaced' });
+    await h.flush();
+  };
+
+  it('just as this one gets the focus: it asks once more, never in a loop', async () => {
+    const h = setup({ web: true, settings: { wakeWord: true } });
+    h.c.connect();
+    await h.flush();
+    h.advance(60_000);
+    await h.c.focused();
+    await replaced(h, 'v1');
+    expect(h.sent('voice.open')).toHaveLength(2);
+    expect(h.open.size).toBe(1);
+    await replaced(h, 'v2');
+    expect(h.sent('voice.open')).toHaveLength(2);
+    expect(h.open.size).toBe(0);
+  });
+
+  it('long after its focus: it leaves the slot to the other tab', async () => {
+    const h = setup({ web: true, settings: { wakeWord: true } });
+    h.c.connect();
+    await h.flush();
+    await h.c.focused();
+    h.advance(WAKE_FOCUS_MS);
+    await replaced(h, 'v1');
+    expect(h.sent('voice.open')).toHaveLength(1);
+    expect(h.open.size).toBe(0);
+  });
+});
+
 describe('VoiceInController: the microphone button', () => {
   const view = () => useVoiceIn.getState();
   const pressed = (h: ReturnType<typeof setup>) => h.sent('voice.pressed').map((x) => x.input);
@@ -1636,6 +1669,22 @@ describe('VoiceInController: the microphone button', () => {
     await h.answer();
     expect(h.open.size).toBe(0);
     expect(h.sent('voice.open')).toHaveLength(1);
+  });
+
+  it('makes the audio context in the press itself, before anything is waited for, and not for the wake word', async () => {
+    const close = vi.fn(async () => undefined);
+    const prepareAudio = vi.fn(() => ({ close }) as unknown as AudioContext);
+    // A chosen microphone: the devices are listed before it opens.
+    const h = await ready({ prepareAudio, settings: { wakeWord: true, microphoneId: 'usb', microphoneLabel: 'USB' }, devices: [{ deviceId: 'usb', label: 'USB' }] });
+    expect(h.open.size).toBe(1);
+    expect(prepareAudio).not.toHaveBeenCalled();
+    h.setSettings({ wakeWord: false });
+    await h.c.syncWake();
+    h.c.tap();
+    expect(prepareAudio).toHaveBeenCalledTimes(1);
+    await h.flush();
+    // This microphone did not take it: it does not stay open.
+    expect(close).toHaveBeenCalledTimes(1);
   });
 
   it('without HTTPS it only says so', async () => {

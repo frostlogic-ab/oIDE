@@ -271,7 +271,7 @@ export function VoicePillHost() {
     });
     // The wake word listens in the tab used last (the server decides which one that is).
     const onFocus = () => {
-      if (web) void voiceIn?.syncWake();
+      if (web) void voiceIn?.focused();
     };
     window.addEventListener('focus', onFocus);
     // Web mode: the tab is being closed or left. The browser may still send its `blur` after this, which must not count as

@@ -55,6 +55,9 @@ export const TAP_MS = 300;
 /** How long a press waits for the microphone to open. */
 export const MIC_OPEN_MS = 8000;
 
+/** A wake word session replaced this soon after its tab got the focus lost to a request sent before the server knew of the focus. */
+export const WAKE_FOCUS_MS = 2000;
+
 /** With the wake word on, a lost microphone is reopened on its own at most once in this time (never in a loop). */
 export const MIC_REOPEN_MS = 60_000;
 
@@ -203,6 +206,8 @@ export class VoiceInController {
   private wakeWanted = false;
   /** The wake word was asked for again (the tab got the focus) while its session was still being opened. */
   private wakeAgain = false;
+  /** Web mode: when this tab last got the focus. */
+  private focusedAt = -Infinity;
   /** A touch device's page is in the background: nothing opens the microphone (`leave`). */
   private away = false;
   /** How many `model` events came. */
@@ -336,6 +341,12 @@ export class VoiceInController {
 
   dismissModelPrompt(): void {
     useVoiceIn.setState({ needsModel: false, declined: true });
+  }
+
+  /** Web mode: this tab got the focus, so the wake word listens here. */
+  async focused(): Promise<void> {
+    this.focusedAt = this.d.now();
+    await this.syncWake();
   }
 
   /** Open or close the wake word's always-open session to match settings (on settings change). */
@@ -709,7 +720,8 @@ export class VoiceInController {
   private async openChoice(): Promise<ChoiceOpened | null> {
     const choice = this.choice();
     if (this.mic && this.micIsFallback && this.micFor.includes(choice.id) && chooseMicrophone(choice, await this.d.listMicrophones()).kind !== 'chosen') return null;
-    let audio = this.d.prepareAudio?.();
+    // Only for a press: the wake word starts with none to use.
+    let audio = this.session?.press ? this.d.prepareAudio?.() : undefined;
     const take = () => {
       const ctx = audio;
       audio = undefined;
@@ -860,8 +872,15 @@ export class VoiceInController {
           // Main ended it (a toggle sent or timed out, an engine error) or gave the microphone slot to another
           // session, maybe in another window: close this window's microphone. Only after an ordinary end does the
           // wake word's session come back here; a replaced window leaves the slot to the one that took it.
-          if (e.reason === 'replaced') this.closeMic();
-          else void this.afterSession(s);
+          if (e.reason === 'replaced') {
+            this.closeMic();
+            // Another tab asked for the wake word before the server heard that this one got the focus: ask once more. The
+            // server refuses it when that tab has the focus or a request.
+            if (s.trigger === 'wake' && this.wakeWanted && this.d.now() - this.focusedAt < WAKE_FOCUS_MS) {
+              this.focusedAt = -Infinity;
+              void this.start('wake', { keepError: true });
+            }
+          } else void this.afterSession(s);
         }
         return;
       case 'toggle':

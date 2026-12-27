@@ -393,7 +393,8 @@ voice setup work as here, with these differences:
   connects and gets the focus; the server refuses it with `conflict` while the tab used last listens, or while someone talks in
   another tab, and the refused tab closes its microphone and says nothing. Before `voice.open` the bridge waits until its event
   stream is up and the server has heard of its focus; a tab that gets the focus while it is being refused asks once more
-  (`wakeAgain`).
+  (`wakeAgain`), and so does one that is replaced within 2 s of getting the focus (`WAKE_FOCUS_MS`): the other tab's request had
+  reached the server first.
 - **One microphone per server**: a press takes over from any other tab, which says "Another oIDE tab started listening, so what
   you said here was not sent."
 - **Answers and events cross.** They come on different connections, so an answer never replaces a model or setup status from an
