@@ -39,7 +39,7 @@ espeak-ng, and skips a word they lack. Those lists hold base forms but not every
    as soon as it is made; the window plays the sentences back to back with Web Audio. Nothing is written or sent.
 6. **Stopping.** Voice activity in a voice session (barge-in), a spoken "stop" or "cancel", Esc twice within a second
    or Stop stops speech at once and drops every waiting line; the last three also interrupt the orchestrator's turn.
-7. **Desktop only; telemetry** `voice_out_line`, `voice_out_stopped`, `voice_out_model_download` (sources, outcomes,
+7. **Desktop only (web mode too since 2026-12-27, see the amendment); telemetry** `voice_out_line`, `voice_out_stopped`, `voice_out_model_download` (sources, outcomes,
    buckets; never text or audio).
 
 ## Consequences
@@ -50,3 +50,20 @@ espeak-ng, and skips a word they lack. Those lists hold base forms but not every
   derived lexicon covers the common inflections; a grapheme-to-phoneme fallback can replace it later.
 - With the wake word on, the microphone can hear the orchestrator's own voice; the window asks for the browser's echo
   cancellation, and barge-in in a wake session waits for "Hey oIDE".
+
+## Amendment 2026-12-27: web mode speaks too
+Decision 7 said desktop only. The web server (ADR 0025) runs the same voice helper as a Node child process, and the audio
+is an ordinary event, so voice out now works in web mode. Voice in and voice setup stay desktop only: each part has its own
+availability (`voiceAvailability`, `Services.voiceAvailable`).
+
+- **Where it runs.** The model is stored and runs on the server. Each sentence's audio is sent to the person's browser over
+  oIDE's own event stream; it goes nowhere else and is not stored. Settings and the download offer say so.
+- **One tab per line.** A line plays in the tab used last when its first sentence is ready, to its end. A line for another
+  tab waits until the first has played, so two tabs never speak at once. `stop` goes to every tab. When the playing tab
+  closes or its stream drops, its line ends on the server and the tab falls silent; a tab that never answers holds the next
+  line at most 5 seconds past the end of its audio. With no tab open nothing is made.
+- **Autoplay.** Browsers block sound until the person clicks or presses a key in the page. The first input turns the output
+  on. A line that comes before is dropped, not kept: a late reply out of context is worse than one to read in the panel. The
+  page says that sound is blocked and how to turn it on, and the next line plays.
+- **Cloud voice.** Its connection belongs to voice in, so a cloud voice mode in the settings counts as local voice here.
+- **No telemetry**, as for the rest of web mode.

@@ -1,6 +1,7 @@
+// @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { floatToPcm16, type VoiceOutEvent } from '@oide/protocol';
-import { VoiceOutController, escapeCounts, useVoiceOut, type AudioOut } from './voiceOut';
+import { OUTPUT_WAIT_MS, VoiceOutController, browserAudioOut, escapeCounts, useVoiceOut, type AudioOut } from './voiceOut';
 
 /** A fake Web Audio: records what plays when, and ends a sound only when the test says so. */
 function fakeAudio() {
@@ -224,5 +225,159 @@ describe('VoiceOutController: the level of the voice', () => {
     expect(t.run(100).at(-1)).toBeGreaterThan(0);
     t.c.dispose();
     expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe('web mode: the browser decides whether sound may play', () => {
+  /** Web Audio as a browser has it: suspended until `resume` is called in a click or key press (`allowed`). */
+  class FakeContext extends EventTarget {
+    static made: FakeContext[] = [];
+    static allowed = false;
+    state = 'suspended';
+    currentTime = 0;
+    destination = {};
+    sources: Array<{ onended: (() => void) | null; stop(): void }> = [];
+    constructor() {
+      super();
+      FakeContext.made.push(this);
+    }
+    /** Blocked, a real one never answers. */
+    resume() {
+      if (!FakeContext.allowed) return new Promise<void>(() => undefined);
+      queueMicrotask(() => this.become('running'));
+      return Promise.resolve();
+    }
+    become(state: string) {
+      if (state === this.state) return;
+      this.state = state;
+      this.dispatchEvent(new Event('statechange'));
+    }
+    createBuffer(_c: number, length: number, rate: number) {
+      return { duration: length / rate, copyToChannel: () => undefined };
+    }
+    createBufferSource() {
+      const s = { buffer: null, connect: () => undefined, start: () => undefined, onended: null as (() => void) | null, stop: () => s.onended?.() };
+      this.sources.push(s);
+      return s;
+    }
+    close() {
+      return Promise.resolve();
+    }
+  }
+  const flush = () => vi.advanceTimersByTimeAsync(0);
+  let open: Array<() => void> = [];
+
+  function browser() {
+    const invoke = vi.fn(async () => ({ ok: true }));
+    const speaking: boolean[] = [];
+    const audio = browserAudioOut();
+    const c = new VoiceOutController({ bridge: { invoke: invoke as never, on: () => () => undefined }, audio, busy: () => false, setSpeaking: (s) => speaking.push(s), now: () => 0 });
+    open.push(() => {
+      c.dispose();
+      audio.dispose();
+    });
+    return { c, invoke, speaking, ctx: () => FakeContext.made[0]!, played: () => (invoke.mock.calls as unknown as Array<[string, { id: string }]>).map(([, i]) => i.id) };
+  }
+  /** The person clicks in the page: from now on the browser lets sound out. */
+  const click = async () => {
+    FakeContext.allowed = true;
+    document.body.click();
+    await flush();
+  };
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.stubGlobal('AudioContext', FakeContext);
+    FakeContext.made = [];
+    FakeContext.allowed = false;
+    useVoiceOut.setState({ blocked: false });
+  });
+  afterEach(() => {
+    for (const f of open) f();
+    open = [];
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  it('blocked: says so, never shows speaking, tells main the line is over, and plays only the next reply after a click', async () => {
+    const t = browser();
+    t.c.handle(audioEvent('s1', 500, false));
+    t.c.handle(audioEvent('s1', 500, true));
+    await vi.advanceTimersByTimeAsync(OUTPUT_WAIT_MS);
+    expect(useVoiceOut.getState()).toMatchObject({ blocked: true, speaking: false });
+    expect(t.played()).toEqual(['s1']);
+    // Known to be blocked: the next lines are dropped at once.
+    t.c.handle(audioEvent('s2', 500, true));
+    expect(t.played()).toEqual(['s1', 's2']);
+
+    await click();
+    expect(useVoiceOut.getState().blocked).toBe(false);
+    // Nothing of the old lines comes out.
+    expect(t.ctx().sources).toHaveLength(0);
+    t.c.handle(audioEvent('s3', 500, true));
+    expect(t.ctx().sources).toHaveLength(1);
+    expect(useVoiceOut.getState().speaking).toBe(true);
+    t.ctx().sources[0]!.onended!();
+    expect(t.played()).toEqual(['s1', 's2', 's3']);
+    expect(t.speaking).toEqual([true, false]);
+  });
+
+  it('a click in the middle of a blocked line does not play the rest of it', async () => {
+    const t = browser();
+    t.c.handle(audioEvent('s1', 500, false));
+    await vi.advanceTimersByTimeAsync(OUTPUT_WAIT_MS);
+    await click();
+    t.c.handle(audioEvent('s1', 500, true));
+    expect(t.ctx().sources).toHaveLength(0);
+    expect(t.played()).toEqual(['s1']);
+    expect(useVoiceOut.getState().blocked).toBe(false);
+    t.c.handle(audioEvent('s2', 500, true));
+    expect(t.ctx().sources).toHaveLength(1);
+  });
+
+  it('the first input turns sound on, so a typed request is answered aloud with no notice', async () => {
+    const t = browser();
+    FakeContext.allowed = true;
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'h' }));
+    await flush();
+    t.c.handle(audioEvent('s1', 500, true));
+    expect(t.ctx().sources).toHaveLength(1);
+    expect(useVoiceOut.getState()).toMatchObject({ blocked: false, speaking: true });
+  });
+
+  it('an output that is slow to start plays what waited, in order; a stop meanwhile drops it', async () => {
+    const t = browser();
+    t.c.handle(audioEvent('s1', 500, true));
+    t.c.handle({ kind: 'stop', reason: 'button' });
+    t.c.handle(audioEvent('s2', 500, false));
+    t.c.handle(audioEvent('s2', 500, true));
+    expect(useVoiceOut.getState().speaking).toBe(false);
+    t.ctx().become('running');
+    expect(t.ctx().sources).toHaveLength(2);
+    expect(useVoiceOut.getState()).toMatchObject({ blocked: false, speaking: true });
+    await vi.advanceTimersByTimeAsync(OUTPUT_WAIT_MS);
+    expect(useVoiceOut.getState().blocked).toBe(false);
+  });
+
+  it('an output the browser suspends while it speaks does not stay on speaking', async () => {
+    const t = browser();
+    await click();
+    t.c.handle(audioEvent('s1', 500, true));
+    t.ctx().become('suspended');
+    expect(useVoiceOut.getState()).toMatchObject({ blocked: true, speaking: false });
+    expect(t.played()).toEqual(['s1']);
+    await click();
+    expect(useVoiceOut.getState().blocked).toBe(false);
+  });
+
+  it('a key on a button waits for its click, so the button is still there for it', async () => {
+    browser();
+    FakeContext.allowed = true;
+    const button = document.body.appendChild(document.createElement('button'));
+    button.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }));
+    expect(FakeContext.made).toHaveLength(0);
+    button.click();
+    expect(FakeContext.made).toHaveLength(1);
+    button.remove();
   });
 });

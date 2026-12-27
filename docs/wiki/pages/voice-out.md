@@ -1,7 +1,7 @@
 # Voice out: the orchestrator speaks with Kokoro
 
 The person listens to the [orchestrator](orchestrator.md) instead of reading it. It speaks with Kokoro, the voices of
-[video export](video-voices.md), on this computer: no cloud text-to-speech, no key, nothing stored or sent. Decision:
+[video export](video-voices.md), on this computer (in [web mode](#web-mode) on the server): no cloud text-to-speech, no key, nothing stored or sent to anyone else. Decision:
 [ADR 0061](../../adr/0061-voice-out-oide-speaks-with-kokoro-through-sherpa.md) (built on ADR 0059 Decision 9 and the
 sherpa-onnx engine of [voice in](voice-in.md), ADR 0060).
 
@@ -41,9 +41,35 @@ Related: [orchestrator](orchestrator.md), [voice-in](voice-in.md), [video-voices
 | Model | `main/voice/tts-model.ts` | `TtsModelStore`: downloads `KOKORO_MODEL` into `<userData>/voice/tts/kokoro-v1/`, each file checked by SHA-256 and size (`fetchPinnedFile`, shared with voice in's models). |
 | Player | `renderer/src/lib/voice/voiceOut.ts` | `VoiceOutController`: plays each sentence back to back (Web Audio), `stop` silences at once, Esc twice, the earcon, `voiceOut.played` per line. |
 | Level | `renderer/src/lib/voice/speechLevel.ts` | `SpeechLevel`: the loudness (RMS, 0..1) of each 50 ms slice of the scheduled audio, by the audio clock; played slices are dropped. `SpeechLevelReporter`: its timer, shared with the [cloud voice](realtime-voice.md)'s player: the level about every 50 ms while something plays, then 0. Level 1 is an RMS of 0.125, because Kokoro's loud syllables measure 0.09 to 0.12. |
-| Pill | `renderer/src/components/orchestrator/VoiceOutPill.tsx` | `VoiceOutHost` (mounted once in `App.tsx`, desktop only): "Speaking · Esc twice stops · Stop", the model download offer and progress, a voice error. It also sets the top bar button's speaking look and the level [its circle](orchestrator.md#the-top-bar-button) moves with. |
+| Pill | `renderer/src/components/orchestrator/VoiceOutPill.tsx` | `VoiceOutHost` (mounted once in `App.tsx`): "Speaking · Esc twice stops · Stop", the model download offer and progress, a voice error. It also sets the top bar button's speaking look and the level [its circle](orchestrator.md#the-top-bar-button) moves with. |
 
-Main sends `voiceOut.event` to the window the person used last (`emitActive`), so one window plays.
+Main sends `voiceOut.event` to the window the person used last (`emitActive`), so one window plays. Web mode: the next section.
+
+## Web mode
+
+On a server ([web mode](web-mode.md)) replies, `say` lines and countdowns are spoken in the browser. The model is stored and
+runs on the server; the audio goes to the browser on the event stream. Only voice out runs there: `voiceAvailability(web)`
+(`main/voice/index.ts`) gives `Services.voiceAvailable { out, in, setup }`, which the services and `handlers/voice.ts` ask. The
+cloud voice belongs to voice in, so voice out reads the settings as `voiceMode: 'local'` there.
+
+- **One tab per line.** `VoiceOutService` takes `ctx.activeTab()` (`BrowserTab`: one object per open event stream, with `emit`
+  and `onGone`, from `server/http.ts`) when a line's first sentence is ready, and sends the whole line there. A line for
+  another tab waits until the lines playing elsewhere are done. With no tab open, the line is dropped before anything is made.
+- **Every tab** gets `stop` (the tab that plays may no longer be the one used last) and `model` (its progress line).
+- **The tab closes or drops**: `onGone` ends its lines (`stopped`), the rest of the one being made is not sent anywhere, and
+  the next line goes to the tab that is used last by then. The tab itself falls silent when its stream drops
+  (`onWebConnectionChange` in `VoiceOutHost`), because a stop could not reach it. A tab that never answers `voiceOut.played` (a
+  sleeping laptop) holds another tab's line until its audio must be over plus `TAB_GRACE_MS` (5 s).
+- **Autoplay** (`browserAudioOut` in `lib/voice/voiceOut.ts`; the desktop keeps `webAudioOut`). A browser keeps an
+  `AudioContext` suspended until a click or key press in the page, so the first one starts it, and any later one starts it
+  again if the browser suspended it. `output()` is `ready`, `starting` (for at most `OUTPUT_WAIT_MS`, 1.5 s: audio waits) or
+  `blocked`. A blocked line is dropped, the rest of it too, and `voiceOut.played` goes out at its end, so it never counts as
+  speaking and nothing old plays later. The pill says "Your browser blocked the orchestrator's voice. Click or press a key on
+  this page to turn sound on for its next reply.", with **Read the reply** (opens the panel) and Dismiss; it goes away
+  when sound is on. An output suspended in the middle of a line is handled the same way.
+- **Esc twice** works in the tab that plays, and in any tab while the turn runs. The bell, the panel's Stop and the pill's
+  Stop reach every tab.
+- **Settings › Orchestrator** shows Speaking with "Voice model on the server" and its download; there is no setup offer.
 
 ## The model
 
@@ -104,9 +130,8 @@ speaking, so a barge-in or Stop still silences it. It is tracked once, as `faile
 | `orchestrator.interrupt` | `{ by: 'esc' \| 'button' }` → ok: stop speaking and interrupt the running turn (never starts it) |
 | `voiceOut.event` (push, to the window used last) | `audio { id, pcm, sampleRate, last }` per sentence, `end { id }` (the line failed after its first sentence: no more audio), `stop { reason }`, `ack`, `model { status }`, `needs-model { status }`, `error { message }` |
 
-Web mode: `voiceOut.status` says `available: false`; every other `voiceOut.*` answers `unavailable`. The server can
-already run the voice helper ([web mode](web-mode.md#speech-and-voice-helpers)). `orchestrator.interrupt` ends the
-running turn there too ([orchestrator](orchestrator.md#web-mode)).
+[Web mode](#web-mode): all of them work; `audio` and `end` go to the line's own tab, `stop` and `model` to every tab.
+`orchestrator.interrupt` ends the running turn there too ([orchestrator](orchestrator.md#web-mode)).
 
 ## Tests
 
@@ -120,6 +145,10 @@ running turn there too ([orchestrator](orchestrator.md#web-mode)).
   `check` rejects when synthesis throws or gives no samples, and never sends an event or tracks a line.
   **While notifications are paused** nothing is sent, the next line is spoken once the end time passes, a reply held for
   the download is dropped, and `check` still makes audio.
+  **Web mode**: a whole line in one tab, a line for another tab waits, a stop drops it, closing the tab during a reply
+  frees the next line, a tab that never answers, no tab open.
+- `main/handlers/voice.test.ts`: in web mode `voiceOut.*` work, `voice.*` and `voiceSetup.*` answer `unavailable` except
+  their status. `server/http.test.ts`: `activeTab()` keeps reaching its own tab and says once when it is gone.
 - `main/voice/voice-in.test.ts`: barge-in end to end: a recorded WAV streamed while it speaks stops its voice, and the
   utterance is still sent.
 - `main/services/orchestrator.test.ts` (fake CLI): the final reply of a person's turn is spoken (never the hello) and a
@@ -128,7 +157,8 @@ running turn there too ([orchestrator](orchestrator.md#web-mode)).
   stop silences at once;
   Esc twice within a second interrupts (once, not on a slow pair, a repeat or while idle); Escs that belong to an
   editor, terminal, dialog or menu do not count and break a pair; the earcon; the level while it plays, and 0 with no timer left after the
-  end or a stop. `speechLevel.test.ts`: loud and quiet slices, gaps, back to back, `clear`, played slices dropped.
+  end or a stop. With a suspended fake `AudioContext`: blocked says so
+  and drops the line, the next one plays after a click, a slow output, an output suspended mid-line. `speechLevel.test.ts`: loud and quiet slices, gaps, back to back, `clear`, played slices dropped.
 - `components/frame/OrchestratorButton.test.tsx`: the panel's Stop and Esc twice send `orchestrator.interrupt`, also
   when the orchestrator is idle and only speaking (the window is silenced first, main still drops its lines).
 - `packages/mcp-server/src/say.test.ts`: `say` is listed for the orchestrator only, passes lines in order, refuses

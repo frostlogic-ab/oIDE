@@ -44,7 +44,7 @@ export function App() {
       <DivergedDialog />
       <ApprovalPillHost />
       {!isWebMode() && <VoicePillHost />}
-      {!isWebMode() && <VoiceOutHost />}
+      <VoiceOutHost />
       {isWebMode() && (
         <>
           <WebDialogs />

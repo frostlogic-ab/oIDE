@@ -1486,7 +1486,7 @@ typing when off starts it, action lines link, Stop and Esc twice), `components/o
 
 ## Web mode
 
-On a server ([web-mode](web-mode.md), ADR 0059 and ADR 0025, amendments 2026-12-27) the same service runs, by typing:
+On a server ([web-mode](web-mode.md), ADR 0059 and ADR 0025, amendments 2026-12-27) the same service runs. The person types; replies are spoken:
 
 - **One orchestrator per server**, shared by every tab: `orchestrator.event` (but a drive's) and its agent's events go to all of them, so
   the conversation, plans and countdowns are live everywhere, and any tab can type, Stop, Cancel or press Now. Anyone who
@@ -1496,10 +1496,11 @@ On a server ([web-mode](web-mode.md), ADR 0059 and ADR 0025, amendments 2026-12-
 - **After a dropped event stream** (`onWebResumed`, `lib/web/bridge.ts`) the window loads what it missed: status, plans and
   the agents list (its own waiting prompt) in `connectOrchestrator`, and the open panel's thread (`catchUp` in `thread.ts`),
   page by page back to what it had. A countdown whose end was missed goes once its time is over.
-- **No voice yet**: `voiceSetup.status` reports `available: false`, and `useVoiceAvailable` (`lib/voice/voiceSetup.ts`) is
-  what the window asks. The button then has no push to talk, in its tooltip either, and holding it is a click; the panel
-  has no "Voice paused" line; Settings shows one line in place of Voice mode, Listening and Speaking. Reporting voice
-  available turns them all back on.
+- **It speaks** ([voice out › Web mode](voice-out.md#web-mode)): replies and countdowns play in the tab used last, and the
+  panel shows "Voice paused" as on the desktop (`useVoiceOutAvailable`, `lib/voice/voiceOut.ts`).
+- **No listening yet**: `voiceSetup.status` reports `available: false`, and `useVoiceAvailable` (`lib/voice/voiceSetup.ts`) is
+  what the window asks. The button then has no push to talk, in its tooltip either, and holding it is a click; Settings
+  shows one line in place of Voice mode and Listening. Reporting voice available turns them all back on.
 - **Drive mode** drives one tab, the one the person asked in, with the same banner, pause, Go on and Stop
   ([Drive or background](#drive-or-background)).
 

@@ -22,7 +22,7 @@ import { Button, Icon, IconButton, SegmentedControl, Spinner, cn } from '@oide/u
 import { ESC_TWICE_MS, type OrchestratorPresentation, type OrchestratorState, type UiOpenRequest } from '@oide/protocol';
 import { formatDay, formatResetTime } from '../../lib/format';
 import { useSnoozedUntil } from '../../lib/snooze';
-import { voiceOut } from '../../lib/voice/voiceOut';
+import { useVoiceOutAvailable, voiceOut } from '../../lib/voice/voiceOut';
 import { conversationArtifact, useAgents } from '../../stores/agents';
 import { orchestratorAgentId, orchestratorBusy, useOrchestrator } from '../../stores/orchestrator';
 import { navigate } from '../../stores/router';
@@ -35,7 +35,6 @@ import { PlanStepper } from './PlanStepper';
 import { VoiceSetupHost } from './VoiceSetupLine';
 import { PermissionPrompt } from '../../screens/Focus/components/PermissionPrompt';
 import { useNow } from '../../screens/Wall/actions';
-import { useVoiceAvailable } from '../../lib/voice/voiceSetup';
 import { useRealtimeVoice } from '../../lib/voice/realtimeVoice';
 
 /** Pixels from the top of the transcript at which older lines load, and from its end that still count as the end. */
@@ -76,7 +75,7 @@ export function OrchestratorPanel({ variant }: { variant: 'popover' | 'sidebar' 
   const pending = useAgents((s) => (agentId ? s.byId[agentId]?.pendingPermission : undefined));
   const bypass = useSettings((s) => s.settings?.orchestrator.bypassApprovals ?? false);
   const pausedUntil = useSnoozedUntil();
-  const voiceAvailable = useVoiceAvailable();
+  const speaks = useVoiceOutAvailable();
   const today = dayStart(useNow());
   const busy = orchestratorBusy(status);
   const waiting = status?.waiting ?? EMPTY;
@@ -264,7 +263,7 @@ export function OrchestratorPanel({ variant }: { variant: 'popover' | 'sidebar' 
       <div className="shrink-0 border-t border-line p-3 flex flex-col gap-2">
         {/* Turned on (or started by the first message): the one voice setup offer (not while a prompt waits: it needs the room), its progress and "Voice is ready". */}
         <VoiceSetupHost offer={state !== 'off' && !pending} />
-        {pausedUntil && voiceAvailable && <p className="text-[11.5px] text-ink-3 text-balance">Voice paused until {formatResetTime(pausedUntil)}. Resume from the bell in the status bar.</p>}
+        {pausedUntil && speaks && <p className="text-[11.5px] text-ink-3 text-balance">Voice paused until {formatResetTime(pausedUntil)}. Resume from the bell in the status bar.</p>}
         <div className="flex items-center gap-2">
           <SegmentedControl
             label="Next request"

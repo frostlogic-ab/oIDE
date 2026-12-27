@@ -1,12 +1,15 @@
-import { useMemo, type ReactNode } from 'react';
+import { memo, useMemo, type ReactNode } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import type { Scope } from '@oide/protocol';
 import { cn } from '@oide/ui';
-import { sortStep, type LineStep } from '../../../lib/line';
-import { useAgents } from '../../../stores/agents';
+import { LineRow } from '../../../components/LineRow';
+import { lineMarkOf, sortStep, type LineStep } from '../../../lib/line';
+import { useAgent, useAgents } from '../../../stores/agents';
 import { useProjects } from '../../../stores/projects';
+import { navigate } from '../../../stores/router';
+import { tileDomId } from '../components/AgentTile';
 import { inWallView, queryWords } from '../logic';
-import { LineRow } from './LineRow';
+import { useWall } from '../wallState';
 import { useReadyWait } from './LineSentence';
 import { usualText, usualTimes, type TimedStep } from './lineTimes';
 import { useLineRuns } from './useLineHistory';
@@ -37,7 +40,7 @@ export function LineColumn({ step, scope, query }: { step: Exclude<LineStep, 'la
   return (
     <StepColumn step={step} count={ids.length} help={step === 'queued' ? help : <StepHelp step={step} scope={scope} fallback={help} />}>
       {ids.map((id) => (
-        <LineRow key={id} agentId={id} />
+        <ColumnRow key={id} agentId={id} />
       ))}
     </StepColumn>
   );
@@ -78,3 +81,28 @@ export function StepColumn({ step, count, help, children }: { step: LineStep; co
     </section>
   );
 }
+
+const openInFocus = (agentId: string) => navigate('focus', { agentId });
+
+/**
+ * One agent on the line. A click or Enter opens Focus. It has the tile's DOM id, so whatever goes to an agent's tile (N,
+ * the banners) finds its row here. Subscribes to its own agent only.
+ */
+const ColumnRow = memo(function ColumnRow({ agentId }: { agentId: string }) {
+  const agent = useAgent(agentId);
+  const focused = useWall((s) => s.focusedId === agentId);
+  const highlighted = useWall((s) => s.highlighted[agentId] === true);
+  if (!agent || !lineMarkOf(agent)) return null;
+  return (
+    <LineRow
+      agent={agent}
+      surface="wall_line"
+      id={tileDomId(agentId)}
+      focused={focused}
+      highlighted={highlighted}
+      tipHint="Click to open in Focus"
+      onOpen={openInFocus}
+      onFocus={useWall.getState().setFocused}
+    />
+  );
+});

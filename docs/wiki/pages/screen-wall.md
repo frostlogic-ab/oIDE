@@ -195,6 +195,9 @@ view draws it; the tiles above do not use it.
   other steps go oldest first, Landed newest first.
 - `lineOrder(agents)`: what J and K walk on the line, the columns left to right and each from top to bottom, without
   Landed.
+- `lineGroups(agents)`: the groups of [Focus's agent list](screen-focus.md#the-agent-list), and what J and K walk there:
+  Needs you (`isNeedsYou`, by mark in Working's order, then submitted work), Ready to merge, Working, Checking, Queued.
+- `placeOf(agent)`: mark and text of any agent, also one that is not on the line (Focus lists the open agent whatever it is).
 - A new `AgentStatus` or gate state does not compile, and fails `lib/line.test.ts`, until it has a mark.
 
 ### The Line view
@@ -211,14 +214,14 @@ scrolling. The page never scrolls; each column scrolls inside itself.
   has its heading, how many agents it shows (after scope and search), a line of help and its rows. Working flows in three
   text columns. Landed today (`LandedColumn.tsx`) has grey rows, newest first, that open the archived session in Focus;
   it is only its heading until that is read. When everything has landed the columns stay, instead of "No agents yet".
-- **Rows** (`LineRow.tsx`): a 26px `<button>` with the 16px `StatusMark` and the title, named "*title*: *status*". Click
+- **Rows** (`components/LineRow.tsx`, shared with Focus's agent list): a 26px `<button>` with the 16px `StatusMark` and the title, named "*title*: *status*". Click
   or Enter opens Focus. A right-click, the Menu key or Shift+F10 opens the tile's menu (surface `wall_line`). A row keeps
   the focus when its agent moves to another column.
 - **Tooltip**, on hover and keyboard focus: the title, the status with its time, what the agent asks or its latest
   activity line, and "Click to open in Focus". A time shows only where the summary records when the status began:
   `pendingPermission.createdAt`, `jobWaitSince`, the gate's start (checking) or end (failed, ready), `review.submittedAt`
   without a gate, the budget hit, the interruption; a plan limit shows when it resets. Running has none.
-- **Marks** (`StatusMark.tsx`): 16px with an icon for permission, question, stopped, failing and ready; a 10px dot for
+- **Marks** (`components/StatusMark.tsx`): 16px with an icon for permission, question, stopped, failing and ready; a 10px dot for
   queued (dashed), running (filled green), checks and review (green ring) and landed (grey).
 - **Keys**: the ones in the table above. J and K walk `lineOrder`; N takes the next agent that needs you in that order.
   Y and D answer only the focused row's own request, follow `allowedFromTile`, and do nothing while a search or the scope

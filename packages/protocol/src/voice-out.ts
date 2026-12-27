@@ -136,7 +136,7 @@ export const VoiceOutModelStatus = z.object({
 export type VoiceOutModelStatus = z.infer<typeof VoiceOutModelStatus>;
 
 export const VoiceOutStatus = z.object({
-  /** False in web mode. */
+  /** False where oIDE cannot speak. */
   available: z.boolean(),
   model: VoiceOutModelStatus,
   /** A line is being spoken or waits to be. */
