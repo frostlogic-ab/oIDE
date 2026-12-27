@@ -11,6 +11,7 @@ export const MARK_COLOR: Record<LineMark, string> = {
   stopped: 'var(--color-bad)',
   limit: 'var(--color-warn)',
   failing: 'var(--color-bad)',
+  ended: 'var(--color-ink-3)',
   running: 'var(--color-ok)',
   checks: 'var(--color-ok)',
   review: 'var(--color-ok)',

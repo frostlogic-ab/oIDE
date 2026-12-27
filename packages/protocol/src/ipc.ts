@@ -9,7 +9,7 @@ import { DesignAsset, DesignAssets, DesignEdit, DesignEditsResult, DesignSourceI
 import { FigmaConnectorStatus } from './artifacts.js';
 // Artifact folders (ADR 0053). Its own line too.
 import { ARTIFACT_FOLDER_LIMITS, ArtifactFiledVia, ArtifactFolder, ArtifactFolderName, ArtifactFolders } from './artifacts.js';
-import { BOARD_LIMITS, BoardOps, KanbanBoard } from './board.js';
+import { BOARD_LIMITS, BoardOps, KanbanBoard, ReviewCard } from './board.js';
 import { BOARD_PLAN_LIMITS, BoardPlanDesignSince, BoardPlanSource, DesignPlanned } from './board-plan.js';
 import { CARD_IMAGE_LIMITS, CardImageUpload } from './board-images.js';
 import { RESEARCH_LIMITS, ResearchDepth, ResearchSource } from './research.js';
@@ -657,6 +657,8 @@ export const Commands = {
   'review.viewed': cmd(z.object({ agentId: Id }), z.array(z.string())),
   /** One screenshot of an agent's review (ADR 0041): only from that agent's own evidence folder, checked as PNG. */
   'review.evidence': cmd(z.object({ agentId: Id, id: EvidenceId }), EvidenceImage),
+  /** Review › The card: the board card this agent was started for or is linked to (`ReviewCard`); null when it has none. */
+  'review.card': cmd(z.object({ agentId: Id }), ReviewCard.nullable()),
   /**
    * Review › Compare with design (ADR 0041 amendment): the designs linked on the board card of this
    * agent (kanban-boards.md › Designs), each available (title, version), deleted or hidden. Empty when
@@ -1284,6 +1286,11 @@ export const Commands = {
   'landing.status': cmd(Void, LocalLandingStatus),
   /** Pause (or resume) the local merge queue of every project, at once. A step already running finishes. */
   'landing.pause': cmd(z.object({ paused: z.boolean() }), LocalLandingStatus),
+  /**
+   * Try again after the remote refused a push (`push_refused`): this project's queue runs once more, every other
+   * project's is left alone. Refused again, it holds again. Nothing happens when no refused push holds it, or while paused.
+   */
+  'landing.retry': cmd(z.object({ projectId: Id }), LocalLandingStatus),
   /**
    * The toast's Revert this merge: a revert commit (`git revert -m 1`, never a reset) of a merge the queue
    * made, named by the id main gave it (only the last 20 are known). Pushed when that merge was pushed.

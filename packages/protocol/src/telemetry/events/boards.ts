@@ -64,6 +64,12 @@ export const BOARD_EVENTS = {
       "Do board changes reach the running agent: how often does closing or deleting a card with a live agent offer to stop it, how often is it stopped, how often does a person send a changed card to its agent, and how often is landing or auto-merge refused because the card is in Won't do?",
     props: z.object({ kind: z.enum(['stop_offered', 'stopped', 'changes_sent', 'landing_refused']), autopilot: z.boolean() }),
   }),
+  agent_card_opened: def({
+    from: 'renderer',
+    question:
+      "Do people go from an agent's work back to the card it came from, and from where: the card in Review, or the Board row in Focus? Never the board, the card or its title.",
+    props: z.object({ from: z.enum(['review', 'focus']) }),
+  }),
   board_plan_started: def({
     from: 'main',
     question:

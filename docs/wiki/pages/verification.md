@@ -1992,7 +1992,9 @@ own **Merge** and a push instead of a forge (oIDE's own: main is a row of `Merge
     `push_refused`: nothing landed (no Revert to offer). A non-fast-forward rejection whose fetch shows no move (the
     fetch failed, or `pushurl` is another repository) is neither: it is skipped to retry (backoff, three tries), never
     pushed again at once. `push_refused`: one warning with git's reason, and the project's queue holds
-    until the remote's branch moves, "And push main" goes off, or a person resumes landing (Pause, then Resume).
+    until the remote's branch moves, "And push main" goes off, a person chooses **Try again** on the board or in Review
+    (`landing.retry { projectId }`, `retryPush`: that project's queue runs once, every other one is left alone; refused
+    again, it holds again), or resumes landing (every project).
     The checkout of `<base>` (the project folder, or any worktree on it) then **follows, best effort**
     (`followCheckout`): with no merge, rebase, revert or cherry-pick in progress there, `git merge --ff-only <sha>`.
     Git itself refuses when that would overwrite a local change or when local main has commits of its own; oIDE then
@@ -2044,10 +2046,10 @@ own **Merge** and a push instead of a forge (oIDE's own: main is a row of `Merge
   `{ project, reason, after_ms }`), never once a tick, mirroring the Autopilot hold lines. Telemetry counts it once
   (`local_landing` `held`, with `reason` and a bucketed `queued`). After `HOLD_NOTIFY_MS` (10 minutes) with at least
   one agent waiting, one warning toast says the reason, the files, how many wait and the next step, with **Show
-  changes** (Source control on the project, `lib/showChanges.ts`; not for `no_checks`); never again in that hold,
+  changes** (Source control on the project, `lib/showChanges.ts`) only for a hold whose actions include it; never again in that hold,
   again only for a new one. Pause is not a hold: nothing is logged or told while paused. The board header's status
   strip ([kanban-boards](kanban-boards.md#ui)) and Review's landing note for a queued agent show the
-  same line: "Landing holds: a merge is unfinished in the project folder, with conflicts in a.ts: finish or abort it ·
+  same line and the same buttons that fix it (`localLandingHoldActions`): "Landing holds: a merge is unfinished in the project folder, with conflicts in a.ts: finish or abort it ·
   27 waiting". The status bar and Settings › Projects give the same reason (`localLandingHoldDetailText`).
 - **Conflicts go to the agent on their own** (2026-12-07; 2026-12-09 for work that lands on its own). For an agent
   under Autopilot, linked to a card on a board with Autopilot on (`landsOnItsOwn`), or with Keep branches current on
@@ -2126,10 +2128,10 @@ own **Merge** and a push instead of a forge (oIDE's own: main is a row of `Merge
   into, merging, pushing; a batch: "Landing · checking 3 together · 2 waiting", step `batch-checking` with the member
   ids in `batch`), and the Wall tile and Review say "Landing: being checked with main and 2 others"
   (`localLandingBatchLine`); the hold in words, Pause / Resume (`landing.pause`, kept in `ui_state`). IPC:
-  `landing.status`, `landing.pause`, `landing.revert`; event `landing.changed`.
+  `landing.status`, `landing.pause`, `landing.retry`, `landing.revert`; event `landing.changed`.
 - **Telemetry.** `local_landing { outcome: merged | pushed | push_failed | checks_failed | conflicts |
-  blocked_uncommitted | failed | reverted | held | retried | checkout_followed | checkout_behind | remote_moved,
-  gated? }` (`checkout_*` with push on, once per landing; `fast_forwarded` removed 2026-12-10) (`gated` on conflicts only: true when sent to the agent as a round); `local_landing_batch { outcome, size, check_ms, reused }` once per batch (`reused`: the tree's answer was kept, so no check ran); and the setting keys `agents.landing.localMerge` and `agents.landing.batch` ([telemetry](telemetry.md)).
+  blocked_uncommitted | failed | reverted | held | retried | checkout_followed | checkout_behind | remote_moved |
+  fixer_passed | push_retried, gated? }` (`checkout_*` with push on, once per landing; `fast_forwarded` removed 2026-12-10) (`gated` on conflicts only: true when sent to the agent as a round); `local_landing_batch { outcome, size, check_ms, reused }` once per batch (`reused`: the tree's answer was kept, so no check ran); and the setting keys `agents.landing.localMerge` and `agents.landing.batch` ([telemetry](telemetry.md)).
 - <a id="landing-time"></a>**Landing time.** `LandingClock` (`landing-clock.ts`) follows every agent in the queue from its first Verified
   to its merge and gives each moment to one state: `waiting` (behind other agents), `holding` (by hold reason;
   Pause and landing turned off meanwhile count as `paused`; work git refused over uncommitted files as

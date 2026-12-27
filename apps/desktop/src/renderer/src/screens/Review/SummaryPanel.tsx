@@ -24,14 +24,13 @@ import { archiveAgent } from '../../stores/archive';
 import { canArchive, worksInProjectFolder } from '../Wall/logic';
 import { pushToPullRequest } from '../Wall/actions';
 import { MeasuredChecks } from './MeasuredChecks';
-import { CriteriaChecklist } from './CriteriaChecklist';
+import { CardBlock, ReviewedCriteria, hasCardBlock, useReviewCard } from './CardBlock';
 import { VerificationSection, useChangedSinceVerified } from './VerificationSection';
 import { useProjectChecks } from './ProjectChecks';
 import { KeptBothNote } from './KeptBothNote';
 import { EvidenceBlock } from './EvidenceBlock';
 import { AUTO_MERGE_BY_OIDE, OPENED_BY_OIDE, openPrPage } from '../../components/PrLink';
-import { holdShowsChanges, useLandingHold } from '../Artifacts/Board/LandingHoldBar';
-import { showMainChanges } from '../../lib/showChanges';
+import { LandingHoldActions, useLandingHold } from '../Artifacts/Board/LandingHoldBar';
 
 /**
  * Auto-merge through the forge (ADR 0038): oIDE asked GitHub to merge this open PR once its checks
@@ -136,6 +135,7 @@ export interface SummaryPanelProps {
 /** Right column of Review: status, title, worktree → base, agent's summary and checks, feedback, decisions. */
 export function SummaryPanel({ agent, worktree, comments, prAvailable, prReason, onSendFeedback, onJump, sensitiveFiles = [], nothingToPush = false }: SummaryPanelProps) {
   const meta = agentStatusMeta(agent.status);
+  const card = useReviewCard(agent);
   const branch = worktree?.branch ?? agent.branch ?? '';
   const base = (worktree?.baseRef ?? agent.baseRef ?? 'main').replace(/^origin\//, '');
   const pending = comments.filter((c) => !c.sent);
@@ -299,12 +299,14 @@ export function SummaryPanel({ agent, worktree, comments, prAvailable, prReason,
         {inProjectFolder && <span className="font-mono text-[11.5px] text-ink-3">project folder</span>}
       </div>
 
+      <CardBlock agent={agent} card={card} />
+
+      <CardChangeNote agent={agent} />
+
       <div className="flex flex-col gap-1.5 p-3 rounded-lg bg-card border border-line-2 leading-normal">
         <h2 className="m-0 text-[12px] font-semibold text-ink-2">Agent's summary</h2>
         <span className="text-ink-2">{agent.review?.summary ?? "The agent hasn't submitted this for review yet. You can still read the diff and leave feedback."}</span>
       </div>
-
-      <CardChangeNote agent={agent} />
 
       <BudgetNote agent={agent} />
 
@@ -330,7 +332,7 @@ export function SummaryPanel({ agent, worktree, comments, prAvailable, prReason,
 
       <MeasuredChecks agent={agent} />
 
-      {!agent.reviewOf && <ReviewerSection agent={agent} />}
+      {!agent.reviewOf && <ReviewerSection agent={agent} criteriaHere={card !== 'loading' && !hasCardBlock(agent, card)} />}
 
       <div className="flex flex-col gap-1.5">
         <h2 className={`m-0 ${SECTION_LABEL}`}>
@@ -453,14 +455,7 @@ export function LandingNote({ agent, base }: { agent: AgentSummary; base: string
     return (
       <span className="text-[11.5px] text-warn leading-[1.45]" data-testid="landing-note">
         {hold.line}
-        {holdShowsChanges(hold.reason) && (
-          <>
-            {' '}
-            <button type="button" className="bg-transparent border-0 p-0 text-link hover:text-link-hover hover:underline cursor-pointer text-[11.5px]" onClick={() => showMainChanges(agent.projectId)}>
-              Show changes
-            </button>
-          </>
-        )}
+        <LandingHoldActions projectId={agent.projectId} reason={hold.reason} className="text-[11.5px]" />
       </span>
     );
   }
@@ -559,9 +554,9 @@ export function severityLine(sev: { blocker: number; major: number; minor: numbe
 /**
  * Independent review (ADR 0034): ask a read-only reviewer agent to check the work, follow it while
  * it runs, and show the verdict it recorded. The verdict summary is the reviewer's text: untrusted,
- * rendered as plain text only.
+ * rendered as plain text only. `criteriaHere`: the work has no card block, so its criteria show with the verdict.
  */
-function ReviewerSection({ agent }: { agent: AgentSummary }) {
+function ReviewerSection({ agent, criteriaHere }: { agent: AgentSummary; criteriaHere: boolean }) {
   const reasonId = useId();
   const [state, setState] = useState<ReviewerState>();
   const [busy, setBusy] = useState(false);
@@ -569,7 +564,6 @@ function ReviewerSection({ agent }: { agent: AgentSummary }) {
   const verdict = agent.reviewVerdict;
   const diff = agent.diff;
   const verdictRef = useRef<HTMLSpanElement>(null);
-  const criteriaRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     let cancelled = false;
     oide.invoke('review.reviewerState', { agentId: agent.id }).then(
@@ -622,22 +616,15 @@ function ReviewerSection({ agent }: { agent: AgentSummary }) {
             </span>
           )}
           <span className="text-[12px] text-ink-3">{severityLine(verdict.severities)}</span>
-          {verdict.criteria?.length ? (
-            <div ref={criteriaRef}>
-              <CriteriaChecklist criteria={verdict.criteria} changed={verdict.criteriaChanged} />
-            </div>
-          ) : null}
+          {criteriaHere && <ReviewedCriteria agent={agent} />}
           {verdict.summary && <span className="text-ink-2 whitespace-pre-wrap break-words">{verdict.summary}</span>}
           {state?.changedSinceReview && <span className="text-[12px] text-warn">Changed since this review</span>}
         </div>
       )}
       {verdict?.design && <DesignVerdictBlock design={verdict.design} />}
-      {/* Due together with the checks tip: the verdict, then its criteria, each after the one before. */}
+      {/* Due together with the checks tip: the verdict, then its criteria (ReviewedCriteria), each after the one before. */}
       <OnceTip id="review.verdict" anchorRef={verdictRef} when={Boolean(verdict)} delayMs={700} placement="left" title="A second opinion">
         A separate agent reviewed this work read-only. Send its findings back to the builder, or dismiss them.
-      </OnceTip>
-      <OnceTip id="review.criteria" anchorRef={criteriaRef} when={Boolean(verdict?.criteria?.length)} delayMs={1000} placement="left" closeOnAnchorClick={false} title="From the card">
-        Each line comes from the card's acceptance criteria. Not met means the reviewer found no evidence for it.
       </OnceTip>
       {reviewing ? (
         <div className="flex items-center gap-2 text-[12.5px] text-ink-2">

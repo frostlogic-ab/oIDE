@@ -290,7 +290,7 @@ draws them. `DetailsPanel` in `components/Inspector.tsx`:
 - **Changes**: "4 files +76 −20" from `agent.diff` and **Open Changes** (the Changes tab), then the changed files (a
   click opens Review on that file). Without changes only "No changes in this worktree yet."
 - **Details**: a row only for what is known. **Board**: the title of the board of the card the agent was started for
-  (`agent.autopilot`); it opens that card. While the title is not known it reads "Open the card"; "Deleted" when the
+  (`agent.autopilot`); it opens that card (`BoardLink` in `components/CardLink.tsx`; Review uses the same `CardLink`). While the title is not known it reads "Open the card"; "Deleted" when the
   board is gone. **Project**. **Runs on**: the CLI and model, e.g. "Claude Code · Opus" (`useModelLabel` in
   `modelLabel.ts`, shared with the header's model menu). **Context**: "35% full", left out while `contextUsed` is 0
   (the CLI has not reported yet).

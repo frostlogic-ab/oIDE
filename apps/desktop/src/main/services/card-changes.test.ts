@@ -190,6 +190,28 @@ describe('CardChangeService', () => {
     expect(t.kv.has('cardsnap:a1')).toBe(false);
   });
 
+  it('cardFor: the card as it reads now; once deleted, the last title it had; nothing once unlinked', async () => {
+    const t = harness();
+    expect(await t.svc.cardFor('a1')).toBeUndefined();
+    t.svc.boardChanged(undefined);
+    await t.svc.idle();
+    const cardId = t.card().id;
+    expect(await t.svc.cardFor('a1')).toEqual({ status: 'available', boardId: 'b1', cardId, title: 'Fix login', criteria: ['Login works', 'Tests pass'] });
+    await t.userEdit([{ op: 'update_card', cardId, title: 'Fix sign-in' }]);
+    // The renamed title is kept beside what the builder got, which still shows as changed.
+    expect(t.agent.cardChange).toMatchObject({ parts: ['title'] });
+    await t.userEdit([{ op: 'unlink_agent', cardId, agentId: 'a1' }]);
+    expect(await t.svc.cardFor('a1')).toBeUndefined();
+    await t.userEdit([{ op: 'delete_card', cardId }]);
+    expect(await t.svc.cardFor('a1')).toEqual({ status: 'deleted', boardId: 'b1', title: 'Fix sign-in' });
+  });
+
+  it("cardFor: Autopilot's own card wins, with the title of its mark when nothing newer is known", async () => {
+    const t = harness();
+    expect(await t.svc.cardFor('a1', { boardId: 'b1', cardId: t.card().id, cardTitle: 'Old' })).toMatchObject({ status: 'available', title: 'Fix login' });
+    expect(await t.svc.cardFor('a1', { boardId: 'b1', cardId: 'c_gone', cardTitle: 'Old' })).toEqual({ status: 'deleted', boardId: 'b1', title: 'Old' });
+  });
+
   it('a card deleted or unlinked clears the note', async () => {
     const t = harness();
     t.svc.boardChanged(undefined);

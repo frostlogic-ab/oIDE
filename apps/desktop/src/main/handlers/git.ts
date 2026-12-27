@@ -189,6 +189,8 @@ export function registerReviewHandlers(router: IpcRouter, s: Services, _ctx: Mai
     if (!shot) throw new IpcError('This screenshot is no longer available.', 'not_found');
     return { mediaType: 'image/png' as const, dataBase64: shot.png.toString('base64'), width: shot.width, height: shot.height, ...(shot.pageWidth ? { pageWidth: shot.pageWidth } : {}) };
   });
+  // Review › The card: the title and acceptance criteria of the card this agent works on.
+  router.register('review.card', async ({ agentId }) => (await s.cardChanges.cardFor(agentId, s.agents.require(agentId).autopilot)) ?? null);
   // Review › Compare with design (ADR 0041 amendment): the designs linked on the agent's card, and one
   // of them rendered at a screenshot's width. Only a design linked on that agent's own card.
   router.register('review.designs', async ({ agentId }) => {
