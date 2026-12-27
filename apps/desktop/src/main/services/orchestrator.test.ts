@@ -69,9 +69,14 @@ async function harness(opts: { maxRunning?: number; restore?: Array<{ spec: Agen
   const events: AgentEvent[] = [];
   const saved = new Map<string, AgentSummary>();
   const sink: EventSink = { append: (e) => void events.push(e), saveSummary: (s) => void saved.set(s.id, s) };
+  /** Set: every launch fails before its process starts, as when oIDE does not find the CLI. */
+  const launchFails: { with?: string | undefined } = {};
   const provider: SettingsProvider = {
     get: () => settings,
-    cli: () => fakeCli,
+    cli: () => {
+      if (launchFails.with) throw new Error(launchFails.with);
+      return fakeCli;
+    },
     project: () => ({ path: '/repo', name: 'repo', trusted: true, rules: { allow: [], deny: [] } }),
     orchestratorBypass: () => settings.orchestrator.bypassApprovals,
   };
@@ -122,7 +127,7 @@ async function harness(opts: { maxRunning?: number; restore?: Array<{ spec: Agen
     settings.orchestrator.bypassApprovals = on;
     svc.settingsChanged();
   };
-  return { sup, mcp, settings, setBypass, fill, svc, events, saved, pushed, tracked, launches, orchestrators, statusOf, idle, userTexts };
+  return { sup, mcp, settings, launchFails, setBypass, fill, svc, events, saved, pushed, tracked, launches, orchestrators, statusOf, idle, userTexts };
 }
 
 const builder = (patch: Partial<AgentSpecInput> = {}): AgentSpecInput => ({
@@ -455,6 +460,50 @@ describe('OrchestratorService: why it stopped, and starting it again', { timeout
     await h.svc.send('And the Wall.', 'text');
     await waitFor(() => h.pushed.some((e) => e.kind === 'reply' && e.text.startsWith('Resumed session')), 'the reply');
     expect(h.userTexts(id)).toEqual(['[fake-scenario:auth] Open the board.', 'And the Wall.']);
+    await h.idle();
+  });
+
+  it.each(['turn-ended', 'rate-limited'] as const)('words whose launch failed are not lost: Start again, or the next message, sends them (it was %s, with no process)', async (was) => {
+    const first = await harness();
+    await first.svc.send(was === 'rate-limited' ? '[fake-scenario:rate-limit] Hello.' : 'Hello.', 'text');
+    const { id } = first.orchestrators()[0]!;
+    await first.statusOf(id, was);
+    const spec = first.sup.spec(id)!;
+    await first.sup.shutdown();
+    const restore = [{ spec, summary: { ...first.saved.get(id)!, status: was } }];
+
+    for (const next of ['start', 'message'] as const) {
+      const h = await harness({ restore: structuredClone(restore), deps: { cliFound: () => false } });
+      await h.svc.start();
+      h.launchFails.with = 'The CLI was not found.';
+      await h.svc.send('Open the board.', 'text');
+      await h.statusOf(id, 'error');
+      expect(h.svc.status()).toMatchObject({ state: 'error', stopKind: 'cli-missing' });
+      // Still broken: the words stay for the start after it.
+      await h.svc.start({ byPerson: true });
+      await h.statusOf(id, 'error');
+      h.launchFails.with = undefined;
+      if (next === 'start') await h.svc.start({ byPerson: true });
+      else await h.svc.send('And the Wall.', 'text');
+      const expected = next === 'start' ? ['Open the board.'] : ['Open the board.', 'And the Wall.'];
+      await waitFor(() => h.userTexts(id).length === expected.length, 'the words');
+      await h.idle();
+      expect(h.userTexts(id)).toEqual(expected);
+    }
+  });
+
+  it('stopped by the person while it is being started again, it stays down; the next start brings it back', async () => {
+    const h = await harness();
+    await h.svc.send('[fake-scenario:auth] Open the board.', 'text');
+    const { id } = h.orchestrators()[0]!;
+    await h.statusOf(id, 'error');
+    const starting = h.svc.start({ byPerson: true });
+    await h.svc.stop();
+    await starting;
+    expect(h.svc.status().state).toBe('off');
+    expect(h.sup.get(id)!.status).toBe('stopped');
+    // The switch off and on again at once: on wins.
+    await h.svc.start({ byPerson: true });
     await h.idle();
   });
 

@@ -54,7 +54,9 @@ no slot, launch, attention): [agent-supervisor](agent-supervisor.md#the-orchestr
 - **Starting it again.** `start({ byPerson: true })` is the person's (`orchestrator.start`: Start again in the panel, the
   switch in Settings). Only then does one its plan limit stopped go on, with a new turn (`supervisor.resume` with `byPerson`);
   oIDE's own start at boot leaves it as it is (hard rule 6). A CLI that is signed out reports that and stays up, so a
-  start (or the person's next message) ends that process first and resumes the session in a new one.
+  start (or the person's next message) ends that process first and resumes the session in a new one
+  (`supervisor.restartErrored`). It never goes through `stop`: words whose launch failed (its CLI was not found) are held in
+  the supervisor, and go out once it starts.
 - **`orchestrator.event`**: `status` when it changes (`off`, `starting`, `idle`, `working`, `needs-you` for a
   permission prompt, `error`; drive mode's state is its own `drive` event, below), `activity` per tool call of the main thread
   (`toolLine`: the tool name without its MCP prefix, plus the registered command of an `oide_invoke`; never input),

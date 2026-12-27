@@ -1525,6 +1525,17 @@ export class Supervisor {
     await this.relaunchIfIdle(rec);
   }
 
+  /**
+   * Start an agent that is in `error` again, always in a new process: a CLI that is signed out reports that and stays up,
+   * and `resume` leaves a live process as it is. Messages that are held (their launch failed) go out in the new one.
+   */
+  async restartErrored(agentId: string): Promise<void> {
+    const rec = this.require(agentId);
+    if (rec.reducer.summary.status !== 'error' || !rec.handle?.alive) return this.resume(agentId);
+    if (rec.launching || rec.restarting) return;
+    await this.restartProcess(rec, { settle: true });
+  }
+
   /** True while its process is ended only to be started again (a restart, a new session): that exit is no crash. */
   isRestarting(agentId: string): boolean {
     return this.agents.get(agentId)?.restarting === true;
@@ -1641,8 +1652,9 @@ export class Supervisor {
   }
 
   /** End an idle process and resume its session in a new one; messages sent meanwhile go to the new one. */
-  private async restartProcess(rec: AgentRecord): Promise<void> {
-    rec.idleStatus = rec.reducer.summary.status;
+  private async restartProcess(rec: AgentRecord, opts: { settle?: boolean } = {}): Promise<void> {
+    // `settle`: it goes back to what its last turn left, not to the status it has now.
+    rec.idleStatus = opts.settle ? undefined : rec.reducer.summary.status;
     rec.restarting = true;
     await this.endProcess(rec);
     rec.restarting = false;

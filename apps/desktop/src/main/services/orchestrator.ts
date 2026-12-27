@@ -99,7 +99,9 @@ export interface OrchestratorSupervisor {
   allowOrchestratorWaiting?(): void;
   /** Start its CLI again on its session in `mode`: now when idle, else when its turn ends. */
   restartWhenIdle?(agentId: string, mode: PermissionMode): Promise<void>;
-  /** Its CLI is ended only to be started again (`restartWhenIdle`): that exit is no crash. */
+  /** Start one in `error` again in a new process, ending a CLI that is still up; messages it holds go out in the new one. */
+  restartErrored?(agentId: string): Promise<void>;
+  /** Its CLI is ended only to be started again (`restartWhenIdle`, `restartErrored`): that exit is no crash. */
   isRestarting?(agentId: string): boolean;
   /** Replace its CLI session by a new, empty one behind the same agent; refused while it is not idle. */
   renewSession?(agentId: string): Promise<{ renewed: true } | { renewed: false; reason: string; message: string }>;
@@ -256,6 +258,8 @@ export class OrchestratorService {
    * (Start again, the switch in Settings). Only then does one its plan limit stopped go on (hard rule 6).
    */
   async start(opts: { byPerson?: boolean } = {}): Promise<OrchestratorStatus> {
+    // Stopped while it was being started again: that start ends first, then this one brings it back.
+    if (this.reviving && !this.on) await this.starting?.catch(() => undefined);
     this.starting ??= this.doStart(opts.byPerson ?? false).finally(() => (this.starting = undefined));
     await this.starting;
     return this.status();
@@ -274,7 +278,8 @@ export class OrchestratorService {
     this.d.confirmations?.cancelAll();
     const a = this.current();
     try {
-      if (a && !ENDED.has(a.status)) await this.d.supervisor.stop(a.id);
+      // Being started again after an error (`reviving`), it still reads `error`: stopped too.
+      if (a && (this.reviving || !ENDED.has(a.status))) await this.d.supervisor.stop(a.id);
     } finally {
       this.d.clearResults?.();
     }
@@ -594,14 +599,14 @@ export class OrchestratorService {
     if (a) {
       if (ENDED.has(a.status)) {
         try {
-          // A CLI that is signed out reports that and stays up, and a resume leaves a live CLI as it is: end it first.
-          if (a.status === 'error') {
+          // A CLI that is signed out reports that and stays up, and a resume leaves a live CLI as it is. Never `stop`: it
+          // drops the words the supervisor holds because their launch failed.
+          if (a.status === 'error' && this.d.supervisor.restartErrored) {
             this.reviving = true;
-            await this.d.supervisor.stop(a.id);
+            await this.d.supervisor.restartErrored(a.id);
             // Stopped by the person meanwhile.
             if (!this.on) return;
-          }
-          await this.d.supervisor.resume(a.id);
+          } else await this.d.supervisor.resume(a.id);
         } catch (err) {
           // Its session cannot come back (its folder is gone): a new one takes over.
           this.d.log?.('orchestrator resume failed; starting a new one', (err as Error).message);
