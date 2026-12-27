@@ -1,5 +1,5 @@
 import { statSync } from 'node:fs';
-import { delimiter, isAbsolute, join } from 'node:path';
+import { delimiter, isAbsolute, join, win32 } from 'node:path';
 
 /**
  * Resolve a bare program name (`git`, `gh`, `node`) to an absolute path from PATH, never from the
@@ -63,4 +63,29 @@ export function resolveTool(name: 'git' | 'gh' | 'node' | string, env: Record<st
   const found = findExecutable(name, { env });
   if (found) cache.set(key, found);
   return found ?? name;
+}
+
+/**
+ * Where git's installers put it when this process's PATH may not say so. Windows: Git for Windows
+ * adds itself to PATH, but a running program keeps the PATH it started with. macOS: Homebrew and
+ * MacPorts folders come from the shell's startup files. Linux packages install into folders already on PATH.
+ */
+export function gitInstallDirs(env: Record<string, string | undefined> = process.env, platform: NodeJS.Platform = process.platform): string[] {
+  if (platform === 'darwin') return ['/opt/homebrew/bin', '/usr/local/bin', '/opt/local/bin'];
+  if (platform !== 'win32') return [];
+  const roots = [env.ProgramW6432, env.ProgramFiles, env['ProgramFiles(x86)'], env.LOCALAPPDATA && win32.join(env.LOCALAPPDATA, 'Programs')];
+  return [...new Set(roots.filter((r): r is string => !!r && isAbsoluteWin(r)).map((r) => win32.join(r, 'Git', 'cmd')))];
+}
+
+/**
+ * git was not found: look in `dirs` for one installed since this process started, and put its folder
+ * first on `env.PATH`, so oIDE, its terminals and its agents all find it. First, because macOS's
+ * placeholder `/usr/bin/git` would win otherwise. False when there is none, or PATH already starts with it.
+ */
+export function adoptInstalledGit(dirs: readonly string[] = gitInstallDirs(), env: Record<string, string | undefined> = process.env): boolean {
+  const path = env.PATH ?? '';
+  const dir = dirs.find((d) => findExecutable('git', { env: { PATH: d } }));
+  if (!dir || path.split(delimiter)[0] === dir) return false;
+  env.PATH = path ? `${dir}${delimiter}${path}` : dir;
+  return true;
 }

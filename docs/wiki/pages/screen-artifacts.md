@@ -9,6 +9,17 @@ Design: [../raw/design/Artifacts.dc.html](../raw/design/Artifacts.dc.html). Stor
 layout: [artifacts.md](artifacts.md). Frame, router and stores: [desktop-shell.md](desktop-shell.md).
 Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
 
+## New board… from anywhere
+
+Autopilot needs a kanban board, so two places outside this screen's own buttons open **New artifact** with **Board**
+and the project already chosen (`openNewBoard`, `newArtifactStore.ts`): the Command bar's **New board…**
+(`oide.newBoard`) and **Create a board…** on the [Autopilot screen](screen-autopilot.md#past-runs) when there is no
+board. The project is the window's scope (the Autopilot inspector names its own); on All projects it is the only
+project when there is just one, else No project until the person picks one. It is the same dialog (`defaultKind`,
+`defaultProjectId`), hosted by this screen while it is on, over an open Viewer too, and by `NewArtifactDialogHost`
+(`App.tsx`) on every other screen. Once created, the board opens. **+ New artifact** still starts on Doc. "Go to
+Artifacts" is found by boards and kanban too.
+
 ## Layout (as designed)
 
 - **Toolbar**: "Artifacts" (18px), kind tabs All / Designs / Docs / Research / Whiteboards / Boards (28px pills,
@@ -21,6 +32,8 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
   folder shown as `folderId` and the project scope as the project (on All projects the dialog asks for one).
   The record opens with its Agent panel on the research conversation once the list has it. The Command bar's
   "Research with an agent…" opens the same dialog on any screen (`researchStore.ts`, `ResearchDialogHost`).
+  The Command bar's "New board…" (found by board, kanban, cards, tickets, backlog) opens New artifact with
+  Board chosen, see [New board…](#new-board-from-anywhere).
   The search field sits in the header's actions slot (`<HeaderSlot name="actions">`), because a
   fifth control would wrap the designed toolbar at 1440px.
 - **Grid**: `repeat(auto-fill, minmax(220px, 1fr))`, 12px gap. Each card is a `<button>` with a

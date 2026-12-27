@@ -24,10 +24,10 @@ export const WORKSPACE_EVENTS = {
   }),
   project_add_failed: def({
     from: 'main',
-    question: 'Why do new projects fail (not a repo, sign-in, not found, network, folder exists, no git identity), so the dialog can explain it?',
+    question: 'Why do new projects fail (not a repo, git not installed, sign-in, not found, network, folder exists, no git identity), so the dialog can explain it?',
     props: z.object({
       method: z.enum(['open', 'init', 'clone', 'create']),
-      reason: z.enum(['not_a_repo', 'auth', 'not_found', 'network', 'exists', 'no_identity', 'forbidden_path', 'other']),
+      reason: z.enum(['not_a_repo', 'git_missing', 'auth', 'not_found', 'network', 'exists', 'no_identity', 'forbidden_path', 'other']),
     }),
   }),
   wall_promo_clicked: def({

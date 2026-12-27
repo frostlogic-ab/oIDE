@@ -81,28 +81,63 @@ function ErrorLine({ children }: { children?: string }) {
   );
 }
 
+const GIT_DOWNLOAD_URL = 'https://git-scm.com/downloads';
+const isGitMissing = (err: unknown) => ipcErrorCode(err) === 'git_missing';
+
+/** Main could not start git at all (`git_missing`), so it cannot tell what the folder is or initialize it. */
+function GitMissing() {
+  const download = () =>
+    void oide.invoke('shell.openExternal', { url: GIT_DOWNLOAD_URL }).catch((err: unknown) => toast(`Could not open ${GIT_DOWNLOAD_URL}: ${ipcErrorMessage(err)}`, 'error'));
+  return (
+    <div role="alert" className="flex items-start gap-2 p-3.5 rounded-[10px] border border-warn-line bg-warn-bg text-[12.5px] text-ink-2 leading-[1.45]">
+      <Icon name="warning" className="text-warn shrink-0 mt-px" />
+      <span className="min-w-0">
+        <span className="text-ink">oIDE needs git, and it is not installed on this computer.</span>{' '}
+        <button type="button" onClick={download} className="bg-transparent border-0 p-0 text-link hover:text-link-hover hover:underline cursor-pointer text-[12.5px]">
+          Download git
+        </button>
+        , install it, then try again. You do not need to restart oIDE.
+      </span>
+    </div>
+  );
+}
+
 // ------------------------------------------------------------------------------- open folder
 
 function OpenFolder({ busy, setBusy, onDone, onCancel }: PaneProps) {
   const [notRepo, setNotRepo] = useState<string>();
+  /** The folder to try again once git is installed. */
+  const [gitMissing, setGitMissing] = useState<string>();
   const [commitFiles, setCommitFiles] = useState(true);
   const [error, setError] = useState<string>();
 
-  const choose = async () => {
-    setError(undefined);
-    setNotRepo(undefined);
-    const path = await oide.invoke('dialog.pickFolder', { title: 'Open a project folder' }).catch(() => null);
-    if (!path) return;
+  const failed = (err: unknown, path: string) => {
+    setGitMissing(isGitMissing(err) ? path : undefined);
+    // Never both: Initialize git cannot work without git.
+    if (isGitMissing(err)) setNotRepo(undefined);
+    else if (ipcErrorCode(err) === 'not_a_repo') setNotRepo(path);
+    else setError(ipcErrorMessage(err));
+  };
+
+  const openAt = async (path: string) => {
     setBusy(true);
+    setError(undefined);
     try {
       const p = await useProjects.getState().open(path);
       if (p) onDone(p);
     } catch (err) {
-      if (ipcErrorCode(err) === 'not_a_repo') setNotRepo(path);
-      else setError(ipcErrorMessage(err));
+      failed(err, path);
     } finally {
       setBusy(false);
     }
+  };
+
+  const choose = async () => {
+    setError(undefined);
+    setNotRepo(undefined);
+    setGitMissing(undefined);
+    const path = await oide.invoke('dialog.pickFolder', { title: 'Open a project folder' }).catch(() => null);
+    if (path) await openAt(path);
   };
 
   const init = async () => {
@@ -113,7 +148,7 @@ function OpenFolder({ busy, setBusy, onDone, onCancel }: PaneProps) {
       const p = await oide.invoke('projects.initFolder', { path: notRepo, commitFiles });
       onDone(p);
     } catch (err) {
-      setError(ipcErrorMessage(err));
+      failed(err, notRepo);
     } finally {
       setBusy(false);
     }
@@ -140,20 +175,25 @@ function OpenFolder({ busy, setBusy, onDone, onCancel }: PaneProps) {
           />
         </div>
       )}
+      {gitMissing && <GitMissing />}
       <ErrorLine>{error}</ErrorLine>
       <Footer>
         <Button variant="secondary" size={32} onClick={onCancel} disabled={busy}>
           Cancel
         </Button>
-        {notRepo ? (
-          <>
-            <Button variant="secondary" size={32} onClick={() => void choose()} disabled={busy}>
-              Choose another…
-            </Button>
-            <Button variant="primary" size={32} icon="branch" onClick={() => void init()} disabled={busy}>
-              {busy ? 'Initializing…' : 'Initialize git'}
-            </Button>
-          </>
+        {(notRepo || gitMissing) && (
+          <Button variant="secondary" size={32} onClick={() => void choose()} disabled={busy}>
+            Choose another…
+          </Button>
+        )}
+        {gitMissing ? (
+          <Button variant="primary" size={32} icon="refresh" onClick={() => void openAt(gitMissing)} disabled={busy}>
+            {busy ? 'Trying…' : 'Try again'}
+          </Button>
+        ) : notRepo ? (
+          <Button variant="primary" size={32} icon="branch" onClick={() => void init()} disabled={busy}>
+            {busy ? 'Initializing…' : 'Initialize git'}
+          </Button>
         ) : (
           <Button variant="primary" size={32} icon="folder" onClick={() => void choose()} disabled={busy}>
             {busy ? 'Opening…' : 'Choose folder…'}
@@ -225,6 +265,7 @@ function CloneRepo({ busy, setBusy, onDone, onCancel }: PaneProps) {
   const [nameTouched, setNameTouched] = useState(false);
   const [showUrlError, setShowUrlError] = useState(false);
   const [error, setError] = useState<string>();
+  const [gitMissing, setGitMissing] = useState(false);
   const [progress, setProgress] = useState<CloneProgress>();
   const { parent, choose } = useLocation();
   const urlRef = useRef<HTMLInputElement>(null);
@@ -254,6 +295,7 @@ function CloneRepo({ busy, setBusy, onDone, onCancel }: PaneProps) {
     if (!ready) return;
     setBusy(true);
     setError(undefined);
+    setGitMissing(false);
     setProgress({ phase: 'Connecting' });
     const run = (at: string) => oide.invoke('projects.clone', { url, parent: at, name: finalName, source });
     try {
@@ -261,7 +303,8 @@ function CloneRepo({ busy, setBusy, onDone, onCancel }: PaneProps) {
       if (p) onDone(p);
       else if (p === null) setError('Clone cancelled. Nothing was left behind.');
     } catch (err) {
-      setError(ipcErrorMessage(err));
+      if (isGitMissing(err)) setGitMissing(true);
+      else setError(ipcErrorMessage(err));
     } finally {
       setBusy(false);
       setProgress(undefined);
@@ -322,6 +365,7 @@ function CloneRepo({ busy, setBusy, onDone, onCancel }: PaneProps) {
         </span>
       )}
       {busy && progress && <ProgressBar progress={progress} />}
+      {gitMissing && <GitMissing />}
       <ErrorLine>{error}</ErrorLine>
       <Footer>
         {busy ? (
@@ -436,6 +480,7 @@ function CreateRepo({ busy, setBusy, onDone, onCancel }: PaneProps) {
   const [touched, setTouched] = useState(false);
   const [readme, setReadme] = useState(true);
   const [error, setError] = useState<string>();
+  const [gitMissing, setGitMissing] = useState(false);
   const { parent, choose } = useLocation();
   const problem = folderNameProblem(name);
   const ready = !problem && !!parent;
@@ -446,12 +491,14 @@ function CreateRepo({ busy, setBusy, onDone, onCancel }: PaneProps) {
     if (!ready) return;
     setBusy(true);
     setError(undefined);
+    setGitMissing(false);
     const run = (at: string) => oide.invoke('projects.create', { parent: at, name, readme });
     try {
       const p = await withLocation(() => run(parent), choose, run);
       if (p) onDone(p);
     } catch (err) {
-      setError(ipcErrorMessage(err));
+      if (isGitMissing(err)) setGitMissing(true);
+      else setError(ipcErrorMessage(err));
     } finally {
       setBusy(false);
     }
@@ -486,6 +533,7 @@ function CreateRepo({ busy, setBusy, onDone, onCancel }: PaneProps) {
           Creates <span className="font-mono text-ink-2 break-all">{joinPath(parent, name)}</span> with git on <span className="font-mono">main</span> and a first commit.
         </span>
       )}
+      {gitMissing && <GitMissing />}
       <ErrorLine>{error}</ErrorLine>
       <Footer>
         <Button variant="secondary" size={32} onClick={onCancel} disabled={busy}>
