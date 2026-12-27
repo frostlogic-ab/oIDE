@@ -4,7 +4,7 @@ title: The Review screen
 summary: Read an agent's diff file by file, comment on lines, send the comments back as feedback, see checks, evidence screenshots and an optional reviewer's verdict.
 areas: [review]
 screens: [review]
-commands: [git.diff, review.comments, review.addComment, review.deleteComment, review.sendFeedback, review.setViewed, review.viewed, review.evidence, review.designs, review.designShot, review.requestReview, review.reviewerState]
+commands: [git.diff, review.comments, review.addComment, review.deleteComment, review.sendFeedback, review.setViewed, review.viewed, review.evidence, review.card, review.designs, review.designShot, review.requestReview, review.reviewerState]
 tools: [oide_invoke, agent_read, agent_send, ui_open]
 stations: []
 guide: [screens/review.md, worktrees-and-review.md]
@@ -13,7 +13,7 @@ guide: [screens/review.md, worktrees-and-review.md]
 # The Review screen
 
 ## What it is
-Review shows one agent's changes against its base: changed files with totals on the left, the diff in the middle (unified or split, Viewed per file), and a summary column on the right with the agent's own summary and the checks it says it ran, the checks oIDE ran, the verification steps, evidence screenshots with captions, the person's feedback list, and the finish actions (Open pull request, Merge worktree into main locally). The person clicks a line to comment; comments collect until Send feedback to agent sends them as one message, and the agent revises and submits again.
+Review shows one agent's changes against its base: changed files with totals on the left, the diff in the middle (unified or split, Viewed per file), and a summary column on the right with the card the work came from (a link, and its acceptance criteria), the agent's own summary and the checks it says it ran, the checks oIDE ran, the verification steps, evidence screenshots with captions, the person's feedback list, and the finish actions (Open pull request, Merge worktree into main locally). The person clicks a line to comment; comments collect until Send feedback to agent sends them as one message, and the agent revises and submits again.
 
 Request a review starts an independent, read-only reviewer agent on the branch; its verdict (pass or fail, findings by severity) appears here. It never merges or approves anything. For a card that links designs, Compare with design renders the linked design next to the change.
 
@@ -39,6 +39,7 @@ Reading is free. Send feedback wakes the agent: a Max running slot (default 3, o
 - `review.sendFeedback`: send the comments (and an optional note) as the agent's next message.
 - `review.viewed` and `review.setViewed`: which files were marked as viewed.
 - `review.evidence`: one screenshot from the agent's evidence.
+- `review.card`: the board card the work came from: its title and acceptance criteria.
 - `review.designs` and `review.designShot`: the designs linked on its card, rendered for comparison.
 - `review.reviewerState` and `review.requestReview`: whether a reviewer can start, and start one.
 - `agent_read`: the agent's review summary.

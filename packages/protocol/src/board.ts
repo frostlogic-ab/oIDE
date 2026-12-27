@@ -1445,6 +1445,22 @@ export function acceptanceCriteria(markdown: string): string[] {
   return items.slice(0, ACCEPTANCE_CRITERIA_LIMITS.items);
 }
 
+/**
+ * The board card an agent works on, as Review shows it (`review.card`): its title and acceptance criteria as
+ * they read now, or, once the card or its board is deleted, only the last title oIDE knew.
+ */
+export const ReviewCard = z.discriminatedUnion('status', [
+  z.object({
+    status: z.literal('available'),
+    boardId: z.string().min(1).max(128),
+    cardId: z.string().min(1).max(64),
+    title: z.string().max(BOARD_LIMITS.title),
+    criteria: z.array(z.string().max(ACCEPTANCE_CRITERIA_LIMITS.item)).max(ACCEPTANCE_CRITERIA_LIMITS.items),
+  }),
+  z.object({ status: z.literal('deleted'), boardId: z.string().min(1).max(128), title: z.string().max(BOARD_LIMITS.title).optional() }),
+]);
+export type ReviewCard = z.infer<typeof ReviewCard>;
+
 /* ---------------------------------------------------------------- the goal of a card's agent */
 
 /** Biggest goal a card hands to an agent (the protocol allows 100 000 characters). */

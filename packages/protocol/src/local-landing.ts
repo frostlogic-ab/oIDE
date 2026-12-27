@@ -19,7 +19,8 @@ import { Id } from './agent.js';
  * - `no_checks`: the project declares no checks, or they are not accepted on this computer: "checks pass"
  *   would mean nothing, so nothing is merged;
  * - `push_refused`: the remote refused a push other than as non-fast-forward (a protected branch, no rights);
- *   nothing landed; held until the remote's branch moves, the setting changes or a person resumes landing.
+ *   nothing landed; held until the remote's branch moves, the setting changes, or a person tries again
+ *   (`landing.retry`, one project) or resumes landing.
  */
 /**
  * Repo artifacts' folder in the project folder (`<project>/.oide/artifacts/`, forward slashes, relative to the
@@ -128,8 +129,30 @@ export function localLandingHoldText(reason: LocalLandingHold): string {
     case 'no_checks':
       return 'the project has no accepted checks: oIDE merges only after they pass';
     case 'push_refused':
-      return 'the remote refused the push: choose Pull request, or resume landing once it accepts pushes';
+      return 'the remote refused the push: choose Pull request, or try again once it accepts pushes';
   }
+}
+
+/** What a person can do about a hold, where it shows (the board strip and Review's landing note). */
+export type LocalLandingHoldAction = 'review_checks' | 'try_again' | 'change_landing' | 'show_changes';
+
+/**
+ * Each hold's actions, the one that fixes it first. Every hold but `paused` (Resume in the status bar) needs one:
+ * `show_changes` only when there is something to see in the project folder.
+ */
+const HOLD_ACTIONS: Record<LocalLandingHold, readonly LocalLandingHoldAction[]> = {
+  paused: [],
+  main_dirty: ['show_changes'],
+  main_not_base: ['change_landing'],
+  no_upstream: ['change_landing'],
+  main_behind: ['show_changes'],
+  main_ahead: ['show_changes'],
+  no_checks: ['review_checks'],
+  push_refused: ['try_again', 'change_landing'],
+};
+
+export function localLandingHoldActions(reason: LocalLandingHold): readonly LocalLandingHoldAction[] {
+  return HOLD_ACTIONS[reason];
 }
 
 const OPERATION_TEXT: Record<LocalLandingOperation, string> = {

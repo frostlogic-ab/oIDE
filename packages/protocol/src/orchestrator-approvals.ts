@@ -256,6 +256,7 @@ export const CONFIRM_COMMANDS: Readonly<Record<string, ConfirmRule>> = {
   'git.push': { label: 'Push a branch' },
   'git.pullDiverged': { label: 'Pull and push main', when: (i) => i.push === true },
   'git.pushToPr': { label: 'Push to a pull request' },
+  'landing.retry': { label: 'Try a refused push to main again' },
   'landing.revert': { label: 'Revert landed work' },
   'checks.accept': { label: "Accept a project's checks" },
   'checks.save': { label: "Change a project's checks" },
