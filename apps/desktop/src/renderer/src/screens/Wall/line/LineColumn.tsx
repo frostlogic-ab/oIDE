@@ -19,7 +19,7 @@ export const COLUMNS: Record<LineStep, { title: string; help?: string }> = {
   queued: { title: 'Queued', help: 'Waits for a free slot' },
   working: { title: 'Working', help: 'What needs you comes first' },
   checking: { title: 'Checking', help: 'In checks or review' },
-  ready: { title: 'Ready to merge', help: 'Not merged yet' },
+  ready: { title: 'Finished', help: 'Not merged yet' },
   landed: { title: 'Landed today' },
 };
 

@@ -70,7 +70,7 @@ describe('River: the picture', () => {
     await renderLine();
     const n = (step: string) => sample.filter((a) => lineMarkOf(a)?.step === step).length;
     expect(picture().getAttribute('aria-label')).toBe(
-      `Agents in each step: Queued ${n('queued')}, Working ${n('working')}, Checking ${n('checking')}, Ready to merge ${n('ready')}, Landed today ${lineLanded().length}`,
+      `Agents in each step: Queued ${n('queued')}, Working ${n('working')}, Checking ${n('checking')}, Finished ${n('ready')}, Landed today ${lineLanded().length}`,
     );
     for (const step of ['queued', 'working', 'checking', 'ready'] as const) expect(within(river()).getByTestId(`count-${step}`).textContent).toBe(String(n(step)));
   });
@@ -94,7 +94,7 @@ describe('River: status chips', () => {
   it('one per status that has agents; a count of 0 has no chip', async () => {
     seed(sample.filter((a) => !['stopped', 'review'].includes(lineMarkOf(a)?.mark ?? '')));
     await renderLine();
-    expect(chips().map((c) => c.dataset.chip)).toEqual(['running', 'failing', 'failed', 'permission', 'question', 'limit', 'ended', 'unchecked', 'checks']);
+    expect(chips().map((c) => c.dataset.chip)).toEqual(['running', 'failing', 'failed', 'permission', 'question', 'limit', 'ended', 'unchecked', 'checks', 'ci', 'conflicts', 'fixing', 'person', 'unverified']);
     for (const c of chips()) expect(c.getAttribute('aria-label')).toMatch(/^[1-9]/);
   });
 
@@ -190,7 +190,7 @@ describe('River: status chips', () => {
   });
 
   it('every chip is a value of the telemetry event, and nothing else is', () => {
-    const marks = (['working', 'checking'] as const).flatMap((step) => lineParts(step).map((p) => p.mark));
+    const marks = (['working', 'checking', 'ready'] as const).flatMap((step) => lineParts(step).map((p) => p.mark));
     for (const mark of marks) expect(validateTelemetryEvent('wall_line_chip_pinned', { chip: mark }, 'renderer')).toEqual({ name: 'wall_line_chip_pinned', props: { chip: mark } });
     expect(validateTelemetryEvent('wall_line_chip_pinned', { chip: 'Coupon field' }, 'renderer')).toBeNull();
   });

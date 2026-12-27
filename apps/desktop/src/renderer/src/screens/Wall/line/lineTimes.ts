@@ -70,7 +70,7 @@ function waitsSince(agent: AgentSummary, run: LineRun | undefined): number | und
 }
 
 /**
- * The agents in Ready to merge that wait for the person: how many, and since when the oldest one with a known time waits.
+ * The agents in Finished that wait for the person: how many, and since when the oldest one with a known time waits.
  * `landsItself`: the work oIDE lands on its own, which waits for nobody.
  */
 export function readyWait(agents: readonly AgentSummary[], runs: readonly LineRun[], landsItself: (a: AgentSummary) => boolean = () => false): { count: number; since: number | undefined } {
@@ -85,7 +85,7 @@ const isLate = (waitMs: number | undefined, usualMs: number | undefined): waitMs
 
 const stepTime = (ms: number) => (ms < MINUTE ? 'under 1m' : formatDuration(ms));
 
-/** "Usually 48m each"; under Ready to merge "Usually 6m", or "Usually 6m, now 19m" when the oldest one waits longer. */
+/** "Usually 48m each"; under Finished "Usually 6m", or "Usually 6m, now 19m" when the oldest one waits longer. */
 export function usualText(step: TimedStep, usualMs: number | undefined, waitMs?: number): { text: string; late: boolean } | undefined {
   if (usualMs === undefined) return undefined;
   if (step !== 'ready') return { text: `Usually ${stepTime(usualMs)} each`, late: false };

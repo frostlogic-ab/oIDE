@@ -237,6 +237,9 @@ const LINE_SAMPLES: LineSample[] = [
   { ...submitted('Flaky Spanner test', 31, 'verified'), projectId: 'oide' },
   submitted('Protect the release folder', 18, 'needs-person'),
   { title: 'Fix 38 broken links', status: 'ready-for-review', activity: ['Submitted for review'], review: { agentId: '', summary: 'Fixed the links.', checks: [], evidence: [], submittedAt: ago(16) } },
+  { ...submitted('Round prices in the cart', 12, 'verified'), pr: { number: 61, url: 'https://github.com/example/shop/pull/61', state: 'open', checks: { state: 'failure', total: 4, completed: 4, failed: 1 } } },
+  { ...submitted('Rename the sync service', 10, 'verified'), baseConflict: { target: 'main', targetSha: 'c0ffee1', files: ['src/sync.ts'], binary: [], submodules: [], at: ago(4) } },
+  { ...submitted('Cache the search index', 9, 'verified'), pr: { number: 62, url: 'https://github.com/example/shop/pull/62', state: 'open' }, prFix: { kind: 'ci', pr: 62, headSha: 'c0ffee2', sentAt: ago(3), attempt: 1, submitted: true } },
 ];
 
 const SHARED_FAILURE = { id: 'line-1', agents: 2, files: ['src/checkout/total.test.ts'] };
