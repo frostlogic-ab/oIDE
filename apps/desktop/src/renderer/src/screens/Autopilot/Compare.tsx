@@ -5,9 +5,9 @@
  * `autopilot.runs` windows. The nodes and edges then read "median 14m → 9m" and "Sent back · 7 → 2", the changed stage
  * is outlined, and with fewer than 5 runs on a side a note says there are too few to compare.
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { LINE_CHANGE_STAGE, LINE_COMPARE_MIN_RUNS, compareWindows, type AutopilotRuns, type LineChange, type LineNode } from '@oide/protocol';
-import { Button, Spinner, cn } from '@oide/ui';
+import { Button, Spinner, cn, isPhone } from '@oide/ui';
 import { ipcErrorMessage, oide } from '../../lib/bridge';
 import { flowDuration, plural } from '../../lib/format';
 import { agoText, changeKey, changeText, spanText, type Compared } from './changes';
@@ -111,12 +111,16 @@ export function CompareBanner({ state, compared, onStop }: { state: CompareState
           {plural(b, 'run')} before → {plural(a, 'run')} after
         </p>
       )}
-      {compared && !compared.enough && (
-        <p className="m-0 text-[12.5px] text-warn leading-normal" role="status" data-testid="compare-too-few">
-          Too few runs to compare: {b} before and {a} after. The line needs at least {LINE_COMPARE_MIN_RUNS} on each side; the numbers below are shown as they are.
-        </p>
-      )}
+      {compared && !compared.enough && <TooFewRuns compared={compared} />}
     </div>
+  );
+}
+
+function TooFewRuns({ compared }: { compared: Compared }) {
+  return (
+    <p className="m-0 text-[12.5px] text-warn leading-normal" role="status" data-testid="compare-too-few">
+      Too few runs to compare: {compared.before.total} before and {compared.after.total} after. The line needs at least {LINE_COMPARE_MIN_RUNS} on each side; the numbers below are shown as they are.
+    </p>
   );
 }
 
@@ -130,6 +134,7 @@ export function ChangesTab({
   title,
   onSelect,
   onClear,
+  onShowLine,
 }: {
   list: LineChange[] | undefined;
   loading: boolean;
@@ -140,14 +145,35 @@ export function ChangesTab({
   title: (n: LineNode) => string;
   onSelect: (c: LineChange) => void;
   onClear: () => void;
+  /** On a phone, where this tab covers the line and its banner: closes it, so the compared line shows. */
+  onShowLine?: (() => void) | undefined;
 }) {
+  const ref = useRef<HTMLElement>(null);
+  // The result stands above the list: on a phone the tapped change can be screens below it.
+  useEffect(() => {
+    if (selected && isPhone()) ref.current?.closest('[role="tabpanel"]')?.scrollTo?.({ top: 0 });
+  }, [selected]);
   const now = Date.now();
   const leads = compare?.compared && compare.state.before && compare.state.after ? [medianLead(compare.state.before), medianLead(compare.state.after)] : undefined;
   return (
-    <section aria-label="Changes" className="flex flex-col gap-3">
+    <section ref={ref} aria-label="Changes" className="flex flex-col gap-3">
       <p className="m-0 text-[12.5px] text-ink-2 leading-normal">
         Settings that shape the line, as you changed them. Choose one to compare the runs that began before it with those that began after, over equal spans of up to 30 days.
       </p>
+      {compare && onShowLine && (
+        <>
+          <p className="m-0 text-[12.5px] text-ink">
+            Before and after <span className="font-semibold">{changeText(compare.state.change)}</span>
+          </p>
+          {compare.state.loading && <Spinner size={14} label="Loading the runs before and after" />}
+          {compare.state.error && (
+            <p className="m-0 text-[12.5px] text-bad" role="alert">
+              Couldn’t load the runs before and after: {compare.state.error}
+            </p>
+          )}
+          {compare.compared && !compare.compared.enough && <TooFewRuns compared={compare.compared} />}
+        </>
+      )}
       {compare?.compared && leads && (
         <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-[12.5px] tabular-nums" aria-label="Before and after">
           <dt className="text-ink-3">Runs</dt>
@@ -163,6 +189,11 @@ export function ChangesTab({
             {leads[0] !== undefined ? flowDuration(leads[0]) : '–'} → {leads[1] !== undefined ? flowDuration(leads[1]) : '–'}
           </dd>
         </dl>
+      )}
+      {compare && onShowLine && (
+        <Button size={28} variant="secondary" className="self-start" onClick={onShowLine}>
+          Show on the line
+        </Button>
       )}
       {error && (
         <p className="m-0 text-[12.5px] text-bad" role="alert">

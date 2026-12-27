@@ -15,11 +15,16 @@
  *
  * The Changes tab (`Compare.tsx`) lists the line's setting changes; the chosen one (`change`, pushed) compares equal
  * spans before and after it: the stages and edges read "before → after" and the changed stage is outlined.
+ *
+ * On a phone (wiki screen-autopilot.md › On a phone) the line is one column (`LineColumn`) that scrolls with the heading,
+ * and the inspector a sheet over it, opened by a tap on a stage or by Runs and changes.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { LINE_CHANGE_STAGE, LINE_EDGES, lineGraph, type AutopilotRuns, type LineChange, type LineNode, type UsageRange } from '@oide/protocol';
-import { Button, SegmentedControl, Spinner, cn } from '@oide/ui';
+import { Button, SegmentedControl, Spinner, cn, isPhone } from '@oide/ui';
 import { invokeOr, ipcErrorMessage, oide } from '../../lib/bridge';
+import { MAIN_MIN_CLASS } from '../../lib/panels';
+import { usePhone } from '../../lib/phone';
 import { trackLineCompared } from '../../lib/telemetry';
 import { useAgents } from '../../stores/agents';
 import { useProjects } from '../../stores/projects';
@@ -30,10 +35,11 @@ import { changeKey, compareRuns } from './changes';
 import { BoardStates, WhyNoRuns, useOnBoards } from './BoardStates';
 import { ChangesTab, CompareBanner, useCompare, useLineChanges } from './Compare';
 import { Inspector, type InspectorTab } from './Inspector';
+import { LineColumn } from './LineColumn';
 import { LineGraph } from './LineGraph';
 import { isSelectableEdge } from './graph';
 import { RunsTab } from './RunsTab';
-import { RANGE_OPTIONS, RANGE_PHRASE, edgesWithRuns, edgesWithTrace, lineStats, liveByNode, loopsFrom, outcomesText, runTrace } from './runs';
+import { RANGE_OPTIONS, RANGE_PHRASE, edgesWithRuns, edgesWithTrace, lineStats, liveByNode, loopsFrom, outcomesText, runTitle, runTrace } from './runs';
 
 type StartedBy = 'autopilot' | 'any';
 const STARTERS: Array<{ value: StartedBy; label: string }> = [
@@ -105,12 +111,40 @@ function useLineCounts(projectId: string | undefined, trusted: boolean) {
   return { checksCount, humanPathsCount };
 }
 
+/** What the inspector shows, in the route. */
+const PICKS = ['node', 'edge', 'tab', 'runId'] as const;
+
+/**
+ * Whether the inspector's sheet is open, on a phone. What a route picks opens it: a tap, Back from Settings, or the
+ * orchestrator showing a stage or a run. In a wide window nothing does, so one made narrow later shows the line.
+ */
+function useInspectorSheet(params: ScreenParams['autopilot']) {
+  const [open, setOpen] = useState(() => isPhone() && PICKS.some((k) => params[k] !== undefined));
+  const last = useRef(params);
+  useEffect(() => {
+    const before = last.current;
+    last.current = params;
+    // Only something new: a run cleared from the line, or another range, leaves a closed sheet closed.
+    if (isPhone() && PICKS.some((k) => params[k] !== undefined && params[k] !== before[k])) setOpen(true);
+  }, [params]);
+  return {
+    open,
+    /** Also for what is picked already: its sheet was closed. */
+    show: () => {
+      if (isPhone()) setOpen(true);
+    },
+    close: () => setOpen(false),
+  };
+}
+
 /** One object for "no params", so the route selector returns the same value while another screen shows. */
 const NO_PARAMS: ScreenParams['autopilot'] = {};
 
 export default function AutopilotScreen() {
   const params = useRouter((s): ScreenParams['autopilot'] => (s.route.screen === 'autopilot' ? s.route.params : NO_PARAMS));
   const replace = useRouter((s) => s.replace);
+  const phone = usePhone();
+  const sheet = useInspectorSheet(params);
   const range: UsageRange = params.range ?? '7d';
   const startedBy: StartedBy = params.by ?? 'autopilot';
   const noProjects = useProjects((s) => s.loaded && s.list.length === 0);
@@ -166,6 +200,16 @@ export default function AutopilotScreen() {
   const filters = { ...(params.through ? { through: params.through } : {}), ...(params.took ? { took: params.took } : {}) };
   const runsTab = (next: { through?: LineNode; took?: string; runId?: string }) => ({ ...selection, tab: 'runs' as const, ...next });
   const openRuns = (f: { through?: LineNode; took?: string }) => go(runsTab(f));
+  // On a phone the sheet covers the line, so a tap shows what was tapped, not the tab picked for the last one.
+  const pick = (next: { node: LineNode } | { edge: string }) => {
+    go(next);
+    sheet.show();
+  };
+  const openList = () => {
+    if (tab === 'overview') go({ ...selection, tab: params.change ? 'changes' : 'runs' });
+    sheet.show();
+  };
+  const openAgent = (agentId: string) => navigate('focus', { agentId });
   // The range and starter push the route, so Back restores the one before.
   const view = (next: { range?: UsageRange; by?: StartedBy }) => {
     const r = next.range ?? range;
@@ -184,10 +228,24 @@ export default function AutopilotScreen() {
       ? { stat: stats.nodes[selected.id], dispatch: runs.data?.dispatch, loops: loopsFrom(selected.id, edges), range: RANGE_PHRASE[range], onRuns: () => openRuns({ through: selected.id }), onLoop: (took: string) => openRuns({ took }) }
       : undefined;
 
+  // What the line shows, drawn or in a phone's column.
+  const line = {
+    edges: drawnEdges,
+    trace: trace?.nodes,
+    statText: cmp ? (compared?.nodes ?? {}) : undefined,
+    outlined: change ? LINE_CHANGE_STAGE[change.setting] : undefined,
+    selected: selected?.id,
+    selectedEdge: selectedEdge?.id,
+    stats: cmp ? compared?.after : stats,
+    live,
+  };
+  const onShowLine = phone ? sheet.close : undefined;
+
   return (
     <>
-      <main className="flex-1 min-w-[360px] min-h-0 flex flex-col box-border">
-        <div className="px-6 pt-5 pb-2 flex flex-col gap-1">
+      {/* "relative" where it scrolls: the text for screen readers in it is absolute, and would make the whole app scroll. */}
+      <main className={cn('flex-1 min-h-0 flex flex-col box-border phone:relative phone:overflow-y-auto', MAIN_MIN_CLASS)}>
+        <div className="px-6 phone:px-4 pt-5 phone:pt-4 pb-2 flex flex-col gap-1">
           <div className="flex items-baseline gap-3 flex-wrap">
             <h1 className="m-0 text-[18px] font-semibold">{project ? project.name : projectId ? 'This project' : 'All projects'}</h1>
             <span className="text-[12.5px] text-ink-3">From an approved card to a merge</span>
@@ -209,10 +267,25 @@ export default function AutopilotScreen() {
                 </span>
                 <SegmentedControl label="Started by" options={STARTERS} value={startedBy} onChange={(b) => view({ by: b })} variant="inset" size={28} />
               </span>
+              {phone && (
+                <Button size={28} variant="secondary" icon="history" onClick={openList}>
+                  Runs and changes
+                </Button>
+              )}
               {runs.loading && runs.data && <Spinner size={14} label="Updating" />}
             </div>
           )}
           {cmp && <CompareBanner state={cmp} compared={compared} onStop={stopComparing} />}
+          {phone && run && trace && (
+            <div className="mt-2 flex items-center gap-3 pl-3 pr-1 py-1 rounded-lg border border-line-2 bg-card" role="region" aria-label="Run on the line">
+              <span className="flex-1 min-w-0 text-[12.5px] text-ink-2 wrap-anywhere">
+                The way of <span className="font-semibold text-ink">{runTitle(run)}</span>
+              </span>
+              <Button size={28} variant="ghost" onClick={() => go(selection)}>
+                Show all runs
+              </Button>
+            </div>
+          )}
           {runs.error && (
             <p className="m-0 mt-1 text-[12.5px] text-bad" role="alert">
               Couldn’t load past runs: {runs.error}
@@ -228,12 +301,12 @@ export default function AutopilotScreen() {
               <span className="text-[12.5px] text-ink-2">
                 No {startedBy === 'autopilot' ? 'Autopilot ' : ''}runs in {RANGE_PHRASE[range]}
               </span>
-              {onBoards.length > 0 && <WhyNoRuns on={onBoards} />}
+              {onBoards.length > 0 && !phone && <WhyNoRuns on={onBoards} />}
             </div>
           )}
         </div>
         {noProjects ? (
-          <div className="px-6 py-6 flex flex-col items-start gap-3" role="status">
+          <div className="px-6 phone:px-4 py-6 flex flex-col items-start gap-3" role="status">
             <p className="m-0 text-[13px] text-ink-2">Open a project to see its line</p>
             <Button size={28} variant="secondary" onClick={() => void useProjects.getState().open()}>
               Open a project…
@@ -241,24 +314,34 @@ export default function AutopilotScreen() {
           </div>
         ) : graph ? (
           <div
-            className={cn('flex-1 min-h-0 flex flex-col transition-opacity', (cmp ? cmp.loading : runs.stale && runs.data) && 'opacity-60')}
+            className={cn('flex-1 phone:flex-none min-h-0 flex flex-col transition-opacity', (cmp ? cmp.loading : runs.stale && runs.data) && 'opacity-60')}
             aria-busy={cmp ? cmp.loading : runs.stale}
           >
-            <LineGraph
-              graph={graph}
-              edges={drawnEdges}
-              trace={trace?.nodes}
-              onEdgeCount={cmp ? undefined : (took) => openRuns({ took })}
-              statText={cmp ? (compared?.nodes ?? {}) : undefined}
-              outlined={change ? LINE_CHANGE_STAGE[change.setting] : undefined}
-              selected={selected?.id}
-              selectedEdge={selectedEdge?.id}
-              onSelect={(n) => select(n)}
-              onSelectEdge={selectEdge}
-              stats={cmp ? compared?.after : stats}
-              live={live}
-              onOpenAgent={(agentId) => navigate('focus', { agentId })}
-            />
+            {phone ? (
+              <LineColumn
+                {...line}
+                graph={graph}
+                onSelect={(node) => pick({ node })}
+                onSelectEdge={(edge) => pick({ edge })}
+                onEdgeCount={
+                  cmp
+                    ? undefined
+                    : (took) => {
+                        openRuns({ took });
+                        sheet.show();
+                      }
+                }
+              />
+            ) : (
+              <LineGraph
+                {...line}
+                graph={graph}
+                onEdgeCount={cmp ? undefined : (took) => openRuns({ took })}
+                onSelect={(n) => select(n)}
+                onSelectEdge={selectEdge}
+                onOpenAgent={openAgent}
+              />
+            )}
           </div>
         ) : (
           <p className="m-0 px-6 text-[12.5px] text-ink-3" role="status">
@@ -275,6 +358,9 @@ export default function AutopilotScreen() {
         past={past}
         onTab={(t) => go({ ...selection, ...(t === 'overview' ? {} : { tab: t }) })}
         onClear={() => select(undefined)}
+        sheet={{ open: sheet.open, onClose: sheet.close }}
+        agents={phone && selected ? live[selected.id] : undefined}
+        onOpenAgent={openAgent}
         changes={
           noProjects ? undefined : (
             <ChangesTab
@@ -286,6 +372,7 @@ export default function AutopilotScreen() {
               title={titleOf}
               onSelect={compareChange}
               onClear={stopComparing}
+              onShowLine={onShowLine}
             />
           )
         }
@@ -302,6 +389,7 @@ export default function AutopilotScreen() {
               runId={params.runId}
               onSelect={(r) => navigate('autopilot', { ...scoped, ...runsTab({ ...filters, runId: r.agentId }) })}
               onClear={() => go(runsTab(filters))}
+              onShowLine={onShowLine}
               onClearThrough={() => go(runsTab({ ...(params.took ? { took: params.took } : {}), ...(params.runId ? { runId: params.runId } : {}) }))}
               onClearTook={() => go(runsTab({ ...(params.through ? { through: params.through } : {}), ...(params.runId ? { runId: params.runId } : {}) }))}
             />

@@ -125,7 +125,7 @@ export function ProjectLanding({
             const disabled = busy || (o.value === 'merge_main' && mode !== 'merge_main' && noChecks);
             const why = o.value === 'merge_main' && noChecks ? NO_CHECKS_FOR_MERGE_MAIN : o.value === 'pull_request' ? noPrReason : undefined;
             const option = (
-              <label key={o.value} className={cn('flex gap-2 items-start', disabled && !busy ? 'cursor-not-allowed opacity-60' : 'cursor-pointer')}>
+              <label key={o.value} className={cn('flex gap-2 items-start touch:min-h-11 touch:py-1.5 box-border', disabled && !busy ? 'cursor-not-allowed opacity-60' : 'cursor-pointer')}>
                 <input
                   type="radio"
                   name={name}

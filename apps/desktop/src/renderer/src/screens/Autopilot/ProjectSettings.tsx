@@ -38,7 +38,7 @@ export const PROJECT_SETTING_NODES: ReadonlySet<LineNode> = new Set<LineNode>(['
 const NEEDS_TRUST: ReadonlySet<ProjectPart> = new Set<ProjectPart>(['approved', 'setup', 'build', 'checks', 'landing']);
 
 const NOTE = 'm-0 text-[12.5px] text-ink-3 leading-normal';
-const LINK = 'p-0 bg-transparent border-0 font-[inherit] text-[12.5px] text-link hover:text-link-hover hover:underline cursor-pointer';
+const LINK = 'touch:min-h-11 p-0 bg-transparent border-0 font-[inherit] text-[12.5px] text-link hover:text-link-hover hover:underline cursor-pointer';
 
 const openProjectSettings = (projectId: string, anchor: 'project' | 'checks' | 'setup') => navigate('settings', { section: 'projects', anchor, projectId });
 
@@ -91,7 +91,7 @@ function PickProject() {
       {projects.length > 0 && (
         <select
           aria-label="Pick a project"
-          className="h-7 px-2 rounded-md border border-line-3 bg-card text-ink text-[12.5px]"
+          className="h-7 touch:min-h-11 max-w-full px-2 rounded-md border border-line-3 bg-card text-ink text-[12.5px]"
           value=""
           onChange={(e) => e.target.value && void useScope.getState().setScope(e.target.value as Scope)}
         >
@@ -206,7 +206,7 @@ function BoardRow({ entry: { meta, board }, project, onSaved }: { entry: QueueBo
     }
   };
   return (
-    <li className="flex items-center gap-2 py-2 border-b border-line-6 min-w-0">
+    <li className="flex items-center gap-2 phone:flex-wrap py-2 border-b border-line-6 min-w-0">
       <Tooltip content={off ? blocker!.reason : enabled ? 'Autopilot starts agents for cards you approve into the queue.' : 'Start agents for cards you approve into the queue, on their own.'} placement="bottom" portal anchorClassName="shrink-0" className="whitespace-normal! w-max max-w-[300px]">
         <Toggle
           aria-label={`Autopilot on ${meta.title}`}
@@ -219,9 +219,9 @@ function BoardRow({ entry: { meta, board }, project, onSaved }: { entry: QueueBo
           }}
         />
       </Tooltip>
-      <span className="flex-1 min-w-0 flex flex-col">
-        <span className="text-[12.5px] text-ink truncate">{meta.title}</span>
-        <span className="text-[11.5px] text-ink-3 truncate">{off ? blocker!.reason : `Queue: ${queue ?? '—'}`}</span>
+      <span className="flex-1 min-w-0 phone:min-w-[150px] flex flex-col">
+        <span className="text-[12.5px] text-ink truncate phone:whitespace-normal">{meta.title}</span>
+        <span className="text-[11.5px] text-ink-3 truncate phone:whitespace-normal">{off ? blocker!.reason : `Queue: ${queue ?? '—'}`}</span>
       </span>
       {off && blocker?.fix === 'trust' && (
         <button type="button" className={LINK} onClick={() => openProjectSettings(project.id, 'project')}>
