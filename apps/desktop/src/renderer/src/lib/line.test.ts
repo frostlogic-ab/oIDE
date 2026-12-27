@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { AgentStatus, AgentSummary, AgentVerification, ArchiveReason, lineNodeOf, type LineNode } from '@oide/protocol';
 import { agentStatusMeta } from '@oide/ui';
-import { LINE_MARKS, LINE_STEPS, lineGroups, lineMarkOf, lineOrder, lineParts, lineStepOf, sortStep, type LineMark, type LineStep } from './line';
+import { LINE_MARKS, LINE_STEPS, MARK_PHRASE, lineGroups, lineMarkOf, lineOrder, lineParts, lineStepOf, sortStep, type LineMark, type LineStep } from './line';
 import { formatResetTime } from './format';
 import { statusTime } from './lineStatus';
 import { tileStatusLabel } from '../screens/Wall/logic';
@@ -228,6 +228,23 @@ it("agrees with Autopilot's lineNodeOf wherever that names a stage", () => {
     expect(lineStepOf(a), `${a.status} / ${a.verification?.state}`).toBe(STEP[node]);
   }
   expect([...seen].sort()).toEqual(Object.keys(STEP).sort());
+});
+
+describe('MARK_PHRASE', () => {
+  it('has a short phrase of its own for every mark', () => {
+    for (const mark of LINE_MARKS) expect(MARK_PHRASE[mark], mark).toMatch(/^[A-Z].{3,29}$/);
+    expect(Object.keys(MARK_PHRASE).sort()).toEqual([...LINE_MARKS].sort());
+    expect(new Set(Object.values(MARK_PHRASE)).size).toBe(LINE_MARKS.length);
+  });
+
+  it('is the status text where nothing more exact is known, and gives way where something is', () => {
+    const text = (patch: Partial<AgentSummary>) => lineMarkOf(agent(patch))?.text;
+    expect(text({ status: 'rate-limited' })).toBe(MARK_PHRASE.limit);
+    expect(text({ status: 'done' })).toBe(MARK_PHRASE.unverified);
+    expect(text({ status: 'done', verification: gate('needs-person') })).toBe(MARK_PHRASE.person);
+    expect(text({ status: 'done', archived: { at: 1, reason: 'merged', worktreeRemoved: false } })).toBe(MARK_PHRASE.landed);
+    expect(text({ status: 'paused' })).toBe('Paused');
+  });
 });
 
 describe('lineParts', () => {

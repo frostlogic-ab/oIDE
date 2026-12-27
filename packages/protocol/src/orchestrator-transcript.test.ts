@@ -65,6 +65,7 @@ describe('a step that failed', () => {
     expect(open({ agents: { landing: { keepBoth: { p1: false } } } })).toEqual(block('keep-both'));
     expect(open({ agents: { landing: { mode: null } } })).toEqual({ to: 'settings', section: 'projects' });
     expect(open({ agents: { verification: { reviewer: true } } })).toEqual({ to: 'settings', section: 'agents', anchor: 'verify' });
+    expect(open({ agents: { maxRunning: 5 } })).toEqual({ to: 'settings', section: 'agents', anchor: 'max-running' });
     expect(open({ orchestrator: { bypassApprovals: true } })).toEqual({ to: 'settings', section: 'orchestrator', anchor: 'orchestrator-approvals' });
     expect(open({ ui: { accent: '#7FC8A9' } })).toEqual({ to: 'settings', section: 'look' });
     expect(open({})).toEqual({ to: 'settings' });

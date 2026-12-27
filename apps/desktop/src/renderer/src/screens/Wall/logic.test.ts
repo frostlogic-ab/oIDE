@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { AgentSummary, type AgentVerification, type SubagentInfo } from '@oide/protocol';
 import { agents } from '../../lib/mock/fixtures';
-import { allowedFromTile, branchLabel, filterCounts, matchesFilter, matchesQuery, modeBadge, parseActivity, permissionView, subagentDetail, stoppedForText, subagentSummary, tileBodyKind, tileStatusLabel, VIDEO_REPLY_PLACEHOLDER, worksInProjectFolder, isVideoExport } from './logic';
+import { allowedFromTile, branchLabel, filterCounts, matchesFilter, matchesQuery, modeBadge, parseActivity, permissionView, statusDetail, subagentDetail, stoppedForText, subagentSummary, tileBodyKind, tileStatusLabel, VIDEO_REPLY_PLACEHOLDER, worksInProjectFolder, isVideoExport } from './logic';
 
 const byId = Object.fromEntries(agents.map((a) => [a.id, a]));
 const sub = (status: SubagentInfo['status'], extra: Partial<SubagentInfo> = {}): SubagentInfo => ({ id: `s-${Math.random()}`, agentId: 'a', name: 'S', task: '', status, ...extra });
@@ -183,6 +183,14 @@ describe('tile helpers', () => {
     expect(tileBodyKind({ ...cut, status: 'turn-ended' })).toBe('interrupted');
     expect(tileBodyKind({ ...cut, status: 'stopped' })).toBe('interrupted');
     expect(tileBodyKind({ ...cut, status: 'running' })).toBe('activity');
+  });
+  it('the time after Running counts from when this run began, not from when the agent was created', () => {
+    const now = 2 * 24 * 3_600_000;
+    const resumed = { ...byId['a-shell']!, createdAt: now - 24 * 3_600_000, runningSince: now - 60_000 };
+    expect(statusDetail(resumed, now)).toBe('1m');
+    // A summary stored before the field: no time instead of a wrong one.
+    expect(statusDetail({ ...resumed, runningSince: undefined }, now)).toBeUndefined();
+    expect(statusDetail({ ...resumed, status: 'starting', runningSince: undefined }, now)).toBeUndefined();
   });
   it('mode badge: Bypass always warns, others only when not the default', () => {
     expect(modeBadge('bypassPermissions', 'auto')).toMatchObject({ label: 'Bypass', warn: true });

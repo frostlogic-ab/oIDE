@@ -96,6 +96,7 @@ export const CompactRows = createContext(false);
  * info tooltip next to the title, when `desc` is the one-line version.
  */
 export function Row({
+  id,
   setting,
   title,
   desc: fullDesc,
@@ -104,6 +105,8 @@ export function Row({
   error,
   className,
 }: {
+  /** An anchor another screen opens Settings on (`settingsAnchorId`); the row takes focus then. */
+  id?: string | undefined;
   /** `data-setting`: the settings path the row edits (`agents.verification.maxRounds`); drive mode pulses the row by it. */
   setting?: string | undefined;
   title: ReactNode;
@@ -127,6 +130,7 @@ export function Row({
   );
   return (
     <div
+      id={id}
       data-settings-row
       {...(setting ? { 'data-setting': setting } : {})}
       tabIndex={-1}

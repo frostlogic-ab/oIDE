@@ -10,6 +10,7 @@ import {
   DEFAULT_ACCOUNT,
   isRpcProvider,
   providerOf,
+  RUNNING_SLOT_STATUSES,
   takesRunningSlot,
   EXIT_PLAN_TOOL,
   type AgentProvider,
@@ -86,8 +87,8 @@ export interface ArchiveOptions {
 /** Shown on a tile instead of Resume when the worktree the session ran in is gone. */
 export const WORKTREE_GONE = 'Its worktree was deleted, so this session cannot be resumed. Open it to read the transcript.';
 
-/** Statuses that hold a "running" slot. Idle agents (has-question, turn-ended, waiting-on-job, ready-for-review) do not. */
-const ACTIVE: ReadonlySet<AgentStatus> = new Set(['starting', 'running', 'needs-permission']);
+/** On a turn: these hold a running slot. */
+const ACTIVE = RUNNING_SLOT_STATUSES;
 /** How long a Stop on a background command waits for the CLI to report it ended (ADR 0054). */
 const BACKGROUND_STOP_WAIT_MS = 5000;
 
@@ -143,6 +144,7 @@ const idleStatusOf = (rec: AgentRecord): AgentStatus => rec.idleStatus ?? rec.re
  */
 function settleSaved(s: AgentSummary): void {
   delete s.jobWaitSince;
+  delete s.runningSince;
   if (s.status === 'waiting-on-job' || (s.status === 'has-question' && !asksUser(s.lastMessage))) s.status = 'turn-ended';
 }
 /**

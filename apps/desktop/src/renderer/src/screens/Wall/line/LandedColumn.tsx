@@ -3,6 +3,7 @@ import { Tooltip, cn } from '@oide/ui';
 import { ROW_LIGHT } from '../../../components/rowLight';
 import { StatusMark } from '../../../components/StatusMark';
 import { formatDuration } from '../../../lib/format';
+import { MARK_PHRASE } from '../../../lib/line';
 import { navigate } from '../../../stores/router';
 import { useNow } from '../actions';
 import { rowLight, useWall } from '../wallState';
@@ -41,14 +42,14 @@ function LandedRow({ agent, now }: { agent: AgentSummary; now: number }) {
           // A space ends each line, so the accessible description reads as separate phrases.
           <span className="flex flex-col gap-[3px]">
             <b className="font-semibold break-words">{agent.title} </b>
-            <span>Merged · {formatDuration(now - agent.archived!.at)} ago </span>
+            <span>{MARK_PHRASE.landed} · {formatDuration(now - agent.archived!.at)} ago </span>
             <span className="mt-[3px] text-line-3">Click to open in Focus</span>
           </span>
         }
       >
         <button
           type="button"
-          aria-label={`${agent.title}: Merged`}
+          aria-label={`${agent.title}: ${MARK_PHRASE.landed}`}
           onClick={() => navigate('focus', { agentId: agent.id })}
           // Y and D answer the selected agent, which this row is not.
           onFocus={() => useWall.getState().setFocused(null)}

@@ -630,6 +630,9 @@ export class AgentReducer {
     if (s.status === 'waiting-on-job' && !this.jobLive(s)) s.status = 'turn-ended';
     if (s.status !== 'waiting-on-job') delete s.jobWaitSince;
     else if (before.status !== 'waiting-on-job') s.jobWaitSince = e.ts;
+    // Every way back to running starts a new run, an answered permission prompt too: the agent stood still until then.
+    if (s.status !== 'running') delete s.runningSince;
+    else if (before.status !== 'running') s.runningSince = e.ts;
 
     if (subChanges.length) s.subagents = this.tracker.list();
     if (commandChanges.length) s.backgroundCommands = this.background.list();
