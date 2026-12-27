@@ -14,6 +14,8 @@ const PHONE = { width: 390, height: 844 };
 const KEYBOARD = { width: 390, height: 420 };
 const SMALL_PHONE = { width: 360, height: 800 };
 const AREA = 'controls';
+/** The rail between its two groups of buttons: a tap there does nothing itself. */
+const EMPTY = { x: 28, y: 320 };
 
 let repo: string;
 
@@ -161,7 +163,7 @@ test.describe('by touch', () => {
     await page.setViewportSize(KEYBOARD);
     await page.setViewportSize(PHONE);
     await expect(projectMenu(page)).toBeVisible();
-    await touch(page, { x: 200, y: 600 });
+    await touch(page, EMPTY);
     await expect(projectMenu(page)).toHaveCount(0);
 
     await touch(page, at);
@@ -179,7 +181,7 @@ test.describe('by touch', () => {
     await page.setViewportSize(KEYBOARD);
     await expect(menu).toBeVisible();
     await expectInReach(menu);
-    await touch(page, { x: 200, y: 100 });
+    await touch(page, EMPTY);
     await expect(menu).toHaveCount(0);
   });
 
@@ -194,7 +196,7 @@ test.describe('by touch', () => {
     const info = page.getByRole('main').getByRole('button', { name: /^About / }).first();
     await info.tap();
     await expect(shown).toHaveCount(1);
-    await touch(page, { x: 28, y: 400 });
+    await touch(page, EMPTY);
     await expect(shown).toHaveCount(0);
   });
 
