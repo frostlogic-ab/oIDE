@@ -13,7 +13,7 @@ import { isNeedsYou, onWall, waitsForChecksAccept } from '../stores/agents';
 export const LINE_STEPS = ['queued', 'working', 'checking', 'ready', 'landed'] as const;
 export type LineStep = (typeof LINE_STEPS)[number];
 
-export const LINE_MARKS = ['queued', 'permission', 'question', 'stopped', 'limit', 'failing', 'running', 'checks', 'review', 'ready', 'landed'] as const;
+export const LINE_MARKS = ['queued', 'permission', 'question', 'stopped', 'limit', 'failing', 'ended', 'running', 'checks', 'review', 'ready', 'landed'] as const;
 export type LineMark = (typeof LINE_MARKS)[number];
 
 /** An agent's place on the line. `text` is its status in a few words, for the tooltip and the accessible name. */
@@ -31,6 +31,7 @@ const STEP_OF: Record<LineMark, LineStep> = {
   stopped: 'working',
   limit: 'working',
   failing: 'working',
+  ended: 'working',
   running: 'working',
   checks: 'checking',
   review: 'checking',
@@ -51,7 +52,8 @@ const STATUS_MARK: Record<Exclude<AgentStatus, SettledStatus>, LineMark> = {
   'rate-limited': 'limit',
   'needs-permission': 'permission',
   'has-question': 'question',
-  'turn-ended': 'question',
+  // It asked nothing (ADR 0064), so it never looks like a question.
+  'turn-ended': 'ended',
   paused: 'stopped',
   stopped: 'stopped',
   error: 'stopped',
@@ -136,6 +138,7 @@ const PARTS: Partial<Record<LineStep, readonly LinePart[]>> = {
     { mark: 'question', label: questions, short: questions },
     { mark: 'stopped', label: () => 'stopped', short: () => 'stopped' },
     { mark: 'limit', label: () => 'plan limit', short: () => 'limit' },
+    { mark: 'ended', label: () => 'turn ended', short: () => 'ended' },
   ],
   checking: [
     { mark: 'checks', label: () => 'in checks', short: () => 'checks' },
@@ -148,8 +151,8 @@ export function lineParts(step: LineStep): readonly LinePart[] {
   return PARTS[step] ?? [];
 }
 
-/** Working puts what waits for the person first; the other steps go by age alone. */
-const WORKING_ORDER: readonly LineMark[] = ['permission', 'question', 'stopped', 'limit', 'failing', 'running'];
+/** Working puts what waits for the person first, and turns that ended before work that goes on; the other steps go by age alone. */
+const WORKING_ORDER: readonly LineMark[] = ['permission', 'question', 'stopped', 'limit', 'failing', 'ended', 'running'];
 /** Focus's Needs you: as in Working, then submitted work that waits for the person. */
 const NEEDS_ORDER: readonly LineMark[] = [...WORKING_ORDER, 'checks', 'ready'];
 

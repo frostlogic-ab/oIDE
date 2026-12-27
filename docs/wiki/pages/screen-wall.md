@@ -190,7 +190,8 @@ view draws it; the tiles above do not use it.
 | `starting`, `running`, `waiting-on-job` | Working | running | Starting, Running, Waiting on a job |
 | `rate-limited` | Working | limit | Waits for the plan limit |
 | `needs-permission` | Working | permission | Needs permission |
-| `has-question`, `turn-ended` | Working | question | Has a question, Turn ended |
+| `has-question` | Working | question | Has a question |
+| `turn-ended` | Working | ended | Turn ended, the tile's words: it asked nothing, so it has no question mark and no answer card |
 | `turn-ended` or `waiting-on-job` after Auto mode blocked an action | Working | question | Auto mode blocked an action |
 | `error`, `stopped`, `paused` | Working | stopped | Error, Stopped (or Interrupted), Paused; Over its budget |
 | at work (`starting`, `running`, `waiting-on-job`) while the gate is `fixing` | Working | failing | Fixing checks, Fixing review findings, Resolving conflicts with main |
@@ -210,9 +211,10 @@ view draws it; the tiles above do not use it.
   result. The text never says that checks passed when they did not run.
 - `lineMarkOf(agent)` gives step, mark and text; `lineStepOf(agent)` the step. A reviewer has no step because the
   builder it reviews stands for it. Project-folder agents have one, which Autopilot's `lineNodeOf` does not give them.
-- `lineParts(step)`: the status chips. Working: running, failing checks, need permission, questions, stopped, plan limit.
+- `lineParts(step)`: the status chips. Working: running, failing checks, need permission, questions, stopped, plan limit,
+  turn ended.
   Checking: in checks, in review.
-- `sortStep(step, agents)`: Working goes permission, question, stopped, limit, failing, running, oldest first in each; the
+- `sortStep(step, agents)`: Working goes permission, question, stopped, limit, failing, ended, running, oldest first in each; the
   other steps go oldest first, Landed newest first.
 - `lineOrder(agents)`: what J and K walk on the line, the columns left to right and each from top to bottom, without
   Landed.
@@ -245,7 +247,7 @@ round, see [below](#the-line-in-narrow-and-zoomed-windows).
   without a gate, the budget hit, the interruption; a plan limit shows when it resets, or did ("resets 4:00 PM", then "reset 4:00 PM"; `limitReset`), and nothing when the
   CLI gave no time. Running has none.
 - **Marks** (`components/StatusMark.tsx`): 16px with an icon for permission, question, stopped, plan limit (an amber ring with a pause sign: it stands still until the person resumes it), failing and ready; a 10px dot for
-  queued (dashed), running (filled green), checks and review (green ring) and landed (grey).
+  queued (dashed), turn ended (filled light grey, as on its tile), running (filled green), checks and review (green ring) and landed (grey).
 - **Keys**: the ones in the table above. Esc first unpins a status chip, then clears the selection. J and K walk `lineOrder`; N takes the next agent that needs you in that order.
   Y and D answer only the focused row's own request (Y first [shows all of it](#nothing-is-allowed-unseen) when the tooltip does not), follow `allowedFromTile`, and do nothing while a search or the scope
   hides that row. New agents light up and take the focus, as on tiles.
@@ -262,13 +264,13 @@ columns do, and subscribes to the counts only.
   from the `river-*` tokens ([design-system › Colour](design-system.md#colour)).
 - **Layers inside Working**, rising from the lower edge, each on top of the one before: everything stuck (failing, waiting
   for the person, stopped), then waiting for the person, plan limits and stopped (hatched amber), then stopped (red). A layer's height
-  is its share of the body.
+  is its share of the body. A turn that ended is in none of them: it is neither stuck nor waiting.
 - **Counts**: one per step on the river, the only place they show. The picture has `role="img"` and reads them all: "Agents
   in each step: Queued 4, Working 20, …". Landed has no number, there or in the name, until what landed is read.
 - **Status chips** from `lineParts`, under the counts of Working and Checking; a status without agents has none. When the
   column gets narrow, Working's labels first shorten ("failing", "permission") and then leave the mark and the number;
-  Checking's shorten ("checks", "review"). The plan limit's chip is a sixth in Working, so while it is there the others give way
-  at larger widths (`ROOM` in `River.tsx`). The full words stay in the name and the `title`.
+  Checking's shorten ("checks", "review"). The chips of a plan limit and of turns that ended are a sixth and a seventh in Working, so while
+  they are there the others give way at larger widths (`ROOM` in `River.tsx`). The full words stay in the name and the `title`.
 - **Light**: hovering or focusing a chip lights up its rows and dims all others to 28%, landed ones too. Dimmed rows still
   take clicks and focus; the one with keyboard focus shows at full strength. A click pins the chip (`aria-pressed`), a
   second click or Esc unpins it, and the pin goes away with its last agent, or when a search or scope hides them all. It
@@ -289,7 +291,7 @@ last whatever their size: their card clears nothing, so it never takes the place
 | Card | Agents | Button |
 |---|---|---|
 | "3 want `pnpm install`" | The same request: same project, same tool, same input. One request is a card too | Allow, Allow for both, Allow for all 3 |
-| "2 have a question" | The question mark, and prompts `allowedFromTile` refuses: questions, plans, starting an agent. With a plan or a start among them: "2 wait for your answer" | Answer: the first one in Focus |
+| "2 have a question" | The question mark (has a question, or Auto mode blocked an action; never a turn that just ended), and prompts `allowedFromTile` refuses: questions, plans, starting an agent. With a plan or a start among them: "2 wait for your answer" | Answer: the first one in Focus |
 | "1 stopped with an error" | Status `error` without `resumeBlocked`; not the ones paused or stopped by hand | Resume, for each of them |
 | "2 waited for the plan limit" | Status `rate-limited` without `resumeBlocked`, whose `rateLimitResetAt` has passed | Resume, for each of them |
 | "2 wait for the plan limit" | The same before the reset, a card per reset time ("Resets 4:00 PM."), and one for those without a time ("When it resets is not known.") | Open: the first one in Focus. Never Resume |
@@ -456,7 +458,8 @@ and stacks:
 
 - The bar wraps, its sentence last on a line of its own; notices show in full.
 - The river is 84px high. A chip is its mark and number. Checking's chips have no mark, so they go; Running's goes when
-  Working is at most 240px wide (a box of 560px), and at 190px (a box of about 440px) the other four close up.
+  Working is at most 240px wide (a box of 560px), and at 190px (a box of about 440px) the other four close up. With a plan
+  limit or turns that ended this starts earlier, and Turn ended's chip goes after Running's.
 - The answer cards come next, a row of 210px cards that scrolls sideways.
 - The columns stack below, each with its heading and help on one line and its rows in two text columns.
 

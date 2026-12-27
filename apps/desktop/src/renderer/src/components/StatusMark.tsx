@@ -15,6 +15,7 @@ const ICONS: Partial<Record<LineMark, { icon: IconName; size: number; className:
 /** `checks` and `review` look alike, as in the design: the row's text says which. */
 const DOTS: Partial<Record<LineMark, string>> = {
   queued: 'border-dashed border-line-hover',
+  ended: 'border-ink-3 bg-ink-3',
   running: 'border-[color-mix(in_srgb,var(--color-ok)_70%,var(--color-ground))] bg-[color-mix(in_srgb,var(--color-ok)_40%,var(--color-ground))]',
   checks: 'border-ok',
   review: 'border-ok',
