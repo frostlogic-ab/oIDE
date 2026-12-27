@@ -9,7 +9,7 @@ import { useArtifactFeedback, usePins, type ArtifactPart } from './feedbackStore
 import { artifactAgentOf, unsentPins } from './model';
 
 /**
- * What a phone shows of an open artifact, one at a time (screen-artifacts.md › On a phone): the artifact, or its agent.
+ * What a phone shows of an open artifact, one at a time (screen-artifacts.md › An open artifact on a phone): the artifact, or its agent.
  * It opens on the artifact, unless a link asked for the agent (`setPanelOpen` before the screen opened) or a conversation
  * waits for an answer, which is then the one shown.
  */

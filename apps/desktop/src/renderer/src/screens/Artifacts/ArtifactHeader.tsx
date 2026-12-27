@@ -16,7 +16,7 @@
  * - below 820: the sync line hides (Sync now's tooltip says it);
  * - below 760: Search cards becomes an icon button that opens the field.
  *
- * On a phone Back is its icon only and the strip wraps; `actions` holds what fits there (screen-artifacts.md › On a phone).
+ * On a phone Back is its icon only and the strip wraps; `actions` holds what fits there (screen-artifacts.md › An open artifact on a phone).
  */
 import type { ReactNode, Ref } from 'react';
 import { Button } from '@oide/ui';

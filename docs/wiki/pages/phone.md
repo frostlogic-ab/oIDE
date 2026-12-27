@@ -112,10 +112,14 @@ const select = (item) => { …; if (isPhone()) setDetailsOpen(true); };
 - Something that scrolls and holds `sr-only` text needs `relative`: that text is absolute, and otherwise makes the app itself scrollable.
 - Focus goes to the sheet, Tab stays in it, and it returns to what opened it (`lib/useSheet.ts`).
 
+Something that is no panel elsewhere (a doc's outline, an artifact's files) goes in `Sheet` (`components/Sheet.tsx`: `title`, `onClose`).
+Mount it only while it is open, outside positioned boxes: it fills the nearest one.
+
 ### Parts, one at a time
 
 When every panel is what people come for, and all of them do not fit in one column, a phone shows one at a time with a switch
-([Review](screen-review.md#on-a-phone): Files, Diff, Summary). `ResizableAside` takes `part={{ shown }}` for that: on a phone it
+([Review](screen-review.md#on-a-phone): Files, Diff, Summary; [an open artifact](screen-artifacts.md#an-open-artifact-on-a-phone)
+and its agent). `ResizableAside` takes `part={{ shown }}` for that: on a phone it
 fills the nearest positioned box while shown and is `hidden` otherwise, always mounted, without a handle; elsewhere it is the panel
 it always was. Hide `<main>` with `visibility: hidden`, not `hidden`: it keeps its scroll place.
 
@@ -158,9 +162,14 @@ mobile viewport. `apps/desktop/e2e/phone.ts` has:
 - `expectFieldText(pageOrBox)`: every visible field has text of 16px or more. Call it on each form your card touches.
 - `expectFingerSize(control)`: 44px high, or a hit area of that height.
 - `goToScreen(page, name)`: opens a screen from the bottom bar or from More, whichever has it (from the rail in a wide window).
-- `touch(page, at, { path, holdMs })`: a real finger: tap, scroll or long press. `locator.tap()` is enough for a tap.
+- `touch(page, at, { path, holdMs })`: a real finger: tap, scroll or long press. `locator.tap()` is enough for a tap. Give a drag
+  `holdMs`: Chromium gives the first tap after a drag that ended at speed no `click`.
 
-For the keyboard, make the window 390 × 420 (`page.setViewportSize`): that is Chrome's behaviour. Safari's is covered by
+A design's frame is laid out at half its width in the emulation (its origin is another, and the screen has two pixels per CSS pixel); a
+real phone does not do that. Look at designs in a context with `deviceScaleFactor: 1`.
+
+For the keyboard, tap a field and make the window 390 × 420 (`page.setViewportSize`): that is Chrome's behaviour. Without a field
+in focus it is only a low window, and the bottom bar stays. Safari's is covered by
 `viewport.test.ts` only: no test here runs in Safari, so check a real iPhone when you change it.
 
 **Playwright empties `apps/desktop/test-results` at the start of every run** (`outputDir` in `playwright.config.ts`). Hand the
@@ -175,6 +184,7 @@ toasts and the banner.
 `phone-source-control.spec.ts` covers [Source control](screen-source-control.md#on-a-phone), `phone-review.spec.ts`
 [Review](screen-review.md#on-a-phone).
 `phone-spawn.spec.ts` covers [Spawn and Save as schedule](screen-spawn.md#on-a-phone).
-`phone-artifacts.spec.ts` covers the Artifacts grid ([screen-artifacts](screen-artifacts.md#on-a-phone)).
+`phone-artifacts.spec.ts` covers the Artifacts grid ([screen-artifacts](screen-artifacts.md#on-a-phone)), `phone-artifact-viewer.spec.ts`
+[an open artifact and its agent](screen-artifacts.md#an-open-artifact-on-a-phone).
 `phone-settings.spec.ts` covers [Settings](screen-settings.md#on-a-phone).
 `phone-autopilot.spec.ts` covers [Autopilot](screen-autopilot.md#on-a-phone).

@@ -35,7 +35,7 @@
  * "Open on this page". With no files yet (version 0, a link being retrieved or a failed retrieval)
  * the retrieval status stands in for the editors.
  *
- * On a phone (screen-artifacts.md › On a phone) the artifact and its agent show one at a time (phone.tsx), the header has
+ * On a phone (screen-artifacts.md › An open artifact on a phone) the artifact and its agent show one at a time (phone.tsx), the header has
  * Save only when there is something to save and the rest in More, and Files and the Outline are sheets.
  *
  * A whiteboard's More actions has Turn into a design…: a new design in the same project and location,

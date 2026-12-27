@@ -1,5 +1,5 @@
 /**
- * The toolbars of an open artifact on a phone (screen-artifacts.md › On a phone): one row a finger high that scrolls
+ * The toolbars of an open artifact on a phone (screen-artifacts.md › An open artifact on a phone): one row a finger high that scrolls
  * sideways, instead of rows that wrap and take the artifact's room.
  */
 export const PHONE_TOOLS = 'phone:flex-nowrap phone:overflow-x-auto phone:*:shrink-0 phone:shrink-0 phone:px-2';
