@@ -31,7 +31,7 @@ Checks run on this computer, at most two runs at once. Each send-back is a norma
 
 ## How to drive it
 - `checks.forProject`: the declared checks; accepted here or not.
-- `checks.accept`: accept the shown list; waits for the person's confirmation. Never accept commands they have not seen.
+- `checks.accept`: accept the shown list; waits for the person's confirmation, in oIDE's own dialog with every command. Never accept commands they have not seen. When you show it, the window opens the project's Checks block first. Turning on Merge into main asks this question by itself when the checks are not accepted: do not also call `checks.accept`, unless the answer's `say` tells that nothing lands yet and the person wants to accept them now.
 - `checks.save`: write the project's checks list and accept it; confirmed by the person.
 - `settings.saveProjectSetup`: set the command that prepares each new worktree (for example npm install), or clear it with null; confirmed by the person. `checks.forProject` shows the current one under `setup`.
 - `checks.run` and `checks.cancel`: run the checks now on an agent's worktree (confirmed), or cancel.

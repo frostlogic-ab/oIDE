@@ -616,7 +616,8 @@ results arrive as transcript lines and spoken one-liners.
   the card; a design comment (`artifacts.setPins`) opens the design; another artifact write opens it; `settings.update`
   whose patch touches only settings the Autopilot inspector shows opens that stage of the line and pulses the row
   ([The Autopilot line](#the-autopilot-line)), any other patch opens the section of its first key
-  (`SETTINGS_KEY_SECTION`), the project, permission, technique and model writes theirs; review and merge commands (`review.*`, `git.mergeLocal`, `git.push`, `git.openPr`, …) open Review on that
+  (`SETTINGS_KEY_SECTION`), the project, permission, technique and model writes theirs; `checks.accept` and
+  `checks.save` that project's Checks block in Settings › Projects, before the question; review and merge commands (`review.*`, `git.mergeLocal`, `git.push`, `git.openPr`, …) open Review on that
   branch; agent commands open Focus (a new or archived one: the Wall); `autopilot.runs` the Autopilot screen on the same
   range, project and starter, `autopilot.setEnabled` its Approved stage, `autopilot.pause` Dispatch, any other
   `autopilot.*` the screen. Other reads (`isReadCommand`) and unknown commands do not move the window.
@@ -1056,7 +1057,13 @@ command without one).
 - **How work lands**: the orchestrator changes it itself with `settings.update` on `agents.landing.mode.<projectId>`:
   `manual`, `pull_request` (a trusted project) or `merge_main` (a trusted project with declared checks; nothing lands
   until the person has accepted them). The countdown runs as for any setting, and the first `merge_main` in a project
-  still asks in main's native dialog, Bypass or not. The switches from before (`openPr: 'verified'`,
+  still asks in main's native dialog, Bypass or not. When the checks are not accepted on this computer, the next question
+  follows at once, once the mode is saved: "Run these checks on agents' work?" with every command
+  (`askChecksForMergeMain` in `main/handlers/settings.ts`; the dialog and the accept are `askToAcceptChecks` in
+  `main/handlers/checks.ts`, shared with `checks.accept`). It is a separate yes. Declined, or the list changed while it was
+  open: nothing is accepted, the mode stays, and the answer of `settings.update` has `say` beside the settings ("Nothing
+  lands yet in …"), which the orchestrator tells the person. `say` is one of the fields a cut answer always keeps
+  ([Large answers](mcp-server.md#large-answers-to-the-orchestrator)). Settings asks the same two questions. The switches from before (`openPr: 'verified'`,
   `localMerge.<projectId>.on: true`) stay refused; the refusal (`confirmLanding` in `main/handlers/settings.ts`) names
   the key and the value to send instead, so it does not send the person to Settings. Its feature file,
   `landing-and-merge.md`, says the same, and a test keeps its key and values equal to `LandingMode`.
@@ -1504,6 +1511,11 @@ Running counts (`onWall` in `stores/agents.ts`). It is reached only here and in 
   setup offer waits until it is gone (both would push the text box out of the panel).
 - **The text box** sends with `orchestrator.send { source: 'text' }`; when it is off or stopped, the message starts it (its
   placeholder says so).
+- **A half-written message** stays when the panel closes, is pinned or unpinned, and on every screen: the draft is in
+  `stores/orchestrator.ts` (`draft`), shared by the popover and the sidebar. Opened again, the box shows the start of the
+  text with the cursor at its end. Only a message that was sent leaves it (`sendDraft`): a failed send keeps it, words
+  typed after it while it was on its way stay, and a panel opened again meanwhile cannot send it twice. It is in the
+  window's memory only (a reload or restart drops it), never in settings, logs or telemetry.
 - **Stop** (and Esc twice within a second, `ESC_TWICE_MS`, in the panel or anywhere in the window) sends
   `orchestrator.interrupt` while a turn runs or it speaks: [voice out](voice-out.md#stopping) stops speaking and main
   ends the turn. It never starts an orchestrator that is off.
@@ -1536,9 +1548,10 @@ session cannot be resumed and a new agent takes over, the earlier lines stay and
 - The orchestrator itself is refused `orchestrator.thread` (`ORCHESTRATOR_LEFT_OUT`): it would fill its context.
 
 Tests: `components/frame/OrchestratorButton.test.tsx` (in the header on every screen, each look, the voice's level never over listening, click and hold, in web mode with and without voice, a press on the pill, pin,
+a half-written message kept over a click outside, pinning and screens and never stored or logged,
 typing when off starts it, action lines link, Stop and Esc twice), `components/orchestrator/OrchestratorOrb.test.tsx`
 (scale by level while listening and speaking, what moves in each look, still shapes), `test/orchestrator-keyframes.test.ts`, `components/orchestrator/OrchestratorPanel.test.tsx`
-(waiting words, a failed step's reason and link, its own prompts, Bypass on, voice paused, the thread: opening past hidden events, scrolling up, days, a new agent, events missed while web mode's stream was down), `stores/orchestrator.test.ts` (what is loaded again then), `lib/boot.test.ts` (the prompt's toast and Open),
+(waiting words, the draft over a send that works, fails or is under way, a failed step's reason and link, its own prompts, Bypass on, voice paused, the thread: opening past hidden events, scrolling up, days, a new agent, events missed while web mode's stream was down), `stores/orchestrator.test.ts` (what is loaded again then), `lib/boot.test.ts` (the prompt's toast and Open),
 `components/orchestrator/transcript.test.ts`, `packages/protocol/src/orchestrator-transcript.test.ts` (failed steps: wording, reason, link), and
 `screens/Wall/Wall.test.tsx` (the orchestrator is not listed nor counted under Running). Telemetry:
 `orchestrator_panel`. In `pnpm dev:web`, `?orchestrator=idle|working|confirm|stopped|limit|signed-out` seeds its agent and a thread over several days and two agents

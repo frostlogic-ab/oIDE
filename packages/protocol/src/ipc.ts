@@ -847,8 +847,8 @@ export const Commands = {
   // Settings
   /** All of oIDE's settings. */
   'settings.get': cmd(Void, Settings),
-  /** Changes settings: `patch` is a deep partial of the settings (`null` resets a key to its default). Some changes ask the person natively in main. */
-  'settings.update': cmd(z.object({ patch: z.record(z.string(), z.unknown()) }), Settings),
+  /** Changes settings: `patch` is a deep partial of the settings (`null` resets a key to its default). Some changes ask the person natively in main. Answers all settings; `say`, when set, is what the person must still hear: the change is saved but has no effect yet (Merge into main without accepted checks). */
+  'settings.update': cmd(z.object({ patch: z.record(z.string(), z.unknown()) }), Settings.extend({ say: z.string().optional() })),
   /** Techniques (reusable instructions for agents): built-in, the user's and, with `projectId`, the project's. */
   'settings.techniques': cmd(z.object({ projectId: Id.optional() }), z.array(Technique)),
   /**
@@ -1864,6 +1864,8 @@ export const Events = {
   'git.changed': z.object({ projectId: Id }),
   /** A project's ready worktrees changed: one was kept, taken, deleted, or its preparation started or ended. */
   'git.readyWorktreesChanged': ReadyWorktrees,
+  /** A person accepted or saved a project's checks (any window, or through the orchestrator): read `checks.forProject` again. */
+  'checks.listChanged': z.object({ projectId: Id }),
   /** An agent's review comments changed in main (a reviewer agent's findings arrived). */
   'review.commentsChanged': z.object({ agentId: Id }),
   'settings.changed': Settings,
