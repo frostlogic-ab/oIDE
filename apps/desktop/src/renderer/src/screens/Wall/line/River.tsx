@@ -28,8 +28,8 @@ const STOPS: ReadonlyArray<[offset: number, className: string]> = [
 
 /** The layers inside Working, drawn in this order: each lies on the one before, so its agents are counted in that one too. */
 const LAYERS: ReadonlyArray<{ marks: readonly LineMark[]; fill?: string; className?: string }> = [
-  { marks: ['failing', 'permission', 'question', 'stopped'], className: 'fill-river-stuck' },
-  { marks: ['permission', 'question', 'stopped'], fill: 'url(#river-needs)' },
+  { marks: ['failing', 'permission', 'question', 'stopped', 'limit'], className: 'fill-river-stuck' },
+  { marks: ['permission', 'question', 'stopped', 'limit'], fill: 'url(#river-needs)' },
   { marks: ['stopped'], className: 'fill-bad' },
 ];
 
@@ -106,10 +106,20 @@ export function River({ scope, query }: { scope: Scope; query: string }) {
   );
 }
 
+/**
+ * The widths of Working at which its chips give way (see `Chip`). The plan limit's chip is a sixth, and is there only while a
+ * limit holds an agent: the others then get shorter earlier.
+ */
+const ROOM = {
+  five: { gap: '@max-[190px]:gap-0', chip: '@max-[610px]:px-[7px] @max-[190px]:px-px @max-[190px]:gap-px', label: '@max-[588px]:hidden', short: '@max-[588px]:inline @max-[520px]:hidden', running: '@max-[240px]:hidden', failing: '' },
+  six: { gap: '@max-[262px]:gap-0', chip: '@max-[722px]:px-[7px] @max-[262px]:px-px @max-[262px]:gap-px', label: '@max-[704px]:hidden', short: '@max-[704px]:inline @max-[608px]:hidden', running: '@max-[335px]:hidden', failing: '@max-[180px]:hidden' },
+};
+
 /** A step's count, and its chips below it. The width of this box decides how much the chips say. */
 function StepNumbers({ step, count, live }: { step: LineStep; count: number | undefined; live: Record<LineMark, number> }) {
   const working = step === 'working';
   const parts = lineParts(step).filter((p) => live[p.mark] > 0);
+  const room = live.limit > 0 ? ROOM.six : ROOM.five;
   return (
     <div className={cn('@container relative min-w-0 basis-0 flex flex-col items-center', working ? 'grow-3 pt-3.5 gap-[7px] @max-[705px]/wall:pt-3 @max-[705px]/wall:gap-1' : 'grow justify-center')}>
       {/* The picture's name has the counts, in words. */}
@@ -117,9 +127,9 @@ function StepNumbers({ step, count, live }: { step: LineStep; count: number | un
         {count}
       </span>
       {parts.length > 0 && (
-        <div role="group" aria-label={`${COLUMNS[step].title}, by status`} className={cn('flex gap-[5px] @max-[705px]/wall:gap-[3px]', working && '@max-[190px]:gap-0', !working && 'absolute bottom-3 @max-[705px]/wall:hidden')}>
+        <div role="group" aria-label={`${COLUMNS[step].title}, by status`} className={cn('flex gap-[5px] @max-[705px]/wall:gap-[3px]', working && room.gap, !working && 'absolute bottom-3 @max-[705px]/wall:hidden')}>
           {parts.map((part) => (
-            <Chip key={part.mark} part={part} count={live[part.mark]} step={step} />
+            <Chip key={part.mark} part={part} count={live[part.mark]} step={step} room={room} />
           ))}
         </div>
       )}
@@ -130,10 +140,10 @@ function StepNumbers({ step, count, live }: { step: LineStep; count: number | un
 /**
  * Hover or focus lights up the chip's agents, a click keeps them lit. The widths at which its label gets shorter leave room
  * for every chip of the step with a two-digit count. Narrow, a chip is its mark and number: Checking's have no mark, so they
- * go, and Running's gives way when the five would not fit. Beside the Projects sidebar in a zoomed window the four others
- * close up, so they do not reach the counts of the steps next to Working.
+ * go, and Running's gives way when they would not all fit. Beside the Projects sidebar in a zoomed window the others
+ * close up, so they do not reach the counts of the steps next to Working; with a plan limit Failing's gives way there too.
  */
-function Chip({ part, count, step }: { part: LinePart; count: number; step: LineStep }) {
+function Chip({ part, count, step, room }: { part: LinePart; count: number; step: LineStep; room: (typeof ROOM)['five'] }) {
   const { mark } = part;
   const pinned = useWall((s) => s.pinned === mark);
   const working = step === 'working';
@@ -158,15 +168,16 @@ function Chip({ part, count, step }: { part: LinePart; count: number; step: Line
       }}
       className={cn(
         'h-[22px] inline-flex items-center gap-[5px] border rounded-full text-[11px] text-ink-2 whitespace-nowrap hover:border-line-hover hover:bg-ground hover:text-ink',
-        working ? 'px-2 @max-[610px]:px-[7px] @max-[705px]/wall:h-5 @max-[705px]/wall:px-[5px] @max-[705px]/wall:gap-[3px] @max-[190px]:px-px @max-[190px]:gap-px' : 'px-[5px]',
-        mark === 'running' && '@max-[240px]:hidden',
+        working ? `px-2 @max-[705px]/wall:h-5 @max-[705px]/wall:px-[5px] @max-[705px]/wall:gap-[3px] ${room.chip}` : 'px-[5px]',
+        mark === 'running' && room.running,
+        mark === 'failing' && room.failing,
         pinned ? 'border-line-hover bg-ground text-ink' : cn('border-transparent', working ? 'bg-ground/82' : 'bg-transparent'),
       )}
     >
       {working && <StatusMark mark={mark} />}
       <b className="font-semibold text-ink tabular-nums">{count}</b>
-      <span className={working ? '@max-[588px]:hidden' : '@max-[180px]:hidden'}>{part.label(count)}</span>
-      <span className={working ? 'hidden @max-[588px]:inline @max-[520px]:hidden' : 'hidden @max-[180px]:inline'}>{part.short(count)}</span>
+      <span className={working ? room.label : '@max-[180px]:hidden'}>{part.label(count)}</span>
+      <span className={working ? `hidden ${room.short}` : 'hidden @max-[180px]:inline'}>{part.short(count)}</span>
     </button>
   );
 }
