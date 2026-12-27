@@ -38,6 +38,27 @@ async function confirmChecks(ctx: MainContext, projectName: string, checks: read
   if (!ok) throw new IpcError('The checks were not accepted.', 'forbidden');
 }
 
+/** The list a person accepted (or saved) is in force: the gate, the landing queue and every open window go on with it. */
+function checksInForce(s: Services, ctx: MainContext, projectId: string): void {
+  // Work that ended "checks did not run" because they were not accepted is checked now.
+  s.verification.checksAccepted(projectId);
+  // Verified work held because they were not accepted lands now, not at the queue's next look.
+  s.localLanding.poke();
+  // Any window that shows them as not accepted reads them again: another one, or the orchestrator, may have asked.
+  ctx.emit('checks.listChanged', { projectId });
+}
+
+/**
+ * Ask the person to accept `list` as it was just read, and accept exactly that one: `checks.accept`, and
+ * `settings.update` right after it turned Merge into main on. Throws `forbidden` when they decline and `conflict` when
+ * the list changed while the question was open; nothing is accepted then.
+ */
+export async function askToAcceptChecks(s: Services, ctx: MainContext, project: { id: string; name: string }, list: { checks: readonly ProjectCheck[]; hash: string }): Promise<void> {
+  await confirmChecks(ctx, project.name, list.checks);
+  await s.checks.accept(project.id, list.hash);
+  checksInForce(s, ctx, project.id);
+}
+
 /** checks.* (measured checks, wiki verification.md). */
 export function registerChecksHandlers(router: IpcRouter, s: Services, ctx: MainContext): void {
   const c = s.checks;
@@ -48,12 +69,7 @@ export function registerChecksHandlers(router: IpcRouter, s: Services, ctx: Main
     if (!cur.trusted) throw new IpcError('Checks run only in trusted projects. Trust the project first.', 'forbidden');
     if (cur.hash !== hash) throw new IpcError("The project's checks changed again. Look at them once more before you accept.", 'conflict');
     if (!cur.checks.length) return OK;
-    await confirmChecks(ctx, p.name, cur.checks);
-    await c.accept(projectId, hash);
-    // Work that ended "checks did not run" because they were not accepted is checked now.
-    s.verification.checksAccepted(projectId);
-    // Verified work held because they were not accepted lands now, not at the queue's next look.
-    s.localLanding.poke();
+    await askToAcceptChecks(s, ctx, { id: projectId, name: p.name }, cur);
     return OK;
   });
   router.register('checks.save', async ({ projectId, checks }) => {
@@ -62,8 +78,7 @@ export function registerChecksHandlers(router: IpcRouter, s: Services, ctx: Main
     // Unchanged from what is accepted (or emptied): nothing new will run, so no question.
     if (checks.length && checksHash(checks) !== c.acceptedHash(projectId)) await confirmChecks(ctx, p.name, checks);
     const r = await c.save(projectId, checks);
-    s.verification.checksAccepted(projectId);
-    s.localLanding.poke();
+    checksInForce(s, ctx, projectId);
     return r;
   });
   router.register('checks.run', async ({ agentId }) => {

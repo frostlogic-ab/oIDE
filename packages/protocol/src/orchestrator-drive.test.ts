@@ -32,6 +32,17 @@ describe('drivePlanFor: where drive mode takes the window', () => {
       highlight: { kind: 'settings', section: 'orchestrator' },
     });
     expect(drivePlanFor('settings.saveProjectConfig', { projectId: 'prj-1' })).toMatchObject({ route: { to: 'settings', section: 'projects', anchor: 'project', projectId: 'prj-1' } });
+    expect(drivePlanFor('settings.saveProjectSetup', { projectId: 'prj-1', setup: 'npm ci' })).toMatchObject({ route: { to: 'settings', section: 'projects', anchor: 'setup', projectId: 'prj-1' } });
+  });
+
+  it("accepting or saving a project's checks opens that project's Checks block", () => {
+    const where = { section: 'projects', anchor: 'checks', projectId: 'prj-1' };
+    for (const input of [{ projectId: 'prj-1', hash: 'a'.repeat(64) }, { projectId: 'prj-1', checks: [] }]) {
+      expect(drivePlanFor('hash' in input ? 'checks.accept' : 'checks.save', input)).toEqual({ route: { to: 'settings', ...where }, highlight: { kind: 'settings', ...where } });
+    }
+    // The other checks commands stay where the window is.
+    expect(drivePlanFor('checks.forProject', { projectId: 'prj-1' })).toBeUndefined();
+    expect(drivePlanFor('checks.run', { agentId: 'agt-1' })).toBeUndefined();
   });
 
   it('a change to a setting the Autopilot inspector shows opens its stage on the line and pulses its row', () => {

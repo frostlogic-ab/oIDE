@@ -155,10 +155,13 @@ export type ReadinessAction =
   | { kind: 'roles' }
   | { kind: 'card'; cardId: string }
   | { kind: 'checks' }
+  | { kind: 'setup' }
   | { kind: 'accept-checks'; hash: string }
   | { kind: 'gate' }
   | { kind: 'human-paths' }
+  /** Settings › Projects › How work lands: its choice is drawn in every landing mode, for a trusted project. */
   | { kind: 'landing' }
+  /** The auto-merge switch under How work lands: only while Pull request is chosen (Settings draws it there). */
   | { kind: 'merge' }
   /** Opens the pool picker inline on the Accounts station (the one exception to "opens the place"). */
   | { kind: 'accounts' }
@@ -216,6 +219,10 @@ export interface ReadinessInput {
 }
 
 const loading = (id: StationId, name: string): Station => ({ id, name, state: 'loading', text: 'Reading…' });
+
+/** The Merge station's actions, each named after what the person finds there (Settings › Projects). */
+const CHOOSE_LANDING: StationAction = { label: 'Choose how work lands…', do: { kind: 'landing' } };
+const OPEN_AUTO_MERGE: StationAction = { label: 'Open Ask the forge to merge', do: { kind: 'merge' } };
 
 export function readinessStations(input: ReadinessInput): Station[] {
   const { board, project, settings, checks, humanPaths, pr, guard, mainCi, projectId } = input;
@@ -297,11 +304,12 @@ export function readinessStations(input: ReadinessInput): Station[] {
     out.push({ id: 'human-paths', name: 'Human paths', state: 'ready', text: parts.join(' · '), action: { label: 'Edit…', do: { kind: 'human-paths' } } });
   }
 
-  // Landing: the project's How work lands (Settings › Projects), one choice per project.
+  // Landing: the project's How work lands (Settings › Projects), one choice per project. Settings draws it (and the
+  // auto-merge switch) only for a trusted project: until then an off station has no action, Project's comes first.
   const mode = settings && projectId ? landingModeOf(settings, projectId) : 'manual';
   const choose = { label: 'Choose…', do: { kind: 'landing' } } as const;
   if (!settings) out.push(loading('landing', 'Landing'));
-  else if (mode === 'manual') out.push({ id: 'landing', name: 'Landing', state: 'off', text: 'Manual: you open pull requests or merge by hand', action: choose });
+  else if (mode === 'manual') out.push({ id: 'landing', name: 'Landing', state: 'off', text: 'Manual: you open pull requests or merge by hand', ...(projectReady ? { action: choose } : {}) });
   else if (!projectReady) out.push(afterProject('landing', 'Landing'));
   else if (!v?.checks && !v?.reviewer) out.push({ id: 'landing', name: 'Landing', state: 'missing', text: 'Idle: the gate is off, so no work reaches Verified.', action: { label: 'Open Verify work before review', do: { kind: 'gate' } } });
   else if (mode === 'merge_main') {
@@ -319,9 +327,15 @@ export function readinessStations(input: ReadinessInput): Station[] {
   const merge = projectId ? settings?.agents.landing.autoMerge[projectId] : undefined;
   if (!settings) out.push(loading('merge', 'Merge'));
   else if (mode === 'merge_main') out.push({ id: 'merge', name: 'Merge', state: 'ready', text: 'Merge into main: oIDE merges itself, no pull request to merge' });
-  else if (!merge?.on) out.push({ id: 'merge', name: 'Merge', state: 'off', text: 'Off: you merge by hand', action: { label: 'Turn on…', do: { kind: 'merge' } } });
+  else if (!merge?.on) {
+    const off = { id: 'merge', name: 'Merge', state: 'off', text: 'Off: you merge by hand' } as const;
+    if (!projectReady) out.push(off);
+    // Manual: Settings does not draw the auto-merge switch, so the way to it is How work lands.
+    else if (mode === 'manual') out.push({ ...off, detail: 'Auto-merge needs pull requests: choose Pull request in How work lands first.', action: CHOOSE_LANDING });
+    else out.push({ ...off, action: OPEN_AUTO_MERGE });
+  }
   else if (!projectReady) out.push(afterProject('merge', 'Merge'));
-  else if (mode !== 'pull_request') out.push({ id: 'merge', name: 'Merge', state: 'missing', text: 'Idle: oIDE asks to merge only pull requests it opened. Choose Pull request.', action: { label: 'Choose Pull request…', do: { kind: 'landing' } } });
+  else if (mode !== 'pull_request') out.push({ id: 'merge', name: 'Merge', state: 'missing', text: 'Idle: oIDE asks to merge only pull requests it opened. Choose Pull request in How work lands first.', action: CHOOSE_LANDING });
   else if (guard === undefined) out.push(loading('merge', 'Merge'));
   else out.push(mergeStation(guard, merge.withoutRequiredChecks));
 
@@ -535,9 +549,9 @@ function acceptedChecksStation(checks: ChecksInfo): Station {
     text: 'No setup: checks run in worktrees without dependencies, so they may fail on main for no reason.',
     detail:
       setup.reason === 'opted-out'
-        ? 'This project turned the lockfile install off ("installDependencies": false). Set "setup" in .oide/config.json.'
-        : 'Set "setup" in .oide/config.json, or commit a lockfile (pnpm, npm, Yarn or Bun).',
-    action: { label: 'Open project checks…', do: { kind: 'checks' } },
+        ? 'This project turned the lockfile install off ("installDependencies": false in .oide/config.json). Set a setup command instead.'
+        : 'Set a setup command, for example npm install, or commit a lockfile (pnpm, npm, Yarn or Bun).',
+    action: { label: 'Set a setup command…', do: { kind: 'setup' } },
   };
 }
 
@@ -571,17 +585,16 @@ function mainCiStation(board: KanbanBoard, ci: MainCiInfo | null | undefined, ho
 }
 
 function mergeStation(guard: AutoMergeGuard | null, withoutRequiredChecks: boolean): Station {
-  const edit = { label: 'Edit…', do: { kind: 'merge' } } as const;
   const base = { id: 'merge', name: 'Merge' } as const;
-  if (!guard) return { ...base, state: 'missing', text: "Couldn't read the base branch rules.", action: edit };
-  if (guard.reason) return { ...base, state: 'missing', text: `Idle: ${guard.reason}`, action: edit };
-  if (guard.bases.length === 0) return { ...base, state: 'missing', text: 'The base branch rules are not read yet.', action: edit };
+  if (!guard) return { ...base, state: 'missing', text: "Couldn't read the base branch rules.", action: OPEN_AUTO_MERGE };
+  if (guard.reason) return { ...base, state: 'missing', text: `Idle: ${guard.reason}`, action: OPEN_AUTO_MERGE };
+  if (guard.bases.length === 0) return { ...base, state: 'missing', text: 'The base branch rules are not read yet.', action: OPEN_AUTO_MERGE };
   const open = guard.bases.filter((b) => b.state !== 'protected');
   if (open.length === 0) return { ...base, state: 'ready', text: `Auto-merge on · ${guard.bases.map((b) => b.base).join(', ')} protected` };
   const names = open.map((b) => b.base).join(', ');
-  if (open.some((b) => b.state === 'unknown')) return { ...base, state: 'missing', text: `Couldn't read the rules of ${names}.`, action: edit };
+  if (open.some((b) => b.state === 'unknown')) return { ...base, state: 'missing', text: `Couldn't read the rules of ${names}.`, action: OPEN_AUTO_MERGE };
   if (withoutRequiredChecks) return { ...base, state: 'ready', text: `Auto-merge on · ${names} has no required checks: GitHub merges at once (you allowed it)` };
-  return { ...base, state: 'missing', text: `${names} has no required checks, so oIDE does not ask GitHub to merge.`, action: edit };
+  return { ...base, state: 'missing', text: `${names} has no required checks, so oIDE does not ask GitHub to merge.`, action: OPEN_AUTO_MERGE };
 }
 
 /** How many stations are ready (an optional one that is off counts), of how many. */

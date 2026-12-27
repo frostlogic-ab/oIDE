@@ -71,6 +71,8 @@ export interface ChecksMockDeps {
 export function checksHandlers({ agents, updateAgent, getProjects }: ChecksMockDeps): Handlers {
   const lists = new Map<string, ProjectCheck[]>(Object.entries(structuredClone(SEED)));
   const accepted = new Map<string, string>(['oide', 'billing-api'].map((id) => [id, mockChecksHash(lists.get(id)!)]));
+  /** `.oide/config.json` › `setup` by project (Settings › Projects › Setup command). */
+  const setups = new Map<string, string>();
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
 
   const project = (projectId: string) => {
@@ -109,8 +111,9 @@ export function checksHandlers({ agents, updateAgent, getProjects }: ChecksMockD
       const p = project(projectId);
       const checks = p.trusted ? (lists.get(projectId) ?? []) : [];
       const hash = mockChecksHash(checks);
-      // A mock project installs from its lockfile, like a pnpm repository.
-      const setup = { kind: 'lockfile' as const, lockfile: 'pnpm-lock.yaml', command: 'pnpm install --frozen-lockfile --prefer-offline' };
+      // Without a setup command, a mock project installs from its lockfile, like a pnpm repository.
+      const own = setups.get(projectId);
+      const setup = own ? { kind: 'declared' as const, command: own } : { kind: 'lockfile' as const, lockfile: 'pnpm-lock.yaml', command: 'pnpm install --frozen-lockfile --prefer-offline' };
       const known = Object.entries(TYPICAL[projectId] ?? {}).filter(([id]) => checks.some((c) => c.id === id));
       const typicalMs = p.trusted && known.length ? Object.fromEntries(known) : undefined;
       return {
@@ -139,6 +142,12 @@ export function checksHandlers({ agents, updateAgent, getProjects }: ChecksMockD
       const hash = mockChecksHash(list);
       accepted.set(projectId, hash);
       return { hash };
+    },
+    'settings.saveProjectSetup': ({ projectId, setup }) => {
+      if (!project(projectId).trusted) throw new Error('[forbidden] Trust this project before setting its setup command');
+      if (setup === null) setups.delete(projectId);
+      else setups.set(projectId, setup.trim());
+      return { ok: true as const };
     },
     'checks.run': ({ agentId }) => {
       const a = agentOf(agentId);

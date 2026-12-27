@@ -79,7 +79,7 @@ fake-invoke: ${JSON.stringify(change)}`, source: 'text' });
   // Drive mode, before the change: the window goes to the send-back edge, and the countdown asks (it is kept as it was).
   await expect(inspector.getByRole('heading', { name: 'Checks sends back to Build' })).toBeVisible({ timeout: 30_000 });
   await expect(page.getByTestId('drive-banner')).toContainText('The orchestrator is driving');
-  const pill = page.getByRole('group', { name: 'Confirm: Change settings' });
+  const pill = page.getByRole('group', { name: 'Confirm: Change Send back at most to 2' });
   await expect(pill).toBeVisible({ timeout: 30_000 });
   await pill.getByRole('button', { name: 'Now' }).click();
 

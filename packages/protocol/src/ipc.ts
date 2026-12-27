@@ -26,7 +26,7 @@ import { AgentEvent } from './events.js';
 import { CustomServer, ExtensionProjectState, ExtensionSettingField, ExtensionSettingValue, ExtensionStatus, ExtensionUpdate, InstalledExtension, MarketplaceEntry } from './extensions.js';
 import { CloneProgress, CloneUrl, FolderName, GithubRepo } from './newProject.js';
 import { AgentLeftovers, BranchList, BranchSource, CommitInfo, FileChanges, FileDiff, FileNode, MergePrediction, OpenFileRequest, OverlapWarning, Project, ReviewComment, SyncState, WorktreeInfo } from './project.js';
-import { CliInfo, CustomModel, FocusPreset, NotificationsPauseInput, NotificationsPauseState, ProjectCheck, ProjectSetupInfo, Settings, SetupTypical, Technique } from './settings.js';
+import { CliInfo, CustomModel, FocusPreset, NotificationsPauseInput, NotificationsPauseState, ProjectCheck, ProjectSetupCommand, ProjectSetupInfo, Settings, SetupTypical, Technique } from './settings.js';
 import { HUMAN_PATHS_LIMITS, HumanPathPattern } from './human-paths.js';
 import { AccountId, AccountKey, AccountLabel, AccountUsage, ClaudeAccount } from './accounts.js';
 import { UpdateInstallTrigger, UpdateStatus, WhatsNew, WhatsNewClose } from './updates.js';
@@ -552,8 +552,8 @@ export const Commands = {
     }),
   ),
   /** Whether PRs can be opened for this project (gh installed and signed in). Source control hides PR state and Review disables Open pull request when false. */
-  /** Without `projectId`: only whether `gh` is installed and signed in (Settings › Agents › landing). */
-  'git.prAvailable': cmd(z.object({ projectId: Id.optional() }), z.object({ available: z.boolean(), reason: z.string().optional() })),
+  /** Without `projectId`: only whether `gh` is installed and signed in. `missing` says which of the two a no is about: the project's git remote, or `gh`. */
+  'git.prAvailable': cmd(z.object({ projectId: Id.optional() }), z.object({ available: z.boolean(), reason: z.string().optional(), missing: z.enum(['remote', 'gh']).optional() })),
   /**
    * Main stays green (autopilot.md): the project's main CI as oIDE's last look found it, or why it is not
    * watched (untrusted, offline, no gh, no remote). Read only: the watch runs after each background fetch.
@@ -847,8 +847,8 @@ export const Commands = {
   // Settings
   /** All of oIDE's settings. */
   'settings.get': cmd(Void, Settings),
-  /** Changes settings: `patch` is a deep partial of the settings (`null` resets a key to its default). Some changes ask the person natively in main. */
-  'settings.update': cmd(z.object({ patch: z.record(z.string(), z.unknown()) }), Settings),
+  /** Changes settings: `patch` is a deep partial of the settings (`null` resets a key to its default). Some changes ask the person natively in main. Answers all settings; `say`, when set, is what the person must still hear: the change is saved but has no effect yet (Merge into main without accepted checks). */
+  'settings.update': cmd(z.object({ patch: z.record(z.string(), z.unknown()) }), Settings.extend({ say: z.string().optional() })),
   /** Techniques (reusable instructions for agents): built-in, the user's and, with `projectId`, the project's. */
   'settings.techniques': cmd(z.object({ projectId: Id.optional() }), z.array(Technique)),
   /**
@@ -885,6 +885,11 @@ export const Commands = {
   ),
   /** Save fields of `<project>/.oide/config.json` (trusted projects only). Only `humanPaths` for now. */
   'settings.saveProjectConfig': cmd(z.object({ projectId: Id, humanPaths: z.array(HumanPathPattern).max(HUMAN_PATHS_LIMITS.patterns) }), Ok),
+  /**
+   * Settings › Projects › Setup command: save (or with `null` clear) `setup` in `<project>/.oide/config.json`. Trusted
+   * projects only; a new command is confirmed in a native dialog in main. `checks.forProject` › `setup` reads it.
+   */
+  'settings.saveProjectSetup': cmd(z.object({ projectId: Id, setup: ProjectSetupCommand.nullable() }), Ok),
   /** Settings › Projects › Design rules: the project's default for its designs (`.oide/config.json` › `designRules`). */
   'settings.projectDesignRules': cmd(z.object({ projectId: Id }), z.object({ rules: DesignRulesSource.optional(), label: z.string().optional(), problem: z.string().optional(), trusted: z.boolean() })),
   /** Save (or with `null` clear) the project's default design rules. Trusted projects only; a project file must sit inside it. */
@@ -1859,6 +1864,8 @@ export const Events = {
   'git.changed': z.object({ projectId: Id }),
   /** A project's ready worktrees changed: one was kept, taken, deleted, or its preparation started or ended. */
   'git.readyWorktreesChanged': ReadyWorktrees,
+  /** A person accepted or saved a project's checks (any window, or through the orchestrator): read `checks.forProject` again. */
+  'checks.listChanged': z.object({ projectId: Id }),
   /** An agent's review comments changed in main (a reviewer agent's findings arrived). */
   'review.commentsChanged': z.object({ agentId: Id }),
   'settings.changed': Settings,

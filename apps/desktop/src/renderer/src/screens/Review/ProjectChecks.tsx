@@ -9,7 +9,7 @@ export type ProjectChecksInfo = CommandOutput<'checks.forProject'>;
 
 /**
  * The project's declared checks (`checks.forProject`), loaded on mount and when the project (or its
- * trust) changes; `reload` after an accept or a save. `info` is null while loading, and stays null
+ * trust) changes, and when they were accepted or saved elsewhere (`checks.listChanged`); `reload` after an accept or a save here. `info` is null while loading, and stays null
  * when main has no handler for it.
  */
 export function useProjectChecks(projectId: string | undefined, trusted?: boolean) {
@@ -38,6 +38,7 @@ export function useProjectChecks(projectId: string | undefined, trusted?: boolea
     setError(undefined);
     void reload();
   }, [reload, trusted]);
+  useEffect(() => oide.on('checks.listChanged', (e) => void (e.projectId === projectId && reload())), [projectId, reload]);
   return { info, error, reload };
 }
 

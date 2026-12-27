@@ -186,6 +186,13 @@ export const SOURCE_CONTROL_EVENTS = {
       mode: z.enum(['manual', 'pull_request', 'merge_main']),
     }),
   }),
+  landing_checks_asked: def({
+    from: 'main',
+    question: 'When Merge into main is turned on and the checks are not accepted yet, do people accept them in the question that follows, or does the project stay without landing?',
+    props: z.object({
+      outcome: z.enum(['accepted', 'declined', 'changed', 'failed']),
+    }),
+  }),
   local_landing: def({
     from: 'main',
     question:
@@ -289,6 +296,11 @@ export const SOURCE_CONTROL_EVENTS = {
       /** Agents told because their prompt listed other checks. */
       builders: CountBucket,
     }),
+  }),
+  project_setup_saved: def({
+    from: 'main',
+    question: 'Do people set the command that prepares new worktrees in Settings, or clear it? Never the command or the project.',
+    props: z.object({ action: z.enum(['set', 'cleared']) }),
   }),
   checks_suggestion_added: def({
     from: 'renderer',
