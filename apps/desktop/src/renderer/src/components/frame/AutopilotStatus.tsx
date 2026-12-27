@@ -22,7 +22,7 @@ export interface AutopilotProjectGroup {
 }
 
 /** A hold a person can do something about on this board (not "nothing to start", not the global pause). */
-function holds(b: AutopilotBoardStatus): boolean {
+export function holds(b: AutopilotBoardStatus): boolean {
   return !!b.holding && b.holding !== 'nothing_eligible' && b.holding !== 'paused';
 }
 

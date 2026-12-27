@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_ORCHESTRATOR_SETTINGS, VOICE_NOTICE_LINES, VOICE_PRESS_LINES, type OideBridge, type OrchestratorSettings, type VoiceEvent, type VoiceModelStatus, type VoicePressFailure } from '@oide/protocol';
 import { installFallbackBridge } from '../../lib/bridge';
+import { ORCHESTRATOR_UI, watchPersonInput } from '../../lib/drive';
 import { useVoiceIn, voiceIn, VoiceInController, type VoiceInView } from '../../lib/voice/voiceIn';
 import type { MicrophoneStream } from '../../lib/voice/microphone';
 import { useSettings } from '../../stores/settings';
@@ -109,6 +110,31 @@ describe('VoicePill', () => {
     expect(icon.classList.contains('shrink-0')).toBe(true);
     expect(offer.textContent).toContain('Voice needs the on-device speech model Whisper base');
     expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual(['Not now', 'Download']);
+  });
+});
+
+describe('VoicePill while the orchestrator drives', () => {
+  it.each<[string, Partial<VoiceInView>]>([
+    ['opening', { opening: true }],
+    ['listening', { state: 'listening' }],
+    ['transcribing', { state: 'transcribing' }],
+    ['the wake word', { state: 'spotting' }],
+    ['an error', { error: VOICE_PRESS_LINES.failed }],
+    ['a notice', { notices: ['quiet'] }],
+    ['the model offer', { needsModel: true }],
+    ['a download', { model: DOWNLOADING }],
+    ['a kept request', { model: DOWNLOADING, waiting: true }],
+  ])('a click on it does not take the window: %s', (_name, view) => {
+    const pause = vi.fn();
+    const off = watchPersonInput(window, { pause, stop: nothing, trusted: () => true });
+    useVoiceIn.setState({ ...IDLE, ...view });
+    const { container } = render(<Pill />);
+    const pill = container.firstElementChild!;
+    for (const el of [pill, ...pill.querySelectorAll('button')]) fireEvent.pointerDown(el);
+    expect(pause).not.toHaveBeenCalled();
+    fireEvent.pointerDown(document.body);
+    expect(pause).toHaveBeenCalledTimes(1);
+    off();
   });
 });
 
@@ -228,6 +254,7 @@ describe('VoicePillHost', () => {
     await host({ enabled: true });
     act(() => useVoiceIn.setState({ model: DOWNLOADING, last: { text: '', sent: false } }));
     expect(screen.getByRole('status').textContent).toBe('Nothing was heard.');
+    expect(screen.getByRole('status').matches(ORCHESTRATOR_UI)).toBe(true);
     await act(() => vi.advanceTimersByTimeAsync(2500));
     expect(screen.getByRole('status').textContent).toContain('Downloading');
   });

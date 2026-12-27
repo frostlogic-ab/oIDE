@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { DEFAULT_ORCHESTRATOR_SETTINGS } from '@oide/protocol';
 
 const invoke = vi.fn(async (_command: string, _input?: unknown) => ({ ok: true }));
 vi.mock('../../lib/bridge', () => ({
@@ -10,6 +11,8 @@ vi.mock('../../lib/bridge', () => ({
 
 const { DriveBanner } = await import('./DriveBanner');
 const { useOrchestrator } = await import('../../stores/orchestrator');
+const { useSettings } = await import('../../stores/settings');
+const { VoiceOutPill } = await import('./VoiceOutPill');
 const { pulseHighlight } = await import('../../lib/drive');
 
 /** jsdom's events are not trusted; in the window only the person's own input is. */
@@ -89,6 +92,77 @@ describe('drive mode in the window', () => {
     drive('driving');
     fireEvent.keyDown(document.body, { key: 'ArrowDown' });
     expect(invoke).toHaveBeenCalledTimes(2);
+  });
+
+  describe('talking to the orchestrator does not take the window', () => {
+    const pushToTalk = (combo: string) => useSettings.setState({ settings: { orchestrator: { ...DEFAULT_ORCHESTRATOR_SETTINGS, enabled: true, pushToTalk: combo } } as never });
+    const press = (init: KeyboardEventInit) => fireEvent.keyDown(document.body, init);
+    afterEach(() => useSettings.setState({ settings: null }));
+
+    it('push-to-talk pressed and held, with the default shortcut and a changed one', () => {
+      pushToTalk(DEFAULT_ORCHESTRATOR_SETTINGS.pushToTalk);
+      mount();
+      drive('driving');
+      press({ key: 'Control', ctrlKey: true });
+      press({ key: ' ', ctrlKey: true });
+      press({ key: ' ', ctrlKey: true, repeat: true });
+      // Ctrl is let go first: Space repeats on its own until it is up too.
+      press({ key: ' ', repeat: true });
+      expect(invoke).not.toHaveBeenCalled();
+
+      act(() => pushToTalk('Alt+Shift+T'));
+      press({ key: 'Alt', altKey: true });
+      press({ key: 'Shift', altKey: true, shiftKey: true });
+      press({ key: 'T', altKey: true, shiftKey: true });
+      press({ key: 'T', altKey: true, shiftKey: true, repeat: true });
+      expect(invoke).not.toHaveBeenCalled();
+      expect(useOrchestrator.getState().drive).toBe('driving');
+      // The shortcut it was before is any other key now.
+      press({ key: ' ', ctrlKey: true });
+      expect(invoke).toHaveBeenCalledWith('orchestrator.drive', { action: 'pause' });
+    });
+
+    it.each(['Control', 'Shift', 'Alt', 'Meta', 'AltGraph'])('%s alone', (key) => {
+      mount();
+      drive('driving');
+      press({ key });
+      press({ key, repeat: true });
+      expect(invoke).not.toHaveBeenCalled();
+    });
+
+    it.each<[string, KeyboardEventInit]>([
+      ['a letter', { key: 'a' }],
+      ['another shortcut', { key: 'k', ctrlKey: true }],
+      ["the shortcut's key without its modifier", { key: ' ' }],
+      ['Esc', { key: 'Escape' }],
+    ])('%s still takes it', (_name, init) => {
+      pushToTalk(DEFAULT_ORCHESTRATOR_SETTINGS.pushToTalk);
+      mount();
+      drive('driving');
+      press(init);
+      expect(invoke).toHaveBeenCalledWith('orchestrator.drive', { action: 'pause' });
+    });
+
+    it('a click on Stop while it speaks, and on every other state of that pill', () => {
+      const nothing = () => undefined;
+      const model = { voice: 'af_heart', label: 'Kokoro voice', bytes: 1, installed: false };
+      const idle = { speaking: false, model: null, needsModel: false, error: null, blocked: false };
+      const states = [{ speaking: true }, { error: 'No sound.' }, { blocked: true }, { needsModel: true, model }, { model: { ...model, download: { received: 1, total: 2 } } }];
+      drive('driving');
+      for (const state of states) {
+        render(
+          <>
+            <VoiceOutPill view={{ ...idle, ...state } as never} onStop={nothing} onDownload={nothing} onCancelDownload={nothing} onDismiss={nothing} onDismissError={nothing} onShowReply={nothing} onDismissBlocked={nothing} />
+            <DriveBanner trusted={trusted} />
+          </>,
+        );
+        const pill = document.querySelector('.fixed')!;
+        for (const b of pill.querySelectorAll('button')) fireEvent.pointerDown(b);
+        fireEvent.pointerDown(pill);
+        cleanup();
+      }
+      expect(invoke).not.toHaveBeenCalled();
+    });
   });
 
   it('Show me again hands the window back; Esc twice stops the drive', () => {

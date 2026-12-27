@@ -1,14 +1,23 @@
 import { useEffect } from 'react';
 import { Button } from '@oide/ui';
 import { watchPersonInput, type DriveInputHandlers } from '../../lib/drive';
+import { keymap } from '../../lib/keymap';
+import { isPushToTalkHold } from '../../lib/voice/voiceIn';
 import { useOrchestrator } from '../../stores/orchestrator';
+import { useSettings } from '../../stores/settings';
+
+/** Holding push-to-talk (Settings › Orchestrator, read at each press) talks to the orchestrator. */
+function talks(e: KeyboardEvent): boolean {
+  const o = useSettings.getState().settings?.orchestrator;
+  return !!o?.enabled && isPushToTalkHold(e, o.pushToTalk, keymap.mac);
+}
 
 /**
  * Drive mode (ADR 0059, wiki orchestrator.md › Drive or background): a thin banner at the top of the content area
  * while the orchestrator drives the window ("The orchestrator is driving · Stop"), or while the person has it and the
  * request goes on ("You have the window. It goes on in the background. · Show me again · Stop"). While it shows, the
- * person's own click, key press or scroll anywhere in the window (not in the orchestrator's own UI) takes the window, and
- * Esc twice stops the drive and the turn.
+ * person's own click, key press or scroll anywhere in the window (not in the orchestrator's own UI, nor a
+ * modifier key alone or push-to-talk) takes the window, and Esc twice stops the drive and the turn.
  */
 export function DriveBanner({ trusted }: { trusted?: DriveInputHandlers['trusted'] }) {
   const drive = useOrchestrator((s) => s.drive);
@@ -18,7 +27,7 @@ export function DriveBanner({ trusted }: { trusted?: DriveInputHandlers['trusted
   const on = drive !== 'off';
   useEffect(() => {
     if (!on) return;
-    return watchPersonInput(window, { pause: () => void act('pause'), stop: () => void act('stop'), ...(trusted ? { trusted } : {}) });
+    return watchPersonInput(window, { pause: () => void act('pause'), stop: () => void act('stop'), talks, ...(trusted ? { trusted } : {}) });
   }, [on, act, trusted]);
 
   if (drive === 'off') return null;
