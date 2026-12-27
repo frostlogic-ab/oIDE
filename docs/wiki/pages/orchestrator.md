@@ -592,7 +592,8 @@ results arrive as transcript lines and spoken one-liners.
   the card; a design comment (`artifacts.setPins`) opens the design; another artifact write opens it; `settings.update`
   whose patch touches only settings the Autopilot inspector shows opens that stage of the line and pulses the row
   ([The Autopilot line](#the-autopilot-line)), any other patch opens the section of its first key
-  (`SETTINGS_KEY_SECTION`), the project, permission, technique and model writes theirs; review and merge commands (`review.*`, `git.mergeLocal`, `git.push`, `git.openPr`, …) open Review on that
+  (`SETTINGS_KEY_SECTION`), the project, permission, technique and model writes theirs; `checks.accept` and
+  `checks.save` that project's Checks block in Settings › Projects, before the question; review and merge commands (`review.*`, `git.mergeLocal`, `git.push`, `git.openPr`, …) open Review on that
   branch; agent commands open Focus (a new or archived one: the Wall); `autopilot.runs` the Autopilot screen on the same
   range, project and starter, `autopilot.setEnabled` its Approved stage, `autopilot.pause` Dispatch, any other
   `autopilot.*` the screen. Other reads (`isReadCommand`) and unknown commands do not move the window.
@@ -1020,7 +1021,13 @@ command without one).
 - **How work lands**: the orchestrator changes it itself with `settings.update` on `agents.landing.mode.<projectId>`:
   `manual`, `pull_request` (a trusted project) or `merge_main` (a trusted project with declared checks; nothing lands
   until the person has accepted them). The countdown runs as for any setting, and the first `merge_main` in a project
-  still asks in main's native dialog, Bypass or not. The switches from before (`openPr: 'verified'`,
+  still asks in main's native dialog, Bypass or not. When the checks are not accepted on this computer, the next question
+  follows at once, once the mode is saved: "Run these checks on agents' work?" with every command
+  (`askChecksForMergeMain` in `main/handlers/settings.ts`; the dialog and the accept are `askToAcceptChecks` in
+  `main/handlers/checks.ts`, shared with `checks.accept`). It is a separate yes. Declined, or the list changed while it was
+  open: nothing is accepted, the mode stays, and the answer of `settings.update` has `say` beside the settings ("Nothing
+  lands yet in …"), which the orchestrator tells the person. `say` is one of the fields a cut answer always keeps
+  ([Large answers](mcp-server.md#large-answers-to-the-orchestrator)). Settings asks the same two questions. The switches from before (`openPr: 'verified'`,
   `localMerge.<projectId>.on: true`) stay refused; the refusal (`confirmLanding` in `main/handlers/settings.ts`) names
   the key and the value to send instead, so it does not send the person to Settings. Its feature file,
   `landing-and-merge.md`, says the same, and a test keeps its key and values equal to `LandingMode`.

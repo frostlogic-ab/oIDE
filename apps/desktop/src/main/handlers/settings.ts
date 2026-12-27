@@ -13,6 +13,7 @@ import { usageStats } from '../services/usage-stats.js';
 import { usageSubscriptions } from '../services/usage-subscriptions.js';
 import { describeDesignRules, saveProjectDesignRules } from '../services/design-rules.js';
 import { LineChanges } from '../services/line-changes.js';
+import { askToAcceptChecks } from './checks.js';
 
 const OK = { ok: true as const };
 
@@ -88,16 +89,20 @@ export function registerSettingsHandlers(router: IpcRouter, s: Services, ctx: Ma
   };
   router.register('settings.update', async ({ patch }) => {
     const afterSave = await confirmExecSettings(s, ctx, patch);
+    let mergesNow: string[];
     try {
       const before = svc.get();
-      const saved = withKeys(svc.update(patch));
+      const saved = svc.update(patch);
       noteLine(before);
       afterSave();
-      return saved;
+      mergesNow = Object.keys(saved.agents.landing.mode).filter((id) => landingModeOf(saved, id) === 'merge_main' && landingModeOf(before, id) !== 'merge_main');
     } catch (err) {
       if (err instanceof ZodError) throw new IpcError(`Invalid settings: ${err.issues[0]?.path.join('.')}: ${err.issues[0]?.message}`, 'invalid_input');
       throw err;
     }
+    const say = await askChecksForMergeMain(s, ctx, mergesNow);
+    // Read again: another setting may have changed while the question was open.
+    return { ...withKeys(svc.get()), ...(say ? { say } : {}) };
   });
   // Only main marks a technique as an extension's; a settings file cannot claim to be one.
   const own = (list: Technique[]) => list.map(({ extension: _x, ...t }) => t);
@@ -330,7 +335,7 @@ const oldLandingSwitch = (key: string, mode: LandingMode) =>
  * refused, so nothing turns a mode on around these rules. Any mode but Manual needs a trusted project;
  * "Merge into main" also needs the project's declared checks, and the first time it is chosen for a
  * project a native confirmation in main says that oIDE merges Verified work into main (and pushes it) with
- * no pull request. "And push" turning on later asks every time. Manual, or turning push off, needs nothing.
+ * no pull request; when its checks are not accepted yet, `askChecksForMergeMain` asks that right after the save. "And push" turning on later asks every time. Manual, or turning push off, needs nothing.
  * Returns the projects confirmed and the modes that change (for telemetry), both used once the patch is saved.
  */
 async function confirmLanding(s: Services, ctx: MainContext, agents: unknown): Promise<{ confirmed: string[]; changed: LandingMode[] }> {
@@ -382,6 +387,7 @@ async function confirmLanding(s: Services, ctx: MainContext, agents: unknown): P
       detail: [
         '• The work passed the verification gate, and the project’s checks passed again with main merged in (several changes may be checked together, on the tree main ends at).',
         '• The work touches no path that always needs a person, and its card is not in Won’t do.',
+        ...(checks.accepted ? [] : ['• You accepted the project’s checks on this computer. oIDE asks you that next, with every command.']),
         '',
         ...(push
           ? [
@@ -418,6 +424,34 @@ async function confirmLanding(s: Services, ctx: MainContext, agents: unknown): P
     if (!ok) throw new IpcError('“And push” was not turned on.', 'forbidden');
   }
   return out;
+}
+
+/**
+ * "Merge into main" was just turned on for these projects: where the declared checks are not accepted on this computer,
+ * the person is asked to accept them at once, as nothing lands without it. A separate yes, asked once the mode is saved:
+ * declining it keeps the mode. Returns what to tell the person when nothing lands yet (`say` of `settings.update`; short,
+ * so it survives the cut of a long answer to the orchestrator), or undefined. Never throws: the settings are saved.
+ */
+async function askChecksForMergeMain(s: Services, ctx: MainContext, projectIds: readonly string[]): Promise<string | undefined> {
+  const held: string[] = [];
+  for (const id of projectIds) {
+    const p = s.projects.get(id);
+    if (!p) continue;
+    let outcome: 'accepted' | 'declined' | 'changed' | 'failed' = 'accepted';
+    try {
+      const list = await s.checks.forProject(id);
+      if (list.accepted) continue;
+      await askToAcceptChecks(s, ctx, p, list);
+    } catch (err) {
+      const code = err instanceof IpcError ? err.code : undefined;
+      outcome = code === 'conflict' ? 'changed' : code === 'forbidden' ? 'declined' : 'failed';
+      if (outcome === 'failed') ctx.log.warn('checks: could not ask to accept them after Merge into main', err);
+      const why = { changed: 'its checks changed while the question was open, so they were not accepted', declined: 'its checks were not accepted', failed: 'its checks could not be accepted' }[outcome];
+      held.push(`Nothing lands yet in ${safeDialogText(p.name, { max: 60 })}: ${why}.`);
+    }
+    void ctx.telemetry?.service.track('landing_checks_asked', { outcome });
+  }
+  return held.length ? `${held.join(' ')} Merge into main stays on; accept the checks in Settings › Projects › Checks.` : undefined;
 }
 
 /** Set once a person confirmed turning auto-merge on for a project (main writes it, never the renderer). */

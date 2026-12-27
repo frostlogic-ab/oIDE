@@ -6,7 +6,8 @@ import { UsageRange } from './usage.js';
  * Drive mode (ADR 0059, wiki orchestrator.md › Drive or background): before each `oide_invoke` main routes the window
  * to where the person would run the command, and after it pulses what changed. This is the map from a command (and
  * its input) to that place: a card command opens its board on the card, a design comment opens the design, a settings
- * change opens its Settings section (one the Autopilot inspector shows: that stage of the line, `lineSettingsPlan`), a
+ * change opens its Settings section (one the Autopilot inspector shows: that stage of the line, `lineSettingsPlan`),
+ * accepting or saving a project's checks opens its Checks block, a
  * review or merge opens Review on that branch, `autopilot.runs` opens the Autopilot screen on the same numbers. A
  * command it does not know, or one that only reads, has no plan: it runs where the window is.
  */
@@ -203,6 +204,11 @@ export function drivePlanFor(command: string, input: unknown): DrivePlan | undef
   if (command === 'settings.saveProjectConfig' || command === 'settings.saveProjectDesignRules') {
     const projectId = str(i.projectId);
     return projectId ? settingsPlan('projects', 'project', projectId) : settingsPlan('projects');
+  }
+  // The project's checks: their block in Settings › Projects, with every command on the screen before the question.
+  if (command === 'checks.accept' || command === 'checks.save') {
+    const projectId = str(i.projectId);
+    return projectId ? settingsPlan('projects', 'checks', projectId) : settingsPlan('projects');
   }
   if (command === 'settings.saveProjectPermissions') return settingsPlan('perms');
   if (command === 'settings.saveTechnique' || command === 'settings.deleteTechnique') return settingsPlan('tech');

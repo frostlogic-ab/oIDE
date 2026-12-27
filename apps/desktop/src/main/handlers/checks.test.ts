@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ProjectCheck } from '@oide/protocol';
 import type { MainContext } from '../context.js';
-import type { IpcRouter } from '../ipc/router.js';
+import { IpcError, type IpcRouter } from '../ipc/router.js';
 import { setConfirmOverride, type ConfirmOptions } from '../security/confirm.js';
 import { checksHash } from '../services/checks.js';
 import type { Services } from '../services/index.js';
-import { commandList, registerChecksHandlers } from './checks.js';
+import { askToAcceptChecks, commandList, registerChecksHandlers } from './checks.js';
 
 afterEach(() => setConfirmOverride(null));
 
@@ -37,6 +37,7 @@ describe('checks accept dialog', () => {
     const checks: ProjectCheck[] = [test, { id: 'lint', name: 'Lint', command: 'pnpm lint', timeoutSec: 600 }];
     const hash = checksHash(checks);
     const asked: ConfirmOptions[] = [];
+    const emitted: unknown[] = [];
     setConfirmOverride((o) => (asked.push(o), true));
     for (const acceptedBefore of [false, true]) {
       const handlers = new Map<string, (input: unknown) => unknown>();
@@ -47,14 +48,32 @@ describe('checks accept dialog', () => {
           checks: { forProject: async () => ({ checks, trusted: true, accepted: false, acceptedBefore, hash }), accept },
           projects: { require: () => ({ name: 'demo' }) },
           verification: { checksAccepted: () => {} },
+          localLanding: { poke: () => {} },
         } as unknown as Services,
-        {} as MainContext,
+        { emit: (event: string, payload: unknown) => void emitted.push([event, payload]) } as unknown as MainContext,
       );
       await handlers.get('checks.accept')!({ projectId: 'p1', hash });
       expect(accept).toHaveBeenCalledWith('p1', hash);
+      // Every window that shows them as not accepted reads them again.
+      expect(emitted.splice(0)).toEqual([['checks.listChanged', { projectId: 'p1' }]]);
     }
     expect(asked).toHaveLength(2);
     expect(asked[0]).toEqual(asked[1]);
     for (const c of checks) expect(asked[0]!.detail).toContain(c.command);
+  });
+
+  it.each([
+    ['declined', false, 'The checks were not accepted.'],
+    ['changed while the question was open', true, 'changed again'],
+  ])('%s: the gate, the landing queue and the windows are not told of an accept', async (_name, answer, message) => {
+    setConfirmOverride(() => answer);
+    const told = vi.fn();
+    const accept = vi.fn(async () => {
+      throw new IpcError("The project's checks changed again.", 'conflict');
+    });
+    const s = { checks: { accept }, verification: { checksAccepted: told }, localLanding: { poke: told } } as unknown as Services;
+    await expect(askToAcceptChecks(s, { emit: told } as unknown as MainContext, { id: 'p1', name: 'demo' }, { checks: [test], hash: checksHash([test]) })).rejects.toThrow(message);
+    expect(accept).toHaveBeenCalledTimes(answer ? 1 : 0);
+    expect(told).not.toHaveBeenCalled();
   });
 });
