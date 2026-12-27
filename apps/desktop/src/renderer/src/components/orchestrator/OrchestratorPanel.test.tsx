@@ -81,6 +81,45 @@ describe('OrchestratorPanel: words that wait for the running turn', () => {
   });
 });
 
+describe('OrchestratorPanel: a step that failed', () => {
+  const step = (name: string, input: unknown, content: string, isError = true) =>
+    useAgents.setState({
+      events: {
+        o1: [
+          { type: 'tool-use', toolUseId: 't', name, input, agentId: 'o1', seq: 1, ts: 1 },
+          { type: 'tool-result', toolUseId: 't', isError, content, agentId: 'o1', seq: 2, ts: 2 },
+        ] as unknown as AgentEvent[],
+      },
+    });
+  const landing = { command: 'settings.update', input: { patch: { agents: { landing: { mode: { p1: 'merge_main' } } } } } };
+
+  it('a refused landing change shows why and opens How work lands of that project', () => {
+    step('mcp__oide__oide_invoke', landing, JSON.stringify({ ok: false, error: { code: 'forbidden', message: 'How work lands was not changed.' } }));
+    render(<OrchestratorPanel variant="sidebar" />);
+    expect(transcript().getByText('How work lands was not changed.')).toBeTruthy();
+    expect(transcript().queryByText(/Could not:/)).toBeNull();
+    fireEvent.click(transcript().getByRole('button', { name: /^Could not change Landing/ }));
+    expect(useRouter.getState().route).toEqual({ screen: 'settings', params: { section: 'projects', anchor: 'landing', projectId: 'p1' } });
+  });
+
+  it('one without a place to open shows its reason as plain text, cut, and no link', () => {
+    step('mcp__oide__oide_invoke', { command: 'notifications.pause', input: {} }, `<b>Not</b>\nnow. ${'x'.repeat(2000)}`);
+    render(<OrchestratorPanel variant="sidebar" />);
+    const line = transcript().getByText(/^Could not pause/).closest('li')!;
+    expect(within(line).queryByRole('button')).toBeNull();
+    const reason = within(line).getByText(/^<b>Not<\/b> now\. x+…$/);
+    expect(reason.textContent!.length).toBeLessThanOrEqual(300);
+    expect(line.querySelector('b')).toBeNull();
+  });
+
+  it('one that worked reads as before, with no reason', () => {
+    step('mcp__oide__oide_invoke', landing, JSON.stringify({ ok: true, message: 'Saved' }), false);
+    render(<OrchestratorPanel variant="sidebar" />);
+    const link = transcript().getByRole('button', { name: 'Changed Landing on the Autopilot line: how work lands: merge into main' });
+    expect(link.closest('li')!.textContent).toBe(link.textContent);
+  });
+});
+
 describe('OrchestratorPanel: its own permission prompts', () => {
   const request = (requestId: string, patch: Partial<PermissionRequest> = {}): PermissionRequest => ({
     requestId,
