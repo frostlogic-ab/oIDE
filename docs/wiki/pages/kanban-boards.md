@@ -865,6 +865,30 @@ Search cards (`boardModel.ts` `filterCards`) matches every word of the query in 
 title, description and property values ("gate flaky" finds "Flaky checks: … the gate"), through the shared
 `lib/search.ts` the Wall, Settings and the Marketplace use.
 
+### What the agent is doing
+
+A card says in words how its newest agent is doing, before the agent's name, so nobody has to leave the board to learn
+it. `cardAgentState` (`Board/agentState.ts`) gives the state to the tile and to the card panel's **Agents** section
+(there for every linked agent), so both say the same:
+
+| State | When |
+|---|---|
+| Working | it runs |
+| Checking | the [verification gate](verification.md) runs the project's checks or the reviewer |
+| Fixing | it works on what the gate sent back |
+| Verified | the gate passed it |
+| Needs you | it counts under Needs you on the Wall (`isNeedsYou`: a permission, a question, an error, a plan limit, a failed gate, checks that did not run, a checks list to accept, paths that need a person, over its budget), or the gate ended on "needs a person" |
+| the Wall's own label | anything else: Queued, Ready for review, Paused, Main fails this check too, … (`tileStatusLabel`, `verificationBadge`) |
+
+- The tooltip explains the gate's states (`gateTip`: the round, the reason, what the state means) and says what a
+  Needs you is about ("Needs permission.", "Gate failed."). A state that needs no explaining has none, and is no tab stop.
+- Amber is only for Needs you; Fixing has the working green, because the agent is on it.
+- A tile shows at most two agents, the newest last. The older one keeps its dot and name; its hover title has its state.
+  No status code (`needs-permission`) is ever shown or read out.
+- **Open review** in the card panel opens [Review](screen-review.md) for that agent (`canOpenReview`): on submitted work
+  that is ready or waits for the person, not while the gate checks it or the agent fixes it. A permission or a question is
+  answered in Focus, which the agent's name opens. Reviewers, video export sessions and artifact agents have no Review.
+
 ### Deleting cards
 
 A card is deleted from the open card (trash button) or from a tile's ⋯ menu (**Delete card**, right under
