@@ -195,11 +195,12 @@ view draws it; the tiles above do not use it.
 | `turn-ended` or `waiting-on-job` after Auto mode blocked an action | Working | question | Auto mode blocked an action |
 | `error`, `stopped`, `paused` | Working | stopped | Error, Stopped (or Interrupted), Paused; Over its budget |
 | at work (`starting`, `running`, `waiting-on-job`) while the gate is `fixing` | Working | failing | Fixing checks, Fixing review findings, Resolving conflicts with main |
-| submitted, gate `fixing` or `failed` | Working | failing | as above; Gate failed, Line problem |
+| submitted, gate `fixing` | Working | failing | as above |
+| submitted, gate `failed` | Working | failed | Gate failed, Line problem |
 | submitted, gate `checking` | Checking | checks | Checking, Checks retry later |
 | submitted, gate `base-failing` | Checking | checks | Main fails this check too |
-| submitted, gate `checks-missing` | Checking | checks | Checks did not run: merge main (or what else gets them to run) |
-| submitted, its check run waits for the checks list to be accepted | Checking | checks | Checks list changed: accept it |
+| submitted, gate `checks-missing` | Checking | unchecked | Checks did not run: merge main (or what else gets them to run) |
+| submitted, its check run waits for the checks list to be accepted | Checking | unchecked | Checks list changed: accept it |
 | submitted, gate `reviewing` | Checking | review | In review |
 | submitted, gate `verified` | Ready to merge | ready | Verified |
 | submitted, gate `needs-person`, or paths that need a person | Ready to merge | ready | Needs a person |
@@ -209,12 +210,15 @@ view draws it; the tiles above do not use it.
 
 - "Submitted" is `ready-for-review` or `done`. Only then does the gate decide; any other status wins over a gate
   result. The text never says that checks passed when they did not run.
+- `failed` and `unchecked` are work the gate handed to the person (`isGateFailed`, or a checks list to accept): oIDE has stopped,
+  so they never share a mark or a chip with work it is still on (`failing`, `checks`). `why` is the gate's own reason.
 - `lineMarkOf(agent)` gives step, mark and text; `lineStepOf(agent)` the step. A reviewer has no step because the
   builder it reviews stands for it. Project-folder agents have one, which Autopilot's `lineNodeOf` does not give them.
-- `lineParts(step)`: the status chips. Working: running, failing checks, need permission, questions, stopped, plan limit,
+- `lineParts(step)`: the status chips. Working: running, failing checks, failed (need you), need permission, questions, stopped, plan limit,
   turn ended.
-  Checking: in checks, in review.
-- `sortStep(step, agents)`: Working goes permission, question, stopped, limit, failing, ended, running, oldest first in each; the
+  Checking: not checked (need you), in checks, in review.
+- `sortStep(step, agents)`: Working goes permission, question, stopped, limit, failed, failing, ended, running, oldest first in each; Checking
+  puts unchecked first, the rest oldest first; the
   other steps go oldest first, Landed newest first.
 - `lineOrder(agents)`: what J and K walk on the line, the columns left to right and each from top to bottom, without
   Landed.
@@ -241,12 +245,15 @@ round, see [below](#the-line-in-narrow-and-zoomed-windows).
 - **Rows** (`components/LineRow.tsx`, shared with Focus's agent list): a 26px `<button>` with the 16px `StatusMark` and the title, named "*title*: *status*" (a plan limit with its reset time). Click
   or Enter opens Focus. A right-click, the Menu key or Shift+F10 opens the tile's menu (surface `wall_line`). A row keeps
   the focus when its agent moves to another column.
+- **Work the gate handed to you** (failed, unchecked) has the gate's reason in the row's name and tooltip, and the tooltip says
+  "Next step: Review".
 - **Tooltip**, on hover and keyboard focus: the title, the status with its time, what the agent asks or its latest
   activity line, and "Click to open in Focus". A time shows only where the summary records when the status began:
-  `pendingPermission.createdAt`, `jobWaitSince`, the gate's start (checking) or end (failed, ready), `review.submittedAt`
+  `pendingPermission.createdAt`, `jobWaitSince`, the gate's start (checking) or end (failed, unchecked, ready), `review.submittedAt`
   without a gate, the budget hit, the interruption; a plan limit shows when it resets, or did ("resets 4:00 PM", then "reset 4:00 PM"; `limitReset`), and nothing when the
   CLI gave no time. Running has none.
-- **Marks** (`components/StatusMark.tsx`): 16px with an icon for permission, question, stopped, plan limit (an amber ring with a pause sign: it stands still until the person resumes it), failing and ready; a 10px dot for
+- **Marks** (`components/StatusMark.tsx`): 16px with an icon for permission, question, stopped, plan limit (an amber ring with a pause sign: it stands still until the person resumes it), failed and unchecked (a filled amber circle with "!"), failing (a red ring with
+  a turning arrow: the agent is on it) and ready; a 10px dot for
   queued (dashed), turn ended (filled light grey, as on its tile), running (filled green), checks and review (green ring) and landed (grey).
 - **Keys**: the ones in the table above. Esc first unpins a status chip, then clears the selection. J and K walk `lineOrder`; N takes the next agent that needs you in that order.
   Y and D answer only the focused row's own request (Y first [shows all of it](#nothing-is-allowed-unseen) when the tooltip does not), follow `allowedFromTile`, and do nothing while a search or the scope
@@ -263,13 +270,14 @@ columns do, and subscribes to the counts only.
   of the 1000 × 112 box, at its thickest from 36 agents on. Green (Working, Checking) to blue (Ready) to grey (Landed),
   from the `river-*` tokens ([design-system › Colour](design-system.md#colour)).
 - **Layers inside Working**, rising from the lower edge, each on top of the one before: everything stuck (failing, waiting
-  for the person, stopped), then waiting for the person, plan limits and stopped (hatched amber), then stopped (red). A layer's height
+  for the person, stopped), then waiting for the person (failed work too), plan limits and stopped (hatched amber), then stopped (red). A layer's height
   is its share of the body. A turn that ended is in none of them: it is neither stuck nor waiting.
 - **Counts**: one per step on the river, the only place they show. The picture has `role="img"` and reads them all: "Agents
   in each step: Queued 4, Working 20, …". Landed has no number, there or in the name, until what landed is read.
 - **Status chips** from `lineParts`, under the counts of Working and Checking; a status without agents has none. When the
   column gets narrow, Working's labels first shorten ("failing", "permission") and then leave the mark and the number;
-  Checking's shorten ("checks", "review"). The chips of a plan limit and of turns that ended are a sixth and a seventh in Working, so while
+  Checking's shorten ("need you", "checks", "review"). With a not checked chip Checking's number moves up as Working's
+  and its chips wrap below it. The chips of a plan limit, of turns that ended and of failed work are a sixth to an eighth in Working, so while
   they are there the others give way at larger widths (`ROOM` in `River.tsx`). The full words stay in the name and the `title`.
 - **Light**: hovering or focusing a chip lights up its rows and dims all others to 28%, landed ones too. Dimmed rows still
   take clicks and focus; the one with keyboard focus shows at full strength. A click pins the chip (`aria-pressed`), a
@@ -457,9 +465,9 @@ the Line takes what is left, 294px, and is not cut off as Tiles is. When the box
 and stacks:
 
 - The bar wraps, its sentence last on a line of its own; notices show in full.
-- The river is 84px high. A chip is its mark and number. Checking's chips have no mark, so they go; Running's goes when
+- The river is 84px high. A chip is its mark and number. Checking's chips have no mark, so they go, all but not checked; Running's goes when
   Working is at most 240px wide (a box of 560px), and at 190px (a box of about 440px) the other four close up. With a plan
-  limit or turns that ended this starts earlier, and Turn ended's chip goes after Running's.
+  limit or turns that ended or failed work this starts earlier, and Turn ended's chip goes after Running's.
 - The answer cards come next, a row of 210px cards that scrolls sideways.
 - The columns stack below, each with its heading and help on one line and its rows in two text columns.
 

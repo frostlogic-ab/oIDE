@@ -217,7 +217,7 @@ const LINE_SAMPLES: LineSample[] = [
   { title: 'Speed up the CI pipeline', status: 'paused', activity: ['Read ci.yml'] },
   { title: 'Replay from the dashboard', status: 'stopped', activity: ['Edit replay.ts +40 −2'], interrupted: { at: ago(9), reason: 'restart' } },
   { ...submitted('Pause landing on red main', 20, 'fixing', { checks: 'failed', fixing: 'checks', round: 1 }), status: 'running', activity: ['Fixing 1 failed check'] },
-  submitted('Update the pool settings', 40, 'failed', { checks: 'failed' }),
+  submitted('Update the pool settings', 40, 'failed', { checks: 'failed', round: 3, reason: 'The checks still fail after 3 rounds: Tests.' }),
   { title: 'Rewrite the slow report', status: 'rate-limited', activity: ['Comparing query plans'], rateLimitResetAt: now + 61 * MIN },
   { title: 'Set up the emulator in CI', status: 'waiting-on-job', activity: ['Bash docker buildx build --push'], jobWaitSince: ago(4) },
   { title: 'Load Monaco later', status: 'starting' },
@@ -231,7 +231,7 @@ const LINE_SAMPLES: LineSample[] = [
   submitted('Keep drafts on restart', 8, 'checking', { checks: 'running', reviewer: 'pending' }),
   submitted('Quieter update prompt', 6, 'reviewing', { reviewer: 'running' }),
   submitted('Drop unused extensions', 14, 'base-failing', { checks: 'failed' }),
-  submitted('Focus ring on lanes', 11, 'checks-missing', { checks: 'skipped', missing: 'not-run' }),
+  submitted('Focus ring on lanes', 11, 'checks-missing', { checks: 'skipped', missing: 'not-run', reason: "The project's checks did not run, so this work is not Verified. Merge main into the branch and oIDE runs them again." }),
   // One project, so the two share a card.
   { ...submitted('Local-only status fix', 24, 'verified'), projectId: 'oide' },
   { ...submitted('Flaky Spanner test', 31, 'verified'), projectId: 'oide' },

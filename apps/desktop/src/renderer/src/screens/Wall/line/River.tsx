@@ -107,29 +107,41 @@ export function River({ scope, query }: { scope: Scope; query: string }) {
 }
 
 /**
- * The widths of Working at which its chips give way (see `Chip`). The chips of a plan limit and of turns that ended are there
- * only while they have agents: the others then get shorter earlier.
+ * The widths of Working at which its chips give way (see `Chip`). The chips of a plan limit, of turns that ended and of failed
+ * work are there only while they have agents: the others then get shorter earlier. `failedAnd`: failed, and one of the other two.
  */
 const ROOM = {
-  five: { gap: '@max-[190px]:gap-0', chip: '@max-[610px]:px-[7px] @max-[190px]:px-px @max-[190px]:gap-px', label: '@max-[588px]:hidden', short: '@max-[588px]:inline @max-[520px]:hidden', running: '@max-[240px]:hidden', ended: '', failing: '' },
-  limit: { gap: '@max-[262px]:gap-0', chip: '@max-[722px]:px-[7px] @max-[262px]:px-px @max-[262px]:gap-px', label: '@max-[704px]:hidden', short: '@max-[704px]:inline @max-[608px]:hidden', running: '@max-[335px]:hidden', ended: '', failing: '@max-[180px]:hidden' },
-  ended: { gap: '@max-[190px]:gap-0', chip: '@max-[734px]:px-[7px] @max-[190px]:px-px @max-[190px]:gap-px', label: '@max-[716px]:hidden', short: '@max-[716px]:inline @max-[620px]:hidden', running: '@max-[335px]:hidden', ended: '@max-[262px]:hidden', failing: '' },
-  both: { gap: '@max-[262px]:gap-0', chip: '@max-[850px]:px-[5px] @max-[262px]:px-px @max-[262px]:gap-px', label: '@max-[825px]:hidden', short: '@max-[825px]:inline @max-[676px]:hidden', running: '@max-[394px]:hidden', ended: '@max-[335px]:hidden', failing: '@max-[180px]:hidden' },
+  five: { gap: '@max-[190px]:gap-0', chip: '@max-[610px]:px-[7px] @max-[190px]:px-px @max-[190px]:gap-px', label: '@max-[588px]:hidden', short: '@max-[588px]:inline @max-[520px]:hidden', running: '@max-[240px]:hidden', ended: '', failing: '', limit: '' },
+  limit: { gap: '@max-[262px]:gap-0', chip: '@max-[722px]:px-[7px] @max-[262px]:px-px @max-[262px]:gap-px', label: '@max-[704px]:hidden', short: '@max-[704px]:inline @max-[608px]:hidden', running: '@max-[335px]:hidden', ended: '', failing: '@max-[180px]:hidden', limit: '' },
+  ended: { gap: '@max-[190px]:gap-0', chip: '@max-[734px]:px-[7px] @max-[190px]:px-px @max-[190px]:gap-px', label: '@max-[716px]:hidden', short: '@max-[716px]:inline @max-[620px]:hidden', running: '@max-[335px]:hidden', ended: '@max-[262px]:hidden', failing: '', limit: '' },
+  both: { gap: '@max-[262px]:gap-0', chip: '@max-[850px]:px-[5px] @max-[262px]:px-px @max-[262px]:gap-px', label: '@max-[825px]:hidden', short: '@max-[825px]:inline @max-[676px]:hidden', running: '@max-[394px]:hidden', ended: '@max-[335px]:hidden', failing: '@max-[180px]:hidden', limit: '' },
+  failed: { gap: '@max-[240px]:gap-0', chip: '@max-[762px]:px-[7px] @max-[240px]:px-px @max-[240px]:gap-px', label: '@max-[746px]:hidden', short: '@max-[746px]:inline @max-[616px]:hidden', running: '@max-[290px]:hidden', ended: '', failing: '@max-[180px]:hidden', limit: '' },
+  failedAnd: { gap: '@max-[290px]:gap-0', chip: '@max-[885px]:px-[5px] @max-[290px]:px-px @max-[290px]:gap-px', label: '@max-[840px]:hidden', short: '@max-[840px]:inline @max-[684px]:hidden', running: '@max-[340px]:hidden', ended: '@max-[215px]:hidden', failing: '@max-[180px]:hidden', limit: '@max-[180px]:hidden' },
+  all: { gap: '@max-[290px]:gap-0', chip: '@max-[990px]:px-[5px] @max-[290px]:px-px @max-[290px]:gap-px', label: '@max-[942px]:hidden', short: '@max-[942px]:inline @max-[762px]:hidden', running: '@max-[390px]:hidden', ended: '@max-[340px]:hidden', failing: '@max-[215px]:hidden', limit: '@max-[180px]:hidden' },
 };
+
+function roomFor(live: Record<LineMark, number>): (typeof ROOM)['five'] {
+  const limit = live.limit > 0;
+  const ended = live.ended > 0;
+  if (live.failed > 0) return limit && ended ? ROOM.all : limit || ended ? ROOM.failedAnd : ROOM.failed;
+  return limit && ended ? ROOM.both : limit ? ROOM.limit : ended ? ROOM.ended : ROOM.five;
+}
 
 /** A step's count, and its chips below it. The width of this box decides how much the chips say. */
 function StepNumbers({ step, count, live }: { step: LineStep; count: number | undefined; live: Record<LineMark, number> }) {
   const working = step === 'working';
   const parts = lineParts(step).filter((p) => live[p.mark] > 0);
-  const room = ROOM[live.limit > 0 ? (live.ended > 0 ? 'both' : 'limit') : live.ended > 0 ? 'ended' : 'five'];
+  const room = roomFor(live);
+  // Checking is too narrow for three chips in a row: with one that needs the person its number moves up, as Working's, and they wrap.
+  const wraps = !working && live.unchecked > 0;
   return (
-    <div className={cn('@container relative min-w-0 basis-0 flex flex-col items-center', working ? 'grow-3 pt-3.5 gap-[7px] @max-[705px]/wall:pt-3 @max-[705px]/wall:gap-1' : 'grow justify-center')}>
+    <div className={cn('@container relative min-w-0 basis-0 flex flex-col items-center', working ? 'grow-3' : 'grow', (working || (wraps && parts.length > 0)) ? 'pt-3.5 gap-[7px] @max-[705px]/wall:pt-3 @max-[705px]/wall:gap-1' : 'justify-center')}>
       {/* The picture's name has the counts, in words. */}
       <span aria-hidden="true" data-testid={`count-${step}`} className="text-[18px] font-semibold tracking-[-0.01em] tabular-nums @max-[705px]/wall:text-[14px]">
         {count}
       </span>
       {parts.length > 0 && (
-        <div role="group" aria-label={`${COLUMNS[step].title}, by status`} className={cn('flex gap-[5px] @max-[705px]/wall:gap-[3px]', working && room.gap, !working && 'absolute bottom-3 @max-[705px]/wall:hidden')}>
+        <div role="group" aria-label={`${COLUMNS[step].title}, by status`} className={cn('flex gap-[5px] @max-[705px]/wall:gap-[3px]', working && room.gap, !working && (wraps ? 'flex-wrap justify-center gap-y-0.5' : 'absolute bottom-3 @max-[705px]/wall:hidden'))}>
           {parts.map((part) => (
             <Chip key={part.mark} part={part} count={live[part.mark]} step={step} room={room} />
           ))}
@@ -141,14 +153,16 @@ function StepNumbers({ step, count, live }: { step: LineStep; count: number | un
 
 /**
  * Hover or focus lights up the chip's agents, a click keeps them lit. The widths at which its label gets shorter leave room
- * for every chip of the step with a two-digit count. Narrow, a chip is its mark and number: Checking's have no mark, so they
- * go, and Running's, then Turn ended's, give way when they would not all fit. Beside the Projects sidebar in a zoomed window the others
- * close up, so they do not reach the counts of the steps next to Working; with a plan limit Failing's gives way there too.
+ * for every chip of the step with a two-digit count. Narrow, a chip is its mark and number: Checking's have no mark, but for
+ * the one that needs the person, so they go, and Running's, then Turn ended's, give way when they would not all fit. Beside
+ * the Projects sidebar in a zoomed window the others close up, so they do not reach the counts of the steps next to Working;
+ * with a plan limit or failed work Failing's gives way there too, and with both the plan limit's.
  */
 function Chip({ part, count, step, room }: { part: LinePart; count: number; step: LineStep; room: (typeof ROOM)['five'] }) {
   const { mark } = part;
   const pinned = useWall((s) => s.pinned === mark);
   const working = step === 'working';
+  const marked = working || mark === 'unchecked';
   const name = `${count} ${part.label(count)}`;
   const { point, unpoint, pin } = useWall.getState();
   // A chip that goes away under the pointer gets no leave event.
@@ -171,16 +185,18 @@ function Chip({ part, count, step, room }: { part: LinePart; count: number; step
       className={cn(
         'h-[22px] inline-flex items-center gap-[5px] border rounded-full text-[11px] text-ink-2 whitespace-nowrap hover:border-line-hover hover:bg-ground hover:text-ink',
         working ? `px-2 @max-[705px]/wall:h-5 @max-[705px]/wall:px-[5px] @max-[705px]/wall:gap-[3px] ${room.chip}` : 'px-[5px]',
+        !working && (marked ? '@max-[705px]/wall:h-5 @max-[705px]/wall:gap-[3px] @max-[60px]:px-px' : '@max-[705px]/wall:hidden'),
         mark === 'running' && room.running,
         mark === 'ended' && room.ended,
         mark === 'failing' && room.failing,
-        pinned ? 'border-line-hover bg-ground text-ink' : cn('border-transparent', working ? 'bg-ground/82' : 'bg-transparent'),
+        mark === 'limit' && room.limit,
+        pinned ? 'border-line-hover bg-ground text-ink' : cn('border-transparent', marked ? 'bg-ground/82' : 'bg-transparent'),
       )}
     >
-      {working && <StatusMark mark={mark} />}
+      {marked && <StatusMark mark={mark} />}
       <b className="font-semibold text-ink tabular-nums">{count}</b>
-      <span className={working ? room.label : '@max-[180px]:hidden'}>{part.label(count)}</span>
-      <span className={working ? `hidden ${room.short}` : 'hidden @max-[180px]:inline'}>{part.short(count)}</span>
+      <span className={working ? room.label : '@max-[180px]:hidden @max-[705px]/wall:hidden'}>{part.label(count)}</span>
+      <span className={working ? `hidden ${room.short}` : 'hidden @min-[705px]/wall:@max-[180px]:inline'}>{part.short(count)}</span>
     </button>
   );
 }
