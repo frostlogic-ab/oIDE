@@ -9,7 +9,7 @@ function find(name: string): string | undefined {
   return dirs.map((dir) => join(dir, windows ? `${name}.exe` : name)).find((file) => existsSync(file));
 }
 
-export const openssh = { ssh: find('ssh'), keygen: find('ssh-keygen'), add: find('ssh-add'), sshd: find('sshd') };
+export const openssh = { ssh: find('ssh'), keygen: find('ssh-keygen'), add: find('ssh-add'), keyscan: find('ssh-keyscan'), sshd: find('sshd') };
 
 /** The client is 8.9 or later, the first that tells the agent about the session. */
 export const bindsSessions = (() => {

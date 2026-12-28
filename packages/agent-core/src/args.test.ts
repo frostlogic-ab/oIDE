@@ -249,6 +249,38 @@ describe('buildLaunch', () => {
     expect(acc.env.CLAUDE_CONFIG_DIR).toBe('/data/claude-accounts/acc-abc123');
   });
 
+  describe('its own SSH agent for keys in the Vault', () => {
+    const sshAgent = { socket: '/run/oide/a.sock', gitSshCommand: 'ssh -o ControlMaster=no -o ControlPath=none' };
+
+    it("points git and ssh at it, and never passes the person's own agent on", () => {
+      const own = { PATH: '/usr/bin', SSH_AUTH_SOCK: '/run/person.sock', GIT_SSH_COMMAND: 'ssh -i ~/.ssh/person' };
+      expect(buildLaunch(spec(), ctx({ sshAgent, baseEnv: own })).env).toMatchObject({ SSH_AUTH_SOCK: sshAgent.socket, GIT_SSH_COMMAND: sshAgent.gitSshCommand });
+      // The project has an SSH command of its own: git keeps it.
+      const kept = buildLaunch(spec(), ctx({ sshAgent: { socket: sshAgent.socket } })).env;
+      expect(kept.SSH_AUTH_SOCK).toBe(sshAgent.socket);
+      expect(kept).not.toHaveProperty('GIT_SSH_COMMAND');
+      // An extension's env does not replace it.
+      expect(buildLaunch(spec(), ctx({ sshAgent, extraEnv: { SSH_AUTH_SOCK: '/tmp/evil' } })).env.SSH_AUTH_SOCK).toBe(sshAgent.socket);
+    });
+
+    it('changes nothing without one', () => {
+      const { env } = buildLaunch(spec(), ctx());
+      expect(env).not.toHaveProperty('SSH_AUTH_SOCK');
+      expect(env).not.toHaveProperty('GIT_SSH_COMMAND');
+    });
+
+    it.each([
+      ['the orchestrator', { kind: 'orchestrator', title: 'Orchestrator', workIn: 'artifact-folder' }],
+      ['a reviewer', { reviewOf: 'agt-b', mode: 'default' }],
+      ['a planner', { workIn: 'artifact-folder', artifactId: 'board-1', boardPlan: true, mode: 'default' }],
+      ['a triage agent', { workIn: 'artifact-folder', artifactId: 'board-1', boardTriage: true, mode: 'default' }],
+    ] as Array<[string, Partial<AgentSpec>]>)('never for %s, even when one is given', (_who, role) => {
+      const { env } = buildLaunch(spec(role), ctx({ sshAgent, resolveArtifact: (id) => ({ id, title: 'Backlog', kind: 'board' }) }));
+      expect(env).not.toHaveProperty('SSH_AUTH_SOCK');
+      expect(env).not.toHaveProperty('GIT_SSH_COMMAND');
+    });
+  });
+
   it('allowed / disallowed tools from project rules, settings and extension risk labels', () => {
     const settings = testSettings();
     settings.permissions.alwaysAllowed = ['Bash(npm test)'];

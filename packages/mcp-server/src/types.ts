@@ -658,7 +658,7 @@ export type VaultListing = { locked: true } | { locked: false; entries: VaultLis
  * is still locked.
  */
 export type VaultAskOutcome =
-  | { outcome: 'allowed'; how: 'once' | 'session' | 'always'; name: string; kind: VaultEntryKind; use: VaultUse }
+  | { outcome: 'allowed'; how: 'once' | 'session' | 'always'; name: string; kind: VaultEntryKind; use: VaultUse; /** An SSH server that is not in the person's `known_hosts`: `ssh` may not know it either. */ newHost?: { fingerprints: string[] } }
   | { outcome: 'denied' | 'gone'; name: string }
   | { outcome: 'no-answer'; name?: string }
   | { outcome: 'dropped' };

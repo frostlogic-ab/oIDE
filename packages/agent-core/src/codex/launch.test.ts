@@ -53,6 +53,15 @@ describe('buildCodexLaunch', () => {
     expect(plan.env.SECRET).toBeUndefined();
   });
 
+  it('points git and ssh at its own SSH agent for keys in the Vault, but a reviewer never', () => {
+    const sshAgent = { socket: '/run/oide/a.sock', gitSshCommand: 'ssh -o ControlMaster=no' };
+    expect(buildCodexLaunch(spec(), ctx({ sshAgent })).env).toMatchObject({ SSH_AUTH_SOCK: sshAgent.socket, GIT_SSH_COMMAND: sshAgent.gitSshCommand });
+    for (const env of [buildCodexLaunch(spec(), ctx()).env, buildCodexLaunch(spec({ reviewOf: 'agt-b' }), ctx({ sshAgent })).env]) {
+      expect(env).not.toHaveProperty('SSH_AUTH_SOCK');
+      expect(env).not.toHaveProperty('GIT_SSH_COMMAND');
+    }
+  });
+
   it('refuses the project folder, custom models, accounts, strategies and Bypass unless allowed', () => {
     expect(() => buildCodexLaunch(spec({ workIn: 'project-folder' }), ctx())).toThrow(/worktree/);
     expect(() => buildCodexLaunch(spec({ customModel: { id: 'm' } }), ctx())).toThrow(/custom model/);

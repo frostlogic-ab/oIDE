@@ -48,6 +48,12 @@ export const VAULT_EVENTS = {
       waited: DurationBucket,
     }),
   }),
+  vault_ssh_login: def({
+    from: 'main',
+    question:
+      "Do agents push and log in with SSH keys from the Vault, and what stops them: a server whose host key the entry does not have, access that ended, or an ssh program oIDE cannot find? One per login that ssh asked the agent's own SSH agent to sign.",
+    props: z.object({ provider: AgentProvider, outcome: z.enum(['signed', 'failed', 'host_key', 'no_access', 'no_process']) }),
+  }),
   vault_fetch_ended: def({
     from: 'main',
     question:

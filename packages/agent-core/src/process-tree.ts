@@ -119,13 +119,18 @@ function run(file: string, args: string[]): Promise<string> {
   });
 }
 
-/** Lists this computer's processes, by absolute path (a bare name could resolve to a file in the current folder). */
-export function systemProcessLister(platform: NodeJS.Platform = process.platform): ListProcesses {
+/** The program that lists this computer's processes, by absolute path (a bare name could resolve to a file in the current folder). */
+export function processListCommand(platform: NodeJS.Platform = process.platform): { file: string; args: string[]; parse: (out: string) => ProcInfo[] } {
   if (platform === 'win32') {
     const ps = join(systemRoot(), 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-    return async () => parseWindowsProcesses(await run(ps, ['-NoProfile', '-NonInteractive', '-Command', WIN_QUERY]));
+    return { file: ps, args: ['-NoProfile', '-NonInteractive', '-Command', WIN_QUERY], parse: parseWindowsProcesses };
   }
-  return async () => parsePsOutput(await run('/bin/ps', ['-A', '-o', 'pid=,ppid=,pgid=,lstart=,args=']));
+  return { file: '/bin/ps', args: ['-A', '-o', 'pid=,ppid=,pgid=,lstart=,args='], parse: parsePsOutput };
+}
+
+export function systemProcessLister(platform: NodeJS.Platform = process.platform): ListProcesses {
+  const { file, args, parse } = processListCommand(platform);
+  return async () => parse(await run(file, args));
 }
 
 // ------------------------------------------------------------------ ending
