@@ -746,17 +746,18 @@ function BlockersField({
   );
 }
 
-/** The title: saved on blur or Enter; an agent's new title shows unless you are typing. */
+/** The title: saved on blur or Enter, put back on Esc; an agent's new title shows unless you are typing. */
 function TitleField({ title, onCommit }: { title: string; onCommit: (title: string) => void }) {
   const [value, setValue] = useState(title);
   const editing = useRef(false);
+  const cancelling = useRef(false);
   useEffect(() => {
     if (!editing.current) setValue(title);
   }, [title]);
   const commit = () => {
     editing.current = false;
     const t = value.trim();
-    if (t && t !== title) onCommit(t);
+    if (t && t !== title && !cancelling.current) onCommit(t);
     else setValue(title);
   };
   return (
@@ -775,9 +776,10 @@ function TitleField({ title, onCommit }: { title: string; onCommit: (title: stri
           (e.target as HTMLTextAreaElement).blur();
         } else if (e.key === 'Escape') {
           e.stopPropagation();
-          editing.current = false;
-          setValue(title);
+          // The blur runs `commit` at once, before React renders the old title again.
+          cancelling.current = true;
           (e.target as HTMLTextAreaElement).blur();
+          cancelling.current = false;
         }
       }}
       className="w-full resize-none phone:field-sizing-content phone:shrink-0 bg-transparent border border-transparent rounded-md px-1 -mx-1 touch:py-[10px] text-[18px] font-semibold text-ink leading-[1.35] outline-none hover:border-line-2 focus:border-accent"
