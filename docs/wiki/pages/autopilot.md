@@ -614,7 +614,7 @@ No MCP tool, extension API or file reaches these ([security](security.md#autopil
   "Next: <card> · starting", "Holding: plan usage above
   80%", "Paused". When the switch can't go on (`autopilotBlocker`) it stays focusable
   (`aria-disabled`) and says why in a tooltip on hover and focus, with the fix next to it: "Autopilot
-  works only in trusted projects." + **Trust this project…** (Settings › Projects; also shown while
+  works only in trusted projects." + **Trust this project…** (Settings › Projects, on the board's project; also shown while
   Autopilot is on but holds on `untrusted`), "Set a Queue column in Columns and properties." + **Set
   a Queue column…** (opens the board's Columns and properties), or "Open this board's project…" /
   "Autopilot needs a board of a project…" / "This board can't be read…" (no action).
