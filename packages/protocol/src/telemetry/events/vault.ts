@@ -26,6 +26,16 @@ export const VAULT_EVENTS = {
     question: 'How do people answer an agent that asks for an entry: once, for the session, always or no, and does it differ for agents that work with nobody watching? One per request the person answered.',
     props: z.object({ kind: VaultEntryKind, decision: z.enum(['once', 'session', 'always', 'denied']), attended: z.boolean() }),
   }),
+  vault_access_given: def({
+    from: 'main',
+    question: 'Do people give access before an agent asks: to one agent or a project, for how long, and also for agents that work with nobody watching? One each time access is given in the Vault; not for an answer to a request.',
+    props: z.object({ to: z.enum(['agent', 'project']), how: z.enum(['session', 'always']), unattended: z.boolean() }),
+  }),
+  vault_access_revoked: def({
+    from: 'main',
+    question: 'Do people take access back, and while it is in use? One per access revoked.',
+    props: z.object({ inUse: z.boolean() }),
+  }),
   vault_ask_waited: def({
     from: 'main',
     question:

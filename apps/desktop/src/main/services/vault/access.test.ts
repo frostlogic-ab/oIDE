@@ -491,7 +491,9 @@ describe('the audit log', () => {
     await t.answer({ id, decision: 'session' });
     const r = t.access.request({ agent: 'auto', entry: t.entry, use: GITHUB, reason: 'Again' });
     if (r.state === 'allowed') r.done({ ok: false, code: 401 });
-    t.access.revoke(t.list()[0]!.id, desktop);
+    const { id: accessId, at } = t.list()[0]!;
+    const access = { id: accessId, at, to: { kind: 'agent', id: 'auto', name: 'Autopilot agent' } };
+    t.access.revoke(accessId, desktop);
     const facts = {
       kind: 'access',
       agent: { id: 'auto', name: 'Autopilot agent' },
@@ -505,8 +507,8 @@ describe('the audit log', () => {
     expect(t.logged()).toEqual([
       { ...facts, reason },
       { ...facts, reason, decision: 'session', decidedBy: 'person' },
-      { ...facts, reason: 'Again', decision: 'session', decidedBy: 'grant' },
-      { ...facts, reason: 'Again', decision: 'session', decidedBy: 'grant', result: { ok: false, code: 401 } },
+      { ...facts, reason: 'Again', decision: 'session', decidedBy: 'grant', access },
+      { ...facts, reason: 'Again', decision: 'session', decidedBy: 'grant', access, result: { ok: false, code: 401 } },
       { kind: 'access', agent: facts.agent, project: facts.project, entry: entryOf(t), decision: 'revoked', decidedBy: 'person' },
     ]);
     expect(t.store.log.check()).toEqual([]);
@@ -525,6 +527,30 @@ describe('the audit log', () => {
     expect(uses()).toEqual([{ entry: t.entry, at: expect.any(Number), agent: { id: 'a', name: 'Renamed', exists: true } }]);
     t.agents.delete('a');
     expect(uses()).toMatchObject([{ agent: { id: 'a', exists: false } }]);
+  });
+
+  it('gives the last use of each access, also after a restart, and which are in use now', async () => {
+    const t = await setup();
+    const session = await t.give({ how: 'session', entry: t.entry, agent: 'other' });
+    const project = await t.give({ how: 'always', entry: t.entry, to: { kind: 'project', id: 'p1', unattended: false }, passphrase: PASS });
+    const seen = async (from: Pick<Setup, 'access'> = t) => VaultAccessList.parse(await from.access.listWithOpen(desktop)).access.map(({ id, usedAt, open }) => ({ id, used: usedAt !== undefined, open }));
+    expect(await seen()).toEqual([{ id: session.id, used: false }, { id: project.id, used: false }]);
+
+    t.changed.length = 0;
+    const r = t.access.request({ agent: 'same', entry: t.entry, use: GITHUB, reason: 'To push' });
+    // The windows read the list again when a use begins, not only when it is over.
+    expect(t.changed).toEqual([t.entry]);
+    if (r.state === 'allowed') r.done({ ok: true });
+    t.access.countOpen(() => [session.id]);
+    t.access.countOpen(async () => [session.id, 'one-that-ended']);
+    t.access.countOpen(() => Promise.reject(new Error('broken')));
+    expect(await seen()).toEqual([{ id: session.id, used: false, open: 2 }, { id: project.id, used: true }]);
+    await expect(t.access.listWithOpen(ORCHESTRATOR_SENDER)).rejects.toMatchObject({ code: 'forbidden' });
+
+    t.vault.dispose();
+    const again = t.start();
+    await again.vault.unlock(PASS);
+    expect(await seen(again)).toEqual([{ id: project.id, used: true }]);
   });
 
   it('says of access for a project whether it holds for unattended agents', async () => {

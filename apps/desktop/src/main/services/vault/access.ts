@@ -13,6 +13,7 @@ import {
   type VaultGiveAccessInput,
   type VaultHostKey,
   type VaultLastUse,
+  type VaultLogAccess,
   type VaultLogEntryRef,
   type VaultLogEvent,
   type VaultLogResult,
@@ -68,6 +69,9 @@ export interface VaultAccessEnd {
   access?: string;
 }
 
+/** The id of the access of each use under way: one that has two is in it twice. */
+export type OpenUses = readonly string[];
+
 /** `host_key`: the server is none of those the agent may use the key at. */
 export type VaultSshUse = { refused: 'host_key' | 'no_access' } | { access: VaultAccessInfo; host: string; done: (result: VaultLogResult) => void };
 
@@ -122,6 +126,7 @@ export class VaultAccess {
   /** Why an agent said it needs an SSH key at a host, for the log of the login that follows. By agent, then entry and host. */
   private readonly sshReasons = new Map<string, Map<string, string>>();
   private readonly endListeners: Array<(end: VaultAccessEnd) => number> = [];
+  private readonly openCounters: Array<() => OpenUses | Promise<OpenUses>> = [];
   private readonly closedListeners: Array<(request: string, end: VaultRequestEnd, about: VaultRequestClosed) => void> = [];
 
   constructor(private readonly o: VaultAccessOptions) {
@@ -135,11 +140,12 @@ export class VaultAccess {
     const asked = this.read(ask);
     const { agentId, agent, entry, use, reason, same, access } = asked;
     if (!access) return this.open(asked);
-    const facts = { ...this.agentFacts(agentId, agent), reason, target: logTarget(use), decision: access.how, decidedBy: 'grant' as const };
+    const facts = { ...this.agentFacts(agentId, agent), reason, target: logTarget(use), decision: access.how, decidedBy: 'grant' as const, access: logAccess(this.named(access)) };
     this.log(entry.id, facts);
     if (access.how === 'once') this.inMemory.delete(access.id);
     if (same) this.close(same, access.how, false);
-    if (same || access.how === 'once') this.o.changed(entry.id);
+    // Always: the windows show who uses the entry now.
+    this.o.changed(entry.id);
     return { state: 'allowed', access, done: (result) => this.used(entry.id, { ...facts, result }) };
   }
 
@@ -232,7 +238,7 @@ export class VaultAccess {
 
     const said = this.sshReasons.get(agentId);
     const reason = said?.get(reasonKey(id, host));
-    const facts = { ...this.agentFacts(agentId, agent), ...(reason !== undefined ? { reason } : {}), target: { host }, decision: access.how, decidedBy: 'grant' as const };
+    const facts = { ...this.agentFacts(agentId, agent), ...(reason !== undefined ? { reason } : {}), target: { host }, decision: access.how, decidedBy: 'grant' as const, access: logAccess(this.named(access)) };
     this.log(id, facts);
     said?.delete(reasonKey(id, host));
     if (access.how === 'once') {
@@ -318,6 +324,11 @@ export class VaultAccess {
     this.endListeners.push(fn);
   }
 
+  /** `fn` says which uses are under way, by the id of their access: those that its `onEnd` would close. */
+  countOpen(fn: () => OpenUses | Promise<OpenUses>): void {
+    this.openCounters.push(fn);
+  }
+
   // ---------------------------------------------------------------- the person
 
   /** The open ones, then those with an answer that their agent does not know yet (`untold`). */
@@ -374,7 +385,31 @@ export class VaultAccess {
   list(meta: InvokeMeta): VaultAccessList {
     this.requireLook(meta);
     const { access, damaged } = this.lasting();
-    return { access: [...this.inMemory.values(), ...access].map((a) => this.named(a)).sort((a, b) => a.at - b.at), damaged };
+    const used = this.o.store.log.lastUsesByAccess();
+    const listed = [...this.inMemory.values(), ...access].map((a) => {
+      const usedAt = used.get(a.id);
+      return { ...this.named(a), ...(usedAt === undefined ? {} : { usedAt }) };
+    });
+    return { access: listed.sort((a, b) => a.at - b.at), damaged };
+  }
+
+  /** As `list`, with who uses it now. */
+  async listWithOpen(meta: InvokeMeta): Promise<VaultAccessList> {
+    this.requireLook(meta);
+    const open = new Map<string, number>();
+    for (const id of (await Promise.all(this.openCounters.map((count) => this.tryCount(count)))).flat()) open.set(id, (open.get(id) ?? 0) + 1);
+    // Read after the wait, so that nothing is listed that was revoked meanwhile.
+    const { access, damaged } = this.list(meta);
+    return { access: access.map((a) => (open.has(a.id) ? { ...a, open: open.get(a.id) } : a)), damaged };
+  }
+
+  private async tryCount(count: () => OpenUses | Promise<OpenUses>): Promise<OpenUses> {
+    try {
+      return await count();
+    } catch (e) {
+      this.o.log.warn('[vault] could not count the uses under way', codeOf(e));
+      return [];
+    }
   }
 
   /** With the agent's name of now, like the list of access. */
@@ -754,6 +789,7 @@ const savedKeys = ({ hostKeys = [] }: VaultEntrySummary, use: VaultUse): VaultHo
 /** An SSH key is for servers whose key the person's yes covers. Without one, also an agent with access asks, and the request shows it. */
 const hostKnown = (entry: VaultEntrySummary, use: VaultUse): boolean => entry.kind !== 'ssh-key' || !('host' in use) || savedKeys(entry, use).length > 0;
 const reasonKey = (entry: string, host: string): string => `${entry} ${host}`;
+const logAccess = ({ id, at, holder }: VaultAccessInfo): VaultLogAccess => ({ id, at, to: { kind: holder.kind, id: holder.id, name: holder.name } });
 const projectOf = (holder: VaultAccessHolder): string => (holder.kind === 'project' ? holder.id : holder.projectId);
 const noAgent = () => new IpcError('There is no such agent at work.', 'not_found');
 const codeOf = (e: unknown): unknown => (e as { code?: unknown } | undefined)?.code ?? 'unknown';

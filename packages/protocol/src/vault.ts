@@ -251,6 +251,10 @@ export type VaultLogEntryAction = z.infer<typeof VaultLogEntryAction>;
 export const VaultLogEditPart = z.enum(['name', 'note', 'hosts-added', 'hosts-removed', 'commands-added', 'commands-removed']);
 export type VaultLogEditPart = z.infer<typeof VaultLogEditPart>;
 
+/** The access that let an agent in: `at` is when the person gave it, `to` who has it. */
+export const VaultLogAccess = z.strictObject({ id: Id, at: z.number().int(), to: Named.extend({ kind: z.enum(['agent', 'project']) }) });
+export type VaultLogAccess = z.infer<typeof VaultLogAccess>;
+
 export const VaultLogEvent = z.union([
   /** An agent's request, what was decided about it, or a use. Without `decision`: it asked and nothing is decided yet. */
   z
@@ -268,6 +272,7 @@ export const VaultLogEvent = z.union([
       decision: VaultLogDecision.optional(),
       /** The person now, or a grant they gave before. Set with every decision but `no-answer`. */
       decidedBy: z.enum(['person', 'grant']).optional(),
+      access: VaultLogAccess.optional(),
       /** Set once the entry was used. */
       result: VaultLogResult.optional(),
       /** With `always` for all agents of the project: whether it holds for Autopilot and scheduled agents too. */
@@ -433,8 +438,11 @@ export const VaultAccessInfo = z.strictObject({
   hostKeys: z.array(VaultHostKey).optional(),
 });
 export type VaultAccessInfo = z.infer<typeof VaultAccessInfo>;
+/** `usedAt`: its last use, missing before the first. `open`: how many uses with it are under way now, which a revoke would end; missing when none are. */
+export const VaultAccessListed = VaultAccessInfo.extend({ usedAt: z.number().int().optional(), open: z.number().int().positive().optional() });
+export type VaultAccessListed = z.infer<typeof VaultAccessListed>;
 /** `damaged`: the ids of access that cannot be read. It lets nobody in and can only be revoked. */
-export const VaultAccessList = z.strictObject({ access: z.array(VaultAccessInfo), damaged: z.array(Id) });
+export const VaultAccessList = z.strictObject({ access: z.array(VaultAccessListed), damaged: z.array(Id) });
 export type VaultAccessList = z.infer<typeof VaultAccessList>;
 
 export const VaultRevokeAccessInput = z.strictObject({ id: Id });

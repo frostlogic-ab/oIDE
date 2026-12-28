@@ -718,6 +718,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     log: ctx.log,
   });
   vaultAccess.onEnd((end) => vaultSockets.accessEnded(end));
+  vaultAccess.countOpen(() => vaultSockets.openUses());
   vault.onLock(() => vaultSockets.locked());
   vaultEntries.onSaved((entry) => void vaultSockets.learn(entry));
   // `vault_list` and `vault_ask`.

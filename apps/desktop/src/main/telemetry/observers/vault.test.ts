@@ -33,6 +33,23 @@ describe('vault observers', () => {
     ]);
   });
 
+  it('reports access given in advance and revoked: to whom in kind, for how long, and whether it was in use', () => {
+    const { o, events } = make();
+    const always = (to: object) => ({ how: 'always', entry: 'MARKER', to, passphrase: 'MARKER-PASS' });
+    o.command('vault.giveAccess', { how: 'session', entry: 'MARKER', agent: 'MARKER' }, {});
+    o.command('vault.giveAccess', always({ kind: 'agent', id: 'MARKER' }), {});
+    o.command('vault.giveAccess', always({ kind: 'project', id: 'MARKER', unattended: true }), {});
+    o.command('vault.revokeAccess', { id: 'MARKER' }, { closed: 0 });
+    o.command('vault.revokeAccess', { id: 'MARKER' }, { closed: 2 });
+    expect(events).toEqual([
+      { name: 'vault_access_given', props: { to: 'agent', how: 'session', unattended: false } },
+      { name: 'vault_access_given', props: { to: 'agent', how: 'always', unattended: false } },
+      { name: 'vault_access_given', props: { to: 'project', how: 'always', unattended: true } },
+      { name: 'vault_access_revoked', props: { inUse: false } },
+      { name: 'vault_access_revoked', props: { inUse: true } },
+    ]);
+  });
+
   it('reports a new Vault and each opening with how, and nothing else', () => {
     const { o, events } = make();
     o.command('vault.create', { passphrase: 'MARKER-PASS' }, { recoveryCode: 'MARKER-CODE', status: unlocked(10) });
