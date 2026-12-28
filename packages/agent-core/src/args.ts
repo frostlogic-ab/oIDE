@@ -1229,8 +1229,9 @@ function uniq(xs: string[]): string[] {
  * `message_agent` (ADR 0049 amendment 2026-12-09) only hands a capped, framed note to a peer of the same
  * project: asking the person each time would defeat agents settling a shared name between themselves.
  * `say` (voice out, ADR 0061) only speaks a short line to the person, and is offered to the orchestrator alone.
+ * `vault_list` (ADR 0068) shows names and notes the person wrote for agents, never a value.
  */
-const OIDE_READ_TOOLS = ['mcp__oide__submit_for_review', 'mcp__oide__set_title', 'mcp__oide__artifacts_list', 'mcp__oide__artifacts_read', 'mcp__oide__board_read', 'mcp__oide__agents_list', 'mcp__oide__propose_card', 'mcp__oide__artifact_capture', 'mcp__oide__peers', 'mcp__oide__message_agent', 'mcp__oide__say'];
+const OIDE_READ_TOOLS = ['mcp__oide__submit_for_review', 'mcp__oide__set_title', 'mcp__oide__artifacts_list', 'mcp__oide__artifacts_read', 'mcp__oide__board_read', 'mcp__oide__agents_list', 'mcp__oide__propose_card', 'mcp__oide__artifact_capture', 'mcp__oide__peers', 'mcp__oide__message_agent', 'mcp__oide__say', 'mcp__oide__vault_list'];
 /**
  * oIDE tools that ask the user themselves, in every mode (ADR 0027: oIDE prompts before each agent it
  * starts). The CLI must not ask too, or skip asking in Auto and Bypass, so it is pre-allowed. The orchestrator's
@@ -1238,9 +1239,10 @@ const OIDE_READ_TOOLS = ['mcp__oide__submit_for_review', 'mcp__oide__set_title',
  * offered to the orchestrator alone. So is `cards_approve`, which approves cards only after the same countdown (ADR 0037
  * amendment 2026-12-22). Its `oide_invoke` runs a command in `CONFIRM_COMMANDS` only after that countdown, and
  * `oide_commands`, `oide_guide` and `project_status` only read; `plan_update` only writes its own plan file and
- * `plans_list` reads it (ADR 0059).
+ * `plans_list` reads it (ADR 0059). `vault_ask` waits for the person's answer to a request of the Vault, which no mode or
+ * rule answers (ADR 0068).
  */
-const OIDE_SELF_ASKING_TOOLS = ['mcp__oide__agents_start', 'mcp__oide__prompts_list', 'mcp__oide__prompt_answer', 'mcp__oide__cards_approve', 'mcp__oide__oide_commands', 'mcp__oide__oide_invoke', 'mcp__oide__oide_guide', 'mcp__oide__project_status', 'mcp__oide__plan_update', 'mcp__oide__plans_list'];
+const OIDE_SELF_ASKING_TOOLS = ['mcp__oide__agents_start', 'mcp__oide__vault_ask', 'mcp__oide__prompts_list', 'mcp__oide__prompt_answer', 'mcp__oide__cards_approve', 'mcp__oide__oide_commands', 'mcp__oide__oide_invoke', 'mcp__oide__oide_guide', 'mcp__oide__project_status', 'mcp__oide__plan_update', 'mcp__oide__plans_list'];
 /**
  * The orchestrator's everyday oIDE tools (bare names, shared by the three CLIs' launches), pre-allowed for
  * `kind: 'orchestrator'` only: each does nothing its pre-allowed `oide_invoke` cannot do without a countdown, so a

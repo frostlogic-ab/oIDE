@@ -23,6 +23,8 @@ describe('buildAntigravityLaunch', () => {
     expect(plan.acp.systemPromptAppend).not.toMatch(/mcp__oide__|ToolSearch/);
     expect(plan.acp.autoAllow).toEqual(expect.arrayContaining(['mcp_oide_submit_for_review', 'mcp_oide_set_title', 'mcp_oide_artifacts_read']));
     expect(plan.acp.autoAllow).not.toContain('mcp_oide_artifacts_write');
+    // oIDE asks the person itself: agy's own prompt would be a second one.
+    expect(plan.acp.autoAllow).toEqual(expect.arrayContaining(['mcp_oide_vault_list', 'mcp_oide_vault_ask']));
     expect(plan.firstMessage?.message.content).toEqual([{ type: 'text', text: 'Do it' }]);
     expect(plan.acp.resumeSessionId).toBeUndefined();
   });
