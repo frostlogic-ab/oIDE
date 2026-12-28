@@ -4,6 +4,7 @@ export * from './rules.js';
 export * from './server.js';
 export * from './launcher.js';
 export * from './peers.js';
+export * from './vault.js';
 export * from './orchestrator-agents.js';
 export * from './orchestrator-commands.js';
 export * from './orchestrator-guide.js';

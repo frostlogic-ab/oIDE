@@ -833,7 +833,7 @@ on, text from agents, cards and files that steers the orchestrator meets no coun
 ## The Vault
 
 [The Vault](vault.md) keeps credentials from agents that can read oIDE's files. Its commands (`handlers/vault.ts`,
-`services/vault/vault.ts`, `services/vault/entries.ts`, `services/vault/access.ts`):
+`services/vault/vault.ts`, `services/vault/entries.ts`, `services/vault/access.ts`, `services/vault/ask.ts`):
 
 - **Off until its security review has passed**: without `OIDE_VAULT_PREVIEW=1` in oIDE's own environment, `vault.status` says
   `off` and every other command is refused.
@@ -847,6 +847,9 @@ on, text from agents, cards and files that steers the orchestrator meets no coun
 - **Who may use an entry** ([access](vault.md#access)) is apart from the permission prompts: no mode, rule, "Allow all" or
   Bypass answers a request, and nothing about it is in `.oide/permissions.json`. An answer counts for one open request id. A use
   outside the entry's hosts and commands always asks. Agents that work with nobody watching need a mark of their own.
+- **Agents ask** with [`vault_list` and `vault_ask`](vault.md#asking-vault_list-and-vault_ask), which are pre-allowed because main asks the person itself. No answer
+  holds a value. Who asks comes from the endpoint and oIDE's records. The orchestrator, reviewers, planning and triage agents have
+  neither. The reason is the agent's own text: show it as such.
 - **Guessing**: after 3 wrong passphrases or codes there is a wait of 5 seconds, doubled by each further one up to 5 minutes,
   counted for all windows, tabs and commands together. A restart starts the count over. It does not slow down guessing on a
   copy of the files; only a strong passphrase does (at least 12 characters are asked for). Whoever can send commands can also

@@ -5,8 +5,8 @@ An encrypted place in oIDE for credentials: tokens, logins, SSH keys and small f
 [ADR 0068](../../adr/0068-the-vault.md). Related: [storage](storage.md), [security](security.md).
 
 **Built so far: the storage, the audit log, the commands that make, unlock, lock and recover the Vault, those for its entries,
-the check that a command comes from the person, and who may use an entry.** The person makes, unlocks, locks and recovers it on [its screen](screen-vault.md), which does not show the entries or requests yet.
-There is no way for an agent to ask yet. **It is off** until its
+the check that a command comes from the person, who may use an entry, and the tools with which an agent sees the entries and asks.** The person makes, unlocks, locks and recovers it on [its screen](screen-vault.md), which does not show the entries or requests yet.
+An agent that got a yes cannot use the entry yet: the ways to do that are still to come. **It is off** until its
 security review has passed: start oIDE with `OIDE_VAULT_PREVIEW=1` to try it, and put no real key in.
 
 ## Why not `SecretStore`
@@ -84,7 +84,7 @@ has at least one host or command and what those look like, and refusing Claude s
   started, written by the next unlock. Wrong tries are not logged. An unlock that cannot be logged leaves the Vault locked;
   a new recovery code is answered even if its row fails, since it is given only once.
 - **The orchestrator** is refused all of them, and its feature file `vault.md` says so.
-- **Telemetry**: `vault_created`, `vault_unlocked`, `vault_entry_added` and `vault_request_decided` ([telemetry](telemetry.md)).
+- **Telemetry**: `vault_created`, `vault_unlocked`, `vault_entry_added`, `vault_request_decided` and `vault_ask_waited` ([telemetry](telemetry.md)).
 
 More on what is protected: [security](security.md#the-vault).
 
@@ -182,6 +182,26 @@ answer them, and nothing is written to `.oide/permissions.json`.
 - **While locked** nothing is granted: every call fails with `locked`. Requests, session and always access are there again after the unlock.
 - **Removing an entry** ends all access to it. A project removed while the Vault is locked leaves its rows, which then let nobody in.
 
+### Asking (`vault_list` and `vault_ask`)
+
+Two tools of [oIDE's MCP server](mcp-server.md). `VaultAsks` (`services/vault/ask.ts`) is main's side; texts and input are in `packages/mcp-server/src/vault.ts`.
+
+- **`vault_list`**: id, name, note, kind, hosts and commands of each entry. While locked it says only that the Vault is locked.
+- **`vault_ask { entry, host | command, reason }`**: `entry` is a name (upper or lower case) or an id; a name that two entries share needs the id. It
+  waits for the person and says whether the agent may use the entry, for how long and how. **No answer holds a value.** With access given
+  before, it answers at once. It uses nothing: an allowed `once` is there for the use that follows.
+- **Not offered, and refused when called**: the orchestrator, reviewers, a board's planning and triage agents, and agents with one
+  job (research, video export, retrieval). To nobody while the Vault is `off` or not made. An agent that started
+  before the Vault was made sees the tools when its CLI asks for the list again.
+- **No permission prompt.** They are pre-allowed in every CLI, and `vault_ask` waits for the person in every mode, Auto and Bypass too.
+- **Who asks**: the agent whose endpoint was called. Project, card or schedule and starter come from its spec. What the agent
+  writes about that is ignored.
+- **While a call waits** the agent is `needs-permission`, with `vaultWait` in its summary: `since`, `locked`, and `requestId` once there is a request.
+  It is the oldest one when several wait; at most 5 do. The notice says that the agent waits for the Vault, and names no entry.
+- **While locked** nothing can be looked up, so the call waits for the unlock and asks then. A call dropped before that leaves no request.
+- **A dropped call** (the CLI gave up, the agent was stopped) stops waiting. Its request stays open, and a yes after that is there for the next call or use.
+- After a no: "`<name>` was denied. Do not ask for the same thing again. Carry on without it, or say what is blocked."
+
 ### Asking (inside main)
 
 `request({ agent, entry, use, reason })`, with `use` as `{ host }` or `{ command }`. The caller says which agent asks; it must know that itself, not from the agent.
@@ -193,6 +213,7 @@ answer them, and nothing is written to `.oide/permissions.json`.
 - `invalid_host` and `invalid_command` refuse what the person could not read as it is, such as a command with a line break or an
   invisible character. The orchestrator cannot ask (`forbidden`).
 - **`onClosed(fn)`**: a request is not open any more, with the answer or `gone` (its agent, entry or project went away). After a yes, call `request` again: that uses the access.
+- **`ask(…)`**, for `vault_ask`: as `request`, but it uses nothing and has no `done`. It answers with the entry's name and kind too.
 - **`onEnd(fn)`**: access ended before its time. Close the uses under way with it (`access` is its id; without one, all of the entry) and return how many. A `once` is used up when its use starts, so only removing the entry reaches that use.
 
 ### Answering
@@ -268,5 +289,5 @@ with it; its SSH agent is built, but not connected to the Vault or to agents yet
 
 Tests: `packages/store/test/vault-log.test.ts` for the log, and `packages/store/test/vault.test.ts`, which also searches the raw bytes of the database, its WAL file and a
 `VACUUM INTO` copy for texts, passphrases, codes and the key. For the commands: `services/vault/vault.test.ts`,
-`services/vault/entries.test.ts`, `services/vault/access.test.ts` (who is let in, as a table), `services/vault/person.test.ts`, `server/http.test.ts`, `handlers/vault.test.ts` (which searches the
+`services/vault/entries.test.ts`, `services/vault/access.test.ts` (who is let in, as a table), `services/vault/ask.test.ts` (the two tools over HTTP, with a real supervisor and the fake CLI), `services/vault/person.test.ts`, `server/http.test.ts`, `handlers/vault.test.ts` (which searches the
 answers, events, logs and errors for passphrases, codes and values) and `test/integration/vault.test.ts`.

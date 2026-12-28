@@ -10,7 +10,7 @@ import { ARTIFACT_FOLDER_LIMITS, criteriaAnswersProblem, normalizeVerdict, PROPO
 import { ArtifactStore, openStore } from '@oide/store';
 import { applyTextEdits, formatReviewDiff, OideMcpServer } from './server.js';
 import { ArtifactWriteConflict } from './conflict.js';
-import type { AgentsBackend, AgentToolHandlers, ArtifactsBackend, CaptureBackend, ResearchHandoffBackend, ResearchHandoffRequest, ReviewsBackend, StartAgentRequest, VideoExportBackend } from './types.js';
+import type { AgentsBackend, AgentToolHandlers, ArtifactsBackend, CaptureBackend, ResearchHandoffBackend, ResearchHandoffRequest, ReviewsBackend, StartAgentRequest, VaultAskOutcome, VaultBackend, VideoExportBackend } from './types.js';
 import { suggestRule, summarizeTool } from './rules.js';
 
 const servers: OideMcpServer[] = [];
@@ -2294,5 +2294,97 @@ describe('artifact folders for agents (ADR 0053, amendment 2026-12-14)', () => {
     expect(folders.folderOf(loose.id)).toBeUndefined();
     await art.close();
     await other.close();
+  });
+});
+
+describe('the Vault: vault_list and vault_ask (ADR 0068)', () => {
+  const ENTRY = { id: 'e1', name: 'GitHub deploy key', note: 'Only the docs repo', kind: 'ssh-key' as const, hosts: ['github.com'], commands: [] };
+  const ASK = { entry: 'GitHub deploy key', host: 'github.com', reason: 'To push the docs.' };
+
+  async function vaultSetup(vault: Partial<VaultBackend> = {}, more: Partial<ConstructorParameters<typeof OideMcpServer>[0]> = {}) {
+    const asked: Array<Parameters<VaultBackend['ask']>> = [];
+    const backend: VaultBackend = {
+      available: () => true,
+      list: () => ({ locked: false, entries: [ENTRY] }),
+      ask: async (...a) => {
+        asked.push(a);
+        return { outcome: 'allowed', how: 'once', name: ENTRY.name, kind: 'ssh-key', use: { host: 'github.com' } };
+      },
+      ...vault,
+    };
+    const server = new OideMcpServer({ appDataDir: mkdtempSync(join(tmpdir(), 'oide-mcp-')), vault: backend, ...more });
+    servers.push(server);
+    await server.start();
+    const rec = recorder();
+    const reg = await server.registerAgent('agent-1', rec.handlers, {}, { projectId: 'p1' });
+    const client = await connect(reg.url, reg.secret);
+    const call = async (name: string, args: Record<string, unknown> = {}) => {
+      const r = await client.callTool({ name, arguments: args });
+      return { text: textOf(r), isError: r.isError === true };
+    };
+    const names = async () => (await client.listTools()).tools.map((t) => t.name).filter((n) => n.startsWith('vault_'));
+    return { call, names, asked, rec };
+  }
+
+  it('lists what an entry is for, and only that; while locked it says only that', async () => {
+    // A backend that hands over more than it should: the answer is put together field by field.
+    const leaky = { ...ENTRY, secret: 'MARKER', publicKey: 'ssh-ed25519 AAAA' };
+    const t = await vaultSetup({ list: () => ({ locked: false, entries: [leaky] }) });
+    expect(await t.names()).toEqual(['vault_list', 'vault_ask']);
+    expect(JSON.parse((await t.call('vault_list')).text)).toEqual({ entries: [{ id: 'e1', name: ENTRY.name, note: ENTRY.note, kind: 'ssh-key', hosts: ['github.com'] }] });
+    const locked = await vaultSetup({ list: () => ({ locked: true }) });
+    expect(await locked.call('vault_list')).toEqual({ text: 'The Vault is locked.', isError: false });
+    const empty = await vaultSetup({ list: () => ({ locked: false, entries: [] }) });
+    expect((await empty.call('vault_list')).text).toBe('The Vault has no entries.');
+  });
+
+  it('asks as the agent whose endpoint was called, through no permission prompt, and says how the entry is used', async () => {
+    const t = await vaultSetup();
+    const r = await t.call('vault_ask', { ...ASK, agentId: 'agent-2', projectId: 'p2' });
+    expect(r.isError).toBe(false);
+    expect(r.text).toMatch(/^You can use GitHub deploy key at github\.com, once\. oIDE signs for git and ssh/);
+    expect(t.asked.map(([ctx, input]) => [ctx, input])).toEqual([[{ agentId: 'agent-1', projectId: 'p1' }, { entry: ASK.entry, use: { host: 'github.com' }, reason: ASK.reason }]]);
+    expect(t.rec.requests).toEqual([]);
+  });
+
+  it.each<[VaultAskOutcome, RegExp, boolean]>([
+    [{ outcome: 'allowed', how: 'session', name: 'Stripe', kind: 'token', use: { host: 'api.stripe.com' } }, /^You can use Stripe at api\.stripe\.com, for the rest of this session\. oIDE sends the web request/, false],
+    [{ outcome: 'allowed', how: 'always', name: 'npm', kind: 'token', use: { command: 'npm publish' } }, /^You can use npm for npm publish, until the user takes it back\. oIDE runs the command/, false],
+    [{ outcome: 'denied', name: 'npm' }, /^npm was denied\. Do not ask for the same thing again\. Carry on without it, or say what is blocked\.$/, true],
+    [{ outcome: 'gone', name: 'npm' }, /npm was removed from the Vault/, true],
+  ])('answers %j', async (outcome, words, isError) => {
+    const t = await vaultSetup({ ask: async () => outcome });
+    const r = await t.call('vault_ask', ASK);
+    expect(r.text).toMatch(words);
+    expect(r.isError).toBe(isError);
+  });
+
+  it.each([
+    ['neither host nor command', { host: undefined }],
+    ['both', { command: 'git push' }],
+    ['no reason', { reason: ' ' }],
+    ['a reason that is too long', { reason: 'x'.repeat(1001) }],
+  ])('refuses %s before main sees it', async (_what, over) => {
+    const t = await vaultSetup();
+    const r = await t.call('vault_ask', { ...ASK, ...over });
+    expect(r).toEqual({ text: expect.stringMatching(/^Invalid input/), isError: true });
+    expect(t.asked).toEqual([]);
+  });
+
+  it.each<[string, Partial<VaultBackend>, Partial<ConstructorParameters<typeof OideMcpServer>[0]>]>([
+    ['an agent main does not offer them (a planner, or no Vault)', { available: () => false }, {}],
+    ['the orchestrator', {}, { orchestrator: { isOrchestrator: () => true, uiOpen: () => ({ ok: true }) as never } }],
+    ['a reviewer', {}, { reviews: { isReviewer: () => true } as never }],
+    ['a triage agent', {}, { artifacts: { ...memoryArtifacts(), isTriageAgent: () => true, triageCard: async () => ({}) as never } }],
+    ['a research agent', {}, { research: { isResearch: () => true } }],
+    ['a video export agent', {}, { videoExport: { artifactOf: () => 'art-1' } as never }],
+  ])('%s can neither see nor call them', async (_who, vault, more) => {
+    const t = await vaultSetup({ list: () => { throw new Error('reached main'); }, ...vault }, more);
+    expect(await t.names()).toEqual([]);
+    for (const r of [await t.call('vault_list'), await t.call('vault_ask', ASK)]) {
+      expect(r.isError).toBe(true);
+      expect(r.text).not.toContain('reached main');
+    }
+    expect(t.asked).toEqual([]);
   });
 });

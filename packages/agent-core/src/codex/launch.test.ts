@@ -38,6 +38,8 @@ describe('buildCodexLaunch', () => {
     expect(plan.codex.developerInstructions).not.toMatch(/ToolSearch/);
     expect(plan.codex.model).toBeUndefined();
     expect(plan.codex.autoAllow).toContain('mcp__oide__submit_for_review');
+    // oIDE asks the person itself: Codex's own prompt would be a second one.
+    expect(plan.codex.autoAllow).toEqual(expect.arrayContaining(['mcp__oide__vault_list', 'mcp__oide__vault_ask']));
     expect(codexMcpConfig(plan.codex.mcpServers)).toEqual({ 'mcp_servers.oide.url': 'http://127.0.0.1:1/mcp/agt-1', 'mcp_servers.oide.http_headers': { 'X-Oide-Secret': 'sek' } });
     expect(plan.firstMessage).not.toBeNull();
   });

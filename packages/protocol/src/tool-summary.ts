@@ -60,6 +60,12 @@ export function summarizeTool(toolName: string, input: unknown): string {
       return oneLine(`Start an agent: ${str(input, 'title') ?? str(input, 'goal') ?? 'new task'}`);
     case 'mcp_oide_agents_list':
       return 'List the agents it started';
+    case 'mcp_oide_vault_list':
+    case 'mcp__oide__vault_list':
+      return 'List the entries of the Vault';
+    case 'mcp_oide_vault_ask':
+    case 'mcp__oide__vault_ask':
+      return oneLine(`Ask to use ${str(input, 'entry') ?? 'an entry'} from the Vault`);
     case 'mcp_oide_capture_page':
       return oneLine(`Capture ${str(input, 'url') ?? 'a local page'}`);
     case 'mcp_oide_artifact_capture':

@@ -182,6 +182,17 @@ describe('once', () => {
     t.access.revoke(id, desktop);
     expect([t.ask('a', t.entry), t.ask('a', t.entry) === 'yes']).toEqual(['yes', false]);
   });
+
+  it('is not used up by asking ahead of the use, which opens the same request', async () => {
+    const t = await setup();
+    const ahead = () => t.access.ask({ agent: 'a', entry: t.entry, use: { host: 'GitHub.com:443' }, reason: 'To push' });
+    const about = { name: 'Deploy', kind: 'token', use: GITHUB };
+    const id = t.ask('a', t.entry);
+    expect(ahead()).toEqual({ state: 'waiting', request: id, ...about });
+    await t.answer({ id, decision: 'once' });
+    for (let i = 0; i < 2; i++) expect(ahead()).toEqual({ state: 'allowed', how: 'once', ...about });
+    expect([t.ask('a', t.entry), ahead().state]).toEqual(['yes', 'waiting']);
+  });
 });
 
 describe('how access ends', () => {
