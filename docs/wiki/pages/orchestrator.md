@@ -35,7 +35,7 @@ no slot, launch, attention): [agent-supervisor](agent-supervisor.md#the-orchestr
   session. While a turn runs (queued, starting, running, a permission prompt open) the words wait in the service and go
   out together, as one message, when the turn ends: not mid-turn through `sendOrHold`, where the CLI could fold them
   into the running turn, and `sendOrHold` never wakes an idle agent. A request that is only "stop" or "cancel"
-  (`isOrchestratorInterrupt`) ends the running turn instead (pause, then resume: back to idle) and drops what waited.
+  (`isOrchestratorInterrupt`) ends the running turn instead (pause, then resume: back to idle); what waited goes [back to the text box](#stop-gives-waiting-messages-back).
   `send` starts it when it is off, and a typed message turns its switch on ([below](#the-switch)). The words that wait are in `OrchestratorStatus.waiting` (oldest first, at most
   `ORCHESTRATOR_WAITING_MAX`), so its panel shows them. **No text is cut**: a [dictation](voice-in.md#long-messages) can be
   longer than `ORCHESTRATOR_SEND_MAX` (what one `orchestrator.send` over IPC takes) and goes out whole, as a message or as
@@ -45,7 +45,7 @@ no slot, launch, attention): [agent-supervisor](agent-supervisor.md#the-orchestr
 - **Its session is renewed by itself** when its context is large or its cache cold, between two turns; the agent and the
   thread stay: [Renewing the session](#renewing-the-session-mainservicesorchestrator-contextts).
 - **Another CLI, model or effort** in Settings takes effect by itself: [below](#another-model-effort-or-cli).
-- **`stop()`** ends its CLI; the session stays resumable and the next `start()` resumes it.
+- **`stop()`** ends its CLI; the session stays resumable and the next `start()` resumes it. Words that waited go back to the text box here too.
 - **When its CLI exits** on its own (not stopped or paused, not a rate limit: hard rule 6), it is resumed after 2 s,
   and its next message starts with `ORCHESTRATOR_RESTART_NOTE` (then [what changed](#what-changed-since-its-last-message-mainservicesorchestrator-live-statets)). At most `RESTART_LIMIT` (3) times in 10 minutes; then
   the state is `error` until the person starts it again. At quit (`dispose`) exits are not restarted.
@@ -212,6 +212,28 @@ Run again on 2026-12-23, Claude Code 2.1.354, with the short tool list and the t
 ([What it starts with](#what-it-starts-with)): **passed** (30 s in all; no prompts). The three turns took 6.9 s, 7.2 s and
 2.7 s with the same hand-offs (`artifact_agent_start`; `oide_invoke artifacts.startResearch`; `board_read` and
 `project_status`), and the board's agent wrote the card.
+
+### Stop gives waiting messages back
+
+People press Stop because their correction waits behind the wrong work, so a stop never loses it. When Stop, Esc twice, a
+spoken or typed "stop", or switching it off drops the words that wait, main gives them back (`giveBack`) and the window puts them in the
+text box (`takeBack` in `stores/orchestrator.ts`): oldest first, whole, a blank line between them, before anything
+already typed there. Nothing is sent until the person presses Send.
+
+- **Only what it had not read.** Words that went out with a turn stay in the thread and do not come back.
+- **To where they came from**: `orchestrator.event { kind: 'returned', texts }` goes only to the browser tab
+  (`Pending.tab`) or desktop window (`Pending.sender`) each was asked in (`windowFor`, `main/services/orchestrator-window.ts`).
+  One that is closed or not connected, and voice on the desktop: the one used last. With none open they wait in memory for the next window
+  that asks for the status (`returnWords`), which each does when it opens and when its connection is back.
+- **By voice, or with the panel closed**, they are in the box when the panel opens.
+- **While the box is being sent**, they wait for that send (`returned` in the store), then go before what is left.
+- **"(show me)" / "(in the background)"**, which oIDE added to a request, is taken off again and set as the choice for the next one.
+- **With no turn to end** (its session is renewed, a new agent takes over, its CLI starts again), Stop still gives them back.
+- **A typed message that could not start it** stays in the box only. Main no longer holds it as well, which sent it twice at the next try.
+- Together they can be longer than one send takes (`ORCHESTRATOR_SEND_MAX`, a long dictation): Send then fails, says so and keeps the text.
+
+Tests: `orchestrator.test.ts` ("a stop gives the words that waited back"), `server/returned-tabs.test.ts` (two tabs, a
+closed one), `OrchestratorPanel.test.tsx`, `e2e/web-orchestrator.spec.ts` (Stop in another tab). Telemetry: `orchestrator_words_returned` (how many, as a bucket).
 
 ## What the orchestrator hears (`main/services/orchestrator-heard.ts`)
 
@@ -1577,7 +1599,8 @@ Running counts (`onWall` in `stores/agents.ts`). It is reached only here and in 
   window's memory only (a reload or restart drops it), never in settings, logs or telemetry.
 - **Stop** (and Esc twice within a second, `ESC_TWICE_MS`, in the panel or anywhere in the window) sends
   `orchestrator.interrupt` while a turn runs or it speaks: [voice out](voice-out.md#stopping) stops speaking and main
-  ends the turn. It never starts an orchestrator that is off.
+  ends the turn. It never starts an orchestrator that is off. Messages still waiting [come back to the text
+  box](#stop-gives-waiting-messages-back), as its tooltip says.
 - **Show me / In the background** sets drive or background for the next request only: when it differs from the
   default, the request ends with "(show me)" or "(in the background)", the phrases its contract honours.
 - **The countdown pill** is the voice approvals card's `ApprovalPill`: under the button on the right, over the current
@@ -1645,7 +1668,7 @@ typing when off starts it, action lines link, Stop and Esc twice), `components/o
 
 On a server ([web-mode](web-mode.md), ADR 0059 and ADR 0025, amendments 2026-12-27) the same service runs. The person types or talks; replies are spoken:
 
-- **One orchestrator per server**, shared by every tab: `orchestrator.event` (but a drive's) and its agent's events go to all of them, so
+- **One orchestrator per server**, shared by every tab: `orchestrator.event` (but a drive's, and `returned`) and its agent's events go to all of them, so
   the conversation, plans and countdowns are live everywhere, and any tab can type, Stop, Cancel or press Now. Anyone who
   passes the proxy can use it, Bypass all permissions included.
 - **It starts with the server** when the setting is on and resumes its session. `server/index.ts` makes the router and sets
@@ -1706,11 +1729,11 @@ Tests: `apps/desktop/e2e/web-orchestrator.spec.ts` and `web-voice.spec.ts`, in a
 | `orchestrator.setRealtimeKey` | `{ provider: 'openai-realtime' \| 'gemini-live', key: string \| null }` (strict) → `OrchestratorStatus` |
 | `orchestrator.confirmAnswer` | `{ id, action: 'cancel' \| 'now' }` (strict; the exact running countdown, else `not_found`) → ok |
 | `orchestrator.drive` | `{ action: 'pause' \| 'resume' \| 'stop' }` (strict; the person's controls over a drive) → ok |
-| `orchestrator.event` (push) | `status`, `reply { text, speak }`, `activity { text }` (one tool call, at most 200 characters), `confirm { id, for, label, seconds }`, `confirm-ended { id, outcome }`, `drive { state: off \| driving \| paused }`, `highlight { highlight, ms }`, `open-panel` (its desktop notification was clicked), `turned-on` (a typed message turned [the switch](#the-switch) on) |
+| `orchestrator.event` (push) | `status`, `reply { text, speak }`, `activity { text }` (one tool call, at most 200 characters), `confirm { id, for, label, seconds }`, `confirm-ended { id, outcome }`, `drive { state: off \| driving \| paused }`, `highlight { highlight, ms }`, `open-panel` (its desktop notification was clicked), `turned-on` (a typed message turned [the switch](#the-switch) on), `returned { texts }` ([words a stop gave back](#stop-gives-waiting-messages-back), to one window only) |
 
 ### Telemetry
 
-`orchestrator_started`, `orchestrator_turned_on`, `orchestrator_turn`, `orchestrator_notice_turn` (quiet or told), both with a bucket of how full
+`orchestrator_started`, `orchestrator_turned_on`, `orchestrator_words_returned`, `orchestrator_turn`, `orchestrator_notice_turn` (quiet or told), both with a bucket of how full
 its context is, `orchestrator_session_renewed`, `orchestrator_agent_changed`, `orchestrator_invoke` (the registered command name only), `orchestrator_wish`,
 `orchestrator_confirmation` and `orchestrator_notice` (events per notice, whether Needs you was in it, how it was delivered); see [telemetry](telemetry.md#orchestrator-eventsorchestratorts). Never transcript text,
 replies, command input or the key.

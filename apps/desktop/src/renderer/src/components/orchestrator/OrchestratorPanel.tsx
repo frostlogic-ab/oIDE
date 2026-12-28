@@ -13,7 +13,7 @@
  * - After it stopped: why, and Start again (`OrchestratorStopNotice`), above the text box.
  * - A text box: the first message starts it when it is off (main's `orchestrator.send`) and turns its switch in Settings
  *   on; one line says so once (`TurnedOnLine`). Beside it the microphone button, where voice is available (`MicButton`).
- * - Stop interrupts the running turn, as does Esc twice.
+ * - Stop interrupts the running turn, as does Esc twice. Messages that still waited come back to the text box (the store's `takeBack`).
  * - Show me / In the background: drive or background for the next request only.
  * - "Bypass on" in the header while Settings › Orchestrator › Bypass all permissions is on (ADR 0063); it opens that setting.
  * - While notifications are paused (and voice is available): one line that its voice is paused and until when. Text only; the status bar bell resumes.
@@ -304,7 +304,7 @@ export function OrchestratorPanel({ variant }: { variant: 'popover' | 'sidebar' 
           />
           <span className="flex-1" />
           {busy && (
-            <Button size={28} variant="danger" onClick={() => void useOrchestrator.getState().stop()} title="Stop the orchestrator's turn (Esc twice)">
+            <Button size={28} variant="danger" onClick={() => void useOrchestrator.getState().stop()} title="Stop the orchestrator's turn (Esc twice). Messages still waiting come back to the text box.">
               <Icon name="stop" size={14} /> Stop
             </Button>
           )}

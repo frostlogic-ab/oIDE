@@ -30,6 +30,7 @@ import { OrchestratorWishesService } from './orchestrator-wishes.js';
 import { OrchestratorHandoverService } from './orchestrator-handover.js';
 import { OrchestratorHeardService } from './orchestrator-heard.js';
 import { OrchestratorLiveState } from './orchestrator-live-state.js';
+import { windowFor } from './orchestrator-window.js';
 import { designRulesRef } from './design-rules.js';
 import { runAgentSetup } from './agent-setup.js';
 import { AgentStarterService } from './agent-starter.js';
@@ -1778,6 +1779,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     turnOn: () => void settings.update({ orchestrator: { enabled: true } }),
     homeProject: () => projects.list()[0]?.id,
     cliFound: (provider) => (provider === 'codex' ? codex : provider === 'antigravity' ? agy : cli).current().found,
+    windowFor: (from) => windowFor(ctx, from),
     emit: (e) => ctx.emit('orchestrator.event', e.kind === 'reply' && e.speak && realtimeVoice.current?.relay(e.text) ? { ...e, speak: false } : e),
     track: (name, props) => void ctx.telemetry?.service.track(name, props as never),
     log: (m, d) => ctx.log.warn('[orchestrator]', m, d ?? ''),

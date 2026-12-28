@@ -2009,3 +2009,92 @@ describe('A first retrieval landing while open', () => {
     expect(within(viewer).getByText(/Doc · oide · in the repo · v1/)).toBeTruthy();
   });
 });
+
+describe('On a phone (screen-artifacts.md › An open artifact on a phone)', () => {
+  let narrow = true;
+  const watching = new Set<() => void>();
+  beforeEach(() => {
+    narrow = true;
+    // jsdom scrolls nothing.
+    Element.prototype.scrollIntoView = () => {};
+    vi.stubGlobal('matchMedia', () => ({
+      get matches() {
+        return narrow;
+      },
+      addEventListener: (_: string, fn: () => void) => watching.add(fn),
+      removeEventListener: (_: string, fn: () => void) => watching.delete(fn),
+    }));
+  });
+  afterEach(() => {
+    cleanup();
+    watching.clear();
+    vi.unstubAllGlobals();
+  });
+  const openLinked = async (id: string) => {
+    useRouter.setState({ route: { screen: 'artifacts', params: { artifactId: id, open: true } }, back: [], forward: [] });
+    render(<ArtifactsScreen />);
+    const viewer = await screen.findByRole('region', { name: /\(open\)/ });
+    // The region can be found before the effects of that render ran, which is when the stores are subscribed to.
+    await act(async () => {});
+    return viewer;
+  };
+
+  it('has Save in the header only while there is something to save', async () => {
+    const viewer = await openLinked('a-doc');
+    expect(screen.queryByRole('button', { name: /^Save/ })).toBeNull();
+    expect(screen.getByRole('button', { name: /^More actions/ })).toBeTruthy();
+    fireEvent.change(await within(viewer).findByLabelText('Source of Webhook retry design'), { target: { value: '# Retry\n\nBy phone' } });
+    fireEvent.click(await screen.findByRole('button', { name: /^Save/ }));
+    await waitFor(() => expect(calls('artifacts.save')).toHaveLength(1));
+    await waitFor(() => expect(screen.queryByRole('button', { name: /^Save/ })).toBeNull());
+  });
+
+  it('History has a list to pick the version from instead of the rail, and Restore', async () => {
+    agentWrites('a-doc', '# Retry\n\nv2 text');
+    const viewer = await openLinked('a-doc');
+    fireEvent.click(within(viewer).getByRole('radio', { name: 'History' }));
+    expect(within(viewer).queryByRole('navigation', { name: 'Versions' })).toBeNull();
+    const version = within(viewer).getByRole('combobox', { name: 'Version' }) as HTMLSelectElement;
+    expect(version.value).toBe('1');
+    const shown = within(viewer).getByTestId('history-version');
+    await waitFor(() => expect(shown.textContent).toContain('Backoff'));
+    fireEvent.change(version, { target: { value: '2' } });
+    await waitFor(() => expect(shown.textContent).toContain('v2 text'));
+    fireEvent.change(version, { target: { value: '1' } });
+    fireEvent.click(await within(viewer).findByRole('button', { name: 'Restore v1' }));
+    await waitFor(() => expect(calls('artifacts.restore')).toEqual([{ id: 'a-doc', version: 1, baseVersion: 2 }]));
+  });
+
+  it('a comparison starts in one column, also with the Agent panel closed on wide windows', async () => {
+    agentWrites('a-doc', '# Retry\n\nv2 text');
+    useArtifactFeedback.setState({ panelOpen: false });
+    const viewer = await openLinked('a-doc');
+    fireEvent.click(within(viewer).getByRole('radio', { name: 'Compare' }));
+    expect((await within(viewer).findByTestId('diff')).getAttribute('data-inline')).toBe('true');
+  });
+
+  it("a design's comparison starts on Overlay, and a layout picked here is not the one a wide window opens on", async () => {
+    agentWritesFiles('a-site', { 'index.html': '<h1>Home v2</h1>' });
+    serveUrls = true;
+    try {
+      const viewer = await openLinked('a-site');
+      fireEvent.click(within(viewer).getByRole('radio', { name: 'Compare' }));
+      expect((await within(viewer).findByRole('radio', { name: 'Overlay' })).getAttribute('aria-checked')).toBe('true');
+      fireEvent.click(within(viewer).getByRole('radio', { name: 'Opacity' }));
+      expect(within(viewer).getByRole('radio', { name: 'Opacity' }).getAttribute('aria-checked')).toBe('true');
+      expect(readCompareLayout()).toBe('side');
+    } finally {
+      serveUrls = false;
+    }
+  });
+
+  it('the files of an artifact are a sheet, which closes when one is picked', async () => {
+    const viewer = await openLinked('a-site');
+    expect(screen.queryByRole('button', { name: /site\.css/ })).toBeNull();
+    fireEvent.click(await within(viewer).findByRole('button', { name: /^Files/ }));
+    const sheet = await screen.findByRole('dialog', { name: 'Files' });
+    fireEvent.click(within(sheet).getByRole('button', { name: /site\.css/ }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Files' })).toBeNull());
+    expect(((await within(viewer).findByLabelText(/site\.css/)) as HTMLTextAreaElement).value).toBe('h1{color:red}');
+  });
+});
