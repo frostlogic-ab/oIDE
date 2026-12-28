@@ -123,6 +123,13 @@ describe('opening and closing the Vault', () => {
     expect(second.every((b) => b === 0)).toBe(true);
   });
 
+  it('keeps no recovery code in its queue once it has given it', async () => {
+    const { vault } = await made();
+    expect(await vault['queue']).toBeUndefined();
+    await vault.replaceRecoveryCode(PASS);
+    expect(await vault['queue']).toBeUndefined();
+  });
+
   it('stays locked when it is locked while an unlock is under way', async () => {
     const { vault } = await made();
     vault.lock();
