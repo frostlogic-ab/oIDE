@@ -521,7 +521,7 @@ describe('with Max running 1, on the real supervisor and the fake CLI', () => {
     });
     await t.vault.create(PASS);
     t.entries.add({ name: NPM, note: '', hosts: [], commands: ['npm publish'], value: { kind: 'token', token: 'the-value' } });
-    const mcp = new OideMcpServer({ appDataDir: mkdtempSync(join(tmpdir(), 'oide-vault-')), vault: t.asks });
+    const mcp = new OideMcpServer({ appDataDir: mkdtempSync(join(tmpdir(), 'oide-vault-')), vault: Object.assign(t.asks, { fetch: () => Promise.reject(new Error('fetch.test.ts is for this')) }) });
     await mcp.start();
     const provider: SettingsProvider = { get: () => settings, cli: () => cli, project: () => ({ path: '/repo', name: 'repo', trusted: true, rules: { allow: [], deny: [] } }) };
     const events: AgentEvent[] = [];

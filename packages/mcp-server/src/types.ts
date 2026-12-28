@@ -1,4 +1,5 @@
-import type { AgentArtifactFileInput, ArtifactFile, ArtifactFileContent, ArtifactKind, ArtifactMeta, ArtifactUse, BoardCardMove, BoardOp, BoardOpResult, CheckResult, FileDiff, KanbanBoard, PermissionRequest, PermissionResolvedReason, ProposeCardInput, ProposedBy, ReviewEvidence, ReviewVerdictInput, TriageCardInput, UiOpenInput, UiOpenResult, VideoExportFinish, ListedPrompt, ResearchDocType, ResearchHandoffTo, PromptAnswerInput, PromptAnswerOutcome, CardsApproveAnswer, CardsApproveInput, CommandListing, IpcResult, OideCommandsInput, OideInvokeInput, OrchestratorPresentation, SayInput, BoardTriageScope, OideGuideInput, ProjectStatusAnswer, ProjectStatusInput, PlanUpdateInput, ThreadReadAnswer, ThreadReadInput, ThreadSearchAnswer, ThreadSearchInput, TopicSetAnswer, TopicSetInput, WishKeepAnswer, WishKeepInput, VaultEntryKind, VaultEntrySummary, VaultLogTarget, VaultSecretIn, VaultUseStopped } from '@oide/protocol';
+import type { AgentArtifactFileInput, ArtifactFile, ArtifactFileContent, ArtifactKind, ArtifactMeta, ArtifactUse, BoardCardMove, BoardOp, BoardOpResult, CheckResult, FileDiff, KanbanBoard, PermissionRequest, PermissionResolvedReason, ProposeCardInput, ProposedBy, ReviewEvidence, ReviewVerdictInput, TriageCardInput, UiOpenInput, UiOpenResult, VideoExportFinish, ListedPrompt, ResearchDocType, ResearchHandoffTo, PromptAnswerInput, PromptAnswerOutcome, CardsApproveAnswer, CardsApproveInput, CommandListing, IpcResult, OideCommandsInput, OideInvokeInput, OrchestratorPresentation, SayInput, BoardTriageScope, OideGuideInput, ProjectStatusAnswer, ProjectStatusInput, PlanUpdateInput, ThreadReadAnswer, ThreadReadInput, ThreadSearchAnswer, ThreadSearchInput, TopicSetAnswer, TopicSetInput, WishKeepAnswer, WishKeepInput, VaultEntryKind, VaultEntrySummary, VaultSecretIn, VaultUseStopped, VaultFetchFailed, VaultUse } from '@oide/protocol';
+import type { VaultFetchInput } from './vault.js';
 
 /**
  * Types shared with @oide/agent-core. They are declared here structurally (no dependency on
@@ -657,13 +658,22 @@ export type VaultListing = { locked: true } | { locked: false; entries: VaultLis
  * is still locked.
  */
 export type VaultAskOutcome =
-  | { outcome: 'allowed'; how: 'once' | 'session' | 'always'; name: string; kind: VaultEntryKind; use: VaultLogTarget }
+  | { outcome: 'allowed'; how: 'once' | 'session' | 'always'; name: string; kind: VaultEntryKind; use: VaultUse }
   | { outcome: 'denied' | 'gone'; name: string }
   | { outcome: 'no-answer'; name?: string }
   | { outcome: 'dropped' };
 
 /**
- * Implemented in main (`services/vault/ask.ts`): agents see the Vault's entries and ask the person to use one
+ * How a `vault_fetch` ended. Everything the service sent has the credential removed. `bytes` is missing when the body is
+ * larger than what is read. `code`: of a connection that failed, such as ECONNREFUSED.
+ */
+export type VaultFetchOutcome =
+  | { outcome: 'answered'; status: number; headers: Array<[string, string]>; cookiesLeftOut: boolean; body: { text: string } | { type: string; bytes?: number; why: 'not-text' | 'too-large' } }
+  | { outcome: 'stopped'; why: VaultUseStopped | VaultFetchFailed; code?: string }
+  | Exclude<VaultAskOutcome, { outcome: 'allowed' }>;
+
+/**
+ * Implemented in main (`services/vault/ask.ts`, `fetch.ts`): agents see the Vault's entries and ask the person to use one
  * (ADR 0068). Who asks is `ctx.agentId`, from the endpoint that was called; main knows the rest about that agent.
  */
 export interface VaultBackend {
@@ -671,7 +681,9 @@ export interface VaultBackend {
   available(ctx: ArtifactContext): boolean;
   list(ctx: ArtifactContext): VaultListing;
   /** Waits for the person, in every permission mode, for `VAULT_ANSWER_WAIT_MS` at most. `signal`: the CLI dropped the call. */
-  ask(ctx: ArtifactContext, input: { entry: string; use: VaultLogTarget; reason: string }, signal?: AbortSignal): Promise<VaultAskOutcome>;
+  ask(ctx: ArtifactContext, input: { entry: string; use: VaultUse; reason: string }, signal?: AbortSignal): Promise<VaultAskOutcome>;
+  /** Sends one web request with the credential added, after the person allowed it. Throws, with the reason, for one it never sends. */
+  fetch(ctx: ArtifactContext, input: VaultFetchInput, signal?: AbortSignal): Promise<VaultFetchOutcome>;
 }
 
 /** One stream of a command's output, without the secret. `cut`: only its end is here. */
@@ -703,7 +715,7 @@ export interface OideMcpServerOptions {
   peers?: PeersBackend;
   /** A short note to a peer of the same project (ADR 0049 amendment 2026-12-09): `message_agent`. */
   messages?: AgentMessagesBackend;
-  /** The Vault (ADR 0068): `vault_list` and `vault_ask`. */
+  /** The Vault (ADR 0068): `vault_list`, `vault_ask` and `vault_fetch`. */
   vault?: VaultBackend;
   /** Commands with a secret (ADR 0068): `vault_run`. */
   vaultRun?: VaultRunBackend;

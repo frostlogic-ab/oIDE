@@ -93,6 +93,7 @@ import { bundledChangelog, WhatsNewService } from './whats-new.js';
 import { VaultAccess, type VaultAgent } from './vault/access.js';
 import { VaultAsks } from './vault/ask.js';
 import { VaultEntries } from './vault/entries.js';
+import { VaultFetches } from './vault/fetch.js';
 import { VaultPerson } from './vault/person.js';
 import { VaultRuns } from './vault/run.js';
 import { VaultService } from './vault/vault.js';
@@ -721,6 +722,14 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     waited: (id, { outcome, locked, ms }) => void ctx.telemetry?.service.track('vault_ask_waited', { provider: providerOf(vaultAgent(id)?.spec ?? {}), outcome, locked, waited: durationBucket(ms) }),
     told: (id, { what, why, ms }) => void ctx.telemetry?.service.track('vault_agent_told', { provider: providerOf(vaultAgent(id)?.spec ?? {}), what, woken: why ?? 'yes', waited: durationBucket(ms) }),
   });
+  // `vault_fetch`.
+  const vaultFetches = new VaultFetches({
+    store: store.vault,
+    vault,
+    access: vaultAccess,
+    asks: vaultAsks,
+    sent: (id, { kind, as, result, ms }) => void ctx.telemetry?.service.track('vault_fetch_ended', { provider: providerOf(vaultAgent(id)?.spec ?? {}), kind, as, result, took: durationBucket(ms) }),
+  });
   // `vault_run`.
   const vaultRuns = new VaultRuns({
     store: store.vault,
@@ -1036,7 +1045,12 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       available: (c) => agentMessages.available(c.agentId),
       send: (c, input) => agentMessages.send(c.agentId, input),
     },
-    vault: vaultAsks,
+    vault: {
+      available: (c) => vaultAsks.available(c),
+      list: () => vaultAsks.list(),
+      ask: (c, input, signal) => vaultAsks.ask(c, input, signal),
+      fetch: (c, input, signal) => vaultFetches.fetch(c, input, signal),
+    },
     vaultRun: vaultRuns,
     // Video export sessions (ADR 0052): the design of a video-export agent on the Wall (archived ones are not in
     // the supervisor), and its takes saved by the video export service.
@@ -1810,9 +1824,11 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   agents.supervisor.on('archived', (s) => overlapNotices.forget(s.id));
   agents.supervisor.on('removed', (id) => agentMessages.forget(id));
   agents.supervisor.on('archived', (s) => agentMessages.forget(s.id));
-  // Before its access ends: always access does not end with the agent, but its commands do.
+  // Before its access ends: always access does not end with the agent, but its commands and web requests do.
   agents.supervisor.on('removed', (id) => vaultRuns.agentGone(id));
   agents.supervisor.on('archived', (s) => vaultRuns.agentGone(s.id));
+  agents.supervisor.on('removed', (id) => vaultFetches.agentGone(id));
+  agents.supervisor.on('archived', (s) => vaultFetches.agentGone(s.id));
   agents.supervisor.on('removed', (id) => (vaultAccess.agentRemoved(id), vaultAsks.agentGone(id)));
   agents.supervisor.on('archived', (s) => (vaultAccess.agentArchived(s.id), vaultAsks.agentGone(s.id)));
   agents.supervisor.on('summary', (s) => vaultAsks.agentChanged(s.id));
@@ -3192,6 +3208,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       if (disposed) return;
       disposed = true;
       vaultRuns.dispose();
+      vaultFetches.dispose();
       vault.dispose();
       cleanupScheduler.stop();
       orphans.stop();

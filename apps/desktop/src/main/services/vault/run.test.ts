@@ -444,7 +444,7 @@ describe('stopping', () => {
 it('over HTTP, as an agent calls it: the request, a yes, and an answer without the value', async () => {
   const t = await setup();
   t.entries.add(token);
-  const vault = { available: () => true, list: () => ({ locked: true as const }), ask: () => Promise.reject(new Error('not this one')) };
+  const vault = { available: () => true, list: () => ({ locked: true as const }), ask: () => Promise.reject(new Error('not this one')), fetch: () => Promise.reject(new Error('not this one')) };
   const mcp = new OideMcpServer({ appDataDir: folder(), vault, vaultRun: t.runs });
   await mcp.start();
   cleanups.push(() => mcp.close());
