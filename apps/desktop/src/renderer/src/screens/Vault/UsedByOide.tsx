@@ -126,7 +126,7 @@ function Offer({ movable, onMoved }: { movable: VaultMovable; onMoved: () => voi
         </b>{' '}
         outside the vault. Here only your passphrase opens {one ? 'it' : 'them'}.
       </p>
-      <ul className="m-0 pl-4 flex flex-col gap-1">
+      <ul className="m-0 pl-4 list-disc flex flex-col gap-1">
         <li>After a restart of oIDE, agents on {one ? 'this model' : 'these models'} wait until you unlock the vault.</li>
         <li>Agents on your normal Claude Code sign-in start as before.</li>
         <li>Old backups of oIDE’s database may still hold the old copy. To be safe, make a new key at the provider and save it in Settings › Models after the move.</li>
