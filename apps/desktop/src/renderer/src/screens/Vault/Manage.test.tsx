@@ -4,9 +4,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Commands, holdsClaudeSignIn, type OideBridge, type VaultAccessInfo, type VaultEditEntryInput, type VaultEntrySummary, type VaultReplaceValueInput, type VaultRevealInput, type VaultValue } from '@oide/protocol';
 import { installFallbackBridge } from '../../lib/bridge';
 import { useUi } from '../../stores/ui';
-import { useVault } from '../../stores/vault';
+import { unlockVault, useVault } from '../../stores/vault';
 import { CLEAR_MS } from './clipboard';
 import VaultScreen from './index';
+import { VaultDialogs } from './VaultDialogs';
 import { SHOWN_MS } from './useShown';
 
 /** What is done with an entry, against a stand-in for main that answers as `VaultEntries` does (wiki vault.md › Entries). */
@@ -39,6 +40,8 @@ let sent: Array<[string, unknown]>;
 let fail: { code: string; message: string } | undefined;
 let hold: Promise<void> | undefined;
 let clears: boolean;
+/** On a server: this tab gave the passphrase. */
+let proven: boolean;
 const listeners = new Map<string, Set<(payload: unknown) => void>>();
 const emit = (event: string, payload: unknown) => act(() => listeners.get(event)?.forEach((fn) => fn(payload)));
 
@@ -56,7 +59,13 @@ async function invoke(command: string, input: unknown): Promise<unknown> {
   if (command === 'vault.clearCopied') return { clears };
   const { id, passphrase } = input as VaultRevealInput;
   if (passphrase !== undefined && passphrase !== PASS) throw new Error('[wrong_passphrase] That is not the passphrase.');
+  if (command === 'vault.unlock') return { state: 'unlocked', runningSince: 1, unlockedSince: 1, agents: { carryOn: 0, needAnswer: 0 } };
+  if (command === 'vault.confirmTab') {
+    proven = true;
+    return { proof: 'p', validUntil: 1 };
+  }
   if (command === 'vault.reveal') return VALUES[id];
+  if (!proven && passphrase === undefined) throw new Error("[needs_proof] Enter the Vault's passphrase in this tab first.");
   if (command === 'vault.removeEntry') {
     entries = entries.filter((e) => e.id !== id);
     return { ok: true };
@@ -81,6 +90,7 @@ beforeEach(() => {
   [access, sent] = [[], []];
   [fail, hold, clears, board, mayRead] = [undefined, undefined, true, '', 'granted'];
   web.on = false;
+  proven = true;
   listeners.clear();
   installFallbackBridge({
     invoke: invoke as unknown as OideBridge['invoke'],
@@ -585,5 +595,47 @@ describe('Remove', () => {
     press('Remove…');
     expect(within(dialog()).getByText('oide loses access at once. The log is kept.')).toBeTruthy();
     expect(sent).toEqual([]);
+  });
+});
+
+describe('on a server, in a tab that has not given the passphrase', () => {
+  const confirm = () => screen.findByRole('dialog', { name: 'Confirm that it is you' });
+  beforeEach(() => {
+    web.on = true;
+    proven = false;
+  });
+
+  it('a change asks for it once, over what is open, and then goes on', async () => {
+    render(<VaultDialogs />);
+    await open(NPM);
+    press('Edit');
+    type('Name', 'Release token', panel());
+    fireEvent.submit(panel().querySelector('form')!);
+    const ask = await confirm();
+    type('Passphrase', 'not it', ask);
+    send(ask);
+    await within(ask).findByText('That is not the passphrase. Try again.');
+    type('Passphrase', PASS, ask);
+    send(ask);
+    await waitFor(() => expect(entries.find((e) => e.id === NPM.id)!.name).toBe('Release token'));
+    expect(screen.queryByRole('dialog', { name: 'Confirm that it is you' })).toBeNull();
+    expect(sent.map(([c]) => c)).toEqual(['vault.editEntry', 'vault.confirmTab', 'vault.confirmTab', 'vault.editEntry']);
+  });
+
+  it('Cancel changes nothing and says so', async () => {
+    render(<VaultDialogs />);
+    await open(NPM);
+    press('Edit');
+    type('Name', 'Release token', panel());
+    fireEvent.submit(panel().querySelector('form')!);
+    fireEvent.click(within(await confirm()).getByRole('button', { name: 'Cancel' }));
+    expect(await within(panel()).findByText('Nothing was changed: this needs your passphrase first.')).toBeTruthy();
+    expect(entries).toContain(NPM);
+  });
+
+  it('unlocking gives it too, so nothing asks again', async () => {
+    await act(() => unlockVault(PASS));
+    expect(sent.map(([c]) => c)).toEqual(['vault.unlock', 'vault.confirmTab']);
+    expect(proven).toBe(true);
   });
 });

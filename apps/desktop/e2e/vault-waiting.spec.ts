@@ -24,9 +24,9 @@ const MESSAGE = 'Vault unlocked. 2 agents carry on. 1 needs your answer.';
  * Three agents whose turn is over: one asked while the Vault was open, for an entry it has no access to, and two asked while it was
  * locked, for one their project always has. `shortWait` makes the ten minutes they wait two seconds.
  */
-async function threeWait(page: Page, projectId: string, shortWait: () => unknown): Promise<string[]> {
+async function threeWait(page: Page, projectId: string, shortWait: () => unknown, server = false): Promise<string[]> {
   const invoke: Invoke = invoker(page);
-  await makeEntries(invoke);
+  await makeEntries(invoke, { server });
   const { entries } = (await invoke('vault.listEntries', undefined)) as { entries: Array<{ id: string; name: string }> };
   await invoke('vault.giveAccess', { how: 'always', entry: entries.find((e) => e.name === TOKEN)!.id, to: { kind: 'project', id: projectId }, passphrase: PASSPHRASE });
   await shortWait();
@@ -188,7 +188,7 @@ test.describe('on a phone, by tapping only', () => {
     await page.getByRole('button', { name: 'Select this folder' }).tap();
     await page.getByRole('button', { name: 'Trust project' }).tap();
     const { id } = (await opened) as { id: string };
-    await threeWait(page, id, () => writeFileSync(join(ctx.userData, 'short-wait'), ''));
+    await threeWait(page, id, () => writeFileSync(join(ctx.userData, 'short-wait'), ''), true);
     await goToScreen(page, 'Vault');
     await expect(page.getByRole('region', { name: 'Waiting for the vault · 3' })).toContainText(`${WAIT[0]}: it needs the registry.`);
     await clear();

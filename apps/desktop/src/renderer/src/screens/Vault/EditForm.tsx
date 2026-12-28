@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { VaultAccessInfo, VaultEditEntryInput, VaultEntrySummary } from '@oide/protocol';
 import { Button, Icon, isPhone } from '@oide/ui';
 import { oide } from '../../lib/bridge';
+import { asPerson } from '../../stores/vault';
 import { listOf, NO_PLACES, placesOf, placesProblem, problemFrom, wordsProblem, type FormState, type PlacesDraft, type UsedAt, type WordsDraft } from './draft';
 import { PlaceFields, WordsFields } from './fields';
 import { noPassphrase, useVaultForm, type Problem } from './form';
@@ -83,7 +84,7 @@ export function EditForm({ entry, access, onState, onCancel, onSaved }: { entry:
     send: async () => {
       const changed = changes();
       if (!Object.keys(changed).length) return onCancel();
-      const saved = await oide.invoke('vault.editEntry', { id: entry.id, ...changed, ...(more.length ? { passphrase } : {}) });
+      const saved = await asPerson(() => oide.invoke('vault.editEntry', { id: entry.id, ...changed, ...(more.length ? { passphrase } : {}) }));
       setPassphrase('');
       onSaved(saved);
     },

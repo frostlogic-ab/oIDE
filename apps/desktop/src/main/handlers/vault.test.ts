@@ -443,3 +443,26 @@ describe('passphrases and recovery codes', () => {
     expect([...(t.redactor as unknown as { secrets: Set<string> }).secrets]).toEqual([]);
   });
 });
+
+describe('changing entries on a server', () => {
+  const tab: InvokeMeta = { senderId: 1, frameUrl: 'oide-web:', secure: true, tab: 'tab-aaaaaaaa' };
+
+  it("needs the tab's proof, or the passphrase with the edit itself; while locked it says that", async () => {
+    const t = setup({ web: true });
+    await ok(t.run('vault.create', { passphrase: PASS }, tab));
+    const add = (meta: InvokeMeta) => t.run('vault.addEntry', { name: 'x', hosts: ['a.example'], value: { kind: 'token', token: 'x' } }, meta);
+    expect(await add(tab)).toMatchObject({ ok: false, error: { code: 'needs_proof' } });
+    const { proof } = await ok<{ proof: string }>(t.run('vault.confirmTab', { passphrase: PASS }, tab));
+    const { id } = await ok<VaultEntrySummary>(add({ ...tab, vaultProof: proof }));
+    expect(await t.run('vault.editEntry', { id, name: 'y' }, tab)).toMatchObject({ ok: false, error: { code: 'needs_proof' } });
+    expect(await t.run('vault.editEntry', { id, name: 'y', hosts: ['b.example'], passphrase: PASS }, tab)).toMatchObject({ ok: true, value: { name: 'y', hosts: ['b.example'] } });
+    await ok(t.run('vault.lock', undefined, tab));
+    expect(await add({ ...tab, vaultProof: proof })).toMatchObject({ ok: false, error: { code: 'locked' } });
+  });
+
+  it('the desktop asks for nothing more', async () => {
+    const t = setup();
+    await ok(t.run('vault.create', { passphrase: PASS }));
+    await ok(t.run('vault.addEntry', { name: 'x', hosts: ['a.example'], value: { kind: 'token', token: 'x' } }));
+  });
+});

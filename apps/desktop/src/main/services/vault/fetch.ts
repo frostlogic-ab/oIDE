@@ -4,7 +4,7 @@ import type { VaultAccessInfo, VaultEntryKind, VaultEntrySummary, VaultFetchFail
 import { VAULT_FETCH_LIMITS, type VaultFetchInput, type VaultFetchOutcome } from '@oide/mcp-server';
 import { vaultEntrySummary, type VaultEntry, type VaultStore } from '@oide/store';
 import { IpcError } from '../../ipc/router.js';
-import type { VaultAccess } from './access.js';
+import { refuseSignInFromAgent, type VaultAccess } from './access.js';
 import type { VaultAsks } from './ask.js';
 import { allowsHost, readHost } from './places.js';
 import { valueRemover } from './redact.js';
@@ -85,6 +85,7 @@ export class VaultFetches {
     const plan = readFetch(input);
     const { use } = plan;
     const { reason } = input;
+    refuseSignInFromAgent({ use, reason }, [...plan.headers.flat(), plan.body ?? '', ...Object.values(plan.credential ?? {})]);
     const check = (id: string): VaultEntrySummary => {
       const entry = vaultEntrySummary(this.o.store.readEntry(id));
       credentialFor(entry.kind, plan.credential);

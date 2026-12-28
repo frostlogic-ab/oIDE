@@ -3,7 +3,7 @@ import type { VaultEntrySummary } from '@oide/protocol';
 import type { z } from 'zod';
 import type { Database } from '../db.js';
 import { newId, type Row } from '../util.js';
-import { KEY_BYTES, keyFromCode, keyFromPassphrase, newRecoveryCode, readRecoveryCode, SCRYPT_COST, seal, unseal, type BlobPlace, type ScryptCost } from './crypto.js';
+import { KEY_BYTES, keyFromCode, keyFromPassphrase, newRecoveryCode, nonceOf, readRecoveryCode, SCRYPT_COST, seal, unseal, type BlobPlace, type ScryptCost } from './crypto.js';
 import { StoredVaultEntry, summaryOf, VaultEntryContent, type VaultEntry, type VaultEntryInput, type VaultEntryPatch } from './entries.js';
 import { VaultError } from './errors.js';
 import { StoredVaultGrant, type VaultGrant } from './grants.js';
@@ -28,6 +28,11 @@ export class VaultStore {
   private locks = 0;
   private queue: Promise<unknown> = Promise.resolve();
   private readonly cost: ScryptCost;
+  /**
+   * The blobs of entries and access that were replaced or removed since oIDE started, by nonce. Any program of this OS user
+   * can write to the database and put one back, which would undo a revoke: it then reads as damaged.
+   */
+  private readonly over = new Set<string>();
   private readonly now: () => number;
   /** The audit log. The callers write to it: the store does not know who asked, or why. */
   readonly log: VaultLog;
@@ -149,7 +154,7 @@ export class VaultStore {
     for (const r of this.d.db.prepare('SELECT id, data FROM vault_entries').all() as Row[]) {
       const id = String(r.id);
       try {
-        entries.push(summaryOf(unsealEntry(key, id, r.data)));
+        entries.push(summaryOf(unsealEntry(key, id, this.currentEntry(id, r.data))));
       } catch {
         damaged.push(id);
       }
@@ -163,7 +168,7 @@ export class VaultStore {
     const key = this.requireKey();
     const r = this.d.db.prepare('SELECT data FROM vault_entries WHERE id = ?').get(id) as Row | undefined;
     if (!r) throw notFound();
-    return unsealEntry(key, id, r.data);
+    return unsealEntry(key, id, this.currentEntry(id, r.data));
   }
 
   addEntry(input: VaultEntryInput): VaultEntrySummary {
@@ -192,7 +197,9 @@ export class VaultStore {
       });
       // Host keys alone are oIDE's doing: the person did not change the entry.
       const at = Object.keys(patch).some((k) => k !== 'hostKeys') ? this.now() : old.updatedAt;
+      const before = this.blobOf('vault_entries', id);
       this.d.db.prepare('UPDATE vault_entries SET data = ? WHERE id = ?').run(sealJson(key, { table: 'vault_entries', id }, { createdAt: old.createdAt, updatedAt: at, entry } satisfies StoredVaultEntry), id);
+      this.retire(before);
       return summaryOf({ ...entry, id, createdAt: old.createdAt, updatedAt: at });
     });
   }
@@ -202,7 +209,7 @@ export class VaultStore {
     this.requireKey();
     return this.d.transaction(() => {
       for (const g of this.listGrants().grants) if (g.entry === id) this.removeGrant(g.id);
-      return this.d.db.prepare('DELETE FROM vault_entries WHERE id = ?').run(id).changes > 0;
+      return this.remove('vault_entries', id);
     });
   }
 
@@ -214,7 +221,7 @@ export class VaultStore {
     for (const r of this.d.db.prepare('SELECT id, data FROM vault_grants').all() as Row[]) {
       const id = String(r.id);
       try {
-        grants.push({ ...unsealJson(key, { table: 'vault_grants', id }, r.data, StoredVaultGrant), id });
+        grants.push({ ...unsealJson(key, { table: 'vault_grants', id }, this.current(r.data), StoredVaultGrant), id });
       } catch {
         damaged.push(id);
       }
@@ -235,7 +242,7 @@ export class VaultStore {
   /** False when there is no such grant. */
   removeGrant(id: string): boolean {
     this.requireKey();
-    return this.d.db.prepare('DELETE FROM vault_grants WHERE id = ?').run(id).changes > 0;
+    return this.remove('vault_grants', id);
   }
 
   /** Requests that were open, oldest first, so that a restart loses none, and the ids of rows that cannot be read. */
@@ -274,9 +281,16 @@ export class VaultStore {
     const pragma = (name: string) => Number(Object.values(db.prepare(`PRAGMA ${name}`).get() as Row)[0]);
     const [secureDelete, busyTimeout] = [pragma('secure_delete'), pragma('busy_timeout')];
     db.exec('PRAGMA secure_delete = ON');
+    const over = new Set(this.over);
     let result: T;
     try {
       result = this.d.transaction(work);
+    } catch (e) {
+      // Nothing was changed, so what was there counts again.
+      for (const nonce of this.over) if (!over.has(nonce)) this.over.delete(nonce);
+      // It may have read rows that are gone now.
+      this.log.forget();
+      throw e;
     } finally {
       db.exec(`PRAGMA secure_delete = ${secureDelete}`);
     }
@@ -290,6 +304,34 @@ export class VaultStore {
       db.exec(`PRAGMA busy_timeout = ${busyTimeout}`);
     }
     return result;
+  }
+
+  private blobOf(table: 'vault_entries' | 'vault_grants', id: string): unknown {
+    return (this.d.db.prepare(`SELECT data FROM ${table} WHERE id = ?`).get(id) as Row | undefined)?.data;
+  }
+
+  private remove(table: 'vault_entries' | 'vault_grants', id: string): boolean {
+    const before = this.blobOf(table, id);
+    const removed = this.d.db.prepare(`DELETE FROM ${table} WHERE id = ?`).run(id).changes > 0;
+    this.retire(before);
+    return removed;
+  }
+
+  private retire(blob: unknown): void {
+    const nonce = nonceOf(blob);
+    if (nonce !== undefined) this.over.add(nonce);
+  }
+
+  private current(blob: unknown): unknown {
+    const nonce = nonceOf(blob);
+    if (nonce !== undefined && this.over.has(nonce)) throw new VaultError('damaged', 'This part of the Vault was put back after it was changed or removed. It does not count.');
+    return blob;
+  }
+
+  /** Also after a restart: the log says which entries were removed, and an id is never used again. */
+  private currentEntry(id: string, blob: unknown): unknown {
+    if (this.log.seen().removed.has(id)) throw new VaultError('damaged', 'This entry was put back after it was removed. It does not count.');
+    return this.current(blob);
   }
 
   private inTurn<T>(work: () => Promise<T>): Promise<T> {
