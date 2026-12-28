@@ -928,3 +928,71 @@ describe('Files images', () => {
     expect(screen.getByLabelText('Changes shown').textContent).toBe('off');
   });
 });
+
+describe('Files on a phone', () => {
+  beforeEach(() => void vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} })));
+  afterEach(async () => {
+    cleanup();
+    vi.unstubAllGlobals();
+    // The browser's history follows in a task of its own (lib/backStep.ts).
+    await new Promise((done) => setTimeout(done, 20));
+  });
+
+  const setup = async () => {
+    const app = await setupMockApp({ screen: 'files', params: {} });
+    useScope.setState({ scope: 'billing-api' });
+    onTestFinished(() => useScope.setState({ scope: 'all' }));
+    render(<FilesScreen />);
+    return { ...app, tree: await screen.findByRole('tree', { name: 'billing-api (main)' }) };
+  };
+  const readme = (tree: HTMLElement) => within(tree).findByRole('treeitem', { name: /^README\.md/ });
+
+  it('shows the tree first, the opened file with Back, and the same tree after it', async () => {
+    const { tree } = await setup();
+    expect(screen.queryByRole('tablist', { name: 'Open files' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'New file in billing-api' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'New folder in billing-api' })).toBeTruthy();
+    // It started open (an agent changes a file in it) and is left closed.
+    fireEvent.click(await within(tree).findByRole('treeitem', { name: /^test/ }));
+    fireEvent.click(await readme(tree));
+
+    expect(await screen.findByRole('tab', { name: /README\.md/ })).toBeTruthy();
+    expect(screen.queryByRole('complementary', { name: 'File tree' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Back to the file tree' }));
+    expect(screen.getByRole('tree', { name: 'billing-api (main)' })).toBe(tree);
+    expect(within(tree).getByRole('treeitem', { name: /^test/ }).getAttribute('aria-expanded')).toBe('false');
+    // The file that is open already opens again.
+    fireEvent.click(await readme(tree));
+    expect(await screen.findByRole('button', { name: 'Back to the file tree' })).toBeTruthy();
+  });
+
+  it('opens the activity as a sheet, and closing the last tab shows the tree', async () => {
+    const { tree } = await setup();
+    fireEvent.click(await readme(tree));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    fireEvent.click(await screen.findByRole('button', { name: /^File activity/ }));
+    const sheet = await screen.findByRole('dialog', { name: 'File activity' });
+    expect(within(sheet).getByRole('heading', { name: "This file's history" })).toBeTruthy();
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Close' }));
+    expect(screen.queryByRole('dialog', { name: 'File activity' })).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Tab actions' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Close all' }));
+    await waitFor(() => expect(screen.getByRole('complementary', { name: 'File tree' })).toBeTruthy());
+    expect(useFiles.getState().tabs).toEqual([]);
+  });
+
+  it('Back from a search result leads to the results, and closing the search to the tree', async () => {
+    const { tree } = await setup();
+    fireEvent.click(screen.getByRole('button', { name: 'Search in files' }));
+    const panel = await screen.findByRole('complementary', { name: 'Search' });
+    expect(screen.queryByRole('complementary', { name: 'File tree' })).toBeNull();
+    fireEvent.change(within(panel).getByLabelText('Search text'), { target: { value: 'Stripe' } });
+    const list = await within(panel).findByRole('list', { name: 'Matches in README.md' }, { timeout: 3000 });
+    fireEvent.click(within(list).getAllByRole('button')[0]!);
+    fireEvent.click(await screen.findByRole('button', { name: 'Back to the search results' }));
+    expect(screen.getByRole('complementary', { name: 'Search' })).toBe(panel);
+    fireEvent.click(within(panel).getByRole('button', { name: 'Close search' }));
+    expect(screen.getByRole('tree', { name: 'billing-api (main)' })).toBe(tree);
+  });
+});

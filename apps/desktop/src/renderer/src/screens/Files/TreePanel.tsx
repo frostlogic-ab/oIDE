@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
-import { Icon, IconButton, Menu, SectionLabel, Spinner, isContextMenuKey, useContextMenu, type MenuItem } from '@oide/ui';
+import { Icon, IconButton, Menu, SectionLabel, Spinner, isContextMenuKey, isPhone, useContextMenu, type MenuItem } from '@oide/ui';
 import type { Project, ProjectScript, WorktreeInfo } from '@oide/protocol';
 import { shortBranch } from '../SourceControl/model';
 import { DRAFT_KEY, ancestorDirs, tabId, useFiles, visibleRows, type TreeRow } from './filesStore';
@@ -18,10 +18,15 @@ import { useSetting, useSettings } from '../../stores/settings';
 import { toast } from '../../stores/ui';
 import { ipcErrorMessage } from '../../lib/bridge';
 import { OnceTip } from '../../components/OnceTip';
+import { usePhone, useTouch } from '../../lib/phone';
 
 /** Row pitch: 22px, flush rows as in the VS Code explorer. */
 export const ROW_H = 22;
 const HEADER_H = 26;
+/** Rows and project headers for a finger, and on a phone. */
+const FINGER_H = 44;
+/** By touch a deep row's name field starts at this level at most: Save and Cancel stand beside it. */
+const DRAFT_MAX_DEPTH = 5;
 const SECTION_GAP = 4;
 const OVERSCAN = 12;
 /** Left padding of a depth-0 row, and the extra indent per level. */
@@ -47,6 +52,9 @@ export interface ProjectTreeInfo {
 
 const DEPTHS = [1, 2, 3] as const;
 
+/** Where the tree was scrolled to on a phone, for coming back to it: from the editor, the search or another screen. */
+let phonePlace = 0;
+
 /** The checkout the tree shows for a project: the one picked, unless its worktree is gone (liveCheckout.ts). */
 const checkoutOf = (t: ProjectTreeInfo, checkout: Record<string, string>): string =>
   liveCheckout(t.project, checkout[t.project.id], t.gitLoaded ? t.worktrees : undefined);
@@ -54,17 +62,46 @@ const checkoutOf = (t: ProjectTreeInfo, checkout: Record<string, string>): strin
 /**
  * Left column: one tree per project in scope, each with its own branch / worktree menu. The toolbar
  * acts on every open tree (Search, Reveal active file, Expand loaded folders / to a depth, Collapse
- * all); with All projects each project also has its own folder menu.
+ * all); with All projects each project also has its own folder menu. By touch and on a phone every project has that menu,
+ * the rows are finger-sized and the chosen one has "…"; on a phone the tree is a part of the screen, hidden while not `shown`.
  */
-export function TreePanel({ trees, scoped, onSearch, searchHint }: { trees: ProjectTreeInfo[]; scoped: boolean; onSearch?: () => void; searchHint?: string }) {
+export function TreePanel({
+  trees,
+  scoped,
+  onSearch,
+  searchHint,
+  shown = true,
+}: {
+  trees: ProjectTreeInfo[];
+  scoped: boolean;
+  onSearch?: () => void;
+  searchHint?: string;
+  /** On a phone: the tree is what shows now. */
+  shown?: boolean;
+}) {
   const s = useFiles();
+  const phone = usePhone();
+  const handheld = useTouch() || phone;
+  const rowH = handheld ? FINGER_H : ROW_H;
+  const headerH = handheld ? FINGER_H : HEADER_H;
+  const visible = shown || !phone;
+  const visibleRef = useRef(visible);
+  visibleRef.current = visible;
+  /** The checkout whose row was chosen last: only one tree has a chosen row. */
+  const [chosenRoot, setChosenRoot] = useState<string>();
   const scroller = useRef<HTMLDivElement>(null);
   const [view, setView] = useState({ top: 0, height: 0 });
 
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el) return;
-    const update = () => setView({ top: el.scrollTop, height: el.clientHeight });
+    const update = () => {
+      // Hidden it has no size and no place.
+      if (!visibleRef.current) return;
+      setView({ top: el.scrollTop, height: el.clientHeight });
+      if (isPhone()) phonePlace = el.scrollTop;
+    };
+    if (visible && isPhone()) el.scrollTop = phonePlace;
     update();
     el.addEventListener('scroll', update, { passive: true });
     const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(update) : undefined;
@@ -73,7 +110,7 @@ export function TreePanel({ trees, scoped, onSearch, searchHint }: { trees: Proj
       el.removeEventListener('scroll', update);
       ro?.disconnect();
     };
-  }, []);
+  }, [visible]);
 
   // Make sure each shown checkout has its root listed, and reveal folders agents are changing.
   useEffect(() => {
@@ -129,9 +166,11 @@ export function TreePanel({ trees, scoped, onSearch, searchHint }: { trees: Proj
     })),
   );
 
+  const expandMenu: MenuItem[] = DEPTHS.map((d) => ({ id: `depth-${d}`, label: `Expand to depth ${d}`, onSelect: all((r) => void s.expandToDepth(r, d)) }));
+
   return (
-    <ResizableAside panel={PANELS.filesTree} aria-label="File tree" className="flex flex-col px-2 pt-1.5 pb-3 bg-panel border-r border-line box-border min-h-0">
-      <div role="toolbar" aria-label="File tree actions" className="flex items-center gap-0.5 h-8 pl-1.5 mb-1 shrink-0">
+    <ResizableAside part={{ shown }} panel={PANELS.filesTree} aria-label="File tree" className="flex flex-col px-2 pt-1.5 pb-3 bg-panel border-r border-line box-border min-h-0">
+      <div role="toolbar" aria-label="File tree actions" className="flex items-center gap-0.5 h-8 touch:h-11 pl-1.5 mb-1 shrink-0">
         <SectionLabel as="h2" className="flex-1">
           Files
         </SectionLabel>
@@ -150,15 +189,33 @@ export function TreePanel({ trees, scoped, onSearch, searchHint }: { trees: Proj
           </span>
         )}
         <IconButton icon="locate" aria-label="Reveal active file" title="Reveal active file" disabled={!activeTab} onClick={() => activeTab && revealTab(activeTab)} />
-        <IconButton icon="expand-all" aria-label="Expand loaded folders" title="Expand loaded folders" disabled={!openRoots.length} onClick={all((r) => s.expandLoaded(r))} />
-        <Menu
-          label="Expand to depth"
-          align="end"
-          triggerClassName="w-5 h-7 flex items-center justify-center rounded-sm border-0 bg-transparent text-ink-3 cursor-pointer hover:bg-raised hover:text-ink"
-          trigger={<Icon name="chevron-down" size={12} />}
-          items={DEPTHS.map((d) => ({ id: `depth-${d}`, label: `Expand to depth ${d}`, onSelect: all((r) => void s.expandToDepth(r, d)) }))}
-        />
-        <IconButton icon="collapse-all" aria-label="Collapse all folders" title="Collapse all folders" disabled={!openRoots.length} onClick={all((r) => s.collapseAll(r))} />
+        {handheld ? (
+          // Finger-sized buttons for all of them do not fit the panel.
+          <Menu
+            label="Expand and collapse folders"
+            align="end"
+            portal
+            triggerClassName="w-7 h-7 px-0 flex items-center justify-center rounded-sm border-0 bg-transparent text-ink-3 cursor-pointer hover:bg-raised hover:text-ink"
+            trigger={<Icon name="more" size={20} className="text-ink-2" />}
+            items={[
+              { id: 'expand', label: 'Expand loaded folders', disabled: !openRoots.length, onSelect: all((r) => s.expandLoaded(r)) },
+              ...expandMenu,
+              { id: 'collapse', label: 'Collapse all folders', disabled: !openRoots.length, onSelect: all((r) => s.collapseAll(r)) },
+            ]}
+          />
+        ) : (
+          <>
+            <IconButton icon="expand-all" aria-label="Expand loaded folders" title="Expand loaded folders" disabled={!openRoots.length} onClick={all((r) => s.expandLoaded(r))} />
+            <Menu
+              label="Expand to depth"
+              align="end"
+              triggerClassName="w-5 h-7 flex items-center justify-center rounded-sm border-0 bg-transparent text-ink-3 cursor-pointer hover:bg-raised hover:text-ink"
+              trigger={<Icon name="chevron-down" size={12} />}
+              items={expandMenu}
+            />
+            <IconButton icon="collapse-all" aria-label="Collapse all folders" title="Collapse all folders" disabled={!openRoots.length} onClick={all((r) => s.collapseAll(r))} />
+          </>
+        )}
       </div>
       <div ref={scroller} className="flex-1 min-h-0 overflow-auto -mx-2">
         {trees.map((t, i) => {
@@ -169,7 +226,7 @@ export function TreePanel({ trees, scoped, onSearch, searchHint }: { trees: Proj
           const changes = changesByRoot[root];
           const rows = open ? visibleRows(root, s, changes?.ghosts) : [];
           const top = offset;
-          offset += HEADER_H + rows.length * ROW_H + SECTION_GAP;
+          offset += headerH + rows.length * rowH + SECTION_GAP;
           return (
             <ProjectTree
               key={p.id}
@@ -179,21 +236,29 @@ export function TreePanel({ trees, scoped, onSearch, searchHint }: { trees: Proj
               scoped={scoped}
               rows={rows}
               changes={changes}
-              windowStart={view.top - top - HEADER_H}
-              windowEnd={view.top + viewport - top - HEADER_H}
+              windowStart={view.top - top - headerH}
+              windowEnd={view.top + viewport - top - headerH}
+              rowH={rowH}
+              headerH={headerH}
+              handheld={handheld}
+              phone={phone}
+              visible={visible}
+              chosenHere={chosenRoot === root}
+              onChoose={() => setChosenRoot(root)}
               scrollTo={(y) => {
                 const el = scroller.current;
                 if (!el) return;
-                const abs = top + HEADER_H + y;
+                const abs = top + headerH + y;
                 if (abs < el.scrollTop) el.scrollTop = abs;
-                else if (abs + ROW_H > el.scrollTop + el.clientHeight) el.scrollTop = abs + ROW_H - el.clientHeight;
+                else if (abs + rowH > el.scrollTop + el.clientHeight) el.scrollTop = abs + rowH - el.clientHeight;
               }}
             />
           );
         })}
         {trees.length === 0 && <p className="m-0 px-4 py-1 text-[12px] text-ink-3">No projects in this scope.</p>}
       </div>
-      <TreeLegend />
+      {/* A phone keeps the room above the keyboard for the name field. */}
+      {!(phone && s.edit) && <TreeLegend />}
     </ResizableAside>
   );
 }
@@ -220,7 +285,7 @@ function TreeLegend() {
         aria-label="Close the legend"
         title="Close the legend (it won't show again)"
         onClick={close}
-        className="absolute top-1.5 right-1.5 w-5 h-5 p-0 flex items-center justify-center rounded-sm border-0 bg-transparent text-ink-3 cursor-pointer hover:bg-raised hover:text-ink focus-visible:outline focus-visible:outline-1 focus-visible:outline-accent"
+        className="absolute top-1.5 right-1.5 w-5 h-5 touch:top-0 touch:right-0 touch:w-11 touch:h-11 p-0 flex items-center justify-center rounded-sm border-0 bg-transparent text-ink-3 cursor-pointer hover:bg-raised hover:text-ink focus-visible:outline focus-visible:outline-1 focus-visible:outline-accent"
       >
         <Icon name="close" size={12} />
       </button>
@@ -287,6 +352,13 @@ function ProjectTree({
   windowStart,
   windowEnd,
   scrollTo,
+  rowH,
+  headerH,
+  handheld,
+  phone,
+  visible,
+  chosenHere,
+  onChoose,
 }: {
   info: ProjectTreeInfo;
   root: string;
@@ -297,6 +369,15 @@ function ProjectTree({
   windowStart: number;
   windowEnd: number;
   scrollTo: (y: number) => void;
+  rowH: number;
+  headerH: number;
+  /** A finger or a phone's window: no hover, no room for small things. */
+  handheld: boolean;
+  phone: boolean;
+  visible: boolean;
+  /** The row chosen last is in this tree. */
+  chosenHere: boolean;
+  onChoose: () => void;
 }) {
   const s = useFiles();
   const p = info.project;
@@ -333,26 +414,32 @@ function ProjectTree({
   const guideRow = focusRow?.kind === 'dir' && focusRow.expanded ? focusRow : rows.find((x) => x.key === focusRow?.parent);
   const guide = guideRow ? { key: guideRow.contentPath, depth: guideRow.depth } : undefined;
 
-  const first = Math.max(0, Math.floor(windowStart / ROW_H) - OVERSCAN);
-  const last = Math.min(rows.length, Math.ceil(windowEnd / ROW_H) + OVERSCAN);
+  const chosenKey = handheld && chosenHere ? focusRow?.key : undefined;
+
+  const first = Math.max(0, Math.floor(windowStart / rowH) - OVERSCAN);
+  const last = Math.min(rows.length, Math.ceil(windowEnd / rowH) + OVERSCAN);
+  // The name field stays in the DOM however far the tree is scrolled: by touch it keeps what was typed.
+  const draftIndex = rows.findIndex((r) => r.draft);
   const shown = useMemo(() => {
     const idx = new Set<number>();
     for (let i = first; i < last; i++) idx.add(i);
     if (rows.length) idx.add(Math.min(focusIndex, rows.length - 1)); // keep the roving tab stop in the DOM
+    if (draftIndex >= 0) idx.add(draftIndex);
     return [...idx].sort((a, b) => a - b);
-  }, [first, last, focusIndex, rows.length]);
+  }, [first, last, focusIndex, draftIndex, rows.length]);
 
   // Scroll to (and make the tab stop) a revealed file once its folders have loaded.
   const target = s.revealTarget;
   useEffect(() => {
-    if (!target || target.root !== root || !open) return;
+    // Behind the editor of a phone it waits: a hidden tree cannot scroll.
+    if (!target || target.root !== root || !open || !visible) return;
     const i = rows.findIndex((r) => r.key === target.path);
     if (i < 0) return;
     setFocusKey(target.path);
     if (document.activeElement === document.body) wantFocus.current = true;
-    scrollTo(i * ROW_H);
+    scrollTo(i * rowH);
     s.clearRevealTarget(target.nonce);
-  }, [target, root, open, rows, scrollTo, s]);
+  }, [target, root, open, visible, rows, scrollTo, s, rowH]);
 
   useEffect(() => {
     if (!wantFocus.current) return;
@@ -367,7 +454,7 @@ function ProjectTree({
     if (!r) return;
     setFocusKey(r.key);
     wantFocus.current = true;
-    scrollTo(rows.indexOf(r) * ROW_H);
+    scrollTo(rows.indexOf(r) * rowH);
   };
 
   // A deleted folder (git colours) opens from the changes, never from the disk.
@@ -468,7 +555,7 @@ function ProjectTree({
     <section aria-label={`${p.name} files`} className="flex flex-col mb-1">
       <div
         className="flex items-center gap-1 pr-2 pl-1"
-        style={{ height: HEADER_H, boxSizing: 'border-box' }}
+        style={{ height: headerH, boxSizing: 'border-box' }}
         onContextMenu={menu.bind().onContextMenu}
       >
         <button
@@ -477,7 +564,7 @@ function ProjectTree({
           aria-controls={treeId}
           disabled={scoped}
           onClick={() => s.setProjectOpen(p.id, !open)}
-          className="flex-1 min-w-0 h-full flex items-center gap-0.5 border-0 bg-transparent text-ink text-[11px] font-bold uppercase tracking-[0.04em] px-0.5 text-left whitespace-nowrap cursor-pointer disabled:cursor-default"
+          className="flex-1 min-w-0 h-full flex items-center gap-0.5 border-0 bg-transparent text-ink text-[11px] phone:text-[12px] font-bold uppercase tracking-[0.04em] px-0.5 text-left whitespace-nowrap cursor-pointer disabled:cursor-default"
         >
           <Icon name="chevron-right" size={14} className={`shrink-0 text-ink-3 transition-transform duration-100 ${open ? 'rotate-90' : ''}`} />
           <span className="truncate" title={p.name}>
@@ -497,7 +584,7 @@ function ProjectTree({
           title={options.find((o) => o.root === root)?.label}
           value={root}
           onChange={(e) => s.setCheckout(p.id, e.target.value)}
-          className="font-mono h-5 w-24 flex-[0_0_96px] px-1 rounded-sm border border-line-3 bg-card text-ink-2 text-[10.5px]"
+          className="font-mono h-5 touch:h-11 w-24 flex-[0_0_96px] px-1 rounded-sm border border-line-3 bg-card text-ink-2 text-[10.5px]"
         >
           {options.map((o) => (
             <option key={o.root} value={o.root}>
@@ -510,13 +597,20 @@ function ProjectTree({
           Pick an agent's branch here to browse and edit the files in its worktree, as the agent sees them. Pick main to
           come back to your own checkout.
         </OnceTip>
-        {!scoped && (
+        {phone && (
+          <>
+            <IconButton icon="file-plus" aria-label={`New file in ${p.name}`} title="New file" className="-mr-1" onClick={() => newAtRoot('file')} />
+            <IconButton icon="folder-plus" aria-label={`New folder in ${p.name}`} title="New folder" className="-mr-1" onClick={() => newAtRoot('dir')} />
+          </>
+        )}
+        {(!scoped || handheld) && (
           <Menu
             label={`Folder actions for ${p.name}`}
             align="end"
+            portal={handheld}
             className="-ml-1 -mr-1"
             triggerClassName="w-5 h-5 px-0 flex items-center justify-center rounded-sm border-0 bg-transparent text-ink-3 cursor-pointer hover:bg-raised hover:text-ink"
-            trigger={<Icon name="more" size={14} />}
+            trigger={<Icon name="more" size={handheld ? 20 : 14} className={handheld ? 'text-ink-2' : undefined} />}
             items={folderActions}
           />
         )}
@@ -528,7 +622,7 @@ function ProjectTree({
           role="tree"
           aria-label={`${p.name} (${options.find((o) => o.root === root)?.label ?? 'main'})`}
           className="group/tree relative"
-          style={{ height: Math.max(rows.length * ROW_H, s.loading[root]?.[''] || s.errors[root]?.[''] ? ROW_H : 0) }}
+          style={{ height: Math.max(rows.length * rowH, s.loading[root]?.[''] || s.errors[root]?.[''] ? rowH : 0) }}
         >
           {rows.length === 0 && s.loading[root]?.[''] && (
             <div className="px-2 py-1">
@@ -536,14 +630,14 @@ function ProjectTree({
             </div>
           )}
           {rows.length === 0 && s.errors[root]?.[''] && (
-            <div role="alert" className="flex items-center gap-2 px-2 py-1 text-[12px] text-bad">
+            <div role="alert" className="flex items-center gap-2 px-2 py-1 touch:py-0 text-[12px] text-bad">
               <span className="flex-1 min-w-0 truncate" title={s.errors[root]['']}>
                 {s.errors[root]['']}
               </span>
               <button
                 type="button"
                 onClick={() => void s.loadDir(root, '', true)}
-                className="shrink-0 h-5 px-2 rounded-sm border border-line-3 bg-card text-ink-2 text-[11px] cursor-pointer hover:bg-raised hover:text-ink"
+                className="shrink-0 h-5 touch:h-11 touch:px-3 px-2 rounded-sm border border-line-3 bg-card text-ink-2 text-[11px] cursor-pointer hover:bg-raised hover:text-ink"
               >
                 Retry
               </button>
@@ -553,6 +647,8 @@ function ProjectTree({
             const r = rows[i]!;
             const markers = r.kind === 'file' ? info.markers.get(r.path) : undefined;
             const selected = r.key === selectedKey;
+            const chosen = !r.draft && handheld && (selected || r.key === chosenKey);
+            const depth = r.draft && handheld ? Math.min(r.depth, DRAFT_MAX_DEPTH) : r.depth;
             const isCut = !!clip && !r.draft && isUnder(r.contentPath, clip.path);
             // Files: their own status; folders: the strongest status under them (VS Code tints both).
             const change = r.draft ? undefined : r.kind === 'file' ? changes?.byPath.get(r.path)?.status : changes?.dirs.get(r.path);
@@ -574,6 +670,7 @@ function ProjectTree({
                 onClick={() => {
                   if (r.draft) return;
                   setFocusKey(r.key);
+                  onChoose();
                   activate(r, true);
                 }}
                 onDoubleClick={() => {
@@ -583,18 +680,19 @@ function ProjectTree({
                 onContextMenu={(e) => {
                   if (r.draft) return e.preventDefault();
                   setFocusKey(r.key);
+                  onChoose();
                   menu.bind(r).onContextMenu(e);
                 }}
                 onKeyDown={(e) => onKey(e, r, i)}
                 onFocus={() => setFocusKey(r.key)}
-                className={`group/row absolute left-0 right-0 flex items-center pr-2 text-[13px] cursor-pointer outline-none focus-visible:shadow-[inset_0_0_0_1px_var(--color-accent)] ${isCut ? 'opacity-60' : ''} ${
-                  selected || r.draft ? 'bg-selected text-ink' : 'text-ink-2 hover:bg-raised hover:text-ink'
+                className={`group/row absolute left-0 right-0 flex items-center text-[13px] phone:text-[14px] cursor-pointer outline-none focus-visible:shadow-[inset_0_0_0_1px_var(--color-accent)] ${isCut ? 'opacity-60' : ''} ${chosen ? 'pr-0' : 'pr-2'} ${
+                  selected || chosen || r.draft ? 'bg-selected text-ink' : 'text-ink-2 hover:bg-raised hover:text-ink'
                 }`}
-                style={{ top: i * ROW_H, height: ROW_H, paddingLeft: PAD + r.depth * INDENT }}
+                style={{ top: i * rowH, height: rowH, paddingLeft: PAD + depth * INDENT }}
                 title={r.draft ? undefined : fileProblems && !r.error ? `${baseTitle} • ${problemSummary(fileProblems)}` : baseTitle}
               >
                 {/* Indent guides: one line per ancestor level, the focused folder's brighter. */}
-                {Array.from({ length: r.depth }, (_, d) => (
+                {Array.from({ length: depth }, (_, d) => (
                   <span
                     key={d}
                     aria-hidden="true"
@@ -622,7 +720,7 @@ function ProjectTree({
                 {r.draft ? (
                   <>
                     {r.draft === 'rename' && r.label.includes('/') && <span className="ml-1.5 shrink-0 text-ink-3 whitespace-pre">{r.label.slice(0, r.label.lastIndexOf('/') + 1)}</span>}
-                    <NameInput row={r} root={root} onDone={afterEdit} />
+                    <NameInput key={`${s.edit?.mode} ${s.edit?.kind} ${r.path}`} row={r} root={root} onDone={afterEdit} />
                   </>
                 ) : (
                   <span
@@ -647,7 +745,7 @@ function ProjectTree({
                       e.stopPropagation();
                       void s.loadDir(root, r.path, true);
                     }}
-                    className="shrink-0 ml-1 h-4 px-1.5 rounded-sm border border-line-3 bg-card text-ink-2 text-[10.5px] cursor-pointer hover:bg-raised hover:text-ink"
+                    className="shrink-0 ml-1 h-4 touch:h-11 touch:px-3 px-1.5 rounded-sm border border-line-3 bg-card text-ink-2 text-[10.5px] cursor-pointer hover:bg-raised hover:text-ink"
                   >
                     Retry
                   </button>
@@ -665,6 +763,26 @@ function ProjectTree({
                   <span aria-hidden="true" className={`shrink-0 w-3 ml-1.5 text-center font-mono text-[11px] font-semibold ${STATUS_TEXT[change]}`}>
                     {STATUS_LETTER[change]}
                   </span>
+                )}
+                {/* The right-click menu for a finger: a long press opens it on any row, but nothing shows that. */}
+                {chosen && (
+                  <IconButton
+                    icon="more"
+                    iconSize={20}
+                    className="text-ink!"
+                    tabIndex={-1}
+                    aria-label={`Actions for ${r.label}`}
+                    aria-haspopup="menu"
+                    aria-expanded={menu.open && menu.target?.key === r.key}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setFocusKey(r.key);
+                      onChoose();
+                      menu.openFrom(e.currentTarget, r);
+                    }}
+                    onDoubleClick={(e) => e.stopPropagation()}
+                    onKeyDown={(e) => e.stopPropagation()}
+                  />
                 )}
               </div>
             );

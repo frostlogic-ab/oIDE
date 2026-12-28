@@ -181,6 +181,8 @@ interface FilesState {
   diffLayout: DiffLayout;
   /** Projects whose agent-touched folders were auto-expanded once. */
   revealed: Record<string, boolean>;
+  /** Counts every opened file, the one that is open already too: a phone then shows the editor. */
+  opened: number;
   /** Recently opened files, most recent first (quick open ranks them first). */
   recent: RecentFile[];
   /** Waiting to be opened by the Files screen. */
@@ -286,6 +288,7 @@ export const useFiles = create<FilesState>()((set, get) => ({
   diffView: {},
   diffLayout: loadDiffLayout(),
   revealed: {},
+  opened: 0,
   recent: loadRecent(),
   pending: undefined,
   outside: [],
@@ -339,6 +342,7 @@ export const useFiles = create<FilesState>()((set, get) => ({
     const preview = opts?.preview === true;
     const recent = [{ root, path }, ...get().recent.filter((r) => r.root !== root || r.path !== path)].slice(0, RECENT_MAX);
     saveRecent(recent);
+    set({ opened: get().opened + 1 });
     const current = get().tabs;
     const existing = current.find((t) => t.id === id);
     if (existing) {
@@ -363,7 +367,7 @@ export const useFiles = create<FilesState>()((set, get) => ({
   openExternal: (root, path) => {
     const id = tabId(root, path);
     const tabs = get().tabs.some((t) => t.id === id) ? get().tabs : [...get().tabs, { id, projectId: '', root, path, external: true as const }];
-    set({ tabs, active: id });
+    set({ tabs, active: id, opened: get().opened + 1 });
   },
   closeTab: (id) => get().closeTabs([id]),
   closeTabs: (ids) => {

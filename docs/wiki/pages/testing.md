@@ -379,6 +379,8 @@ the card matches every spec.
   for every phone spec are in `e2e/phone.ts`; its screenshots in `test-results/phone/` are gone at the next Playwright run.
 - `phone-sheets.spec.ts` ([phone](phone.md#side-panels-are-sheets)): the same setup; the Marketplace's details as a sheet, what
   Close, Esc and the browser's Back do to it and to the history, a turned phone, and the panel at 1280px with a mouse.
+- `phone-files.spec.ts` ([screen-files](screen-files.md#on-a-phone)): two projects, by tapping only: New file, Rename with the keyboard
+  closed in between, Delete, Discard changes, Back with the tree's place, search and replace, tabs, activity, the terminal.
 - `phone-marketplace.spec.ts` ([screen-marketplace](screen-marketplace.md#on-a-phone)): the same setup, with the Marketplace's commands
   answered by the mock library (`mockMarketplace(page)` in `e2e/marketplace-mock.ts`): no registry and no MCP server is needed.
 - `phone-source-control.spec.ts` ([screen-source-control](screen-source-control.md#on-a-phone)): two projects with an agent's worktree
