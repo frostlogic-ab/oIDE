@@ -14,7 +14,7 @@ import type {
   Settings,
   Technique,
 } from '@oide/protocol';
-import type { ExtensionInstructions, ExtensionToolRef, GateCheck } from './args.js';
+import type { ExtensionInstructions, ExtensionToolRef, GateCheck, SshAgentRef } from './args.js';
 import type { ArtifactResolver, DesignRulesRef } from './messages.js';
 
 /**
@@ -97,6 +97,11 @@ export interface SettingsProvider {
    * custom MCP servers (from oIDE's keychain store). Never Claude credentials; never written to disk.
    */
   extraEnv?(spec: AgentSpec, agentId: string): Record<string, string> | Promise<Record<string, string>>;
+  /**
+   * The agent's own SSH agent for keys in the Vault, asked at every launch; `cwd` is its folder. Undefined without a
+   * Vault. Never asked for the orchestrator, a reviewer, or a board's planning or triage agent.
+   */
+  sshAgent?(spec: AgentSpec, agentId: string, cwd: string): Promise<SshAgentRef | undefined>;
   customModel?(id: string): CustomModel | undefined | Promise<CustomModel | undefined>;
   /**
    * CLAUDE_CONFIG_DIR of a Claude Code account (ADR 0021), created if missing; undefined when the

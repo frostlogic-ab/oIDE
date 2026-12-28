@@ -4,10 +4,11 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { FAKE_CLAUDE, launchApp, type LaunchedApp } from './app';
+import { giveAccess, invoker, makeRepo } from './vault-setup';
 
 /**
  * The Vault on the desktop (wiki screen-vault.md), with the keyboard alone: made, its code saved, locked by a restart,
- * unlocked, locked by hand and recovered with the code. Then entries of each kind: added and opened. On a phone: phone-vault.spec.ts.
+ * unlocked, locked by hand and recovered with the code. Then entries of each kind: added, opened, edited, replaced, shown, copied and removed. On a phone: phone-vault.spec.ts.
  */
 
 const PASSPHRASE = 'four quiet random words';
@@ -17,19 +18,21 @@ const OUT = resolve(import.meta.dirname, '../test-results/vault');
 let ctx: LaunchedApp;
 let userData: string;
 let code: string;
+let project: { dir: string; repo: string };
 
 test.describe.configure({ mode: 'serial', timeout: 120_000 });
 const start = async () => {
-  ctx = await launchApp({ OIDE_VAULT_PREVIEW: '1', OIDE_CLAUDE_PATH: FAKE_CLAUDE }, { userData });
+  ctx = await launchApp({ OIDE_VAULT_PREVIEW: '1', OIDE_CLAUDE_PATH: FAKE_CLAUDE, OIDE_E2E_TRUST: 'trust', OIDE_E2E_OPEN_PATHS: project.repo }, { userData });
   await ctx.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setContentSize(1280, 800));
 };
 test.beforeAll(async () => {
+  project = makeRepo();
   userData = mkdtempSync(join(tmpdir(), 'oide-e2e-vault-'));
   await start();
 });
 test.afterAll(async () => {
   await ctx?.close();
-  await rm(userData, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
+  for (const dir of [userData, project.dir]) await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
 });
 
 const page = (): Page => ctx.page;
@@ -300,5 +303,117 @@ test('makes an SSH key and copies its public half; each entry opens', async () =
   await shot('21-paste-an-ssh-key');
   await tabTo('Cancel', 'button', paste);
   await page().keyboard.press('Enter');
+  expect(ctx.consoleErrors).toEqual([]);
+});
+
+/** Opens an entry from its row. */
+const openEntry = async (name: string) => {
+  await row(name).focus();
+  await page().keyboard.press('Enter');
+  await expect(panel(name)).toBeVisible();
+};
+/** Gives a wrong passphrase first, then the right one. */
+const givePassphrase = async (shotName?: string) => {
+  await expect(page().getByLabel('Passphrase', { exact: true })).toBeFocused();
+  if (shotName) await shot(shotName);
+  await page().keyboard.type('not the passphrase');
+  await page().keyboard.press('Enter');
+  await expectError('Passphrase', 'That is not the passphrase. Try again.');
+  await page().keyboard.type(NEXT);
+  await page().keyboard.press('Enter');
+};
+
+test('edits an entry: a note as it is, a new address only with the passphrase', async () => {
+  const { id: projectId } = (await invoker(page())('projects.open', { path: project.repo })) as { id: string };
+  await giveAccess(page(), { entry: 'GitHub deploy key', projectId, passphrase: NEXT });
+  await expect(row('GitHub deploy key')).toContainText('oide and 1 agent');
+  await openEntry('GitHub deploy key');
+  await tabTo('Edit', 'button', panel('GitHub deploy key'));
+  await page().keyboard.press('Enter');
+  let form = panel('Edit GitHub deploy key');
+  await expect(form.getByLabel('Name', { exact: true })).toBeFocused();
+  await page().keyboard.press('Tab');
+  await page().keyboard.press('Control+a');
+  await page().keyboard.type('Pushes to our GitHub repositories.');
+  await expect(form.getByLabel('Passphrase')).toHaveCount(0);
+  await tabTo('Save', 'button', form);
+  await page().keyboard.press('Enter');
+  await expect(panel('GitHub deploy key').getByText('Saved.')).toBeFocused();
+  await expect(panel('GitHub deploy key').getByText('Pushes to our GitHub repositories.')).toBeVisible();
+
+  await tabTo('Edit', 'button', panel('GitHub deploy key'));
+  await page().keyboard.press('Enter');
+  form = panel('Edit GitHub deploy key');
+  await typeIn(form, 'Only these addresses', 'ssh.github.com');
+  await page().keyboard.press('Enter');
+  await expect(form.getByText('oide and 1 agent already have access. They can also use the key for ssh.github.com once you save.')).toBeVisible();
+  await shot('22-edit');
+  await page().keyboard.press('Enter');
+  await expectError('Passphrase', 'Enter the passphrase.');
+  await givePassphrase();
+  await expect(panel('GitHub deploy key').getByText('Saved.')).toBeFocused();
+  await expect(row('GitHub deploy key')).toContainText('SSH key · only github.com, ssh.github.com');
+});
+
+test('replaces a token, and an SSH key with one oIDE makes', async () => {
+  const before = await panel('GitHub deploy key').getByTestId('vault-public-key').innerText();
+  await tabTo('Replace value…', 'button', panel('GitHub deploy key'));
+  await page().keyboard.press('Enter');
+  await expect(dialog('Replace GitHub deploy key').getByRole('radio', { name: 'Generate a new key' })).toBeFocused();
+  await shot('23-replace-an-ssh-key');
+  await tabTo('Replace', 'button', dialog('Replace GitHub deploy key'));
+  await page().keyboard.press('Enter');
+  await expect(panel('GitHub deploy key').getByText('New key made. Copy its public half to the server.')).toBeFocused();
+  await expect(panel('GitHub deploy key').getByTestId('vault-public-key')).toHaveText(/^ssh-ed25519 /);
+  await expect(panel('GitHub deploy key').getByTestId('vault-public-key')).not.toHaveText(before);
+  await expect(row('GitHub deploy key')).toContainText('oide and 1 agent');
+  await shot('24-new-key-made');
+
+  await openEntry('Sentry token');
+  await tabTo('Replace value…', 'button', panel('Sentry token'));
+  await page().keyboard.press('Enter');
+  await expect(dialog('Replace Sentry token').getByLabel('New value')).toBeFocused();
+  await shot('25-replace');
+  await page().keyboard.type(`${MARKER}-2`);
+  await page().keyboard.press('Enter');
+  await expect(panel('Sentry token').getByText('Replaced. Access stays as it was.')).toBeFocused();
+  await expectNoMarker();
+});
+
+test('shows a value until the window loses the focus, and copies it', async () => {
+  const entry = panel('Sentry token');
+  await tabTo('Show…', 'button', entry);
+  await page().keyboard.press('Enter');
+  await expect(dialog('Show Sentry token?').getByText('This is written to the log.')).toBeVisible();
+  await givePassphrase('26-show');
+  await expect(entry.getByText(`${MARKER}-2`, { exact: true })).toBeVisible();
+  await expect(entry.getByRole('button', { name: 'Hide' })).toBeFocused();
+  await shot('27-shown');
+  await page().evaluate(() => window.dispatchEvent(new Event('blur')));
+  await expect(entry.getByRole('img', { name: 'Hidden' })).toBeVisible();
+  await expectNoMarker();
+
+  await tabTo('Copy…', 'button', entry);
+  await page().keyboard.press('Enter');
+  await givePassphrase('28-copy');
+  await expect(page().getByText('Copied. It is cleared from the clipboard after 60 seconds.')).toBeVisible();
+  expect(await ctx.app.evaluate(({ clipboard }) => clipboard.readText())).toBe(`${MARKER}-2`);
+  await expectNoMarker();
+});
+
+test('removes an entry, and says who loses access', async () => {
+  await openEntry('GitHub deploy key');
+  await tabTo('Remove…', 'button', panel('GitHub deploy key'));
+  await page().keyboard.press('Enter');
+  const ask = dialog('Remove GitHub deploy key?');
+  await expect(ask.getByText('oide and 1 agent lose access at once. The log is kept.')).toBeVisible();
+  await expect(ask.getByRole('button', { name: 'Cancel' })).toBeFocused();
+  await shot('29-remove');
+  await tabTo('Remove entry', 'button', ask);
+  await page().keyboard.press('Enter');
+  await expect(page().getByTestId('vault-panel')).toHaveCount(0);
+  await expect(list().getByRole('listitem')).toHaveCount(3);
+  await expect(row('GitHub deploy key')).toHaveCount(0);
+  await expect(page().getByRole('button', { name: 'Add entry' })).toBeFocused();
   expect(ctx.consoleErrors).toEqual([]);
 });

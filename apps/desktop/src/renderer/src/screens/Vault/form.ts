@@ -24,6 +24,8 @@ function problemOf(err: unknown, secret: VaultFieldName | 'form'): Problem {
   }
 }
 
+export const noPassphrase = (passphrase: string): Problem | undefined => (passphrase ? undefined : { at: 'passphrase', text: 'Enter the passphrase.' });
+
 /** The rules for a passphrase that is being chosen. Main checks the length again. */
 export function newPassphraseProblem(passphrase: string, again: string): Problem | undefined {
   if (passphrase.length > VAULT_PASSPHRASE_LIMITS.max) return { at: 'passphrase', text: `Use at most ${VAULT_PASSPHRASE_LIMITS.max} characters.` };

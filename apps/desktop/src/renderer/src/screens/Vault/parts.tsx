@@ -1,16 +1,30 @@
 import { useId, type ReactNode, type Ref } from 'react';
-import type { VaultEntryKind } from '@oide/protocol';
+import type { VaultEntryKind, VaultEntrySummary } from '@oide/protocol';
 import { Button, EmptyState, Icon, type IconName } from '@oide/ui';
 import { copyText } from '../Focus/actions';
 import { MAIN_MIN_CLASS } from '../../lib/panels';
 
-/** `secret`: what the entry keeps hidden. */
-export const KINDS: Record<VaultEntryKind, { icon: IconName; name: string; secret: string }> = {
-  token: { icon: 'asterisk', name: 'Token', secret: 'Value' },
-  login: { icon: 'person', name: 'Login', secret: 'User name and password' },
-  'ssh-key': { icon: 'key', name: 'SSH key', secret: 'Private key' },
-  file: { icon: 'file', name: 'File', secret: 'Text' },
+/** `secret`: what the entry keeps hidden. `noun`: what the person calls it in a sentence. */
+export const KINDS: Record<VaultEntryKind, { icon: IconName; name: string; secret: string; noun: string }> = {
+  token: { icon: 'asterisk', name: 'Token', secret: 'Value', noun: 'token' },
+  login: { icon: 'person', name: 'Login', secret: 'User name and password', noun: 'login' },
+  'ssh-key': { icon: 'key', name: 'SSH key', secret: 'Private key', noun: 'key' },
+  file: { icon: 'file', name: 'File', secret: 'Text', noun: 'file' },
 };
+
+/** Where the credential was given out, as far as its hosts and commands say. */
+function atProvider({ hosts, commands }: VaultEntrySummary): string {
+  const all = [...hosts, ...commands];
+  if (all.every((p) => /(^|\.)github\.com(:\d+)?$/.test(p))) return 'on GitHub';
+  if (all.every((p) => /^npm /.test(p))) return 'at npm';
+  return all.length === 1 && hosts.length === 1 ? `at ${hosts[0]}` : 'at its provider';
+}
+
+/** What ends the credential itself, which the Vault cannot: "Revoke it at npm too". */
+export function endItToo(entry: VaultEntrySummary): string {
+  const how = entry.kind === 'login' ? 'Change the password' : entry.kind === 'ssh-key' ? 'Delete it' : 'Revoke it';
+  return `${how} ${atProvider(entry)} too`;
+}
 
 /** The words that say the state. They take the focus when what had it is gone, so a screen reader says what changed. */
 export function StateText({ children, className, ref }: { children: ReactNode; className?: string; ref: Ref<HTMLElement> }) {

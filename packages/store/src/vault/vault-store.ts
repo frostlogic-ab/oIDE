@@ -179,15 +179,19 @@ export class VaultStore {
     const key = this.requireKey();
     return this.d.transaction(() => {
       const old = this.readEntry(id);
+      const hosts = patch.hosts ?? old.hosts;
+      const hostKeys = old.kind === 'ssh-key' ? (patch.hostKeys ?? old.hostKeys).filter((k) => hosts.includes(k.host)) : [];
       const entry = parseEntry({
         kind: old.kind,
         name: patch.name ?? old.name,
         note: patch.note ?? old.note,
-        hosts: patch.hosts ?? old.hosts,
+        hosts,
         commands: patch.commands ?? old.commands,
         secret: patch.secret ?? old.secret,
+        ...(old.kind === 'ssh-key' ? { hostKeys } : {}),
       });
-      const at = this.now();
+      // Host keys alone are oIDE's doing: the person did not change the entry.
+      const at = Object.keys(patch).some((k) => k !== 'hostKeys') ? this.now() : old.updatedAt;
       this.d.db.prepare('UPDATE vault_entries SET data = ? WHERE id = ?').run(sealJson(key, { table: 'vault_entries', id }, { createdAt: old.createdAt, updatedAt: at, entry } satisfies StoredVaultEntry), id);
       return summaryOf({ ...entry, id, createdAt: old.createdAt, updatedAt: at });
     });

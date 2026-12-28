@@ -29,6 +29,8 @@ export interface Platform {
   pickSavePath?(o: { title: string; defaultName: string; filters: Array<{ name: string; extensions: string[] }> }): Promise<string | null>;
   /** Put a PNG on the system clipboard (artifacts.export › Copy as image). None in web mode. */
   copyImage?(png: Buffer): Promise<void>;
+  /** The system clipboard, also while no window has the focus (services/vault/clipboard.ts). None in web mode. */
+  clipboard?: { readText(): Promise<string>; clear(): void };
   /** Native file picker; null when cancelled. */
   pickFile(title: string | undefined, filters: Array<{ name: string; extensions: string[] }>): Promise<string | null>;
   /** Native multi-file picker (Attach file, Files › Open file…); [] when cancelled. Without it, `pickFile` picks one. */
