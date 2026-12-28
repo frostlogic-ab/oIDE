@@ -235,7 +235,8 @@ test('Copy and Paste use the clipboard on a localhost page', async () => {
 });
 
 test('the last line stays in view with the keyboard open and when the phone turns', async () => {
-  await run('clear; for i in $(seq 1 80); do echo line-$i; done; echo the-end');
+  // A short prompt: turned, the terminal has three rows.
+  await run('PS1="$ "; clear; for i in $(seq 1 80); do echo line-$i; done; echo the-end');
   for (const size of [KEYBOARD, LANDSCAPE, PHONE, KEYBOARD]) {
     await page.setViewportSize(size);
     await shows(/the-end/);
