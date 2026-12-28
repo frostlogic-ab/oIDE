@@ -25,8 +25,11 @@ security (trust and bypass rules; `security.md` once written), [architecture.md]
 - Functions accept `Repo = string | Git`.
 - `stream(args, { onStdout, signal, okExitCodes, cwd, env })` spawns the same hardened git (same
   binary, env, config overrides and diff flags) and streams stdout without a size cap; aborting the
-  signal kills the process tree (`taskkill /T` on Windows, where `git.exe` is a launcher). Used by
-  Files › Search (`git grep -l`, see [screen-files](screen-files.md#search)).
+  signal ends git and everything it started (`taskkill /T` on Windows, where `git.exe` is a launcher; elsewhere
+  git leads its own process group, which gets SIGTERM, then SIGKILL after 3 s). Once an aborted git has ended,
+  oIDE waits at most 1 s more for pipes a helper still holds. Used by `cloneRepo` (its `git-remote-http` would
+  otherwise keep a cancelled clone waiting for the server) and Files › Search (`git grep -l`, see
+  [screen-files](screen-files.md#search)).
 - `runShellCommand(cwd, command, { onOutput, signal, timeoutMs })` runs a user command line (the
   `.oide/setup` command) through the platform shell explicitly (`cmd.exe /d /s /c`, `/bin/sh -c`).
   **The caller checks workspace trust**; untrusted projects must not reach it.
