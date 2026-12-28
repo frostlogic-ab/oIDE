@@ -49,6 +49,19 @@ long location path truncates with an ellipsis instead of pushing Folder name out
 Repository placeholder stays short (`https://github.com/owner/repo.git or owner/repo`); the hint names
 the SSH form.
 
+## On a phone
+
+Under 700px ([phone](phone.md)) and by touch; at 1280px with a mouse nothing differs. The folder picker and the trust question
+that follow are web mode's own ([web-mode](web-mode.md#dialogs-on-a-phone)).
+
+- **One column** for all three tabs: Folder name stands under Location, and the location wraps instead of ending in an ellipsis.
+- **The buttons stay in view** at the bottom of the dialog while the form scrolls, with a clone's progress above them (`Footer`,
+  `above`). They are in the form, not in `Dialog`'s `footer`, because the desktop look keeps them there. Fields and messages have
+  a scroll margin, so none stops behind them; an error, or Initialize git, is scrolled into view when it comes.
+- **Your GitHub repositories** are finger-sized rows with the description under the name; the list takes up to 40% of the window.
+- **No field takes the focus by touch**: the keyboard would cover the repositories. Addresses and names are not capitalized or
+  corrected by the phone's keyboard.
+
 ## Rules (security)
 
 - **SEC-08 extended.** `projects.initFolder` takes only a path picked this session (or a known
@@ -86,4 +99,6 @@ the four commands ([telemetry](telemetry.md)). Never a path, URL, host or name.
 `main/services/projects.test.ts` (without git, and after it was installed), `packages/git/test/clone.test.ts` (progress parser, failure kinds, a real local clone, `parseRepoList`),
 `test/integration/new-project.test.ts` (the commands through the IPC router: picked locations, identity,
 `.gitignore`, cleanup, trust, refused URLs, the GitHub list), `components/NewProjectDialog.test.tsx`
-(the dialog), and the telemetry observer tests.
+(the dialog), and the telemetry observer tests. On a phone: `e2e/phone-dialogs.spec.ts` (built web server, 390 and 360px, touch,
+and 420px high for the keyboard): a folder three levels deep opened and trusted, a repository picked and cloned, a clone cancelled,
+a repository created.

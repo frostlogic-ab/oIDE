@@ -100,7 +100,7 @@ export function WhatsNew() {
         </>
       }
     >
-      <div className="oide-whats-new max-h-[min(60vh,520px)] overflow-auto -mx-1 px-1" data-testid="whats-new" onClick={onClick}>
+      <div className="oide-whats-new max-h-[min(60vh,520px)] phone:max-h-none overflow-auto phone:overflow-visible -mx-1 px-1" data-testid="whats-new" onClick={onClick}>
         {html.map((r) => (
           <section key={r.version} aria-label={`Version ${r.version}`}>
             {!single && (

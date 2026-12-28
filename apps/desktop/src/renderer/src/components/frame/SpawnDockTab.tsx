@@ -51,7 +51,7 @@ export function SpawnDockTab() {
           <Icon name="close" size={12} />
         </button>
       </div>
-      <OnceTip id="spawn.minimized" anchorRef={tabRef} placement="top" title="Your draft is parked here">
+      <OnceTip id="spawn.minimized" byTouch="The Spawn dialog is minimized to this tab. Tap it to pick up your draft where you left off; × discards the draft." anchorRef={tabRef} placement="top" title="Your draft is parked here">
         The Spawn dialog is minimized to this tab. Click it to pick up your draft where you left off; ×
         discards the draft.
       </OnceTip>

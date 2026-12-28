@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { cloneUrlProblem, folderNameProblem, normalizeCloneInput, repoNameFromUrl, type CloneProgress, type GithubRepo, type Project } from '@oide/protocol';
-import { Badge, Button, Checkbox, Dialog, Icon, Spinner, Tabs, TextField, cn, tabPanelProps } from '@oide/ui';
+import { Badge, Button, Checkbox, Dialog, Icon, Spinner, Tabs, TextField, cn, isTouch, tabPanelProps } from '@oide/ui';
 import { ipcErrorCode, ipcErrorMessage, oide } from '../lib/bridge';
 import { recheckPrAvailability } from '../stores/prAvailability';
 import { useProjects } from '../stores/projects';
@@ -48,9 +48,9 @@ export function NewProjectDialog() {
           onChange={(t) => useNewProject.getState().setTab(t)}
           label="How to start the project"
           idPrefix={ID}
-          className="mt-2 px-5 gap-5 border-b border-line"
+          className="mt-2 px-5 gap-5 phone:px-3 phone:gap-0 phone:justify-between border-b border-line"
         />
-        <div {...tabPanelProps(ID, tab)} className="px-5 pt-5 pb-5 outline-none">
+        <div {...tabPanelProps(ID, tab)} className="px-5 pt-5 pb-5 phone:pt-4 phone:pb-0 outline-none phone:[&_input]:scroll-mb-28">
           {tab === 'open' && <OpenFolder busy={busy} setBusy={setBusy} onDone={(p) => done(p, 'Opened')} onCancel={hide} />}
           {tab === 'clone' && <CloneRepo busy={busy} setBusy={setBusy} onDone={(p) => done(p, 'Cloned')} onCancel={hide} />}
           {tab === 'create' && <CreateRepo busy={busy} setBusy={setBusy} onDone={(p) => done(p, 'Created')} onCancel={hide} />}
@@ -67,14 +67,26 @@ interface PaneProps {
   onCancel: () => void;
 }
 
-function Footer({ children }: { children: ReactNode }) {
-  return <div className="flex items-center justify-end gap-2 pt-4 mt-4 border-t border-line">{children}</div>;
+/**
+ * The pane's last lines: what runs (progress) and its buttons. On a phone they stay in view at the bottom of the
+ * dialog while the form scrolls, over the edges of the pane (its `px-5`).
+ */
+function Footer({ children, above }: { children: ReactNode; above?: ReactNode }) {
+  return (
+    <div className="flex flex-col gap-3.5 phone:gap-2.5 phone:sticky phone:bottom-0 phone:z-10 phone:-mx-5 phone:px-5 phone:py-2.5 phone:border-t phone:border-line phone:bg-card">
+      {above}
+      <div className="flex items-center justify-end gap-2 pt-4 mt-4 border-t border-line phone:flex-wrap phone:pt-0 phone:mt-0 phone:border-t-0">{children}</div>
+    </div>
+  );
 }
+
+/** A line that comes at the end of a form is scrolled into view: in a short window the form may stand elsewhere. */
+const show = (el: HTMLElement | null) => el?.scrollIntoView?.({ block: 'nearest' });
 
 function ErrorLine({ children }: { children?: string }) {
   if (!children) return null;
   return (
-    <div role="alert" className="flex items-start gap-2 px-3 py-2.5 rounded-lg border border-bad-line bg-bad-bg text-[12.5px] text-ink-2 leading-[1.45]">
+    <div ref={show} role="alert" className="flex items-start gap-2 phone:scroll-mb-28 px-3 py-2.5 rounded-lg border border-bad-line bg-bad-bg text-[12.5px] text-ink-2 leading-[1.45]">
       <Icon name="alert-circle" className="text-bad shrink-0 mt-px" />
       <span className="min-w-0 break-words">{children}</span>
     </div>
@@ -89,7 +101,7 @@ function GitMissing() {
   const download = () =>
     void oide.invoke('shell.openExternal', { url: GIT_DOWNLOAD_URL }).catch((err: unknown) => toast(`Could not open ${GIT_DOWNLOAD_URL}: ${ipcErrorMessage(err)}`, 'error'));
   return (
-    <div role="alert" className="flex items-start gap-2 p-3.5 rounded-[10px] border border-warn-line bg-warn-bg text-[12.5px] text-ink-2 leading-[1.45]">
+    <div ref={show} role="alert" className="flex items-start gap-2 phone:scroll-mb-28 p-3.5 rounded-[10px] border border-warn-line bg-warn-bg text-[12.5px] text-ink-2 leading-[1.45]">
       <Icon name="warning" className="text-warn shrink-0 mt-px" />
       <span className="min-w-0">
         <span className="text-ink">oIDE needs git, and it is not installed on this computer.</span>{' '}
@@ -160,7 +172,7 @@ function OpenFolder({ busy, setBusy, onDone, onCancel }: PaneProps) {
         Choose a folder on this computer. A git repository opens as it is; a folder without git can be initialized here, so agents can branch from it.
       </p>
       {notRepo && (
-        <div className="flex flex-col gap-3 p-3.5 rounded-[10px] border border-warn-line bg-warn-bg">
+        <div ref={show} className="flex flex-col gap-3 phone:scroll-mb-28 p-3.5 rounded-[10px] border border-warn-line bg-warn-bg">
           <div className="flex items-start gap-2 text-[12.5px] text-ink-2 leading-[1.45]">
             <Icon name="warning" className="text-warn shrink-0 mt-px" />
             <span className="min-w-0">
@@ -230,12 +242,12 @@ function LocationField({ parent, onChoose, disabled }: { parent: string; onChoos
         <span
           aria-labelledby={`${ID}-location`}
           className={cn(
-            'flex-1 min-w-0 h-[34px] px-2.5 flex items-center rounded-md border border-line-3 bg-chrome font-mono text-[12.5px]',
+            'flex-1 min-w-0 h-[34px] touch:h-11 phone:h-auto! phone:min-h-[34px] phone:py-1.5 px-2.5 flex items-center rounded-md border border-line-3 bg-chrome font-mono text-[12.5px]',
             parent ? 'text-ink-2' : 'text-ink-3',
           )}
           title={parent || undefined}
         >
-          <span className="min-w-0 truncate">{parent || 'No folder chosen'}</span>
+          <span className="min-w-0 truncate phone:whitespace-normal phone:wrap-anywhere">{parent || 'No folder chosen'}</span>
         </span>
         <Button size={32} icon="folder" onClick={onChoose} disabled={disabled} className="h-[34px] shrink-0">
           Choose…
@@ -323,7 +335,11 @@ function CloneRepo({ busy, setBusy, onDone, onCancel }: PaneProps) {
         ref={urlRef}
         label="Repository"
         mono
-        autoFocus
+        // By touch the focus would open the keyboard over the repositories below.
+        autoFocus={!isTouch()}
+        inputMode="url"
+        autoCapitalize="none"
+        autoCorrect="off"
         value={input}
         disabled={busy}
         onChange={(e) => {
@@ -342,10 +358,12 @@ function CloneRepo({ busy, setBusy, onDone, onCancel }: PaneProps) {
         autoComplete="off"
       />
       <GithubRepos onPick={pickRepo} disabled={busy} selected={source === 'github' ? url : undefined} />
-      <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,180px)] items-start gap-3">
+      <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,180px)] phone:grid-cols-1 items-start gap-3 phone:gap-3.5">
         <LocationField parent={parent} onChoose={() => void choose()} disabled={busy} />
         <TextField
           label="Folder name"
+          autoCapitalize="none"
+          autoCorrect="off"
           containerClassName="min-w-0"
           mono
           value={finalName}
@@ -364,10 +382,9 @@ function CloneRepo({ busy, setBusy, onDone, onCancel }: PaneProps) {
           Clones into <span className="font-mono text-ink-2 break-all">{joinPath(parent, finalName)}</span>. You will be asked whether to trust it.
         </span>
       )}
-      {busy && progress && <ProgressBar progress={progress} />}
       {gitMissing && <GitMissing />}
       <ErrorLine>{error}</ErrorLine>
-      <Footer>
+      <Footer above={busy && progress && <ProgressBar progress={progress} />}>
         {busy ? (
           <Button variant="secondary" size={32} icon="stop" onClick={() => void oide.invoke('projects.cancelClone', undefined).catch(() => {})}>
             Cancel clone
@@ -448,7 +465,7 @@ function GithubRepos({ onPick, disabled, selected }: { onPick: (r: GithubRepo) =
     <fieldset className="m-0 p-0 border-0 flex flex-col gap-2.5 min-w-0">
       <legend className="text-[12px] font-semibold text-ink-2 mb-2.5 p-0">Or pick one of your GitHub repositories</legend>
       <TextField label="Filter your repositories" hideLabel size={34} placeholder={`Filter ${state.repos.length} repositories`} value={filter} onChange={(e) => setFilter(e.target.value)} disabled={disabled} />
-      <ul className="m-0 list-none flex flex-col gap-px max-h-[188px] overflow-y-auto overflow-x-hidden rounded-lg border border-line-2 bg-chrome p-1.5">
+      <ul className="m-0 list-none flex flex-col gap-px max-h-[188px] phone:max-h-[calc(var(--app-height)*0.4)] overflow-y-auto overflow-x-hidden rounded-lg border border-line-2 bg-chrome p-1.5">
         {shown.length === 0 && <li className="px-2.5 py-2 text-[12px] text-ink-3">{state.repos.length ? 'No repository matches.' : 'No repositories on this account.'}</li>}
         {shown.map((r) => (
           <li key={r.nameWithOwner}>
@@ -458,13 +475,13 @@ function GithubRepos({ onPick, disabled, selected }: { onPick: (r: GithubRepo) =
               aria-pressed={selected === r.cloneUrl}
               onClick={() => onPick(r)}
               className={cn(
-                'w-full min-w-0 flex items-center gap-2.5 px-2.5 py-[7px] rounded-md border-0 text-left text-[12.5px]',
+                'w-full min-w-0 flex items-center gap-2.5 phone:flex-wrap phone:gap-y-0.5 px-2.5 py-[7px] touch:min-h-11 rounded-md border-0 text-left text-[12.5px]',
                 selected === r.cloneUrl ? 'bg-selected text-ink' : 'bg-transparent text-ink-2 hover:bg-raised',
               )}
             >
-              <span className="font-mono shrink-0 max-w-[60%] truncate">{r.nameWithOwner}</span>
+              <span className="font-mono shrink-0 max-w-[60%] truncate phone:shrink phone:max-w-full phone:whitespace-normal phone:wrap-anywhere">{r.nameWithOwner}</span>
               {r.isPrivate && <Badge>Private</Badge>}
-              {r.description && <span className="text-ink-3 truncate min-w-0 flex-1">{r.description}</span>}
+              {r.description && <span className="text-ink-3 truncate min-w-0 flex-1 phone:basis-full">{r.description}</span>}
             </button>
           </li>
         ))}
@@ -515,7 +532,9 @@ function CreateRepo({ busy, setBusy, onDone, onCancel }: PaneProps) {
       <TextField
         label="Name"
         mono
-        autoFocus
+        autoFocus={!isTouch()}
+        autoCapitalize="none"
+        autoCorrect="off"
         value={name}
         disabled={busy}
         onChange={(e) => setName(e.target.value)}

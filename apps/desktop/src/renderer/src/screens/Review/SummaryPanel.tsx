@@ -418,7 +418,7 @@ export function SummaryPanel({ agent, worktree, comments, prAvailable, prReason,
         <Button ref={sendRef} variant="secondary" size={36} className="rounded-md" disabled={sendState === 'busy' || (pending.length === 0 && unmetToSend === 0 && designToSend === 0)} onClick={() => void send()}>
           {sendLabel}
         </Button>
-        <OnceTip id="review.feedback" anchorRef={sendRef} placement="left" title="Ask for changes">
+        <OnceTip id="review.feedback" byTouch="Tap any line in the diff to comment on it. Your comments collect here; send them all at once and the agent revises its work in the same worktree. Come back when it is ready again." anchorRef={sendRef} placement="left" title="Ask for changes">
           Click any line in the diff to comment on it. Your comments collect here; send them all at once and the agent
           revises its work in the same worktree. Come back when it is ready again.
         </OnceTip>

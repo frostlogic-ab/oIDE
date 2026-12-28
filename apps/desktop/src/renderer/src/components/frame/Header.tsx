@@ -90,7 +90,7 @@ function CommandTrigger({ label = 'Spawn an agent, jump to a session, or run a c
           </>
         )}
       </button>
-      <OnceTip id="commandbar.intro" anchorRef={ref} placement="bottom" delayMs={COMMAND_TIP_DELAY_MS} title="One box for everything">
+      <OnceTip id="commandbar.intro" byTouch="Spawn an agent, jump to any session or run any oIDE command from here." anchorRef={ref} placement="bottom" delayMs={COMMAND_TIP_DELAY_MS} title="One box for everything">
         Spawn an agent, jump to any session or run any oIDE command from here.{phone ? '' : ` Press ${shortcut} from anywhere.`}
       </OnceTip>
     </>

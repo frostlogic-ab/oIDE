@@ -218,7 +218,7 @@ export function Composer({ ref: handle, agentId, projectId, placeholder, command
     <div className="relative" {...atts.dropProps}>
       <SlashMenu menu={menu} />
       {/* Focus only: the Artifacts agent panel's narrow composer has its own context. */}
-      <OnceTip id="focus.composer" anchorRef={boxRef} when={!compact && !disabled} placement="top" closeOnAnchorClick={false} title="Talk to the agent">
+      <OnceTip id="focus.composer" byTouch="Write to the agent here. Type / for the CLI's commands. The buttons attach files, and Attach artifact hands it designs and docs." anchorRef={boxRef} when={!compact && !disabled} placement="top" closeOnAnchorClick={false} title="Talk to the agent">
         Write to the agent here. Type / for the CLI's commands, paste or drop files to attach them, and use Attach
         artifact to hand it designs and docs.
       </OnceTip>
