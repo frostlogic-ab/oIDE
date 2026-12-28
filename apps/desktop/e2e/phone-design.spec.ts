@@ -47,7 +47,6 @@ const frame = (): FrameLocator => view().frameLocator('iframe').first();
 const tool = (name: string) => view().getByRole('button', { name, exact: true });
 const mode = (name: string) => page.getByRole('radiogroup', { name: 'View' }).getByRole('radio', { name, exact: true });
 const part = (name: RegExp) => page.getByRole('radiogroup', { name: 'Part of the artifact' }).getByRole('radio', { name });
-const form = () => page.getByRole('form', { name: 'Comment on the preview' }).or(page.getByRole('dialog', { name: 'Comment on the preview' }));
 const design = () => page.getByRole('complementary', { name: 'Design' });
 const layers = () => page.getByRole('complementary', { name: 'Layers' });
 const canvas = () => page.getByTestId('design-canvas');

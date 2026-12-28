@@ -567,7 +567,7 @@ export function DesignCanvas({ meta, saved, pages, tool, onTool, onPickable, onO
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [post, pagePins, onTool, wheelAt, cancelRecheck]);
+  }, [post, pagePins, onTool, wheelAt, cancelRecheck, meta.id]);
 
   useEffect(() => {
     for (const id of els.current.keys()) {
