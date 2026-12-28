@@ -1,5 +1,8 @@
-import { useEffect, useRef, type KeyboardEvent, type PointerEvent } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import { IconButton } from '@oide/ui';
 import { TerminalTabs } from '../../components/terminal/TerminalTabs';
+import { useBackStep } from '../../lib/backStep';
+import { usePhone, useTouch } from '../../lib/phone';
 import { useTerminals } from '../../stores/terminals';
 
 /** The Files terminal group (stores/terminals.ts). */
@@ -25,7 +28,8 @@ export function toggleFilesTerminal(cwd: string | undefined, context: string | u
 /**
  * Files › Terminal panel, under the editor: several terminals (shells, and scripts started from
  * Files › Run) with a drag handle on its top edge. Hiding it keeps the terminals running; closing
- * the last tab hides it.
+ * the last tab hides it. By touch and on a phone the handle is a bar of its own, with buttons for full height (over the
+ * whole editor) and Hide.
  */
 export function TerminalDock({ newCwd, newContext }: { newCwd?: string; newContext?: string }) {
   const g = useTerminals((s) => s.groups[FILES_TERMINALS]);
@@ -34,11 +38,22 @@ export function TerminalDock({ newCwd, newContext }: { newCwd?: string; newConte
   const count = g?.order.length ?? 0;
   const prevCount = useRef(count);
   const drag = useRef<{ y: number; h: number } | null>(null);
+  const phone = usePhone();
+  const handheld = useTouch() || phone;
+  const [fullAsked, setFull] = useState(false);
+  const open = g?.open ?? false;
+  const full = open && handheld && fullAsked;
+  useBackStep(full, () => setFull(false));
 
   useEffect(() => {
     if (prevCount.current > 0 && count === 0) setPanelOpen(FILES_TERMINALS, false);
     prevCount.current = count;
   }, [count, setPanelOpen]);
+
+  // Shown again, it has the height it was dragged to.
+  useEffect(() => {
+    if (!open) setFull(false);
+  }, [open]);
 
   if (!g?.open) return null;
   const height = clamp(g.height ?? DEFAULT_H);
@@ -46,10 +61,13 @@ export function TerminalDock({ newCwd, newContext }: { newCwd?: string; newConte
   const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
     e.preventDefault();
     e.currentTarget.setPointerCapture?.(e.pointerId);
-    drag.current = { y: e.clientY, h: height };
+    drag.current = { y: e.clientY, h: full ? maxHeight() : height };
   };
   const onPointerMove = (e: PointerEvent<HTMLDivElement>) => {
     if (!drag.current) return;
+    // A tap that slips a little does not end the full height.
+    if (full && Math.abs(e.clientY - drag.current.y) < 8) return;
+    setFull(false);
     setHeight(FILES_TERMINALS, clamp(drag.current.h - (e.clientY - drag.current.y)));
   };
   const onPointerUp = () => {
@@ -63,24 +81,47 @@ export function TerminalDock({ newCwd, newContext }: { newCwd?: string; newConte
     setHeight(FILES_TERMINALS, clamp(next));
   };
 
+  const hide = () => setPanelOpen(FILES_TERMINALS, false);
+  const handle = (
+    <div
+      role="separator"
+      aria-orientation="horizontal"
+      aria-label="Resize the terminal panel"
+      aria-valuenow={full ? maxHeight() : height}
+      aria-valuemin={MIN_H}
+      aria-valuemax={maxHeight()}
+      tabIndex={0}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+      onPointerCancel={onPointerUp}
+      onKeyDown={onKeyDown}
+      className={
+        handheld
+          ? 'flex-1 h-11 flex items-center justify-center touch-none cursor-row-resize outline-none focus-visible:bg-accent/20'
+          : 'absolute -top-[3px] left-0 right-0 h-[6px] z-10 cursor-row-resize outline-none hover:bg-accent/40 focus-visible:bg-accent/60'
+      }
+    >
+      {handheld && <span aria-hidden="true" className="w-12 h-1 rounded-full bg-line-3" />}
+    </div>
+  );
+
   return (
-    <div className="relative shrink-0 flex flex-col border-t border-line bg-chrome" style={{ height }}>
-      <div
-        role="separator"
-        aria-orientation="horizontal"
-        aria-label="Resize the terminal panel"
-        aria-valuenow={height}
-        aria-valuemin={MIN_H}
-        aria-valuemax={maxHeight()}
-        tabIndex={0}
-        onPointerDown={onPointerDown}
-        onPointerMove={onPointerMove}
-        onPointerUp={onPointerUp}
-        onPointerCancel={onPointerUp}
-        onKeyDown={onKeyDown}
-        className="absolute -top-[3px] left-0 right-0 h-[6px] z-10 cursor-row-resize outline-none hover:bg-accent/40 focus-visible:bg-accent/60"
-      />
-      <TerminalTabs group={FILES_TERMINALS} label="Terminals" newCwd={newCwd} newContext={newContext} visible onHide={() => setPanelOpen(FILES_TERMINALS, false)} />
+    // The keyboard makes the visible window lower: the dragged height gives way, the editor above keeps its share.
+    <div
+      className={full ? 'absolute inset-0 z-20 flex flex-col bg-chrome' : 'relative shrink-0 flex flex-col border-t border-line bg-chrome'}
+      style={full ? undefined : { height, ...(handheld ? { maxHeight: 'calc(var(--app-height) * 0.7)' } : {}) }}
+    >
+      {handheld ? (
+        <div className="shrink-0 flex items-center pl-[88px] border-b border-line bg-panel">
+          {handle}
+          <IconButton icon={full ? 'chevron-down' : 'chevron-up'} aria-label="Full height" aria-pressed={full} onClick={() => setFull(!full)} />
+          <IconButton icon="close" aria-label="Hide the terminal panel" title="Hide the terminal panel (terminals keep running)" onClick={hide} />
+        </div>
+      ) : (
+        handle
+      )}
+      <TerminalTabs group={FILES_TERMINALS} label="Terminals" newCwd={newCwd} newContext={newContext} visible onHide={handheld ? undefined : hide} />
     </div>
   );
 }

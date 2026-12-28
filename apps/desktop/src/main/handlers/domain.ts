@@ -19,6 +19,7 @@ import { registerGitHandlers, registerReviewHandlers } from './git.js';
 import { registerAccountHandlers, registerCliHandlers, registerProjectHandlers } from './projects.js';
 import { registerOrchestratorHandlers } from './orchestrator.js';
 import { registerVoiceHandlers } from './voice.js';
+import { registerVaultHandlers } from './vault.js';
 import { registerSettingsHandlers } from './settings.js';
 import { registerTelemetryHandlers } from './telemetry.js';
 import { registerTerminalHandlers } from './terminal.js';
@@ -51,4 +52,5 @@ export function registerDomainHandlers(router: IpcRouter, services: Services, ct
   registerTelemetryHandlers(router, services, ctx);
   registerOrchestratorHandlers(router, services, ctx);
   registerVoiceHandlers(router, services, ctx);
+  registerVaultHandlers(router, services);
 }
