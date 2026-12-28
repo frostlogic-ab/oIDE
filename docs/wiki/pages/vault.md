@@ -86,6 +86,11 @@ What the log cannot show:
 - Rows that waited in memory when oIDE stopped.
 - Changes by someone who has the vault key, for example from oIDE's memory: they can write a new, valid log.
 
+## SSH keys
+
+`git` and `ssh` can log in with a key that stays in oIDE's memory: [vault-ssh](vault-ssh.md) (built, not connected to the
+Vault or to agents yet). It needs OpenSSH 8.9 or later as the client; on Windows, only Windows' own OpenSSH.
+
 ## What it does not protect against
 
 - A weak passphrase, guessed on a copy of the files; a recovery code kept on the same computer.
