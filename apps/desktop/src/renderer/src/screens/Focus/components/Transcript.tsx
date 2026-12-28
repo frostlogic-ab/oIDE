@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { Icon, Spinner, cn } from '@oide/ui';
+import { usePhone } from '../../../lib/phone';
 import { RowLiveContext, RowView, type RowContext, type RowLive, type StableRowContext, type ViewRow } from './rows';
 import { FindBar, useFindHighlights, useTranscriptFind } from './TranscriptFind';
 
@@ -98,6 +99,7 @@ export function Transcript({ ref, rows, ctx, resetKey, hasMore, loading, onLoadO
   const find = useTranscriptFind({ rows, scrollToRow, firstVisibleRow, fallbackFocus });
   useFindHighlights(scrollRef, rows, find);
   const { show: showFind } = find;
+  const phone = usePhone();
   useImperativeHandle(ref, () => ({ find: showFind }), [showFind]);
   const releaseHold = () => {
     findHold.current = false;
@@ -150,7 +152,8 @@ export function Transcript({ ref, rows, ctx, resetKey, hasMore, loading, onLoadO
 
   return (
     // One column: the session scrolls when it is too low for its parts, and the transcript keeps some room.
-    <div className={cn('relative flex-1 min-h-0 flex flex-col', find.open ? '@max-[705px]/focus:min-h-[200px] phone:min-h-[200px]' : '@max-[705px]/focus:min-h-[120px] phone:min-h-[120px]')}>
+    // With Find open on a phone it has all of a low session (the keyboard is open), so that the bar can come to the top.
+    <div className={cn('relative flex-1 min-h-0 flex flex-col', find.open ? '@max-[705px]/focus:min-h-[200px] phone:min-h-[min(100%,380px)]' : '@max-[705px]/focus:min-h-[120px] phone:min-h-[120px]')}>
       <div
         ref={scrollRef}
         onScroll={onScroll}
@@ -204,7 +207,8 @@ export function Transcript({ ref, rows, ctx, resetKey, hasMore, loading, onLoadO
         </div>
       </div>
       {find.open && <FindBar find={find} hasMore={hasMore} loading={loading} onLoadOlder={onLoadOlder} />}
-      {!atBottom && (
+      {/* On a phone it would lie over the few lines the keyboard leaves while searching. */}
+      {!atBottom && !(phone && find.open) && (
         <button
           type="button"
           onClick={() => {

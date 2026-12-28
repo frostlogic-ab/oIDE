@@ -86,7 +86,7 @@ describe('Inspector › Details', () => {
     await open({ autopilot: CARD, contextUsed: 70_000, contextWindow: 200_000 });
     const link = await screen.findByRole('button', { name: 'Product Backlog' });
     const project = projects.find((p) => p.id === 'oide')!.name;
-    expect(rows()).toEqual(['Board: Product Backlog', `Project: ${project}`, 'Runs on: Claude Code · Opus', 'Context: 35% full']);
+    expect(rows()).toEqual(['Board: Product Backlog', `Project: ${project}`, 'Branch: oide/retry-count', 'Runs on: Claude Code · Opus', 'Context: 35% full']);
     fireEvent.click(link);
     expect(useRouter.getState().route).toEqual({ screen: 'artifacts', params: { artifactId: 'art-backlog', open: true, cardId: 'c_7' } });
   });
@@ -113,7 +113,7 @@ describe('Inspector › Details', () => {
 
   it('an agent without a card has no Board row, and asks for no boards', async () => {
     await open();
-    expect(rows().map((r) => r.split(':')[0])).toEqual(['Project', 'Runs on']);
+    expect(rows().map((r) => r.split(':')[0])).toEqual(['Project', 'Branch', 'Runs on']);
     expect(invoke.mock.calls.some(([c, i]) => c === 'artifacts.list' && (i as { kind?: string }).kind === 'board')).toBe(false);
   });
 

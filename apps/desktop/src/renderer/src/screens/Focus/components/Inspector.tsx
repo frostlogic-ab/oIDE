@@ -91,7 +91,8 @@ export function Inspector({ agent, events, subEvents, tab, onTab, now, stopReque
       )}
       handleClassName="@max-[1045px]/focus:hidden"
     >
-      <div className="hidden @max-[1045px]/focus:flex items-center justify-end gap-2 px-2 pt-2">
+      <div className="hidden @max-[1045px]/focus:flex shrink-0 h-11 items-center gap-2 pl-4 pr-1">
+        <h2 className="m-0 flex-1 min-w-0 truncate text-[15px] font-semibold">Inspector</h2>
         {tab === 'term' && (
           <span className="flex items-center gap-1.5 text-[11.5px] text-ink-3 touch:hidden">
             <Kbd>F6</Kbd> leaves the terminal
@@ -99,7 +100,7 @@ export function Inspector({ agent, events, subEvents, tab, onTab, now, stopReque
         )}
         <ClosePanelButton label="Close the inspector" className="@max-[1045px]/focus:flex" />
       </div>
-      <div ref={tabsRef} className="px-2 @max-[339px]:px-1 pt-2 border-b border-line">
+      <div ref={tabsRef} className="px-2 @max-[339px]:px-1 pt-2 @max-[1045px]/focus:pt-0 border-b border-line">
         <Tabs
           tabs={tabs}
           value={tab}
@@ -259,6 +260,12 @@ function DetailRows({ agent, events }: Pick<InspectorProps, 'agent' | 'events'>)
         </DetailRow>
       )}
       <DetailRow label="Project">{project}</DetailRow>
+      {/* On a phone only here: the header's line has no room for it. */}
+      {agent.branch && (
+        <DetailRow label="Branch">
+          <span className="font-mono text-[12px]">{agent.branch}</span>
+        </DetailRow>
+      )}
       <DetailRow label="Runs on">
         {AGENT_PROVIDER_LABELS[providerOf(agent)]} · {model}
       </DetailRow>

@@ -203,7 +203,7 @@ the design's widths less the 56px rail, so a pinned orchestrator panel counts as
 
 | Window | Class | Layout |
 | --- | --- | --- |
-| up to 1100px | `@max-[1045px]/focus` | The Inspector is hidden. A button at the end of the header opens it over the right of the session |
+| up to 1100px | `@max-[1045px]/focus` | The Inspector is hidden. A button at the end of the header opens it over the right of the session, with its title and × in one 44px row above the tabs |
 | up to 760px | `@max-[705px]/focus` | One column. **Agents**, the back button at the start of the header, opens the agent list over the whole session; its first row goes on to the Agents screen. The header's buttons have a row of their own and the title the full width under them (two lines at most). When the window is too low for all of it, the session scrolls and the transcript keeps 120px |
 
 - **One panel at a time** (`useSidePanels`, given to the headers through a context). Opening moves the keyboard to the
@@ -300,7 +300,8 @@ Under 700px ([phone](phone.md)) and by touch; at 1280px with a mouse nothing dif
   More (`···`). Everything else the desktop header has is an item of More, 44px high, in this order: Next that needs you,
   Find in transcript, Inspector, the pull request and its checks (`prMenuItems` in `components/PrLink.tsx`), Raw terminal,
   Pause, Compact… (with how full the context is), Run again, Rename…, Archive, the copy and worktree items, Delete
-  permanently…. The mode menu (and the model menu of the other CLIs) stays in the meta line: it says what is set.
+  permanently…. The mode menu (and the model menu of the other CLIs) stays in the meta line: it says what is set. The branch
+  is not there: beside a long project name one or two letters of it were left. Inspector › Details has it in full.
 
   | State | Action |
   | --- | --- |
@@ -313,7 +314,8 @@ Under 700px ([phone](phone.md)) and by touch; at 1280px with a mouse nothing dif
 
 - **Find in transcript** opens from More (on a tablet too; a subagent's header has a search button). On a phone the bar is a
   row above the transcript with 44px Previous, Next and Close, not laid over it. With the keyboard open the session scrolls
-  so that the bar is at its top, and the transcript keeps 200px while the bar is open.
+  so that the bar is at its top, and the bar and the transcript have all of it, up to 380px. Until it closes the message box and
+  "Jump to latest" are hidden (under 700px only). The box stays mounted, so its text, files and artifacts are there again.
 - **A message's `···`** (`MessageMenu` in `components/rows.tsx`, by touch) opens the [right-click menu](#right-click-a-row):
   Copy text, Copy as Markdown and, on your own message, Put in composer.
 - **Comment on the plan**: no mouseup ends a touch selection, so the panel follows `selectionchange` and offers Comment once
@@ -375,7 +377,7 @@ draws them. `DetailsPanel` in `components/Inspector.tsx`:
   click opens Review on that file). Without changes only "No changes in this worktree yet."
 - **Details**: a row only for what is known. **Board**: the title of the board of the card the agent was started for
   (`agent.autopilot`); it opens that card (`BoardLink` in `components/CardLink.tsx`; Review uses the same `CardLink`). While the title is not known it reads "Open the card"; "Deleted" when the
-  board is gone. **Project**. **Runs on**: the CLI and model, e.g. "Claude Code · Opus" (`useModelLabel` in
+  board is gone. **Project**. **Branch**, in full. **Runs on**: the CLI and model, e.g. "Claude Code · Opus" (`useModelLabel` in
   `modelLabel.ts`, shared with the header's model menu). **Context**: "35% full", left out while `contextUsed` is 0
   (the CLI has not reported yet). **Vault**: the entries the agent may use and for how long ("npm publish token, this session"), "No access given" or "Locked"; only once it asked or has access.
 - **Artifacts in use**, last.

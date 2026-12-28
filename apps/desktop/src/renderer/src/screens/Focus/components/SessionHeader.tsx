@@ -268,14 +268,15 @@ export function LeadHeader(props: LeadHeaderProps) {
         <span className="shrink-0 @max-[700px]:shrink min-w-[3ch] truncate" title={project}>
           {project}
         </span>
+        {/* Not on a phone: beside a long project name one or two letters were left. Inspector › Details has it in full. */}
         {worktree && (
-          <>
+          <span className="contents phone:hidden">
             {SEP}
             <span className="font-mono truncate min-w-[3ch] shrink-[99]" title={`worktree ${worktree}`}>
               <span className="@max-[900px]:hidden">worktree </span>
               {worktree}
             </span>
-          </>
+          </span>
         )}
         {agent.startedBy && (
           <span className="contents @max-[700px]:hidden">
@@ -402,12 +403,14 @@ function ArchivedHeader({
       }
     >
       <span className={cn(META, 'flex-1')}>
-        <span className="shrink-0">{project}</span>
+        <span className="shrink-0 phone:shrink phone:min-w-[3ch] phone:truncate" title={project}>
+          {project}
+        </span>
         {worktree && (
-          <>
+          <span className="contents phone:hidden">
             {SEP}
             <span className="font-mono truncate min-w-[3ch]" title={`worktree ${worktree}`}>{worktree}</span>
-          </>
+          </span>
         )}
         {SEP}
         <span className="shrink-0">Ended {formatEnded(info.at)}</span>
