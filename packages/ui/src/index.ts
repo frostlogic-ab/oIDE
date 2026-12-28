@@ -91,6 +91,7 @@ export { PHONE_QUERY, TOUCH_QUERY, isPhone, isTouch } from './touch.js';
 export { Tooltip, type TooltipProps, type TooltipPlacement } from './Tooltip.js';
 export {
   TeachingTip,
+  isInView,
   teachingTipPosition,
   TEACHING_TIP_GAP,
   type TeachingTipProps,

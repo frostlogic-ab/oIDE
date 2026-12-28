@@ -234,4 +234,14 @@ describe('New project dialog', () => {
     await waitFor(() => expect(useNewProject.getState().open).toBe(false));
     expect(localStorage.getItem('oide.newProject.parent')).toBe(picked);
   });
+
+  it('by touch no field takes the focus, so the on-screen keyboard stays shut over the repositories', async () => {
+    vi.stubGlobal('matchMedia', (q: string) => ({ matches: q === '(pointer: coarse)', addEventListener: () => undefined, removeEventListener: () => undefined }));
+    show('clone');
+    const repo = await screen.findByLabelText('Repository');
+    await new Promise((r) => setTimeout(r, 10));
+    expect(document.activeElement).not.toBe(repo);
+    expect(screen.getByRole('dialog').contains(document.activeElement)).toBe(true);
+    vi.unstubAllGlobals();
+  });
 });

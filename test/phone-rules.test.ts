@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { PHONE_QUERY, TOUCH_QUERY } from '../packages/ui/src/touch.js';
@@ -22,5 +22,21 @@ describe('phone rules', () => {
 
   it('the page makes room for the keyboard in Chrome', () => {
     expect(read('apps/desktop/src/renderer/index.html')).toMatch(/<meta name="viewport" content="[^"]*\binteractive-widget=resizes-content\b/);
+  });
+
+  it('every tip in the app that speaks of a mouse or keys says something else by touch', () => {
+    const MOUSE = /\b(right-)?click|\bhover|\bdrag|\bdrop\b|\bpress \{|key(s|\b)|keyboard/i;
+    const root = join(import.meta.dirname, '../apps/desktop/src/renderer/src');
+    const tips = readdirSync(root, { recursive: true, encoding: 'utf8' })
+      .filter((f) => f.endsWith('.tsx') && !f.endsWith('.test.tsx') && !f.endsWith('OnceTip.tsx'))
+      .flatMap((f) => readFileSync(join(root, f), 'utf8').match(/<OnceTip\b[\s\S]*?<\/OnceTip>/g) ?? []);
+    expect(tips.length).toBeGreaterThan(30);
+    for (const tip of tips) {
+      const id = /id="([^"]+)"/.exec(tip)![1];
+      const byTouch = /byTouch=("[^"]*"|\{[\s\S]*?\})/.exec(tip)?.[1];
+      const body = tip.slice(tip.indexOf('title=')).replace(/^title=("[^"]*"|\{[^}]*\})/, '');
+      if (MOUSE.test(body)) expect(byTouch, `${id} needs byTouch`).toBeDefined();
+      if (byTouch) expect(byTouch, id).not.toMatch(MOUSE);
+    }
   });
 });

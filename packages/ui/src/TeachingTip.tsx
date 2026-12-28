@@ -43,8 +43,12 @@ type Size = { width: number; height: number };
 export interface TeachingTipPosition {
   top: number;
   left: number;
-  /** Distance of the arrow's centre from the bubble's left (top/bottom) or top (left/right) edge. */
-  arrow: number;
+  /** Distance of the arrow's centre from the bubble's left (top/bottom) or top (left/right) edge; none when there is no side to point from. */
+  arrow?: number;
+  /** The side it is on: the wished one where the bubble fits, else one where it does. */
+  placement: TeachingTipPlacement;
+  /** Less than the bubble's height: its text scrolls. */
+  maxHeight?: number;
 }
 
 /** Space between the anchor and the bubble (the arrow sits in it). */
@@ -53,20 +57,46 @@ export const TEACHING_TIP_GAP = 10;
 const MARGIN = 8;
 /** The arrow keeps this far from the bubble's corners. */
 const ARROW_INSET = 16;
+/** Room for a title, a line of text and the button: with less on every side, the bubble cannot stand beside its anchor. */
+const MIN_ROOM = 130;
 
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 
+const isVertical = (p: TeachingTipPlacement) => p === 'top' || p === 'bottom';
+const OPPOSITE: Record<TeachingTipPlacement, TeachingTipPlacement> = { top: 'bottom', bottom: 'top', left: 'right', right: 'left' };
+
+/** Free space on one side of the anchor, without the gap and the margin. */
+function roomBeside(anchor: Rect, side: TeachingTipPlacement, viewport: Size): number {
+  const free = { top: anchor.top, bottom: viewport.height - anchor.bottom, left: anchor.left, right: viewport.width - anchor.right }[side];
+  return free - TEACHING_TIP_GAP - MARGIN;
+}
+
 /**
  * Viewport position of a bubble of `bubble` size beside `anchor`, kept inside the window, with the
- * arrow offset that still points at the anchor's centre after the bubble was pushed back in.
+ * arrow offset that still points at the anchor's centre after the bubble was pushed back in. Where the wished side
+ * has no room (a phone has none to the left or right), it takes the opposite one, then below, then above: it never
+ * covers its anchor. When it is too tall for all of them, it gets the taller of above and below and scrolls. Only an
+ * anchor that leaves no room at all (a whole panel) is covered, at the window's lower edge.
  */
-export function teachingTipPosition(
-  anchor: Rect,
-  bubble: Size,
-  placement: TeachingTipPlacement,
-  viewport: Size,
-): TeachingTipPosition {
-  if (placement === 'top' || placement === 'bottom') {
+export function teachingTipPosition(anchor: Rect, bubble: Size, placement: TeachingTipPlacement, viewport: Size): TeachingTipPosition {
+  const fits = (side: TeachingTipPlacement) => roomBeside(anchor, side, viewport) >= (isVertical(side) ? bubble.height : bubble.width);
+  const side = [placement, OPPOSITE[placement], 'bottom' as const, 'top' as const].find(fits);
+  if (side) return beside(anchor, bubble, side, viewport);
+  const taller = roomBeside(anchor, 'top', viewport) > roomBeside(anchor, 'bottom', viewport) ? 'top' : 'bottom';
+  const room = roomBeside(anchor, taller, viewport);
+  if (room >= MIN_ROOM) return { ...beside(anchor, { ...bubble, height: room }, taller, viewport), maxHeight: room };
+  const maxHeight = viewport.height - 2 * MARGIN;
+  const height = Math.min(bubble.height, maxHeight);
+  return {
+    top: viewport.height - MARGIN - height,
+    left: clamp(anchor.left + anchor.width / 2 - bubble.width / 2, MARGIN, Math.max(MARGIN, viewport.width - MARGIN - bubble.width)),
+    placement: 'top',
+    ...(height < bubble.height ? { maxHeight } : {}),
+  };
+}
+
+function beside(anchor: Rect, bubble: Size, placement: TeachingTipPlacement, viewport: Size): TeachingTipPosition {
+  if (isVertical(placement)) {
     const centre = anchor.left + anchor.width / 2;
     const left = clamp(
       centre - bubble.width / 2,
@@ -79,6 +109,7 @@ export function teachingTipPosition(
       top,
       left,
       arrow: clamp(centre - left, ARROW_INSET, Math.max(ARROW_INSET, bubble.width - ARROW_INSET)),
+      placement,
     };
   }
   const centre = anchor.top + anchor.height / 2;
@@ -93,7 +124,26 @@ export function teachingTipPosition(
     top,
     left,
     arrow: clamp(centre - top, ARROW_INSET, Math.max(ARROW_INSET, bubble.height - ARROW_INSET)),
+    placement,
   };
+}
+
+/**
+ * Whether a person can see some of `el`: inside the window, not scrolled out of a box that clips it, and not
+ * `visibility: hidden` (the part of a screen that a phone does not show now).
+ */
+export function isInView(el: Element): boolean {
+  if (getComputedStyle(el).visibility === 'hidden') return false;
+  const r = el.getBoundingClientRect();
+  const overlaps = (b: { top: number; bottom: number; left: number; right: number }) => r.bottom >= b.top && r.top <= b.bottom && r.right >= b.left && r.left <= b.right;
+  if (!overlaps({ top: 0, left: 0, bottom: window.innerHeight, right: window.innerWidth })) return false;
+  for (let box = el.parentElement; box && box !== document.body; box = box.parentElement) {
+    const s = getComputedStyle(box);
+    // `contents` has no box of its own.
+    if (s.display === 'contents' || (s.overflowX === 'visible' && s.overflowY === 'visible')) continue;
+    if (!overlaps(box.getBoundingClientRect())) return false;
+  }
+  return true;
 }
 
 /** The arrow is a rotated square on the bubble's edge facing the anchor, bordered on its outer sides. */
@@ -107,12 +157,12 @@ const ARROW_SIDE: Record<TeachingTipPlacement, string> = {
 const stop = (e: SyntheticEvent) => e.stopPropagation();
 
 const same = (a: TeachingTipPosition | null, b: TeachingTipPosition) =>
-  !!a && a.top === b.top && a.left === b.left && a.arrow === b.arrow;
+  !!a && a.top === b.top && a.left === b.left && a.arrow === b.arrow && a.placement === b.placement && a.maxHeight === b.maxHeight;
 
 /**
  * A teaching tip (coach mark): a card with an arrow pointing at a part of the UI, a title, a short
  * explanation, × and "Got it". Non-modal: it never takes focus or blocks the page, and follows its
- * anchor when the window resizes or the layout shifts. Purely presentational; whether it has been
+ * anchor when the window resizes or the layout shifts; while the anchor is out of sight, so is the tip. Purely presentational; whether it has been
  * shown before is the caller's business (the desktop app's `OnceTip` shows each tip once).
  */
 export function TeachingTip({
@@ -129,15 +179,19 @@ export function TeachingTip({
   const titleId = useId();
   const bodyId = useId();
   const bubble = useRef<HTMLDivElement>(null);
+  const content = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<TeachingTipPosition | null>(null);
 
   const measure = useCallback(() => {
     const a = anchorRef.current;
     const b = bubble.current;
-    if (!a || !b || !a.isConnected) return;
+    const c = content.current;
+    if (!a || !b || !c || !a.isConnected) return;
+    if (!isInView(a)) return setPos(null);
     const next = teachingTipPosition(
       a.getBoundingClientRect(),
-      { width: b.offsetWidth, height: b.offsetHeight },
+      // The height of all its text, also while it scrolls: borders plus content.
+      { width: b.offsetWidth, height: b.offsetHeight - c.offsetHeight + c.scrollHeight },
       placement,
       { width: window.innerWidth, height: window.innerHeight },
     );
@@ -164,7 +218,7 @@ export function TeachingTip({
   }, [anchorRef, measure]);
 
   if (typeof document === 'undefined') return null;
-  const vertical = placement === 'top' || placement === 'bottom';
+  const side = pos?.placement ?? placement;
   return createPortal(
     <div
       ref={bubble}
@@ -172,7 +226,7 @@ export function TeachingTip({
       aria-modal="false"
       aria-labelledby={titleId}
       aria-describedby={bodyId}
-      data-placement={placement}
+      data-placement={side}
       // Portalled out of the DOM, but React still bubbles its events up the component tree: a tip
       // inside a clickable card (a Wall tile) must not open that card when it is clicked.
       onClick={stop}
@@ -190,17 +244,24 @@ export function TeachingTip({
         // Under dialogs (z-50): a modal that opens covers the tip instead of the other way round;
         // a tip pointing into a dialog sits over it.
         layer === 'dialog' ? 'z-[60]' : 'z-40',
-        'fixed box-border rounded-[10px] border border-accent bg-card shadow-dialog text-left',
+        'fixed box-border max-w-[calc(100vw-16px)] rounded-[10px] border border-accent bg-card shadow-dialog text-left',
         pos ? 'visible motion-safe:animate-toast-in' : 'invisible',
         className,
       )}
     >
-      <span
-        aria-hidden="true"
-        className={cn('absolute w-2.5 h-2.5 rotate-45 bg-card border-accent', ARROW_SIDE[placement])}
-        style={vertical ? { left: pos?.arrow ?? ARROW_INSET } : { top: pos?.arrow ?? ARROW_INSET }}
-      />
-      <div className="relative flex flex-col gap-1.5 pt-3 pb-3 pl-3.5 pr-3">
+      {pos?.arrow !== undefined && (
+        <span
+          aria-hidden="true"
+          className={cn('absolute w-2.5 h-2.5 rotate-45 bg-card border-accent', ARROW_SIDE[side])}
+          style={isVertical(side) ? { left: pos.arrow } : { top: pos.arrow }}
+        />
+      )}
+      <div
+        ref={content}
+        className={cn('relative flex flex-col gap-1.5 pt-3 pb-3 pl-3.5 pr-3 box-border', pos?.maxHeight !== undefined && 'overflow-y-auto')}
+        // Inside the bubble's 1px borders.
+        style={pos?.maxHeight !== undefined ? { maxHeight: pos.maxHeight - 2 } : undefined}
+      >
         <div className="flex items-start gap-2">
           <Icon name="info" size={15} className="shrink-0 mt-px text-accent" />
           <h2 id={titleId} className="m-0 flex-1 min-w-0 text-[13px] font-semibold text-ink">
