@@ -11,6 +11,30 @@ import { cleanOutput, tailBytes } from './check-run.js';
 import { ChecksService, checksHash, type ChecksServiceOptions } from './checks.js';
 import { recordSetup } from './setup-times.js';
 
+/** What a test does inside a save (before the list is written, or once it is and before the save ends) and before a read of the list. */
+const inside = vi.hoisted((): { beforeWrite?: () => Promise<void>; written?: () => Promise<void>; beforeRead?: () => Promise<void> } => ({}));
+vi.mock('@oide/store', async (original) => {
+  const store = await original<typeof import('@oide/store')>();
+  return {
+    ...store,
+    readOideFile: async (...args: Parameters<typeof store.readOideFile>) => {
+      await inside.beforeRead?.();
+      return store.readOideFile(...args);
+    },
+    writeOideFile: async (...args: Parameters<typeof store.writeOideFile>) => {
+      await inside.beforeWrite?.();
+      const value = await store.writeOideFile(...args);
+      await inside.written?.();
+      return value;
+    },
+  };
+});
+afterEach(() => {
+  delete inside.beforeWrite;
+  delete inside.written;
+  delete inside.beforeRead;
+});
+
 const dirs: string[] = [];
 function temp(): string {
   const d = mkdtempSync(join(tmpdir(), 'oide-checks-'));
@@ -1408,7 +1432,6 @@ describe('ChecksService: a changed list reaches the runs that wait', () => {
 
   it('save: three runs waiting for the CPU show the new list at once, and run it when they start', async () => {
     const { f, m, s, onAcceptNeeded, trackList } = await waiting(3);
-    // No look falls inside the save here. One that does can find the new list written but not accepted yet, and asks for it.
     await s.svc.save('p1', NEW);
     for (const a of s.agentsList) {
       expect(ids(a)).toEqual(['lint', 'test']);
@@ -1423,6 +1446,110 @@ describe('ChecksService: a changed list reaches the runs that wait', () => {
       expect(a.checksRun?.checks.map((c) => c.status)).toEqual(['passed', 'passed']);
       expect(s.svc.ranList(a.id)?.hash).toBe(checksHash(NEW));
     }
+  });
+
+  /** One look at the machine whose read of the list is held: `finish` lets it read, and ends once that look has used what it read. */
+  async function heldLook(): Promise<{ finish: () => Promise<void> }> {
+    let go!: () => void;
+    const held = new Promise<void>((r) => (go = r));
+    let reading!: () => void;
+    const began = new Promise<void>((r) => (reading = r));
+    inside.beforeRead = () => {
+      delete inside.beforeRead;
+      reading();
+      return held;
+    };
+    lookAgain();
+    await began;
+    return {
+      finish: async () => {
+        go();
+        await settle();
+      },
+    };
+  }
+
+  /** Real time for a read of a small file, and what follows it, to end (only `setTimeout` stands still). */
+  async function settle(): Promise<void> {
+    const until = performance.now() + 100;
+    while (performance.now() < until) await new Promise((r) => setImmediate(r));
+  }
+
+  it('a look that reads the list inside a save never asks for the list being saved', async () => {
+    const { s, onAcceptNeeded } = await waiting(2);
+    const look = await heldLook();
+    let between: { accepted: unknown; file: string } | undefined;
+    inside.written = async () => {
+      between = { accepted: s.kv.get('checks:accepted:p1'), file: readFileSync(join(s.project.path, '.oide', 'checks.json'), 'utf8') };
+      // One look began before the save and reads now; another begins now.
+      await look.finish();
+      lookAgain();
+      await settle();
+    };
+    await s.svc.save('p1', NEW);
+    await settle();
+    // The looks did fall between the write and the accept.
+    expect(between?.file).toContain('LINT');
+    expect(between?.accepted).not.toBe(checksHash(NEW));
+    expect(onAcceptNeeded).not.toHaveBeenCalled();
+    expect(s.runs.filter((r) => r.waiting === 'accept')).toEqual([]);
+    for (const a of s.agentsList) {
+      expect(ids(a)).toEqual(['lint', 'test']);
+      expect(a.checksRun).toMatchObject({ state: 'queued', waiting: 'machine' });
+    }
+  });
+
+  it('a run that starts inside a save runs the saved list, and never waits for an accept', async () => {
+    const { f, m, s, onAcceptNeeded } = await waiting(1);
+    inside.written = async () => {
+      m.cpu = 0.1;
+      lookAgain();
+      await settle();
+    };
+    await s.svc.save('p1', NEW);
+    await vi.waitFor(() => {
+      f.releaseAll();
+      expect(s.agent.checksRun?.state).toBe('done');
+    }, WAIT_MS);
+    expect([...f.started].sort()).toEqual(['LINT', 'TEST']);
+    expect(onAcceptNeeded).not.toHaveBeenCalled();
+    expect(s.runs.filter((r) => r.waiting === 'accept')).toEqual([]);
+  });
+
+  it('a list something else writes during a save still asks, once', async () => {
+    const { s, onAcceptNeeded } = await waiting(2);
+    inside.written = async () => {
+      writeChecks(s.project.path, [{ id: 'other', command: 'OTHER' }]);
+      lookAgain();
+      await settle();
+    };
+    await s.svc.save('p1', NEW);
+    for (const a of s.agentsList) expect(a.checksRun).toMatchObject({ state: 'queued', waiting: 'accept', checks: [{ id: 'other' }] });
+    lookAgain();
+    await settle();
+    expect(onAcceptNeeded).toHaveBeenCalledExactlyOnceWith('p1', 'a1');
+  });
+
+  it('a save that fails accepts nothing: a changed list nobody accepted still asks, once', async () => {
+    const { s, onAcceptNeeded } = await waiting(2);
+    inside.beforeWrite = async () => {
+      lookAgain();
+      await settle();
+      throw new Error('disk full');
+    };
+    await expect(s.svc.save('p1', NEW)).rejects.toThrow('disk full');
+    expect(s.kv.get('checks:accepted:p1')).not.toBe(checksHash(NEW));
+    await settle();
+    expect(onAcceptNeeded).not.toHaveBeenCalled();
+    // The very list whose save failed, now on disk by another way.
+    writeChecks(s.project.path, NEW);
+    lookAgain();
+    await vi.waitFor(() => {
+      for (const a of s.agentsList) expect(a.checksRun).toMatchObject({ state: 'queued', waiting: 'accept', checks: [{ id: 'lint' }, { id: 'test' }] });
+    }, WAIT_MS);
+    lookAgain();
+    await settle();
+    expect(onAcceptNeeded).toHaveBeenCalledExactlyOnceWith('p1', 'a1');
   });
 
   it('edited on main while runs wait: they wait for the accept (asked once), then run the new list; none is refused', async () => {
