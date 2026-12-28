@@ -157,8 +157,12 @@ setting looks like it belongs to the neighbouring project.
   instead of a field. The readiness panel's Checks station and the Autopilot screen's Setup stage open it (`setup` anchor).
   Telemetry `project_setup_saved` ([telemetry](telemetry.md)).
 - **Opens expanded** when it is the only project, or when Settings is opened on one of its blocks
-  (`project`, `checks`, `setup`, `auto-merge`, `local-merge`, `keep-both`, `leftovers` anchors: the readiness checklist, Review's
-  "Declare checks"); Settings waits for the panel to open before it scrolls (it skips blocks inside `[hidden]`).
+  (`project`, `checks`, `setup`, `landing`, `keep-both`, `leftovers` anchors); Settings waits for the panel to open before it scrolls (it skips blocks inside `[hidden]`).
+- **Links from other screens** go through `openProjectSettings(projectId, block)` (`lib/projectSettings.ts`), so they open on the
+  project they are about. A link about trust opens `project`, the panel with **Trusted** in its header: "Trust this project…" on a
+  board, in Review › Verification and on the Autopilot screen, and the untrusted note of Review's checks. A link about checks
+  opens `checks` ("Declare checks…", "Review and accept checks"). An untrusted project has no `checks` or `landing` block. The
+  native trust question ([security](security.md#workspace-trust)) names Settings › Projects as the place to change it later.
 - **Remembered**: which panels a person opened or closed is local UI state in localStorage
   (`oide.settings.projectPanels`, `{ [projectId]: boolean }`), not a setting; it survives reopening Settings
   and restarts. Stored settings are unchanged.

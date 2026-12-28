@@ -264,9 +264,9 @@ The summary panel block under "Checks the agent ran" (the agent's claim) shows w
 - The accept banner ("This project has checks. oIDE runs them on agents' work once you accept them." the
   first time, "This project's checks changed" [after an accept](verification.md#first-time-or-changed)) lists the commands with **Accept**
   (`checks.accept`); nothing runs until it is accepted. Untrusted project: a line says checks need a
-  trusted project, linking to Settings. No checks declared (trusted project): a compact `EmptyState`
+  trusted project, linking to that project in Settings › Projects. No checks declared (trusted project): a compact `EmptyState`
   "Declare your check commands and oIDE runs them on every submit." with **Declare checks…**
-  (Settings › Projects, where each project's checks are declared).
+  (Settings › Projects, on the project's Checks).
 - The Wall tile's review line reads "oIDE checks: 3 of 3 passed" (with " · 1 flaky" when a check
   passed only on the rerun; flaky checks count as passed), "1 of 3 failed" or "running…"
   ([screen-wall](screen-wall.md)).
@@ -447,7 +447,7 @@ appears once the gate has run for this agent. Before that, when the gate does no
 (`gateNotApplying`, mirroring main's `VerificationService.applies`), the block says why in a compact
 `EmptyState` "Not verified by oIDE" instead of hiding: an artifact agent or a project-folder agent
 ("oIDE verifies the work of branch agents only; …", no action), an untrusted project (**Trust this
-project…**, Settings › Projects), or both switches off (**Open Verify work before review…**, Settings ›
+project…**, Settings › Projects, on the agent's project), or both switches off (**Open Verify work before review…**, Settings ›
 Agents). It stays absent for a reviewer agent, an agent without a worktree yet, and a branch agent the
 gate will check on its next submit:
 

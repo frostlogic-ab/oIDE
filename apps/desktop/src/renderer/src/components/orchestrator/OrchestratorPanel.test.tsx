@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { PHONE_QUERY, TOUCH_QUERY } from '@oide/ui';
 import { Settings, type AgentEvent, type AgentSummary, type OrchestratorStatus, type OrchestratorThreadInput, type PermissionRequest } from '@oide/protocol';
 
 /** Main's stored thread, oldest first; the cursor counts the older events left. */
@@ -638,5 +639,73 @@ describe('OrchestratorPanel: the microphone button', () => {
     useVoiceSetup.setState({ status: { available: false } as never });
     render(<OrchestratorPanel variant="popover" />);
     expect(within(row()).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Send']);
+  });
+});
+
+describe('OrchestratorPanel on a phone and by touch', () => {
+  const box = () => screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Message the orchestrator' });
+  const device = (...queries: string[]) => vi.stubGlobal('matchMedia', (query: string) => ({ matches: queries.includes(query), addEventListener: () => undefined, removeEventListener: () => undefined }));
+  const sent = () => invoke.mock.calls.filter(([c]) => c === 'orchestrator.send');
+  beforeEach(() => useOrchestrator.setState({ panel: 'open' }));
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+    useOrchestrator.setState({ panel: 'closed' });
+  });
+
+  it('opens without the keyboard on touch: the panel has the focus, not the text box; with a mouse the box has it', () => {
+    device(TOUCH_QUERY);
+    const { unmount } = render(<OrchestratorPanel variant="popover" />);
+    expect(document.activeElement).toBe(screen.getByRole('dialog', { name: 'Orchestrator' }));
+    unmount();
+    device();
+    render(<OrchestratorPanel variant="popover" />);
+    expect(document.activeElement).toBe(box());
+  });
+
+  it('Enter adds a line on touch and Send sends; no control names a key', async () => {
+    device(PHONE_QUERY, TOUCH_QUERY);
+    render(<OrchestratorPanel variant="popover" />);
+    fireEvent.change(box(), { target: { value: 'Tidy the board' } });
+    // Not prevented: the browser adds the line.
+    expect(fireEvent.keyDown(box(), { key: 'Enter' })).toBe(true);
+    expect(sent()).toEqual([]);
+    expect(document.body.innerHTML).not.toMatch(/Esc|\(Enter\)/);
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Send' })));
+    expect(sent()).toHaveLength(1);
+  });
+
+  it('on a phone it is a sheet with Close and no pin; Esc closes it', () => {
+    device(PHONE_QUERY, TOUCH_QUERY);
+    render(<OrchestratorPanel variant="popover" />);
+    const sheet = screen.getByRole('dialog', { name: 'Orchestrator' });
+    expect(sheet.getAttribute('aria-modal')).toBe('true');
+    expect(screen.queryByRole('button', { name: /pin/i })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Close the orchestrator panel' }));
+    expect(useOrchestrator.getState().panel).toBe('closed');
+    act(() => useOrchestrator.setState({ panel: 'open', status: status({ state: 'idle' }) }));
+    fireEvent.keyDown(sheet, { key: 'Escape' });
+    expect(useOrchestrator.getState().panel).toBe('closed');
+  });
+
+  it('elsewhere it keeps the pin and is not modal', () => {
+    device();
+    render(<OrchestratorPanel variant="popover" />);
+    expect(screen.getByRole('button', { name: 'Pin as a sidebar' })).toBeTruthy();
+    const panel = screen.getByRole('dialog', { name: 'Orchestrator' });
+    expect(panel.hasAttribute('aria-modal')).toBe(false);
+    expect(panel.hasAttribute('tabindex')).toBe(false);
+  });
+
+  it.each([true, false])('a link in the chat closes the panel where it covers the screen (phone: %s)', async (phone) => {
+    device(...(phone ? [PHONE_QUERY] : []));
+    const opened = [
+      { type: 'tool-use', toolUseId: 't1', name: 'mcp__oide__ui_open', input: { target: 'artifact', id: 'art1' }, agentId: 'o1', seq: 2, ts: 2 },
+      { type: 'tool-result', toolUseId: 't1', isError: false, content: JSON.stringify({ ok: true, id: 'art1', title: 'Landing page' }), agentId: 'o1', seq: 3, ts: 3 },
+    ] as unknown as AgentEvent[];
+    useAgents.setState({ events: { o1: [said(1, 'Open the landing page'), ...opened] } });
+    render(<OrchestratorPanel variant="popover" />);
+    fireEvent.click(transcript().getByRole('button', { name: /Landing page/ }));
+    expect(useOrchestrator.getState().panel).toBe(phone ? 'closed' : 'open');
   });
 });

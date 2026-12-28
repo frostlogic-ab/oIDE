@@ -173,3 +173,24 @@ describe('ShortcutsOverlay', () => {
     expect(trackShortcutsOverlay).toHaveBeenCalledWith('command');
   });
 });
+
+describe('by touch', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('says first that shortcuts need a hardware keyboard, and does not open the on-screen one', async () => {
+    vi.stubGlobal('matchMedia', (q: string) => ({ matches: q === '(pointer: coarse)', addEventListener: () => undefined, removeEventListener: () => undefined }));
+    render(<ShortcutsOverlay km={km} />);
+    open();
+    const dialog = screen.getByRole('dialog', { name: 'Keyboard shortcuts' });
+    const line = within(dialog).getByText(/^Shortcuts need a hardware keyboard/);
+    expect(line.compareDocumentPosition(within(dialog).getByRole('searchbox')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true));
+    expect(document.activeElement).not.toBe(within(dialog).getByRole('searchbox'));
+  });
+
+  it('with a mouse it says nothing of the kind', () => {
+    render(<ShortcutsOverlay km={km} />);
+    open();
+    expect(screen.queryByText(/hardware keyboard/)).toBeNull();
+  });
+});

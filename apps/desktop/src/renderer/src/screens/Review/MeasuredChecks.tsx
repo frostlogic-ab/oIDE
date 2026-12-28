@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { AgentSummary, ChecksRun, ChecksRunCheck } from '@oide/protocol';
 import { Badge, Button, EmptyState, Icon, Spinner } from '@oide/ui';
 import { invokeOr, ipcErrorMessage, oide } from '../../lib/bridge';
-import { navigate } from '../../stores/router';
+import { openProjectSettings } from '../../lib/projectSettings';
 import { toast } from '../../stores/ui';
 import { OnceTip } from '../../components/OnceTip';
 import { agentWorking, checkFinished, formatDuration, hasOwnWorktree, runActive } from './checks';
@@ -87,7 +87,7 @@ export function MeasuredChecks({ agent }: { agent: AgentSummary }) {
       {info && !info.trusted && (
         <span className={NOTE}>
           Checks never run in untrusted projects. Trust this project in{' '}
-          <button type="button" className={LINK} onClick={() => navigate('settings', { section: 'projects' })}>
+          <button type="button" className={LINK} onClick={() => openProjectSettings(agent.projectId, 'project')}>
             Settings › Projects
           </button>{' '}
           to run them.
@@ -100,7 +100,7 @@ export function MeasuredChecks({ agent }: { agent: AgentSummary }) {
           title="No checks declared"
           description="Declare your check commands and oIDE runs them on every submit."
           action={
-            <Button size={28} variant="secondary" onClick={() => navigate('settings', { section: 'projects' })}>
+            <Button size={28} variant="secondary" onClick={() => openProjectSettings(agent.projectId, 'checks')}>
               Declare checks…
             </Button>
           }

@@ -35,9 +35,10 @@ On a phone `AppFrame` has no rail and no status bar. From top to bottom: the top
   height, not the focus, so nothing moves under a finger that leaves a field.
 - **Safe area**: without `viewport-fit=cover` the browser keeps the whole page inside it. The bar also pads itself with
   `env(safe-area-inset-bottom)`, for a page that may use it.
-- **Lines at the bottom** (toasts, the connection banner, the voice lines) stand in one column, `BottomLines.tsx`, full width and
-  8px from the edges, above `--frame-bottom` (the measured height of bar and chip) and `--toast-lift` (what a screen has at its own
-  lower edge). A new line goes into `BottomLines`, never `fixed` at a place of its own: on a phone it would lie over the bar.
+- **Lines at the bottom** (toasts, the connection banner, the driving banner, the voice lines, the orchestrator's countdown, which is
+  the lowest) stand in one column, `BottomLines.tsx`, full width and 8px from the edges, above `--frame-bottom` (the measured height
+  of bar and chip) and `--toast-lift` (what a screen has at its own lower edge), or `--panel-lift` in its place while the
+  orchestrator's panel is open. In a window too low for everything the toasts shrink first, then that distance: the lines stay in view. A new line goes into `BottomLines`, never `fixed` at a place of its own: on a phone it would lie over the bar.
 - **The top bar**: the command bar is an icon, the project scope a native select as wide as the chosen name. The select gives way
   first, then the title; the actions slot scrolls. Every button there is 44px, and a screen's action with a text needs an icon
   form at 360px (Files' Terminal).
@@ -188,8 +189,11 @@ toasts and the banner.
 `phone-marketplace.spec.ts` covers the [Marketplace](screen-marketplace.md#on-a-phone) and Add custom.
 `phone-artifacts.spec.ts` covers the Artifacts grid ([screen-artifacts](screen-artifacts.md#on-a-phone)), `phone-artifact-viewer.spec.ts`
 [an open artifact and its agent](screen-artifacts.md#an-open-artifact-on-a-phone).
+`phone-orchestrator.spec.ts` covers [the orchestrator](orchestrator.md#on-a-phone): its panel, countdown, driving banner and voice lines.
 `phone-settings.spec.ts` covers [Settings](screen-settings.md#on-a-phone).
 `phone-files.spec.ts` covers the tree, search, tabs and activity of [Files](screen-files.md#on-a-phone).
 `phone-autopilot.spec.ts` covers [Autopilot](screen-autopilot.md#on-a-phone).
+`phone-dialogs.spec.ts` covers [New project](new-project.md#on-a-phone), [web mode's picker and questions](web-mode.md#dialogs-on-a-phone),
+Research, What's new, the shortcuts and the [teaching tips](design-system.md#teaching-tips).
 `phone-focus.spec.ts` and `phone-focus-read.spec.ts` cover Focus: [writing and answering](screen-focus.md#writing-and-answering-on-a-phone),
 [reading and steering](screen-focus.md#reading-and-steering-on-a-phone).

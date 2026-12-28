@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent, type RefObject } from 'react';
 import type { WebBrowseResult, WebDialogAnswer, WebDialogRequest } from '@oide/protocol';
 import { Button, Dialog, Icon, TextField, cn } from '@oide/ui';
 import { ipcErrorCode, ipcErrorMessage, oide } from '../lib/bridge';
+import { usePhone, useTouch } from '../lib/phone';
 
 /**
  * Web mode only (ADR 0025): the dialogs the server cannot show natively. Main sends `web.dialog`
@@ -65,9 +66,36 @@ function useAnswer(answer: DialogBodyProps['answer']) {
   return { busy, error, run };
 }
 
+/**
+ * On a phone or by touch, whether the text above `end` was still not read to its end: a small window shows only its
+ * start, and nothing else says that a question goes on. Once read it stays read. With a mouse it is never unread.
+ */
+function useUnread(end: RefObject<HTMLElement | null>): boolean {
+  const phone = usePhone();
+  const touch = useTouch();
+  const small = phone || touch;
+  const [read, setRead] = useState(false);
+  useEffect(() => {
+    const el = end.current;
+    if (!small || read || !el || typeof IntersectionObserver === 'undefined') return;
+    const seen = new IntersectionObserver((entries) => entries.some((e) => e.isIntersecting) && setRead(true));
+    seen.observe(el);
+    return () => seen.disconnect();
+  }, [end, small, read]);
+  return small && !read && typeof IntersectionObserver !== 'undefined';
+}
+
 function ConfirmDialog({ request, answer }: DialogBodyProps) {
   const { busy, error, run } = useAnswer(answer);
   const cancel = useRef<HTMLButtonElement>(null);
+  const text = useRef<HTMLDivElement>(null);
+  const end = useRef<HTMLDivElement>(null);
+  const unread = useUnread(end);
+  /** One window of text further, with a line of the last one kept. */
+  const readOn = () => {
+    const box = text.current?.parentElement;
+    box?.scrollBy({ top: box.clientHeight - 40, behavior: 'smooth' });
+  };
   return (
     <Dialog
       open
@@ -81,18 +109,43 @@ function ConfirmDialog({ request, answer }: DialogBodyProps) {
           <Button ref={cancel} variant="secondary" disabled={busy} onClick={() => void run({ kind: 'cancel' })}>
             Cancel
           </Button>
-          <Button variant={request.danger ? 'danger' : 'primary'} disabled={busy} onClick={() => void run({ kind: 'confirm', ok: true })}>
+          <Button
+            variant={request.danger ? 'danger' : 'primary'}
+            disabled={busy || unread}
+            title={unread ? 'Read the question to its end first' : undefined}
+            onClick={() => void run({ kind: 'confirm', ok: true })}
+          >
             {request.confirmLabel ?? 'OK'}
           </Button>
         </>
       }
     >
-      {request.message && <p className="text-[13px] text-ink whitespace-pre-wrap break-words">{request.message}</p>}
-      {request.detail && <p className="mt-2 text-[12px] text-ink-3 whitespace-pre-wrap break-words max-h-[50vh] overflow-auto">{request.detail}</p>}
+      {/* `contents`: the lines stay direct children of the dialog's scrolling body. On a phone that is the one thing that scrolls. */}
+      <div ref={text} className="contents">
+        {request.message && <p className="text-[13px] text-ink whitespace-pre-wrap break-words">{request.message}</p>}
+        {request.detail && (
+          <p className="mt-2 text-[12px] phone:text-[13px] text-ink-3 phone:text-ink-2 whitespace-pre-wrap break-words max-h-[50vh] overflow-auto phone:max-h-none phone:overflow-visible touch:max-h-none touch:overflow-visible phone:wrap-anywhere">
+            {request.detail}
+          </p>
+        )}
+      </div>
       {error && (
         <p role="alert" className="mt-2 text-[12px] text-bad">
           {error}
         </p>
+      )}
+      <div ref={end} aria-hidden="true" className="hidden phone:block touch:block h-px -mt-3.5 shrink-0" />
+      {unread && (
+        <div className="sticky bottom-0 h-0 shrink-0 -mt-3.5">
+          <button
+            type="button"
+            onClick={readOn}
+            className="absolute bottom-0 left-1/2 -translate-x-1/2 min-h-11 px-4 flex items-center gap-1.5 rounded-full border border-line-3 bg-raised text-ink text-[12.5px] whitespace-nowrap shadow-dialog"
+          >
+            <Icon name="arrow-down" size={14} />
+            Read on
+          </button>
+        </div>
       )}
     </Dialog>
   );
@@ -160,6 +213,8 @@ function PickerDialog({ request, answer }: DialogBodyProps) {
       width={640}
       position="top"
       dismissOnScrim={false}
+      // On a phone always the whole window: the rows and the buttons stay in place from folder to folder.
+      className="phone:h-full"
       footer={
         <>
           <Button variant="secondary" disabled={busy} onClick={() => void run({ kind: 'cancel' })}>
@@ -171,7 +226,8 @@ function PickerDialog({ request, answer }: DialogBodyProps) {
         </>
       }
     >
-      <form className="flex gap-2 items-center" onSubmit={go}>
+      <div className="phone:flex phone:flex-col phone:h-full phone:box-border phone:px-5 phone:py-2.5">
+      <form className="flex gap-2 items-center shrink-0" onSubmit={go}>
         <Button
           variant="ghost"
           size={36}
@@ -181,18 +237,29 @@ function PickerDialog({ request, answer }: DialogBodyProps) {
           onClick={() => listing?.parent && void load(listing.parent)}
         />
         <div className="flex-1 min-w-0">
-          <TextField label="Path" hideLabel value={typed} onChange={(e) => setTyped(e.target.value)} spellCheck={false} mono size={36} />
+          <TextField label="Path" hideLabel value={typed} onChange={(e) => setTyped(e.target.value)} spellCheck={false} autoCapitalize="none" autoCorrect="off" enterKeyHint="go" mono size={36} />
         </div>
         <Button type="submit" size={36} variant="secondary">
           Go
         </Button>
       </form>
+      {/* The field shows only a part of a long path; on a phone the whole one stands under it. */}
+      {listing && (
+        <p data-testid="picker-path" className="hidden phone:block m-0 mt-2 shrink-0 font-mono text-[12px] leading-[1.4] text-ink-2 wrap-anywhere max-h-[calc(var(--app-height)*0.2)] overflow-y-auto">
+          {listing.path}
+        </p>
+      )}
       {(loadError || error) && (
-        <p role="alert" className="mt-2 text-[12px] text-bad">
+        <p role="alert" className="mt-2 text-[12px] text-bad shrink-0">
           {loadError ?? error}
         </p>
       )}
-      <ul aria-label="Folder contents" className="mt-3 h-[46vh] overflow-auto rounded-md border border-line-2 bg-ground">
+      {/* A new list for each folder, so it starts at its top. */}
+      <ul
+        key={listing?.path}
+        aria-label="Folder contents"
+        className="mt-3 phone:mt-2 h-[46vh] phone:h-auto phone:flex-1 phone:min-h-24 overflow-auto rounded-md border border-line-2 bg-ground"
+      >
         {entries.length === 0 && <li className="px-3 py-2 text-[12px] text-ink-4">{listing ? 'Nothing here.' : loadError ? 'Type a folder path above and press Go.' : 'Loading…'}</li>}
         {entries.map((e) => {
           const path = listing ? joinPath(listing.path, e.name) : e.name;
@@ -202,11 +269,11 @@ function PickerDialog({ request, answer }: DialogBodyProps) {
               <button
                 type="button"
                 aria-pressed={e.dir ? undefined : selected}
-                className={cn('w-full flex items-center gap-2 px-3 py-1.5 text-left text-[12.5px] font-mono hover:bg-raised', selected && 'bg-selected text-ink', !selected && 'text-ink-2')}
+                className={cn('w-full flex items-center gap-2 px-3 py-1.5 touch:min-h-11 text-left text-[12.5px] phone:text-[13px] font-mono hover:bg-raised', selected && 'bg-selected text-ink', !selected && 'text-ink-2')}
                 onClick={() => (e.dir ? void load(path) : toggle(path))}
               >
-                <Icon name={e.dir ? 'folder' : 'file'} size={14} />
-                <span className="truncate" title={e.name}>
+                <Icon name={e.dir ? 'folder' : 'file'} size={14} className="shrink-0" />
+                <span className="truncate phone:whitespace-normal phone:wrap-anywhere" title={e.name}>
                   {e.name}
                 </span>
               </button>
@@ -214,7 +281,8 @@ function PickerDialog({ request, answer }: DialogBodyProps) {
           );
         })}
       </ul>
-      {listing?.truncated && <p className="mt-1 text-[11px] text-ink-4">Only the first entries are shown. Type a path to go further.</p>}
+      {listing?.truncated && <p className="mt-1 text-[11px] text-ink-4 shrink-0">Only the first entries are shown. Type a path to go further.</p>}
+      </div>
     </Dialog>
   );
 }

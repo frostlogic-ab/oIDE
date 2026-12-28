@@ -2,13 +2,15 @@ import { useEffect, useRef, useState } from 'react';
 import { Button } from '@oide/ui';
 import type { OrchestratorConfirmAction, OrchestratorEvent } from '@oide/protocol';
 import { oide } from '../../lib/bridge';
+import { useTouch } from '../../lib/phone';
 import { useOrchestrator, type OrchestratorPanelMode } from '../../stores/orchestrator';
 
 /**
  * Voice approvals (ADR 0059 decision 8, wiki orchestrator.md › Voice approvals): the Freefall-style countdown pill.
  * Main pushes `orchestrator.event` `confirm` when the orchestrator is about to allow a prompt or run a risky command;
  * the step goes ahead when the ring runs out (main decides that, not this pill). Cancel or Esc stops it; Now lets it go
- * ahead at once. `confirm-ended` takes it away.
+ * ahead at once. `confirm-ended` takes it away. On a phone it stands in the column of BottomLines.tsx, the lowest of them, so
+ * that nothing that comes or goes moves its buttons.
  */
 
 type Confirm = Extract<OrchestratorEvent, { kind: 'confirm' }>;
@@ -40,6 +42,7 @@ export interface ApprovalPillProps {
 /** The pill itself: the line, a ring counting down from `seconds`, Cancel and Now. Esc cancels. */
 export function ApprovalPill({ label, seconds, onCancel, onNow, now = Date.now }: ApprovalPillProps) {
   const panel = useOrchestrator((st) => st.panel);
+  const touch = useTouch();
   const started = useRef(now());
   const [elapsed, setElapsed] = useState(0);
   const answered = useRef(false);
@@ -81,7 +84,7 @@ export function ApprovalPill({ label, seconds, onCancel, onNow, now = Date.now }
       // Near the orchestrator's top bar button (right of the header), left of its panel while that is open or pinned.
       // A window too narrow for both keeps room for the line, over the panel.
       style={{ right: panel === 'closed' ? PILL_RIGHT.closed : `min(${PILL_RIGHT[panel]}px, max(${PILL_RIGHT.closed}px, calc(100vw - ${PILL_MIN_ROOM}px)))` }}
-      className="fixed top-[52px] z-50 flex items-center gap-3 max-w-[min(720px,calc(100vw-32px))] rounded-[10px] border border-warn bg-card pl-2 pr-2 py-1.5 shadow-lg text-[13px] text-ink"
+      className="fixed top-[52px] z-50 flex items-center gap-3 max-w-[min(720px,calc(100vw-32px))] rounded-[10px] border border-warn bg-card pl-2 pr-2 py-1.5 shadow-lg text-[13px] text-ink phone:static phone:w-full phone:max-w-none phone:shrink-0 phone:flex-wrap phone:gap-y-2 phone:p-2 phone:pointer-events-auto"
     >
       <div
         role="progressbar"
@@ -110,12 +113,12 @@ export function ApprovalPill({ label, seconds, onCancel, onNow, now = Date.now }
         <span className="absolute inset-0 flex items-center justify-center font-mono text-[11px] text-ink-2">{shown}</span>
       </div>
       {/* Never cut: 120 characters fit two lines here, and a longer line or a narrow window takes the lines it needs. */}
-      <span className="min-w-0 leading-snug [overflow-wrap:anywhere]">{label}</span>
-      <div className="flex shrink-0 items-center gap-1.5">
-        <Button variant="secondary" kbd="Esc" onClick={() => answer(onCancel)}>
+      <span className="min-w-0 leading-snug [overflow-wrap:anywhere] phone:flex-1">{label}</span>
+      <div className="flex shrink-0 items-center gap-1.5 phone:w-full">
+        <Button variant="secondary" kbd={touch ? undefined : 'Esc'} className="phone:flex-1 phone:min-h-11" onClick={() => answer(onCancel)}>
           Cancel
         </Button>
-        <Button variant="primary" onClick={() => answer(onNow)}>
+        <Button variant="primary" className="phone:flex-1 phone:min-h-11" onClick={() => answer(onNow)}>
           Now
         </Button>
       </div>

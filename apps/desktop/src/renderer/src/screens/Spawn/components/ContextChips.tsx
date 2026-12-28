@@ -142,7 +142,7 @@ export function ContextChips({
         {trailing}
       </div>
       {tip && (
-        <OnceTip id="spawn.context" anchorRef={triggerRef} inDialog placement="bottom" delayMs={CONTEXT_TIP_DELAY_MS} title="Give it what it needs">
+        <OnceTip id="spawn.context" byTouch="Add an artifact (a design, doc or board), a file in the project or a link, and the agent reads it before it starts. Attach file adds other files and screenshots." anchorRef={triggerRef} inDialog placement="bottom" delayMs={CONTEXT_TIP_DELAY_MS} title="Give it what it needs">
           Add an artifact (a design, doc or board), a file in the project or a link, and the agent reads it before it
           starts. You can also paste or drop files and screenshots into the goal.
         </OnceTip>

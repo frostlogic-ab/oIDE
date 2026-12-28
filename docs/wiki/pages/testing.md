@@ -383,6 +383,8 @@ the card matches every spec.
   closed in between, Delete, Discard changes, Back with the tree's place, search and replace, tabs, activity, the terminal.
 - `phone-marketplace.spec.ts` ([screen-marketplace](screen-marketplace.md#on-a-phone)): the same setup, with the Marketplace's commands
   answered by the mock library (`mockMarketplace(page)` in `e2e/marketplace-mock.ts`): no registry and no MCP server is needed.
+- `phone-orchestrator.spec.ts` ([orchestrator](orchestrator.md#on-a-phone)): the same setup, with Chromium's fake microphone and `OIDE_E2E_STT`.
+  The request, question, prompt, countdown and drive are real; only the test of all lines at once pushes a drive and a countdown itself.
 - `phone-source-control.spec.ts` ([screen-source-control](screen-source-control.md#on-a-phone)): two projects with an agent's worktree
   each, by tapping only: Review, ···, Pull, a commit of chosen files with the keyboard open, branches, revert, a diverged branch.
 - `phone-spawn.spec.ts` ([screen-spawn](screen-spawn.md#on-a-phone)): one project, the fake Claude CLI and the agy and Codex
