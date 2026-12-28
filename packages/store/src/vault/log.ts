@@ -31,6 +31,8 @@ export interface VaultLogSeen {
   uses: Map<string, VaultUse>;
   agents: Map<string, string>;
   projects: Map<string, string>;
+  /** When each access was last used, by its id. */
+  byAccess: Map<string, number>;
 }
 
 interface Keys {
@@ -122,7 +124,7 @@ export class VaultLog {
   /** Reads the whole log once after an unlock, then only the rows added since. */
   seen(): Readonly<VaultLogSeen> {
     const vault = this.key.require();
-    const known = (this.known ??= { seq: HEAD_SEQ, uses: new Map(), agents: new Map(), projects: new Map() });
+    const known = (this.known ??= { seq: HEAD_SEQ, uses: new Map(), agents: new Map(), projects: new Map(), byAccess: new Map() });
     const added = this.d.db.prepare('SELECT seq, data FROM vault_log WHERE seq > ? AND seq < ? ORDER BY seq').iterate(known.seq, MAX_SEQ);
     for (const r of added as Iterable<Row>) {
       known.seq = Number(r.seq);
@@ -132,8 +134,14 @@ export class VaultLog {
       if (event.agent) setLast(known.agents, event.agent);
       if (event.project) setLast(known.projects, event.project);
       if (event.result && event.entry) known.uses.set(event.entry.id, { at: stored!.at, ...(event.agent ? { agent: event.agent } : {}) });
+      if (event.result && event.access) known.byAccess.set(event.access.id, stored!.at);
     }
     return known;
+  }
+
+  /** When each access was last used, by its id. */
+  lastUsesByAccess(): ReadonlyMap<string, number> {
+    return this.seen().byAccess;
   }
 
   /** For `VaultStore.lock`: what was read of the log is not kept while it is locked. */

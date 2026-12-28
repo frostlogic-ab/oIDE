@@ -467,8 +467,11 @@ export const VaultAccessInfo = z.strictObject({
   hostKeys: z.array(VaultHostKey).optional(),
 });
 export type VaultAccessInfo = z.infer<typeof VaultAccessInfo>;
+/** `usedAt`: its last use, missing before the first. `open`: how many uses with it are under way now, which a revoke would end; missing when none are. */
+export const VaultAccessListed = VaultAccessInfo.extend({ usedAt: z.number().int().optional(), open: z.number().int().positive().optional() });
+export type VaultAccessListed = z.infer<typeof VaultAccessListed>;
 /** `damaged`: the ids of access that cannot be read. It lets nobody in and can only be revoked. */
-export const VaultAccessList = z.strictObject({ access: z.array(VaultAccessInfo), damaged: z.array(Id) });
+export const VaultAccessList = z.strictObject({ access: z.array(VaultAccessListed), damaged: z.array(Id) });
 export type VaultAccessList = z.infer<typeof VaultAccessList>;
 
 export const VaultRevokeAccessInput = z.strictObject({ id: Id });

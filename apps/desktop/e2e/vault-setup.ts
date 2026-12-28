@@ -1,9 +1,9 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { expect, type Page } from '@playwright/test';
 
@@ -38,6 +38,55 @@ export async function giveAccess(page: Page, { entry, projectId, passphrase }: {
   await invoke('vault.giveAccess', { how: 'always', entry: id, to: { kind: 'project', id: projectId }, passphrase });
   await invoke('vault.giveAccess', { how: 'always', entry: id, to: { kind: 'agent', id: agent!.id }, passphrase });
 }
+
+export const RELEASE = 'Release token';
+const PUBLISH = 'publish-release';
+const WATCH = 'watch-release';
+
+/** Two programs beside the repo, one that ends at once and one that runs until it is stopped. Resolves to a PATH with them. */
+export function makePrograms(dir: string): string {
+  const bin = join(dir, 'bin');
+  mkdirSync(bin);
+  writeFileSync(join(bin, PUBLISH), '#!/bin/sh\ntest -n "$NODE_AUTH_TOKEN" && echo published\n');
+  writeFileSync(join(bin, WATCH), '#!/bin/sh\nexec sleep 300\n');
+  for (const program of [PUBLISH, WATCH]) chmodSync(join(bin, program), 0o755);
+  return `${bin}${delimiter}${process.env.PATH}`;
+}
+
+/** Adds a token for those two programs. */
+export const addCommandToken = (page: Page) =>
+  invoker(page)('vault.addEntry', { name: RELEASE, note: 'For releases.', hosts: [], commands: [PUBLISH, WATCH], value: { kind: 'token', token: 'MARKER-npm' } });
+
+/** Starts an agent of the project whose one step is to run a command with that token. Resolves to its id. */
+export async function runWithToken(page: Page, projectId: string, title: string, does: 'publish' | 'watch'): Promise<string> {
+  const args = { entry: RELEASE, program: does === 'publish' ? PUBLISH : WATCH, secretIn: { way: 'env', variable: 'NODE_AUTH_TOKEN' }, reason: 'Publishing is the last step.' };
+  const goal = `[fake-scenario:mcp-tool] [fake-tool:mcp__oide__vault_run] [fake-args:${JSON.stringify(args)}]`;
+  const [agent] = (await invoker(page)('agents.spawn', { projectId, title, goal, mode: 'acceptEdits', strategy: { kind: 'single', lead: { model: 'sonnet' } } })) as Array<{ id: string }>;
+  return agent!.id;
+}
+
+/** What the agent said last holds this: what the tool answered it. */
+export const expectSaid = (page: Page, id: string, text: string) =>
+  expect
+    .poll(async () => ((await invoker(page)('agents.list', undefined)) as Array<{ id: string; lastMessage?: string }>).find((a) => a.id === id)?.lastMessage ?? '', { timeout: 30_000 })
+    .toContain(text);
+
+type Request = { id: string; agent: { id: string } };
+const requests = async (page: Page) => (await invoker(page)('vault.listRequests', undefined)) as Request[];
+
+/** The agents that wait for the person's answer about an entry. */
+export const asking = async (page: Page): Promise<string[]> => (await requests(page)).map((r) => r.agent.id);
+
+/** This agent, and no other, asks the person; the answer is no. */
+export async function expectAsksAndDeny(page: Page, agentId: string): Promise<void> {
+  await expect.poll(() => asking(page), { timeout: 30_000 }).toEqual([agentId]);
+  const [request] = await requests(page);
+  await invoker(page)('vault.answerRequest', { id: request!.id, decision: 'denied' });
+  await expect.poll(() => asking(page)).toEqual([]);
+}
+
+/** For a picture with a message: it has come in. */
+export const toastsIn = (page: Page) => page.getByTestId('toasts').evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)));
 
 /** A service on this computer that answers every request with 200. An entry that names `host` can be used at it over plain HTTP. */
 export async function startService(): Promise<{ host: string; close(): void }> {

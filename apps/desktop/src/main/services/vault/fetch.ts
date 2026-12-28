@@ -20,7 +20,7 @@ export type VaultFetchConnection = Pick<RequestOptions, 'lookup'> & { ca?: strin
 export interface VaultFetchesOptions {
   store: Pick<VaultStore, 'readEntry'>;
   vault: Pick<VaultService, 'status' | 'onLock'>;
-  access: Pick<VaultAccess, 'request' | 'onEnd'>;
+  access: Pick<VaultAccess, 'request' | 'onEnd' | 'countOpen'>;
   asks: Pick<VaultAsks, 'ask' | 'entryId'>;
   /** Each request that was allowed, once it is over (telemetry). */
   sent?: (agent: string, s: { kind: VaultEntryKind; as: Credential['as']; result: 'ok' | 'redirect' | 'refused' | 'server-error' | Why; ms: number }) => void;
@@ -76,6 +76,7 @@ export class VaultFetches {
   private disposed = false;
 
   constructor(private readonly o: VaultFetchesOptions) {
+    o.access.countOpen(() => [...this.running].map((r) => r.access));
     o.access.onEnd(({ entry, access }) => this.stop((r) => r.entry === entry && (access === undefined || r.access === access), access === undefined ? 'removed' : 'revoked'));
     o.vault.onLock(() => this.stop(() => true, 'locked'));
   }
