@@ -93,7 +93,8 @@ A `SecretStore` may be locked: `get` then throws `SecretsLockedError`, and `impo
 entered for (SEC-09): a save that changes a stdio command deletes its stored env values (unless new
 ones come in the same call), and one that moves a remote server to another origin deletes its OAuth
 and header credentials. `authorize` and `setHeaderToken` bind credentials to the server's origin
-(`custom/<id>/origin`), and `TokenSource` attaches nothing when that origin is missing or differs.
+(`custom/<id>/origin`), and `TokenSource` attaches nothing when that origin is missing or differs. Both delete credentials for another origin first, and refuse when the
+server's URL is not the one the caller was shown (`url`).
 
 ## Loopback proxy
 
@@ -111,6 +112,8 @@ waited on it when the extension host stalled, and the agent's tool call failed w
 Each agent's secret is issued with an empty server list, and `ExtensionsService.agentConfig` then
 calls `setAgentServers(agentId, …)` with exactly the remote servers in that agent's config (SEC-10),
 so an agent cannot reach another project's server through the proxy (403).
+
+`TokenSource` refreshes a token a minute before it expires (half its life, when that is shorter): at most once per request, and one refresh at a time per server, since many services take a refresh token only once.
 
 While the token is in the locked [Vault](vault.md#where-an-mcp-servers-tokens-are-securitymcp-tokensts) it answers `423` with a message that names the server and the Vault, and sends nothing to the server.
 

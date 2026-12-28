@@ -146,6 +146,38 @@ What was tried, and held:
 **In a running agent** the key is in the environment of its process, as before, and other programs of the same user can read it there. That is the limit the spec names for L2 ("other programs of the same user may read it while it runs"), which the
 person accepted for commands. It is now only so while such an agent runs, and no longer at any time. After a use the key stays in oIDE's memory as a string, also for the log redactor: L4.
 
+## MCP tokens in the Vault (2026-12-28)
+
+The second kind of [system entry](vault.md#where-an-mcp-servers-tokens-are-securitymcp-tokensts). Reviewed by a second agent that did not build it, with scripts against the real classes; the builder fixed what it found, and the fixes were
+tested but not reviewed again. The attacks are point 12 of `test/security/vault.test.ts`, with `security/mcp-tokens.test.ts`, `services/vault/move.test.ts`, `test/integration/vault-mcp-tokens.test.ts` and, in `packages/extension-host`,
+`oauth.test.ts`. **No finding of high or medium severity is open.**
+
+What it changes: before, an agent on a server could read every OAuth token, header token and secret variable at any time. After the move it needs the passphrase.
+
+| | Severity | What was found | State |
+| --- | --- | --- | --- |
+| T1 | High, on a server | A program could lock the Vault while a token was being refreshed, and delete the rows that say the tokens were moved. The new token then went to `SecretStore`, where it could read it. In the same way a token it planted there was used while the Vault was locked | Fixed: `McpTokens` remembers what the Vault had while oIDE runs, and a refresh that began with an entry is written to the Vault, kept in memory or dropped. The same when the whole Vault is removed or its header row deleted |
+| T2 | High, on a server | `custom.setHeaderToken` and `custom.authorize` did not say for which address. While the person gave the passphrase, a program could change the address of the new server with `custom.save`, which needs no proof, and the token was then sent there | Fixed: both carry the address the person saw. They refuse when the record has another one, and bind to the one that was shown |
+| T3 | Medium | A sign-in after the address was changed in `oide.db` kept the old credentials and bound them to the new address. No screen offers such a sign-in | Fixed: credentials for another address are deleted first (SEC-09) |
+| T4 | Medium | An agent in a project that is not trusted, with a server from its `.mcp.json`, failed while the Vault was locked, though it gets nothing of that server | Fixed: the variable is not asked for |
+| T5 | Medium | A server whose tokens live a minute or less was asked for a new one without end; older than this change, but each one now also wrote to the Vault and its log | Fixed: at most one refresh per request |
+| T6 | Medium | Two refreshes at once lost the sign-in where a refresh token works once; older than this change, but agents that start together after an unlock make it likely | Fixed: one refresh at a time for a server, and a refused token takes away only itself |
+| T7 | Low | After two failed writes, a kept token could replace a newer one | Fixed |
+| T8 | Low | **A token renewed while the Vault is locked is only in memory.** oIDE stops before the unlock: it is lost, and the person may have to sign in again | Open: outside the Vault an agent could read it |
+| T9 | Low | A program can give a server with a variable to more projects (`custom.save`, or in `oide.db`), or change its command in `oide.db`. The variable is not bound to the command, so the next agent that starts hands it to that program | Open. It needs the Vault unlocked, and who can do this can already read the variable from a running server's process. A changed command through `custom.save` deletes the variables. A remote token is bound to its address inside the entry |
+| T10 | Low | A program removes the Vault while the person signs in to a server in the browser: that sign-in is then kept in `SecretStore`, as without a Vault. Or it deletes the rows of T1 while oIDE is not running: until the unlock, a planted token is used | Open, as L11 and M1. No token that was in the Vault gets out |
+
+What was tried, and held:
+
+- **An agent that wants one**: as with model keys, `not_found` for its id, its name and the marker of the move, with every tool and command.
+- **Without the proof of the tab**: a sign-in, a header token, a save with variables and an import with secrets are refused, also for the orchestrator and while locked.
+- **Traces**: no token in an answer, event, log file or readable byte of the database; also not one that a server gave while the Vault was locked. The proxy's 423 names the server and no value. `custom.tokens` gives ids only (L6).
+- **A removal, a move or a lock during a refresh**: a removed server does not come back, and the new token ends in one place.
+- **An old entry put back** is `damaged`; a token planted in `SecretStore` is not used.
+
+M1 to M5 hold here too: the marker of the move, readable ids, old backups, deleted rows and the note of a removal. **Secret variables** are in the environment of the MCP server's process while it runs, or, for a server in a project's `.mcp.json` and on a
+computer without `node`, in the agent's own. The log has one row per agent that starts with a server, not one per request.
+
 ## What could not be tested
 
 Everything ran on Linux.

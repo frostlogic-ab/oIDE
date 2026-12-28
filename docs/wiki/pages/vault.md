@@ -235,6 +235,8 @@ for [what it was entered for](security.md#secrets-and-mcp), wherever it is.
 - **Refreshed tokens go back to the same entry.** While the Vault is locked nothing outside may hold them, and a server often gives a new refresh token only once. So what a server gives (`/oauth/…`, `/origin`) is **kept in
   memory** and written at the unlock, before anything reads the old one. **If oIDE stops before that unlock, the new token is lost.** The Vault then still has the old one: where the server takes a refresh token more than once nothing
   is noticed, else the person has to sign in again. If the write fails at the unlock, the token stays in memory, is used from there and is written at the next read.
+- **It remembers what the Vault had** while oIDE runs (`entries`, `moved`; noted at the start, at each lock and at each use). While the Vault is locked any program can delete the rows that say so, and a refresh under way must not write to `SecretStore` then.
+  A refresh that began with an entry of a Vault that was removed meanwhile saves nothing.
 - **What the person types is never kept that way**: `locked`, and they enter it again after the unlock.
 - **Only a sign-in, a header token or a variable begins an entry.** A refresh that ends after the server or its token was removed brings nothing back.
 - **While it is locked** `get` throws `SecretsLockedError`, whose message names the server and the Vault. The [proxy](marketplace.md#loopback-proxy) answers `423` with it, so an agent that runs gets an error it can pass on. It is not
@@ -243,7 +245,7 @@ for [what it was entered for](security.md#secrets-and-mcp), wherever it is.
   Reviewers, planners and the orchestrator get no servers, so they never wait for one. When the server, its token or the whole Vault is gone, the agent starts without it, unlike with a model's key: it can work without.
 - **Damaged**: it reads as "nothing there", so agents start and the server refuses them until the person signs in again. The Vault's screen shows it.
 - **Its use is logged** once per agent that starts with the server, not per request through the proxy.
-- **On a server**, a sign-in, a header token, a save with variables and an import with secrets (`custom.authorize`, `setHeaderToken`, `save`, `importSelected`) need HTTPS and [the tab's proof](#is-it-the-person) once tokens go to the Vault. The orchestrator is refused.
+- **On a server**, a sign-in, a header token, a save with variables and an import with secrets (`custom.authorize`, `setHeaderToken`, `save`, `importSelected`) need HTTPS and [the tab's proof](#is-it-the-person) once tokens go to the Vault. The orchestrator is refused. `authorize` and `setHeaderToken` also carry the address the person saw, and refuse when the server has another one by now.
 - **Signing out**: there is no command for it on the server itself. **Remove…** on the Vault's screen signs out and keeps the server; removing the server in the Marketplace deletes the entry too, also while the Vault is locked.
 
 | Command | Input | Answer |
