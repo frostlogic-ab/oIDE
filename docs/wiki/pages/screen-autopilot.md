@@ -74,7 +74,9 @@ the controls, as on [Usage](screen-usage.md).
   more lane from the gate, "Sent back (step not recorded)" (`UNRECORDED_EDGE`). Edges no run took in the range are
   thin, with no count; edges runs took that the settings no longer draw (Review's, with the reviewer turned off since)
   are drawn anyway, so no count is lost. The screen-reader edge list adds the count, or "not taken".
-- **Empty states**: no project open → "Open a project to see its line" (with Open a project…) instead of the line;
+- **Empty states**: no project open → "Open a project to see its line" (with Open a project…) instead of the line. The button
+  opens the [New project dialog](new-project.md) on Open folder, which says why a folder can’t be opened (not a git
+  repository, git not installed);
   no runs in the range → "No Autopilot runs in the last 7 days" (30 days, the last year; "No runs" with Anyone), the line
   still drawn. With Autopilot on for a board in the scope the reason that nothing has started follows it in full ("Plan usage
   84%, ceiling 80%. …"; per board with several; "Nothing starts while Autopilot is paused."). There is no switch-on
@@ -292,7 +294,7 @@ past runs' counts on the edges and the unrecorded lane, the bypass around an off
 `Autopilot.test.tsx` (buttons in flow order, Review off and Overview saying so, turning the reviewer on in the store
 redraws it, Open in Settings on Checks → `verify`, Runs without past runs; with a mocked `autopilot.runs`: Build reads
 "3 runs · median 40m", Dispatch its 90th percentile too, Checks → Build "Sent back · 2", the outcomes, the overview's numbers and loops, 30 days asks
-for `30d` and Back restores 7 days, Anyone, the empty state with the line drawn, no project; whether Autopilot is on: off with the
+for `30d` and Back restores 7 days, Anyone, the empty state with the line drawn, no project and its button opening the New project dialog; whether Autopilot is on: off with the
 project's boards to open, on, paused with Resume, holding with its reason, a change on `autopilot.changed`, another project's
 board left out, a status that can't be read; live markers on Build
 named by title and status, moving to Checks, a click opening Focus). `RunsTab.test.tsx` (order and fields, the search,
