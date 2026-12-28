@@ -4,23 +4,68 @@ import type { UiOpenRequest } from './ui-open.js';
 /**
  * Notifications on a phone or another device (web mode only, ADR 0069, docs/wiki/pages/web-mode.md › Notifications): the
  * server sends them with Web Push, through the push service of the browser's maker. What a message can say is this fixed
- * list, so no agent title, project or other content can reach it.
+ * list and a number of agents, so no agent title, project or other content can reach it.
  */
 
 /** The screens a tap on a notification opens. The service worker passes on only this name. */
-export const PushScreen = z.enum(['notifications']);
+export const PushScreen = z.enum(['notifications', 'vault-unlock', 'vault-request']);
 export type PushScreen = z.infer<typeof PushScreen>;
 
-/** Where each `PushScreen` leads in the window. */
-export const PUSH_SCREENS: Readonly<Record<PushScreen, UiOpenRequest>> = {
+/**
+ * Where each `PushScreen` leads in the window. `vault-unlock` is the dialog, `vault-request` the agent in Focus that asks: the
+ * window finds out itself which one that is, as the notification does not say.
+ */
+export const PUSH_SCREENS: Readonly<Record<PushScreen, UiOpenRequest | { to: 'vault-unlock' } | { to: 'vault-request' }>> = {
   notifications: { to: 'settings', section: 'notify' },
+  'vault-unlock': { to: 'vault-unlock' },
+  'vault-request': { to: 'vault-request' },
 };
 
-/** Every message oIDE can send. Fixed words only. */
+/** A device shows one notification of a tag at a time: a newer one takes its place, and `PushService.clear` takes it away. */
+export type PushTag = 'test' | 'vault-locked' | 'vault-request';
+
+interface PushWords {
+  tag: PushTag;
+  /** Fixed words; `{agents}` is the one thing filled in, with a number: "1 agent", "3 agents". */
+  title: string;
+  body: string;
+  /** Instead of `title` and `body` for more than one agent. */
+  several?: { title: string; body: string };
+  open: PushScreen;
+}
+
+/** Every message oIDE can send. Fixed words only: they pass through another company's service and show on a locked phone. */
 export const PUSH_MESSAGES = {
-  test: { title: 'oIDE', body: 'Test notification. This device can get notifications from your oIDE server.', open: 'notifications' },
-} as const satisfies Record<string, { title: string; body: string; open: PushScreen }>;
+  test: { tag: 'test', title: 'oIDE', body: 'Test notification. This device can get notifications from your oIDE server.', open: 'notifications' },
+  /** oIDE restarted, and no agent waits yet. */
+  'vault-locked': { tag: 'vault-locked', title: 'The vault is locked', body: 'oIDE restarted. Agents cannot use the vault until you unlock it.', open: 'vault-unlock' },
+  'vault-waiting': {
+    tag: 'vault-locked',
+    title: 'The vault is locked',
+    body: '{agents} waits until you unlock it.',
+    several: { title: 'The vault is locked', body: '{agents} wait until you unlock it.' },
+    open: 'vault-unlock',
+  },
+  'vault-request': {
+    tag: 'vault-request',
+    title: 'An agent asks for access',
+    body: 'Open oIDE to see what it needs from the vault, and answer.',
+    several: { title: '{agents} ask for access', body: 'Open oIDE to see what they need from the vault, and answer.' },
+    open: 'vault-request',
+  },
+} as const satisfies Record<string, PushWords>;
 export type PushKind = keyof typeof PUSH_MESSAGES;
+
+/** What the service worker gets to show. */
+export type PushMessage = Pick<PushWords, 'tag' | 'title' | 'body' | 'open'>;
+
+/** The message of a kind. `agents`: how many it is about, for the kinds that say so. */
+export function pushMessage(kind: PushKind, agents = 1): PushMessage {
+  const { tag, open, several, ...one }: PushWords = PUSH_MESSAGES[kind];
+  const count = agents === 1 ? '1 agent' : `${Number(agents)} agents`;
+  const { title, body } = agents > 1 && several ? several : one;
+  return { tag, title: title.replace('{agents}', count), body: body.replace('{agents}', count), open };
+}
 
 /** The page's address when a tap opens a new window: `/#open=<screen>`. */
 export const PUSH_OPEN_HASH = '#open=';
@@ -50,6 +95,8 @@ export const PushDevice = z.object({
   createdAt: z.number().int(),
   /** The push service last accepted a message for it. */
   lastSuccessAt: z.number().int().optional(),
+  /** It is told that the Vault is locked and that an agent asks for access. On when the device is turned on. */
+  vaultAlerts: z.boolean(),
 });
 export type PushDevice = z.infer<typeof PushDevice>;
 

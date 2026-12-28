@@ -576,4 +576,10 @@ CREATE TABLE vault_requests (
 );
 `,
   },
+  {
+    version: 23,
+    name: 'vault alerts of a push device',
+    // Whether the device is told that the Vault is locked and that an agent asks for access: on unless a person turns it off.
+    up: `ALTER TABLE push_devices ADD COLUMN vault_alerts INTEGER NOT NULL DEFAULT 1;`,
+  },
 ];

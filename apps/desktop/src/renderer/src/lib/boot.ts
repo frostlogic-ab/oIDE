@@ -29,7 +29,7 @@ import { connectUiOpenRequests } from './uiOpen';
 import { connectOrchestrator, useOrchestrator } from '../stores/orchestrator';
 import { connectVault, useVault } from '../stores/vault';
 import { isWebMode } from './web/bridge';
-import { connectPushOpens } from './web/push';
+import { connectPushAlerts, connectPushOpens } from './web/push';
 import { connectShortcutStatus } from './voice/shortcutStatus';
 import { connectVoiceSetup } from './voice/voiceSetup';
 
@@ -153,8 +153,8 @@ export function startStores(): () => void {
     connectArtifactOpenRequests(),
     // The orchestrator's ui_open (ADR 0059): main checked the ids; the window routes there.
     connectUiOpenRequests(),
-    // The screen a tap on a notification of the web server opens (ADR 0069).
-    ...(isWebMode() ? [connectPushOpens()] : []),
+    // The screen a tap on a notification of the web server opens (ADR 0069), and alerts that are over.
+    ...(isWebMode() ? [connectPushOpens(), connectPushAlerts()] : []),
     // The orchestrator's top bar button and panel (ADR 0059): its status, countdowns and drive state.
     connectOrchestrator(),
     // Voice setup: the one offer of both on-device models and its progress line (wiki voice-in.md).

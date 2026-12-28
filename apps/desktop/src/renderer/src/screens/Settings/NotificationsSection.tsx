@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { PUSH_NAME_MAX, type PushDevice, type PushStatus, type PushTestResult } from '@oide/protocol';
-import { Spinner, cn } from '@oide/ui';
+import { Spinner, Toggle, cn } from '@oide/ui';
 import { ipcErrorMessage, oide } from '../../lib/bridge';
 import { currentSubscription, deviceName, pushSupport, turnOffPush, turnOnPush, type PushSupport } from '../../lib/web/push';
 import { H1, LoadFailed, Rd, Row, Sec, inp, outlineBtn, primaryBtn } from './ui';
@@ -99,13 +99,19 @@ export function NotificationsSection() {
     });
   const test = (d: PushDevice) => run(async () => testText(d.name, await oide.invoke('push.test', { id: d.id })));
 
+  const setVaultAlerts = (d: PushDevice, on: boolean) =>
+    run(async () => {
+      await oide.invoke('push.setVaultAlerts', { id: d.id, on });
+      return { text: on ? `${d.name} gets alerts about the Vault.` : `${d.name} gets no more alerts about the Vault.`, bad: false };
+    });
+
   const here = status?.devices.find((d) => d.id === status.thisDevice);
   return (
     <>
       <H1>Notifications</H1>
       <Rd>
-        Notifications from this server on your phone or computer, also while oIDE is closed. For now oIDE sends only the test you ask for here. They pass through the push service of your browser's maker, encrypted, and never
-        name an agent or a project.
+        Notifications from this server on your phone or computer, also while oIDE is closed: alerts about the Vault, and the test you ask for here. They pass through the push service of your browser's maker, encrypted, and never
+        name an agent, a project or an entry.
       </Rd>
 
       <Sec>This device</Sec>
@@ -117,13 +123,18 @@ export function NotificationsSection() {
       ) : (
         status &&
         (here ? (
-          <Row title="Notifications are on" desc={`This device is ${here.name}.`}>
-            {() => (
-              <button type="button" className={outlineBtn} disabled={busy} onClick={() => void remove(here)}>
-                Turn off
-              </button>
-            )}
-          </Row>
+          <>
+            <Row title="Notifications are on" desc={`This device is ${here.name}.`}>
+              {() => (
+                <button type="button" className={outlineBtn} disabled={busy} onClick={() => void remove(here)}>
+                  Turn off
+                </button>
+              )}
+            </Row>
+            <Row title="Vault alerts" desc="When the Vault is locked after a restart or agents wait for it, and when an agent asks for access to an entry.">
+              {({ titleId, descId }) => <Toggle aria-labelledby={titleId} aria-describedby={descId} disabled={busy} checked={here.vaultAlerts} onChange={(on) => void setVaultAlerts(here, on)} />}
+            </Row>
+          </>
         ) : (
           <Row title="Notifications are off" desc="Name this device and turn them on. The browser asks you to allow them.">
             {() => (
@@ -164,6 +175,7 @@ export function NotificationsSection() {
                 </span>
                 <Rd>
                   Turned on {time(d.createdAt)}. {d.lastSuccessAt ? `Last sent ${time(d.lastSuccessAt)}.` : 'Nothing sent yet.'}
+                  {!d.vaultAlerts && ' Vault alerts are off.'}
                 </Rd>
               </div>
               <div className="flex gap-2">
@@ -181,7 +193,7 @@ export function NotificationsSection() {
       <p role="status" className={cn('m-0 mt-2.5 text-[12.5px] leading-[1.45]', note?.bad ? 'text-warn' : 'text-ink-2')}>
         {note?.text}
       </p>
-      <Rd className="block mt-2.5">Everyone who uses this server sees this list, and a notification goes to every device in it. Which changes of an agent notify you in the desktop app is under Agents.</Rd>
+      <Rd className="block mt-2.5">Everyone who uses this server sees this list, and an alert goes to every device in it that has Vault alerts on. Which changes of an agent notify you in the desktop app is under Agents.</Rd>
     </>
   );
 }

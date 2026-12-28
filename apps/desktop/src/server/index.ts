@@ -17,6 +17,7 @@ import { AllowedRoots } from '../main/security/roots.js';
 import { resolveArtifactRequest } from '../main/services/artifact-preview.js';
 import { ARTIFACT_CSP, createCoreServices } from '../main/services/core.js';
 import { TerminalService } from '../main/services/terminals.js';
+import { VaultPush } from '../main/services/vault/push.js';
 import { readWebConfig } from './config.js';
 import { WebDialogBroker } from './dialogs.js';
 import { registerWebHandlers } from './handlers.js';
@@ -130,6 +131,9 @@ async function start(): Promise<void> {
   ctx.onQuit(() => services.dispose(), 'services');
 
   const push = new PushService({ devices: store.pushDevices, secrets: services.secrets, kv: store.ui.kv, notifications: () => store.settings.get().agents.notifications, log });
+  const vaultPush = new VaultPush({ push, isOpen: (id) => services.vaultAccess.isOpen(id), log });
+  services.vaultAccess.onClosed((id) => vaultPush.closed(id));
+  services.agents.followVaultWaits(vaultPush, services.vault.status().state === 'locked');
   registerDomainHandlers(router, services, ctx);
   registerWebHandlers(router, { broker, browseRoot: config.browseRoot, startPath: config.startPath, ctx, push });
 

@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import type { CommandInput, CommandName, CommandOutput, VaultStatus, VaultUnlocked } from '@oide/protocol';
-import { invokeOr, ipcErrorCode, oide } from '../lib/bridge';
+import { ipcErrorCode, isNotImplemented, oide } from '../lib/bridge';
 import { isWebMode, onWebResumed } from '../lib/web/bridge';
 import { toast, useUi, type ToastLevel } from './ui';
 
@@ -50,13 +50,22 @@ export const useVault = create<VaultState>()(() => ({
   dialog: null,
   confirm: null,
   refresh: async () => {
-    const before = events;
-    const status = await invokeOr('vault.status', undefined, null);
-    if (!status) return;
-    const now = useVault.getState().status;
-    apply(events === before || !now ? status : { ...now, refused: status.refused });
+    try {
+      await readVaultStatus();
+    } catch (err) {
+      if (!isNotImplemented(err)) throw err;
+    }
   },
 }));
+
+/** Main's status as of now, which this window then shows too. Rejects when main did not answer: what is shown may be old then. */
+export async function readVaultStatus(): Promise<VaultStatus> {
+  const before = events;
+  const status = await oide.invoke('vault.status', undefined);
+  const now = useVault.getState().status;
+  apply(events === before || !now ? status : { ...now, refused: status.refused });
+  return useVault.getState().status!;
+}
 
 /** Opens one of the Vault's dialogs over any screen: "unlock" is what a screen that needs the Vault open asks for. */
 export const openVaultDialog = (dialog: VaultDialogId): void => useVault.setState({ dialog });
