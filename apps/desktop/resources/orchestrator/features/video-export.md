@@ -45,7 +45,8 @@ session ends only when the person archives it; archiving keeps the takes on disk
 
 ## How to drive it
 - `artifacts.exportVideo` (design id, options with goal, durationSec, aspect, voice or null, optional page; optional
-  projectId): opens the folder dialog for the person, then answers the agent id, or cancelled.
+  projectId): opens the folder dialog for the person, then answers the agent id, or cancelled. Drive mode only: say what
+  to choose, then run it with mode "drive"; in the background it is refused.
 - `agent_send` to that agent: ask for a change ("use the George voice, shorter ending"); it makes the next take.
 - `agent_read`: progress, a pending permission, or why a take failed.
 - `agents_list` (`all: true` for one whose turn ended): find a video session.
