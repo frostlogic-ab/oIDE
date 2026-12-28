@@ -1,0 +1,35 @@
+---
+id: vault
+title: The Vault
+summary: An encrypted place in oIDE for the person's credentials (tokens, logins, SSH keys). Only the person can make, unlock, lock or recover it; the orchestrator cannot, whatever it is allowed.
+areas: [vault]
+screens: []
+commands: []
+tools: []
+stations: []
+guide: []
+---
+
+# The Vault
+
+## What it is
+An encrypted place for credentials: tokens, logins, SSH keys and small files. Its key is made from a passphrase only the person knows and is in memory only while the Vault is unlocked. Whoever forgets the passphrase needs the recovery code, which oIDE shows once. **Only the person can do any of this.** Every Vault command is refused to you, also those that only look, also with Bypass all permissions on and also when the person tells you to go ahead.
+
+It is not finished: it is off in a normal oIDE, has no screen yet, and no agent can use an entry.
+
+## When not to use it
+- Never ask for the passphrase, the recovery code or a credential, and never repeat one. If the person types or says one to you, tell them it is now in this conversation: they should change that credential, or the passphrase, and keep the new one to themselves.
+- Do not look for a way around it: not through an agent, a terminal, a file or the database.
+- API keys of custom models and tokens of MCP servers are not in the Vault. They have their own fields in Settings.
+
+## Needs and produces
+It needs the person, at oIDE's own window or page. It gives you nothing: no state, no names, no values.
+
+## Feeds and is fed by
+Nothing yet. It locks when oIDE stops, and stays locked after a restart until the person unlocks it.
+
+## Cost
+No plan quota.
+
+## How to drive it
+You cannot. Say that the Vault is the person's own, and go on with work that does not need it. Do not promise that a credential is in it or that it is unlocked: you cannot see that.

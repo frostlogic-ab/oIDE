@@ -193,7 +193,7 @@ controls.
   against the contract, and refuses senders whose frame is not the app's own page (`forbidden`).
 - Error codes cross IPC as `[code] message`: `invalid_input`, `not_found`, `forbidden`,
   `forbidden_path`, `conflict`, `unavailable`, `not_a_repo`, `git_failed`, `consent_required`,
-  `install_failed`, `secure_storage_unavailable`, `internal`.
+  `install_failed`, `secure_storage_unavailable`, `internal`. The [Vault](vault.md#commands) adds its own.
 
 ## Path guards
 
@@ -823,6 +823,27 @@ on, text from agents, cards and files that steers the orchestrator meets no coun
   attaches nothing when the origins differ. A changed stdio command drops its stored env values
   unless new ones come in the same call.
 
+## The Vault
+
+[The Vault](vault.md) keeps credentials from agents that can read oIDE's files. Its commands (`handlers/vault.ts`,
+`services/vault/vault.ts`):
+
+- **Off until its security review has passed**: without `OIDE_VAULT_PREVIEW=1` in oIDE's own environment, `vault.status` says
+  `off` and every other command is refused.
+- **The key** is only in main's memory, inside `VaultStore`, and is overwritten at a lock and at quit. No command or event
+  gives it. A recovery code leaves main once, in the answer to the command that made it.
+- **The orchestrator** is refused every `vault.*` command, also those that only read and also with Bypass all permissions on
+  (`ORCHESTRATOR_LEFT_OUT`). A test fails for a new one that is missing there.
+- **Guessing**: after 3 wrong passphrases or codes there is a wait of 5 seconds, doubled by each further one up to 5 minutes,
+  counted for all windows, tabs and commands together. A restart starts the count over. It does not slow down guessing on a
+  copy of the files; only a strong passphrase does (at least 12 characters are asked for). Whoever can send commands can also
+  keep the person waiting with wrong tries.
+- **Logs, errors, summaries of crashes**: no passphrase, code or key. A test searches for them, with redaction switched off.
+  They are not given to `Redactor.addSecret`, which would keep them in memory for good. Electron's minidumps are the
+  exception: see [Crash reports](#crash-reports).
+- **In web mode** the passphrase travels from the browser like any other command. HTTPS only, and a passphrase per tab, are not
+  built yet.
+
 ## Extensions and custom tools
 
 - Marketplace installs: no install scripts, SRI-checked tarballs, safe extraction, manifest must
@@ -960,7 +981,7 @@ written locally to `<userData>/crash-reports/` with paths, quoted strings (promp
 removed and stacks reduced to function names and file base names. Electron's `crashReporter` runs
 with `uploadToServer: false`; its minidumps (which can contain process memory) stay in
 `crash-reports/native/`, only the newest 5 are kept, and turning the setting off deletes every local
-report. **v1 uploads nothing**: there is no crash endpoint; a user can copy a summary into an issue.
+report. While the [Vault](vault.md) is unlocked, that memory holds its key, so a minidump may too. **v1 uploads nothing**: there is no crash endpoint; a user can copy a summary into an issue.
 Telemetry is opt-in ([ADR 0011](../../adr/0011-telemetry.md), [telemetry](telemetry.md)): off until the user agrees, sent by main only (no remote script in any window, CSP unchanged) through the in-memory session `oide-telemetry`, whose request filter allows only the compiled-in Umami origin. Events pass the protocol catalogue; errors are scrubbed (paths, URLs, emails, quoted text, tokens, user and machine names) and keep app-bundle frames only. `DO_NOT_TRACK=1`, `OIDE_TELEMETRY=0` and test runs disable it. `ui.telemetry` stays deprecated and unread.
 
 ## Updates and release pipeline

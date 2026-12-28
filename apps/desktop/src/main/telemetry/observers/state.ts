@@ -85,6 +85,8 @@ export interface ObserverState {
   readonly resolving: Map<string, number>;
   /** Last reported status state per built-in extension and project, so progress is not counted. */
   readonly extensionStatus: Map<string, string>;
+  /** Since when the Vault is unlocked, as last seen: a passphrase given while it is open is not another unlock. */
+  vaultUnlockedSince?: number;
 }
 
 export function emptySearch(): SearchAgg {

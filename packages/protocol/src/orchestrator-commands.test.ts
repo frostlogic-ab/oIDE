@@ -153,6 +153,15 @@ describe('ORCHESTRATOR_LEFT_OUT', () => {
     }
   });
 
+  it('leaves out every vault.* command: a new one must be added to ORCHESTRATOR_LEFT_OUT', () => {
+    const vault = names.filter((n) => n.startsWith('vault.'));
+    expect(vault).toEqual(expect.arrayContaining(['vault.status', 'vault.create', 'vault.unlock', 'vault.lock', 'vault.recover', 'vault.replaceRecoveryCode']));
+    expect(vault.filter((n) => !Object.hasOwn(ORCHESTRATOR_LEFT_OUT, n)), 'Add these to ORCHESTRATOR_LEFT_OUT').toEqual([]);
+    // In drive mode too, where some left-out commands run.
+    for (const n of vault) expect(orchestratorLeftOut(n, {}, true), n).toMatch(/person's alone/);
+    expect(listOrchestratorCommands({ area: 'vault' }, docs)).toMatchObject({ commands: [], total: 0 });
+  });
+
   it("keeps the person's own answers and sign-in theirs", () => {
     for (const n of ['orchestrator.confirmAnswer', 'cli.openSignIn', 'accounts.openSignIn', 'dialog.pickFolder']) expect(orchestratorLeftOut(n), n).toBeTruthy();
     for (const n of ['settings.update', 'artifacts.boardApply', 'git.mergeLocal', 'toString', 'constructor']) expect(orchestratorLeftOut(n), n).toBeUndefined();
