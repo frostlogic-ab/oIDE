@@ -35,6 +35,8 @@ export function newPassphraseProblem(passphrase: string, again: string): Problem
 export interface VaultForm {
   busy: boolean;
   errorAt(at: Problem['at']): string | undefined;
+  /** For a field's `onChange`: what was wrong with the text before no longer holds. */
+  typing(set: (value: string) => void): (value: string) => void;
   submit(e: FormEvent): void;
 }
 
@@ -89,6 +91,10 @@ export function useVaultForm({
   return {
     busy,
     errorAt: (at) => (problem?.at === at ? problem.text : undefined),
+    typing: (set) => (value) => {
+      set(value);
+      setProblem(undefined);
+    },
     submit: (e) => {
       e.preventDefault();
       if (!busy) void run();

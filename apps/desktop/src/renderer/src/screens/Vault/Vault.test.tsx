@@ -141,6 +141,8 @@ describe('no vault yet', () => {
     press('Continue', d);
     await expectError(() => field('Passphrase'), 'Use at least 12 characters.');
     type('Passphrase', PASSPHRASE);
+    // What was wrong is mended, or at least being mended.
+    expect(field('Passphrase').getAttribute('aria-invalid')).toBeNull();
     type('Passphrase again', NEXT);
     press('Continue');
     await expectError(() => field('Passphrase again'), 'This is not the same passphrase.');

@@ -108,12 +108,12 @@ function CreateDialog({ onCode }: { onCode: (code: string) => void }) {
         <PassphraseField
           ref={passphraseRef}
           value={passphrase}
-          onChange={setPassphrase}
+          onChange={form.typing(setPassphrase)}
           readOnly={form.busy}
           error={form.errorAt('passphrase')}
           hint="Four or more random words are strong. A weak one can be guessed from a stolen disk."
         />
-        <PassphraseField ref={againRef} label="Passphrase again" value={again} onChange={setAgain} readOnly={form.busy} error={form.errorAt('again')} />
+        <PassphraseField ref={againRef} label="Passphrase again" value={again} onChange={form.typing(setAgain)} readOnly={form.busy} error={form.errorAt('again')} />
         <FormProblem text={form.errorAt('form')} />
       </form>
     </FormDialog>
@@ -151,12 +151,12 @@ function RecoverDialog() {
           autoCapitalize="characters"
           spellCheck={false}
           value={code}
-          onChange={(e) => setCode(e.target.value)}
+          onChange={(e) => form.typing(setCode)(e.target.value)}
           readOnly={form.busy}
           error={alertText(form.errorAt('code'))}
         />
-        <PassphraseField ref={passphraseRef} label="New passphrase" value={passphrase} onChange={setPassphrase} readOnly={form.busy} error={form.errorAt('passphrase')} />
-        <PassphraseField ref={againRef} label="New passphrase again" value={again} onChange={setAgain} readOnly={form.busy} error={form.errorAt('again')} />
+        <PassphraseField ref={passphraseRef} label="New passphrase" value={passphrase} onChange={form.typing(setPassphrase)} readOnly={form.busy} error={form.errorAt('passphrase')} />
+        <PassphraseField ref={againRef} label="New passphrase again" value={again} onChange={form.typing(setAgain)} readOnly={form.busy} error={form.errorAt('again')} />
         <FormProblem text={form.errorAt('form')} />
       </form>
     </FormDialog>
@@ -179,7 +179,7 @@ function ReplaceCodeDialog({ onCode }: { onCode: (code: string) => void }) {
   return (
     <FormDialog title="Replace the recovery code" description="You get a new code. The old one stops working at once." submit="Replace" formId={id} busy={form.busy}>
       <form id={id} onSubmit={form.submit} className={FORM}>
-        <PassphraseField ref={ref} value={passphrase} onChange={setPassphrase} readOnly={form.busy} error={form.errorAt('passphrase')} />
+        <PassphraseField ref={ref} value={passphrase} onChange={form.typing(setPassphrase)} readOnly={form.busy} error={form.errorAt('passphrase')} />
         <FormProblem text={form.errorAt('form')} />
       </form>
     </FormDialog>

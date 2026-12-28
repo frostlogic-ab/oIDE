@@ -40,7 +40,7 @@ export function UnlockForm({
   return (
     <form id={id} onSubmit={form.submit} className={className}>
       {header}
-      <PassphraseField ref={ref} value={passphrase} onChange={setPassphrase} readOnly={form.busy} error={form.errorAt('passphrase')} trailing={trailing?.(form.busy)} {...field} />
+      <PassphraseField ref={ref} value={passphrase} onChange={form.typing(setPassphrase)} readOnly={form.busy} error={form.errorAt('passphrase')} trailing={trailing?.(form.busy)} {...field} />
       <FormProblem text={form.errorAt('form')} />
       <div>
         <button type="button" className="border-0 bg-transparent p-0 text-link hover:text-link-hover hover:underline text-[12.5px] touch:min-h-11" onClick={() => openVaultDialog('recover')}>
