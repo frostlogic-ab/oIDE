@@ -245,6 +245,7 @@ now ([told now, or kept](#told-now-or-kept)) as one `oide-notice` (`notice: 'eve
 | --- | --- |
 | `finished` (with `ended`: ready-for-review, has-question, turn-ended ("finished its turn without submitting work or asking anything", never "waits for an answer"), done), `failed` | `supervisor.on('summary')`: a turn status (starting, running, needs-permission) to an idle one; any change to `error` |
 | `needs-permission`, `question` (AskUserQuestion), `auto-blocked` (Auto mode stopped it): **Needs you** | a new `pendingPermission.requestId`; a new `autoBlocked` block on a turn end |
+| `vault-locked`: **Needs you** | `AgentsService.vaultLockedNotice`: agents wait for the locked [Vault](vault.md#telling-the-person). One event for all of them: the one that waits longest, and how many more. Never what they asked for |
 | `sent-back` | `verification.state` becomes `fixing` (the gate sent failures back to the builder) |
 | `verified`, `gate-failed` (failed or checks missing), `needs-person` | `VerificationService.notifyReady` (core's wrapper). A quiet re-verify (`again`, `mergeOnly`, `quiet`) and one-per-line / held-list repeats say nothing. With the gate holding a submit, its `finished` waits for the verdict; a gate that steps aside (`skipped`) tells the `finished` then. |
 | `merged` | `supervisor.on('archived')` with reason `merged` (a local merge or a merged PR) |
@@ -273,7 +274,7 @@ oIDE decides by rule, with no model, which events start a turn (`orchestrator.an
 
 | | Events |
 | --- | --- |
-| **Told now** (a notice) | `needs-permission`, `question`, `auto-blocked`, `failed`, `gate-failed`, `needs-person`, `main-ci-failing` of any agent, and **every** event of work the orchestrator handed off or follows |
+| **Told now** (a notice) | `needs-permission`, `question`, `auto-blocked`, `vault-locked`, `failed`, `gate-failed`, `needs-person`, `main-ci-failing` of any agent, and **every** event of work the orchestrator handed off or follows |
 | **Kept** (no turn) | `finished` (also one that ends with a question in its chat), `sent-back`, `verified`, `merged` of any other agent (`ORCHESTRATOR_KEPT_WORDS`) |
 
 `all` tells every event as a notice and keeps nothing.

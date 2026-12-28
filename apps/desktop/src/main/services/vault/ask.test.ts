@@ -202,6 +202,8 @@ describe('asking', () => {
     const asked = call('vault_ask', PUBLISH);
     await until(() => t.waits.a, 'the wait');
     expect(t.waits.a).toEqual({ since: expect.any(Number), locked: true });
+    // Who waits and why, for the locked screen: never for which entry.
+    expect(t.asks.reasons()).toEqual([{ agent: 'a', reason: PUBLISH.reason }]);
     await t.vault.unlock(PASS);
     const requestId = await until(() => t.waits.a?.requestId, 'the request');
     expect(t.waits.a).toMatchObject({ locked: false });
@@ -212,6 +214,7 @@ describe('asking', () => {
     expect((await asked).isError).toBe(false);
     expect(t.waits.a).toBeUndefined();
     expect(t.waited).toEqual([['a', 'allowed', true]]);
+    expect(t.asks.reasons()).toEqual([]);
   });
 
   it('says so when the entry is removed, is not there, or has the name of another', async () => {

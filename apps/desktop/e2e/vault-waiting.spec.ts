@@ -91,6 +91,10 @@ test.describe('on the desktop', () => {
 
   test('three agents wait and oIDE restarts: one card says so, and the status bar on every screen', async () => {
     await threeWait(page, projectId, () => ctx.app.evaluate((_electron, code) => void (0, eval)(code), SHORT_WAIT));
+    // Until the restart oIDE knows why each one waits.
+    await go('Vault');
+    await expect(page.getByRole('region', { name: 'Waiting for the vault · 3' })).toContainText(`${WAIT[0]}: it needs the registry.`);
+    await shot('0-locked-vault-with-reasons');
     await ctx.close();
     await start();
 
@@ -168,6 +172,11 @@ test.describe('on a phone, by tapping only', () => {
   let page: Page;
   let dir: string;
 
+  /** Toasts would hide what the picture is for. */
+  const clear = async () => {
+    for (const close of await page.getByRole('button', { name: /^Dismiss: / }).all()) await close.dispatchEvent('click', undefined, { timeout: 1000 }).catch(() => undefined);
+    await expect(page.getByRole('button', { name: /^Dismiss: / })).toHaveCount(0);
+  };
   const more = () => page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: /^More/ });
 
   test.beforeAll(async () => {
@@ -180,6 +189,10 @@ test.describe('on a phone, by tapping only', () => {
     await page.getByRole('button', { name: 'Trust project' }).tap();
     const { id } = (await opened) as { id: string };
     await threeWait(page, id, () => writeFileSync(join(ctx.userData, 'short-wait'), ''));
+    await goToScreen(page, 'Vault');
+    await expect(page.getByRole('region', { name: 'Waiting for the vault · 3' })).toContainText(`${WAIT[0]}: it needs the registry.`);
+    await clear();
+    await phoneShot(page, AREA, '0-locked-vault-with-reasons');
     await ctx.restart();
     page = ctx.page;
   });
@@ -222,7 +235,7 @@ test.describe('on a phone, by tapping only', () => {
     await phoneShot(page, AREA, '5-unlocked');
     await expect(vaultCard(page)).toHaveCount(0);
     await expect(askCard(page)).toHaveCount(1);
-    for (const close of await page.getByRole('button', { name: /^Dismiss: / }).all()) await close.tap({ timeout: 1000 }).catch(() => undefined);
+    await clear();
     await phoneShot(page, AREA, '6-ask-wall');
   });
 
@@ -230,9 +243,11 @@ test.describe('on a phone, by tapping only', () => {
     await goToScreen(page, 'Vault');
     const answer = page.getByRole('region', { name: 'Waiting for you · 1' }).getByRole('button', { name: `Answer ${ASKS}` });
     await expectFingerSize(answer);
+    await clear();
     await phoneShot(page, AREA, '7-in-vault');
     await answer.tap();
     await expect(request(page)).toContainText('The agent has ended its turn');
+    await clear();
     await phoneShot(page, AREA, '8-ended');
     expect(ctx.consoleErrors).toEqual([]);
   });

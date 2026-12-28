@@ -13,12 +13,23 @@ commands do, the wait after wrong tries and the errors: [vault](vault.md#command
 | Status | On the screen |
 | --- | --- |
 | `none` | "No vault yet" and Create vault… |
-| `locked` | since when oIDE runs, the passphrase with Unlock, and "Forgot it? Use the recovery code" |
-| `unlocked` | the tab Entries: since when, Lock now, [the entries](#the-entries), and Recovery › Replace code…; the tab Log: [every row](#the-log) |
+| `locked` | since when oIDE runs, the passphrase with Unlock, and "Forgot it? Use the recovery code"; below it [who waits](#who-waits) |
+| `unlocked` | the tab Entries: since when, Lock now, [the open requests](#who-waits), [the entries](#the-entries), and Recovery › Replace code…; the tab Log: [every row](#the-log) |
 | `refused: 'insecure'` | only "The vault needs HTTPS", whatever the state ([web mode](web-mode.md#https-or-localhost-for-the-vault)) |
 | `off` | that it is not available: only a link from elsewhere (`ui_open`) leads here then |
 
 "oIDE restarted at …" is left out when this window saw the Vault being locked: then a restart is not the reason.
+
+## Who waits
+
+`Waiting.tsx`. Both lists are gone when nobody waits.
+
+- **"Waiting for the vault · 3"** on the locked screen: each agent that `waitsOnVault`, the longest wait first, with its reason, project, how it was started (Autopilot, a schedule,
+  another agent) and since when. The reasons come from `vault.listReasons`; those from before a restart are not known, and the row does without. No entry is named, since the names are encrypted.
+- **"Waiting for you · 1"** above the entries: each open request with the entry and what it is for. **Answer** opens the agent in [Focus](screen-focus.md#the-vault-request), the only place where it is
+  allowed or denied. A form that is half filled asks first.
+- **After an unlock**, here or in the dialog, a toast says what it did: "Vault unlocked. 2 agents carry on. 1 needs your answer." (`unlockedText` in `stores/vault.ts`, from
+  [`agents`](vault.md#after-an-unlock)).
 
 ## The entries
 
@@ -146,7 +157,7 @@ the rows come from: [vault](vault.md#the-audit-log-storevaultlog-vaultlogts).
 | Dialog | What it does |
 | --- | --- |
 | `create` | the passphrase twice, at least 12 characters, with a hint about strength; then the recovery code |
-| `unlock` | the same form as on the locked screen (`UnlockForm`); closes when the Vault is unlocked anywhere |
+| `unlock` | the same form as on the locked screen (`UnlockForm`), with how many agents wait; closes when the Vault is unlocked anywhere |
 | `recover` | the code and a new passphrase twice; closes like `unlock` |
 | `replace` | the passphrase; then the new code |
 

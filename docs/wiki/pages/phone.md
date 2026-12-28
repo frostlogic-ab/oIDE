@@ -28,7 +28,7 @@ On a phone `AppFrame` has no rail and no status bar. From top to bottom: the top
 - **Status** (`StatusSheet.tsx`) is the status bar: the same parts from the same hooks (`useStatusData`, `useCliEntries`,
   `useAutopilotLine`, `useLandingLine`, `useGateBatchLine`), with what the bar keeps in tooltips and popovers as text. Something
   new in the status bar goes into both. `useStatusNeeds()` says what there needs the person (a CLI signed out or at its limit, a
-  rate limit, Autopilot or Landing that waits for them): the dot on More, and the words beside Status. A pause is no need.
+  rate limit, Autopilot or Landing that waits for them, agents that wait for the locked [Vault](screen-vault.md)): the dot on More, and the words beside Status. A pause is no need.
 - **A minimized Spawn draft** is a chip above the bar (`SpawnDockTab.tsx`).
 - **With the on-screen keyboard open, bar and chip are gone** (`useKeyboardOpen()` in `lib/viewport.ts`). No browser says that the
   keyboard is open: it is when a field has the focus and the window is at least 120px lower than it was at this width. It follows the
@@ -235,7 +235,7 @@ toasts and the banner.
 `phone-artifacts.spec.ts` covers the Artifacts grid ([screen-artifacts](screen-artifacts.md#on-a-phone)), `phone-artifact-viewer.spec.ts`
 [an open artifact and its agent](screen-artifacts.md#an-open-artifact-on-a-phone), `phone-design.spec.ts`
 [a design](screen-artifacts.md#a-design-on-a-phone): comments, the Design and Layers sheets, the canvas with one and two fingers.
-`phone-vault.spec.ts` covers the [Vault](screen-vault.md#on-a-phone) and [an agent's request](screen-focus.md#the-vault-request).
+`vault-waiting.spec.ts` unlocks a locked Vault from the Agents screen by tapping only. `phone-vault.spec.ts` covers the [Vault](screen-vault.md#on-a-phone) and [an agent's request](screen-focus.md#the-vault-request).
 `phone-board.spec.ts` covers [a kanban board](kanban-boards.md#on-a-phone), `phone-board-header.spec.ts` its header, status rows and settings.
 `phone-orchestrator.spec.ts` covers [the orchestrator](orchestrator.md#on-a-phone): its panel, countdown, driving banner and voice lines.
 `phone-settings.spec.ts` covers [Settings](screen-settings.md#on-a-phone).

@@ -127,6 +127,25 @@ describe('AgentsService: notices of agents that wait for the Vault', () => {
     expect([off.desktop, off.toasts]).toEqual([[], []]);
   });
 
+  it('after a restart: one notice for all that still wait, once the Vault has looked at them', () => {
+    const t = setup();
+    (t.svc as unknown as { vaultRestoring: boolean }).vaultRestoring = true;
+    for (const id of ['a', 'b', 'c']) t.see(wait(id, { since: 1, locked: true, noAnswer: true }, { status: 'turn-ended' }));
+    expect(t.desktop).toEqual([]);
+    t.svc.vaultRestored();
+    expect([t.desktop, t.bodies]).toEqual([['Vault locked'], ['3 agents wait until you unlock it.']]);
+  });
+
+  it('an agent whose turn is over counts on the app icon while its request is open', () => {
+    const t = setup();
+    t.see({ id: 'a', status: 'turn-ended' });
+    const before = t.badges.at(-1) ?? 0;
+    const open = wait('a', { since: 1, locked: false, requestId: 'r1', noAnswer: true }, { status: 'turn-ended' });
+    (t.svc as unknown as { supervisor: unknown }).supervisor = { list: () => [open] };
+    t.see(open);
+    expect(t.badges.at(-1)).toBe(before + 1);
+  });
+
   it('tells the orchestrator of a locked Vault once, with who waits', () => {
     const t = setup();
     const heard = vi.fn();

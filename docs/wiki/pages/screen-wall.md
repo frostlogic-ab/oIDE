@@ -221,7 +221,8 @@ view draws it; the tiles above do not use it.
 | `queued` | Queued | queued | Queued |
 | `starting`, `running`, `waiting-on-job` | Working | running | Starting, Running, Waiting on a job |
 | `rate-limited` | Working | limit | Waits for the plan limit |
-| `needs-permission` | Working | permission | Needs permission; Waits for the vault |
+| `needs-permission` | Working | permission | Needs permission |
+| waits for the [Vault](vault.md): `needs-permission` with `vaultWait`, or its turn is over and one unlock or answer sets it going (`waitsOnVault`) | Working | vault | Waits for the vault |
 | `has-question` | Working | question | Has a question |
 | `turn-ended` | Working | ended | Turn ended, the tile's words: it asked nothing, so it has no question mark and no answer card |
 | `turn-ended` or `waiting-on-job` after Auto mode blocked an action | Working | question | Auto mode blocked an action |
@@ -248,16 +249,19 @@ view draws it; the tiles above do not use it.
   result. The text never says that checks passed when they did not run.
 - `failed` and `unchecked` are work the gate handed to the person (`isGateFailed`, or a checks list to accept): oIDE has stopped,
   so they never share a mark or a chip with work it is still on (`failing`, `checks`). `why` is the gate's own reason.
+- **Waits for the vault** wins over an ended turn, a question and submitted work: the agent said what it is missing. `waitsOnVault` and `restsOnVault`
+  (`packages/protocol/src/agent.ts`) are the one rule for the mark, the cards, the status bar, the dialog and the Vault screen, so all say the same number. An agent at work keeps
+  its own mark while a request of an earlier call is open. An agent an unlock may not wake (`vaultWait.notWoken`: stopped, at its plan limit, over budget) does not count.
 - **Finished** is work that is not merged yet; only `ready` is Verified with nothing in its way. What blocks the merge wins over what the
   gate said, in the words of the tile's badges, and the text names all of it ("Conflicts with main, CI fails", "CI fails, needs a person").
   CI fails from the first failed check on (`ciFails`), as on the tile. A closed or merged pull request blocks nothing.
 - `lineMarkOf(agent)` gives step, mark and text; `lineStepOf(agent)` the step. A reviewer has no step because the
   builder it reviews stands for it. Project-folder agents have one, which Autopilot's `lineNodeOf` does not give them.
-- `lineParts(step)`: the status chips. Working: running, failing checks, failed (need you), need permission, questions, stopped, plan limit,
+- `lineParts(step)`: the status chips. Working: running, failing checks, failed (need you), wait for the vault, need permission, questions, stopped, plan limit,
   turn ended.
   Checking: not checked (need you), in checks, in review. Finished: CI fails, have conflicts, being fixed, need your review, not checked;
   `ready` has none.
-- `sortStep(step, agents)`: Working goes permission, question, stopped, limit, failed, failing, ended, running, oldest first in each; Checking
+- `sortStep(step, agents)`: Working goes vault, permission, question, stopped, limit, failed, failing, ended, running, oldest first in each; Checking
   puts unchecked first, the rest oldest first; the
   other steps go oldest first, Landed newest first.
 - `lineOrder(agents)`: what J and K walk on the line, the columns left to right and each from top to bottom, without
@@ -300,7 +304,7 @@ round, see [below](#the-line-in-narrow-and-zoomed-windows).
   `pendingPermission.createdAt`, `runningSince` (the [tile](#tile)'s time, also while it fixes what the gate sent back), `jobWaitSince`, the gate's start (checking) or end (failed, unchecked, ready), `review.submittedAt`
   without a gate, the budget hit, the interruption; a plan limit shows when it resets, or did ("resets 4:00 PM", then "reset 4:00 PM"; `limitReset`), and nothing when the
   CLI gave no time.
-- **Marks** (`components/StatusMark.tsx`): 16px with an icon for permission, question, stopped, plan limit (an amber ring with a pause sign: it stands still until the person resumes it), failed and unchecked (a filled amber circle with "!"), failing (a red ring with
+- **Marks** (`components/StatusMark.tsx`): 16px with an icon for vault (a key on filled amber), permission, question, stopped, plan limit (an amber ring with a pause sign: it stands still until the person resumes it), failed and unchecked (a filled amber circle with "!"), failing (a red ring with
   a turning arrow: the agent is on it), CI fails (a red ring with "!"), conflicts (an amber ring with a branch), fixing (an amber ring with a turning arrow),
   person (a blue ring with an eye), unverified (an empty blue ring) and ready (a filled blue circle with a check); a 10px dot for
   queued (dashed), turn ended (filled light grey, as on its tile), running (filled green), checks (an empty green ring), review (a half-filled green ring: the shape differs, not the colour) and landed (grey).
@@ -330,7 +334,8 @@ columns do, and subscribes to the counts only.
   column gets narrow, Working's labels first shorten ("failing", "permission") and then leave the mark and the number;
   Checking's shorten ("need you", "checks", "review"). With a not checked chip Checking's number moves up as Working's
   and its chips wrap below it. Finished's always do; of more than two only mark and number show. The chips of a plan limit, of turns that ended and of failed work are a sixth to an eighth in Working, so while
-  they are there the others give way at larger widths (`ROOM` in `River.tsx`). The full words stay in the name and the `title`.
+  they are there the others give way at larger widths (`ROOM` in `River.tsx`). The Vault's chip ("for the vault" when short) does the same, except with at most two others beside it: those three keep their words down to 362px, so a window of 1280px
+  shows them. The full words stay in the name and the `title`.
 - **Light**: hovering or focusing a chip lights up its rows and dims all others to 28%, landed ones too. Dimmed rows still
   take clicks and focus; the one with keyboard focus shows at full strength. A click pins the chip (`aria-pressed`), a
   second click or Esc unpins it, and the pin goes away with its last agent, or when a search or scope hides them all. It
@@ -353,6 +358,9 @@ fewer". It sits beside the row of cards, not in it, so a row that scrolls sidewa
 
 | Card | Agents | Button |
 |---|---|---|
+| "Vault locked, 3 agents wait" | Every agent that waits for the locked [Vault](vault.md), in all projects, whatever the scope and the search: one unlock is for all, and the status bar says the same number. Always one card | Unlock…: the unlock dialog |
+| "Vault locked" ("No agent waits for it yet.") | None. Quiet: a grey button, the last card, beside the usual empty text | Unlock… |
+| "1 wants *npm publish token*" | An open request, with the Vault unlocked: one card per entry, in scope and search | Answer: in Focus, the one that waits longest. Never Allow: the reason must be read first |
 | "3 want `pnpm install`" | The same request: same project, same tool, same input. One request is a card too | Allow and Deny; Allow for both and Deny for both; Allow for all 3 and Deny for all 3 |
 | "2 have a question" | The question mark (has a question, or Auto mode blocked an action; never a turn that just ended), and prompts `allowedFromTile` refuses: questions, plans, starting an agent. With a plan or a start among them: "2 wait for your answer" | Answer: the first one in Focus |
 | "1 stopped with an error" | Status `error` without `resumeBlocked`; not the ones paused or stopped by hand | Resume, for each of them |
@@ -585,7 +593,7 @@ right-click menu (Open and Stop subagent while it runs, no Stop once it is done,
 Copy name, never the tile's menu as well); artifact agents get no tile, count nowhere and are skipped by J / K / N, while a worktree agent an
 artifact agent started stays). `screens/Wall/line/LineView.test.tsx` covers the Line view: a change to one of 60 agents renders its row only, columns, counts, search, scope, the Projects sidebar (adding and selecting a project, clicking an agent), rows,
 tooltip, menu, keys, the dialog Y opens for a cut-off request, notices, empty states, landed rows, usual times and the bar's sentence. `River.test.tsx` covers the picture's name, the chips, light, pin and Esc; `riverPath.test.ts` the shapes. `asks.test.ts` covers which requests are the same, the order of the cards, who they name, the error's first line, and what the agents wait for that no card can answer;
-`AnswerStrip.test.tsx` each kind of card, the confirm before a merge, projects that land another way (`lib/mergeAgent.test.ts`: each reason not to merge and its text, the order, skipped branches and the toast), the reasons on the review card and in the tooltip, `allowAll` and `denyAll` (skipped, late and failing agents), the names of Allow and Deny, the agents' names and the error, no Deny on plans and questions, the double click, the light, the empty texts, "and N more" and Show them (also by keyboard). `screens/Wall/line/useLineHistory.test.ts`
+`AnswerStrip.test.tsx` each kind of card (the Vault's too; `e2e/vault-waiting.spec.ts` unlocks from it after a restart, on the desktop and by tapping at 390 × 844), the confirm before a merge, projects that land another way (`lib/mergeAgent.test.ts`: each reason not to merge and its text, the order, skipped branches and the toast), the reasons on the review card and in the tooltip, `allowAll` and `denyAll` (skipped, late and failing agents), the names of Allow and Deny, the agents' names and the error, no Deny on plans and questions, the double click, the light, the empty texts, "and N more" and Show them (also by keyboard). `screens/Wall/line/useLineHistory.test.ts`
 covers what is read and when (today's merges, pages, scope, live archive, midnight, no repeated read) and the numbers.
 `screens/Wall/components/ProjectSidebar.test.tsx` covers the sidebar's Pull button, menus, legend and extension icons, a click on an agent in Archived, and the sheet on a phone.
 
