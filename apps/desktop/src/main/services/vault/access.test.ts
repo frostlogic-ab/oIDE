@@ -46,12 +46,11 @@ async function setup() {
   const start = () => {
     const store = new VaultStore(d, { scryptCost: { N: 2 ** 10, r: 8, p: 1 } });
     const warn = vi.fn();
-    const vault = new VaultService({ store, enabled: true, changed: () => {}, log: { warn } });
+    const vault = new VaultService({ store, changed: () => {}, log: { warn } });
     const person = new VaultPerson({ vault, web: false });
     const changed: string[] = [];
     const access = new VaultAccess({
       store,
-      vault,
       person,
       agent: (id) => agents.get(id),
       projectName: (id) => projects.get(id),
@@ -59,7 +58,7 @@ async function setup() {
       changed: (id) => void changed.push(id),
       log: { warn },
     });
-    const entries = new VaultEntries({ store, vault, person, changed: () => {} });
+    const entries = new VaultEntries({ store, person, changed: () => {} });
     entries.onRemoved((id) => access.entryRemoved(id));
     const closed: Array<[string, VaultRequestEnd]> = [];
     access.onClosed((id, end) => void closed.push([id, end]));

@@ -284,7 +284,7 @@ function VaultRow({ agent, events }: Pick<InspectorProps, 'agent' | 'events'>) {
   // Its card is gone by now, but access for the project stays: that one is only for who it was given to.
   const alone = !!agent.autopilot || !!agent.schedule;
   const access = data?.access.filter(({ holder }) => (holder.kind === 'agent' ? holder.id === agent.id : holder.id === agent.projectId && (holder.unattended || !alone))) ?? [];
-  if (!state || state === 'off' || state === 'none' || !(asked || agent.vaultWait || access.length)) return null;
+  if (!state || state === 'none' || !(asked || agent.vaultWait || access.length)) return null;
   if (state === 'locked') return <DetailRow label="Vault">Locked</DetailRow>;
   if (!data) return null;
   if (!access.length) return <DetailRow label="Vault">No access given</DetailRow>;

@@ -39,10 +39,10 @@ async function setup(hosts: string[], over: Partial<AgentSocketsOptions> = {}) {
   const store = new VaultStore(db, { scryptCost: { N: 2 ** 10, r: 8, p: 1 } });
   const log = { warn: () => {} };
   const agents = new Map<string, VaultAgent>(['a', 'b'].map((id) => [id, { title: `Agent ${id}`, live: true, spec: { projectId: 'p1' } }]));
-  const vault: VaultService = new VaultService({ store, enabled: true, changed: () => asks.vaultChanged(), log });
+  const vault: VaultService = new VaultService({ store, changed: () => asks.vaultChanged(), log });
   const person = new VaultPerson({ vault, web: false });
-  const access = new VaultAccess({ store, vault, person, agent: (id) => agents.get(id), projectName: () => 'Project', scheduleName: () => undefined, changed: () => {}, log });
-  const entries = new VaultEntries({ store, vault, person, changed: () => {} });
+  const access = new VaultAccess({ store, person, agent: (id) => agents.get(id), projectName: () => 'Project', scheduleName: () => undefined, changed: () => {}, log });
+  const entries = new VaultEntries({ store, person, changed: () => {} });
   const outcomes: SshLoginOutcome[] = [];
   const sockets = new AgentSockets({
     store,

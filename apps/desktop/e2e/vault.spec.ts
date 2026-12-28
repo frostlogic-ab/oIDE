@@ -23,7 +23,7 @@ let path: string;
 
 test.describe.configure({ mode: 'serial', timeout: 120_000 });
 const start = async () => {
-  ctx = await launchApp({ OIDE_VAULT_PREVIEW: '1', OIDE_CLAUDE_PATH: FAKE_CLAUDE, OIDE_E2E_TRUST: 'trust', OIDE_E2E_OPEN_PATHS: project.repo, PATH: path }, { userData });
+  ctx = await launchApp({ OIDE_CLAUDE_PATH: FAKE_CLAUDE, OIDE_E2E_TRUST: 'trust', OIDE_E2E_OPEN_PATHS: project.repo, PATH: path }, { userData });
   await ctx.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setContentSize(1280, 800));
 };
 test.beforeAll(async () => {

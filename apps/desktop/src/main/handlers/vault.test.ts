@@ -39,7 +39,7 @@ class NoRedaction extends Redactor {
 }
 
 /** The real handlers, router, service and store; the logs are real files, at the level that logs most. */
-function setup(opts: { enabled?: boolean; web?: boolean } = {}) {
+function setup(opts: { web?: boolean } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'oide-vault-'));
   dirs.push(dir);
   const redactor = new NoRedaction();
@@ -55,14 +55,13 @@ function setup(opts: { enabled?: boolean; web?: boolean } = {}) {
   /** oIDE starts, again when called a second time. */
   const start = () => {
     const store = new VaultStore(d, { scryptCost: { N: 2 ** 10, r: 8, p: 1 } });
-    const vault: VaultService = new VaultService({ store, enabled: opts.enabled ?? true, changed: (s) => (told.push(Events['vault.changed'].parse(s)), vaultAsks.vaultChanged()), log: logs.main });
+    const vault: VaultService = new VaultService({ store, changed: (s) => (told.push(Events['vault.changed'].parse(s)), vaultAsks.vaultChanged()), log: logs.main });
     const router = new IpcRouter({ log: logs.main, observeFailure: (_c, f) => void failures.push(f) });
     const vaultPerson = new VaultPerson({ vault, web: opts.web ?? false });
-    const vaultEntries = new VaultEntries({ store, vault, person: vaultPerson, changed: (id) => void entryEvents.push(Events['vault.entryChanged'].parse({ id })) });
+    const vaultEntries = new VaultEntries({ store, person: vaultPerson, changed: (id) => void entryEvents.push(Events['vault.entryChanged'].parse({ id })) });
     const vaultClipboard = new VaultClipboard({ clipboard: undefined, log: logs.main });
     const vaultAccess = new VaultAccess({
       store,
-      vault,
       person: vaultPerson,
       agent: (id) => (id === 'agt-1' ? { title: 'Agent', live: true, spec: { projectId: 'p1' } } : undefined),
       projectName: () => 'Project',
@@ -164,13 +163,6 @@ describe('the vault.* commands', () => {
     }
     await ok(t.run('vault.create', { passphrase: `${short}x` }));
     expect(await t.run('vault.unlock', { passphrase: short })).toMatchObject({ ok: false, error: { code: 'wrong_passphrase' } });
-  });
-
-  it('are refused while the Vault is off, except the status, which says so', async () => {
-    const t = setup({ enabled: false });
-    expect(await ok(t.run('vault.status'))).toMatchObject({ state: 'off' });
-    for (const [command, input] of Object.entries(INPUTS)) expect(await t.run(command, input), command).toMatchObject({ ok: false, error: { code: 'unavailable' } });
-    expect(t.d.db.prepare('SELECT count(*) AS n FROM vault_header').get()).toEqual({ n: 0 });
   });
 });
 

@@ -2,7 +2,6 @@ import { useRef, type ReactNode, type Ref } from 'react';
 import { Icon, cn } from '@oide/ui';
 import { artifactAgentWaits, useAgents, useArtifactAgentsWaiting } from '../../stores/agents';
 import { navigate, useRouter } from '../../stores/router';
-import { useVaultShown } from '../../stores/vault';
 import { openArtifactAgent } from '../../screens/Artifacts/openArtifactAgent';
 import { RAIL_BOTTOM, RAIL_TOP, type RailItem, type RailItemId } from '../../screens/registry';
 import { ExtensionRailItems } from '../../extensions/ExtensionRailItems';
@@ -11,24 +10,17 @@ import { OnceTip } from '../OnceTip';
 /** The first-launch tip waits this long, so the window settles (and a first-run dialog can open first). */
 export const SETTINGS_TIP_DELAY_MS = 1500;
 
-/** The rail's top group as it shows now: without the Vault while that is off. */
-export function useRailTop(): RailItem[] {
-  const vault = useVaultShown();
-  return vault ? RAIL_TOP : RAIL_TOP.filter((i) => i.id !== 'vault');
-}
-
 /** 56px activity rail (a phone has PhoneNav.tsx). 40px items, radius 10; selected = `selected` bg, accent icon, aria-current. */
 export function Rail({ active }: { active: RailItemId }) {
   const route = useRouter((s) => s.route);
   const current = route.screen === 'extension' ? route.params : undefined;
   const settingsRef = useRef<HTMLButtonElement>(null);
-  const top = useRailTop();
   return (
     <nav
       aria-label="Primary"
       className="w-rail shrink-0 flex flex-col items-center gap-1.5 py-3 bg-chrome border-r border-line"
     >
-      {top.map((item) =>
+      {RAIL_TOP.map((item) =>
         item.id === 'artifacts' ? <ArtifactsRailButton key={item.id} item={item} active={item.id === active} /> : <RailButton key={item.id} item={item} active={item.id === active} />,
       )}
       {/* Full-screen extension panels (contributes.panels, location "screen"). */}

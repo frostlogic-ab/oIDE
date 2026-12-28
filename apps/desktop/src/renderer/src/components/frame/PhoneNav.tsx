@@ -6,7 +6,7 @@ import { navigate, useRouter } from '../../stores/router';
 import { RAIL_BOTTOM, RAIL_TOP, SCREENS, type RailItem, type RailItemId } from '../../screens/registry';
 import { PanelTile, useScreenPanels } from '../../extensions/ExtensionRailItems';
 import { OnceTip } from '../OnceTip';
-import { SETTINGS_TIP_DELAY_MS, WaitingBadge, useArtifactsWaiting, useRailTop } from './Rail';
+import { SETTINGS_TIP_DELAY_MS, WaitingBadge, useArtifactsWaiting } from './Rail';
 import { PhoneSheet } from './PhoneSheet';
 import { SpawnDockTab } from './SpawnDockTab';
 import { StatusSheet, useStatusNeeds } from './StatusSheet';
@@ -152,8 +152,7 @@ function MoreSheet({ active, needs, go, onClose, onStatus }: { active: RailItemI
   const route = useRouter((s) => s.route);
   const panel = route.screen === 'extension' ? route.params : undefined;
   const panels = useScreenPanels();
-  const top = useRailTop();
-  const more = [...[...IN_MORE].flatMap((id) => top.filter((i) => i.id === id)), ...RAIL_BOTTOM];
+  const more = [...[...IN_MORE].flatMap((id) => RAIL_TOP.filter((i) => i.id === id)), ...RAIL_BOTTOM];
   return (
     <PhoneSheet title="More" onClose={onClose}>
       <ul className="m-0 p-2 list-none flex flex-col">

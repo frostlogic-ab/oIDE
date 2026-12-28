@@ -89,9 +89,9 @@ Monaco does not officially support mobile browsers: reading, small edits and sav
 the keyboard's suggestions and long typing stay weak. Tested in Chromium with touch and Android's user agent, never on a real
 iPhone or Android phone.
 
-- **The editor** (`windowOptions` in `monaco/setup.ts`, over `BASE_OPTIONS`, which Review and the artifact editors keep): on a phone
+- **The editor** (`windowOptions` in `monaco/setup.ts`, over `BASE_OPTIONS`, which Review keeps): on a phone
   no minimap and no folding, long lines wrap, narrow line numbers. By touch the text is 16px, also on a tablet: Monaco's own field
-  has the size of its text, and an iPhone zooms the page for less. Turning the phone switches live.
+  has the size of its text, and an iPhone zooms the page for less (`textSize`, which the artifact source editor uses too). Turning the phone switches live.
 - **A diff is always one column on a phone** (`shownDiffView` in `diffView.ts`), also when Split is the saved choice, and Split is
   not offered. The saved choice is for wide windows: neither picking Unified on a phone nor an edit there overwrites it
   (`tabDiffView`), and the same tab is side by side again in a wide window.

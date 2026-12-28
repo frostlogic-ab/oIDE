@@ -18,11 +18,9 @@ import { IpcError, type InvokeMeta } from '../../ipc/router.js';
 import type { VaultPerson } from './person.js';
 import { readCommand, readHost } from './places.js';
 import { generateSshKey, readSshPrivateKey } from './ssh/keys.js';
-import type { VaultService } from './vault.js';
 
 export interface VaultEntriesOptions {
   store: VaultStore;
-  vault: Pick<VaultService, 'requireOn'>;
   person: Pick<VaultPerson, 'requirePerson'>;
   /** Tells every window and tab which entry to read again. */
   changed: (id: string) => void;
@@ -52,17 +50,14 @@ export class VaultEntries {
   }
 
   list(): VaultEntryList {
-    this.o.vault.requireOn();
     return this.o.store.listEntries();
   }
 
   read(id: string): VaultEntrySummary {
-    this.o.vault.requireOn();
     return vaultEntrySummary(this.o.store.readEntry(id));
   }
 
   add({ name, note, hosts, commands, value }: VaultAddEntryInput): VaultEntrySummary {
-    this.o.vault.requireOn();
     refuseClaudeSignIn(name, note, ...hosts, ...commands, ...Object.values(value));
     const places = readPlaces(value.kind, hosts, commands);
     const content = toStored(value);
@@ -79,7 +74,6 @@ export class VaultEntries {
 
   /** A host or command the entry did not have needs the passphrase: agents that have access get more. */
   async edit({ id, name, note, hosts, commands, passphrase }: VaultEditEntryInput, meta: InvokeMeta): Promise<VaultEntrySummary> {
-    this.o.vault.requireOn();
     refuseClaudeSignIn(name ?? '', note ?? '', ...(hosts ?? []), ...(commands ?? []));
     if (passphrase !== undefined) await this.o.person.requirePerson(meta, 'always', passphrase);
     const old = this.read(id);
