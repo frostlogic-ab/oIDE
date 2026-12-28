@@ -109,7 +109,7 @@ describe('buildLaunch', () => {
 
   it('pre-allows the Vault tools in every mode, since oIDE asks the person itself; not for reviewers, planners and triage agents', () => {
     const tools = (s: Parameters<typeof spec>[0]) => flagValue(buildLaunch(spec(s), ctx({ settings: testSettings({ allowBypass: true }) })).args, '--allowedTools')!.split(',').filter((t) => t.includes('vault'));
-    for (const mode of ['default', 'acceptEdits', 'plan', 'auto', 'bypassPermissions'] as const) expect(tools({ mode }).sort(), mode).toEqual(['mcp__oide__vault_ask', 'mcp__oide__vault_list']);
+    for (const mode of ['default', 'acceptEdits', 'plan', 'auto', 'bypassPermissions'] as const) expect(tools({ mode }).sort(), mode).toEqual(['mcp__oide__vault_ask', 'mcp__oide__vault_fetch', 'mcp__oide__vault_list', 'mcp__oide__vault_run']);
     for (const role of [{ reviewOf: 'agt-b' }, { boardPlan: true, artifactId: 'art-b' }, { boardTriage: true, artifactId: 'art-b' }] as const) expect(tools({ mode: 'default', ...role }), JSON.stringify(role)).toEqual([]);
   });
 

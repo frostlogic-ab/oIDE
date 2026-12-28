@@ -564,4 +564,16 @@ CREATE TABLE push_devices (
 );
 `,
   },
+  {
+    version: 22,
+    name: 'vault requests',
+    // An agent's requests to the Vault that nobody has answered yet, kept over a restart (ADR 0068). As the Vault's other
+    // tables: a random id and one encrypted blob.
+    up: `
+CREATE TABLE vault_requests (
+  id TEXT PRIMARY KEY,
+  data BLOB NOT NULL
+);
+`,
+  },
 ];

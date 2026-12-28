@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { Supervisor, type SettingsProvider } from '@oide/agent-core';
-import { OideMcpServer } from '@oide/mcp-server';
+import { OideMcpServer, type VaultBackend } from '@oide/mcp-server';
 import { AgentSummary, CliInfo, Settings, type AgentEvent, type AgentSpecInput, type PermissionMode, type VaultWait } from '@oide/protocol';
 import { openDatabase, VaultStore } from '@oide/store';
 import type { InvokeMeta } from '../../ipc/router.js';
@@ -36,7 +36,7 @@ async function until<T>(fn: () => T | undefined | false, what: string): Promise<
 }
 
 /** The Vault as core.ts puts it together, with one entry whose value is the marker. */
-async function vaultWith(agent: (id: string) => VaultAgent | undefined, setWait: VaultAsksOptions['setWait'], enabled = true) {
+async function vaultWith(agent: (id: string) => VaultAgent | undefined, setWait: VaultAsksOptions['setWait'], enabled = true, stopped?: VaultAsksOptions['stopped']) {
   const db = openDatabase(':memory:');
   cleanups.push(() => db.close());
   const store = new VaultStore(db, { scryptCost: { N: 2 ** 10, r: 8, p: 1 } });
@@ -47,7 +47,7 @@ async function vaultWith(agent: (id: string) => VaultAgent | undefined, setWait:
   const access = new VaultAccess({ store, vault, person, agent, projectName: (id) => (id === 'p1' ? 'Project one' : undefined), scheduleName: () => 'Nightly', changed: () => {}, log });
   const entries = new VaultEntries({ store, vault, person, changed: () => {} });
   entries.onRemoved((id) => access.entryRemoved(id));
-  const asks: VaultAsks = new VaultAsks({ store, vault, access, agent, setWait, waited: (id, w) => void waited.push([id, w.outcome, w.locked]) });
+  const asks: VaultAsks & Pick<VaultBackend, 'fetch'> = Object.assign(new VaultAsks({ store, vault, access, agent, setWait, wake: () => undefined, ...(stopped ? { stopped } : {}), log, waited: (id, w) => void waited.push([id, w.outcome, w.locked]) }), { fetch: () => Promise.reject(new Error('fetch.test.ts is for this')) });
   const make = async () => {
     await vault.create(PASS);
     return entries.add({ name: PUBLISH.entry, note: 'For releases', hosts: [], commands: ['npm publish'], value: { kind: 'token', token: MARKER } }).id;
@@ -105,9 +105,9 @@ describe('who gets the tools', () => {
     for (const { tools } of agents) expect(await tools()).toEqual([]);
     expect((await agents[0]!.call('vault_ask', PUBLISH)).isError).toBe(true);
     await t.make();
-    for (const { tools } of agents) expect(await tools()).toEqual(['vault_list', 'vault_ask']);
+    for (const { tools } of agents) expect(await tools()).toEqual(['vault_list', 'vault_ask', 'vault_fetch']);
     t.vault.lock();
-    for (const { tools } of agents) expect(await tools()).toEqual(['vault_list', 'vault_ask']);
+    for (const { tools } of agents) expect(await tools()).toEqual(['vault_list', 'vault_ask', 'vault_fetch']);
   });
 
   it('nobody does while it is off', async () => {
@@ -186,9 +186,10 @@ describe('asking', () => {
     expect(t.waits.a).toEqual({ since: expect.any(Number), locked: false, requestId: request!.id });
     drop.abort();
     expect(await dropped).toBe('dropped');
-    await until(() => !t.waits.a, 'the end of the wait');
+    await until(() => t.waits.a?.noAnswer, 'the end of the call');
     expect(t.requests().map((r) => r.id)).toEqual([request!.id]);
     await t.answer('once');
+    expect(t.waits.a).toBeUndefined();
     expect(t.access.request({ agent: 'a', entry, use: { command: PUBLISH.command }, reason: 'Now' }).state).toBe('allowed');
     expect(t.waited).toEqual([['a', 'dropped', false]]);
   });
@@ -238,6 +239,8 @@ describe('a fake agent on the real supervisor', () => {
         return s && spec && { title: s.title, spec, live: true };
       },
       (id, w) => late.sup?.setVaultWait(id, w),
+      true,
+      (id) => late.sup?.get(id)?.status === 'stopped',
     );
     await t.make();
     const mcp = new OideMcpServer({ appDataDir: mkdtempSync(join(tmpdir(), 'oide-vault-')), vault: t.asks });

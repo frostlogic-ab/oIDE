@@ -45,6 +45,21 @@ export const VaultStatus = z.discriminatedUnion('state', [
 ]);
 export type VaultStatus = z.infer<typeof VaultStatus>;
 
+/**
+ * The status after an unlock, with what it did for the agents that waited, each counted once. `needAnswer`: they need
+ * the person's answer to use an entry. `carryOn`: every other agent that goes on now. An agent that oIDE may not wake
+ * (`VaultNotWoken`) is in neither.
+ */
+export const VaultUnlocked = z.strictObject({
+  state: z.literal('unlocked'),
+  unlockedSince: z.number().int(),
+  runningSince: RunningSince,
+  retryAt: RetryAt,
+  refused: Refused,
+  agents: z.strictObject({ carryOn: z.number().int().nonnegative(), needAnswer: z.number().int().nonnegative() }),
+});
+export type VaultUnlocked = z.infer<typeof VaultUnlocked>;
+
 /** The only time this recovery code is given. */
 export const VaultCreated = z.strictObject({ recoveryCode: z.string(), status: VaultStatus });
 export type VaultCreated = z.infer<typeof VaultCreated>;
@@ -148,7 +163,7 @@ export const VaultEntryChanged = z.strictObject({ id: Id });
  * never output, which could contain the value.
  */
 
-export const VAULT_LOG_LIMITS = { reason: 4000, host: 500, command: 64 * 1024, page: 200 } as const;
+export const VAULT_LOG_LIMITS = { reason: 4000, host: 500, url: 4000, command: 64 * 1024, page: 200 } as const;
 
 const Name = z.string().min(1);
 /** An id and the name it had when the row was written. The row keeps both after the thing itself is gone. */
@@ -172,17 +187,45 @@ export const VaultLogStarter = z.discriminatedUnion('kind', [
 ]);
 export type VaultLogStarter = z.infer<typeof VaultLogStarter>;
 
-export const VaultLogTarget = z.union([
-  z.strictObject({ host: z.string().min(1).max(VAULT_LOG_LIMITS.host) }),
-  z.strictObject({ command: z.string().min(1).max(VAULT_LOG_LIMITS.command) }),
+const Host = z.string().min(1).max(VAULT_LOG_LIMITS.host);
+/** The methods `vault_fetch` can send. Not TRACE, which sends the credential back, nor CONNECT. */
+export const VaultFetchMethod = z.enum(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']);
+export type VaultFetchMethod = z.infer<typeof VaultFetchMethod>;
+
+const VariableName = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,199}$/, 'A variable name has letters, digits and _ only.');
+/**
+ * How a command gets the secret (wiki vault.md › Commands with a secret). `login`: the user name and the password of a login
+ * in two variables; the other ways give a login's password alone. `file`: a temporary file, whose path goes in the
+ * variable, in place of `{file}` in the arguments, or both.
+ */
+export const VaultSecretIn = z.discriminatedUnion('way', [
+  z.strictObject({ way: z.literal('stdin') }),
+  z.strictObject({ way: z.literal('env'), variable: VariableName }),
+  z.strictObject({ way: z.literal('login'), usernameVariable: VariableName, passwordVariable: VariableName }),
+  z.strictObject({ way: z.literal('file'), variable: VariableName.optional() }),
 ]);
+export type VaultSecretIn = z.infer<typeof VaultSecretIn>;
+
+/**
+ * `method` and `path`: of a web request that oIDE sent. The path is without its query, which may hold private things.
+ * `secretIn`: set when oIDE runs the command itself, which is then written exactly as it runs. Show it with the command.
+ */
+const Command = z.strictObject({ command: z.string().min(1).max(VAULT_LOG_LIMITS.command), secretIn: VaultSecretIn.optional() });
+export const VaultLogTarget = z.union([z.strictObject({ host: Host, method: VaultFetchMethod.optional(), path: z.string().max(VAULT_LOG_LIMITS.url).optional() }), Command]);
 export type VaultLogTarget = z.infer<typeof VaultLogTarget>;
 
 export const VaultLogDecision = z.enum(['once', 'session', 'always', 'denied', 'no-answer', 'revoked']);
 export type VaultLogDecision = z.infer<typeof VaultLogDecision>;
 
+/** Why oIDE ended a use before it was done. */
+export const VaultUseStopped = z.enum(['revoked', 'removed', 'archived', 'locked', 'cancelled', 'timed-out', 'quit']);
+export type VaultUseStopped = z.infer<typeof VaultUseStopped>;
+/** Why a web request has no answer by itself. `not-sent`: the value does not fit where it should go. */
+export const VaultFetchFailed = z.enum(['not-sent', 'connection', 'certificate']);
+export type VaultFetchFailed = z.infer<typeof VaultFetchFailed>;
+
 /** `code`: an HTTP status or an exit code. */
-export const VaultLogResult = z.strictObject({ ok: z.boolean(), code: z.number().int().optional() });
+export const VaultLogResult = z.strictObject({ ok: z.boolean(), code: z.number().int().optional(), stopped: z.enum([...VaultUseStopped.options, ...VaultFetchFailed.options]).optional() });
 export type VaultLogResult = z.infer<typeof VaultLogResult>;
 
 /** What the person does with the Vault itself, and with one of its entries. */
@@ -215,6 +258,8 @@ export const VaultLogEvent = z.union([
       result: VaultLogResult.optional(),
       /** With `always` for all agents of the project: whether it holds for Autopilot and scheduled agents too. */
       unattended: z.boolean().optional(),
+      /** With `no-answer`: the agent was told to go on without it, and can still get an answer. Else nobody can answer any more. */
+      stillOpen: z.literal(true).optional(),
     })
     .refine((e) => (e.decision === undefined || e.decision === 'no-answer') === (e.decidedBy === undefined), { path: ['decidedBy'], message: 'Say who decided' }),
   z.strictObject({ kind: z.literal('person'), action: VaultLogVaultAction }),
@@ -265,14 +310,40 @@ export type VaultLogProblem = z.infer<typeof VaultLogProblem>;
 /** `openRequests`: for each agent. */
 export const VAULT_ACCESS_LIMITS = { reason: 1000, openRequests: 5 } as const;
 
-/** What an agent asks: to use this entry at one host or in one command, and why. */
+/** One use of an entry: at a host, in one web request (the full address, as the person sees it), or in a command. */
+export const VaultUse = z.union([z.strictObject({ host: Host }), z.strictObject({ host: Host, method: VaultFetchMethod, url: z.string().min(1).max(VAULT_LOG_LIMITS.url) }), Command]);
+export type VaultUse = z.infer<typeof VaultUse>;
+
+/** What an agent asks: to use this entry at one host, in one web request or in one command, and why. */
 export const VaultAsk = z.strictObject({
   agent: Id,
   entry: Id,
-  use: VaultLogTarget,
+  use: VaultUse,
   reason: z.string().trim().min(1).max(VAULT_ACCESS_LIMITS.reason),
 });
 export type VaultAsk = z.infer<typeof VaultAsk>;
+
+/** How long a `vault_ask` call waits before it tells the agent to go on without an answer. */
+export const VAULT_ANSWER_WAIT_MS = 10 * 60_000;
+
+/**
+ * Why oIDE did not wake an agent to tell it the answer: its card is over its budget, the person stopped it, its plan
+ * limit stopped it, or it cannot be resumed (its worktree is gone). It is told once it is back at work.
+ */
+export const VaultNotWoken = z.enum(['budget', 'stopped', 'limit', 'blocked']);
+export type VaultNotWoken = z.infer<typeof VaultNotWoken>;
+
+/** What oIDE says to an agent that asked: the same words in the answer of its call and in a later message. */
+export const VAULT_WORDS = {
+  use: (use: VaultUse): string => ('command' in use ? `for ${use.command}` : 'url' in use ? `for ${use.method} ${use.url}` : `at ${use.host}`),
+  howLong: { once: 'once', session: 'for the rest of this session', always: 'until the user takes it back' },
+  denied: (name: string): string => `${name} was denied. Do not ask for the same thing again. Carry on without it, or say what is blocked.`,
+  gone: (name: string): string => `Nobody can answer this request any more: ${name} was removed from the Vault. Carry on without it, or say what is blocked.`,
+  noAnswer: (name: string): string =>
+    `There is no answer yet for ${name}. Carry on with work that does not need it. If nothing is left, end your turn and say what is blocked. The request stays open, and I will tell you when it is answered.`,
+  locked: 'The Vault is still locked. Carry on with work that does not need it. If nothing is left, end your turn and say what is blocked. I will tell you when it is unlocked.',
+  unlocked: 'The Vault is unlocked. Ask again for what you need and carry on.',
+} as const;
 
 /** An open request, as the person sees it. */
 export const VaultRequest = z.strictObject({
@@ -285,11 +356,13 @@ export const VaultRequest = z.strictObject({
   /** Autopilot or a schedule started the agent, or the agent that started it. */
   unattended: z.boolean(),
   entry: z.strictObject({ id: Id, name: Name, kind: VaultEntryKind }),
-  use: VaultLogTarget,
+  use: VaultUse,
   /** Not one of the entry's hosts or commands: it can only be allowed once, or denied. */
   outside: z.boolean(),
   /** The agent's own words. */
   reason: z.string(),
+  /** Answered already, and nothing is left to answer: it is listed only until oIDE can tell the agent. */
+  untold: z.strictObject({ decision: z.enum(['once', 'session', 'always', 'denied']), why: VaultNotWoken }).optional(),
 });
 export type VaultRequest = z.infer<typeof VaultRequest>;
 
@@ -337,7 +410,7 @@ export const VaultAccessInfo = z.strictObject({
   entry: Id,
   how: z.enum(['once', 'session', 'always']),
   holder: VaultAccessHolder,
-  use: VaultLogTarget.optional(),
+  use: VaultUse.optional(),
 });
 export type VaultAccessInfo = z.infer<typeof VaultAccessInfo>;
 /** `damaged`: the ids of access that cannot be read. It lets nobody in and can only be revoked. */

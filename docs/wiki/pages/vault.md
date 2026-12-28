@@ -5,8 +5,8 @@ An encrypted place in oIDE for credentials: tokens, logins, SSH keys and small f
 [ADR 0068](../../adr/0068-the-vault.md). Related: [storage](storage.md), [security](security.md).
 
 **Built so far: the storage, the audit log, the commands that make, unlock, lock and recover the Vault, those for its entries,
-the check that a command comes from the person, who may use an entry, and the tools with which an agent sees the entries and asks.** The person makes, unlocks, locks and recovers it on [its screen](screen-vault.md), sees the entries there and adds new ones. It does not show requests yet.
-An agent that got a yes cannot use the entry yet: the ways to do that are still to come. **It is off** until its
+the check that a command comes from the person, who may use an entry, the tools with which an agent sees the entries and asks, [web requests](#web-requests-vault_fetch) with a token or login, and [commands with a secret](#commands-with-a-secret-vault_run).** The person makes, unlocks, locks and recovers it on [its screen](screen-vault.md), sees the entries there and adds new ones. It does not show requests yet.
+SSH keys for agents are still to come. **It is off** until its
 security review has passed: start oIDE with `OIDE_VAULT_PREVIEW=1` to try it, and put no real key in.
 
 ## Why not `SecretStore`
@@ -23,8 +23,8 @@ never on disk unwrapped. The two share no code and no key.
 - Each blob is bound to its table and row id. A changed blob, or one moved to another row, is refused as `damaged`.
 - Besides the header, a row is an id or a number and one blob. Not even an entry's kind or time is readable.
 
-Tables (migration 20): `vault_header`, `vault_entries`, `vault_grants`, `vault_log`. `vault_grants` holds
-access that lasts.
+Tables (migration 20): `vault_header`, `vault_entries`, `vault_grants`, `vault_log`; and `vault_requests` (migration 22). `vault_grants`
+holds access that lasts, `vault_requests` the requests nobody has answered yet.
 
 ## `VaultStore` (`packages/store/src/vault/`, `store.vault`)
 
@@ -41,6 +41,7 @@ access that lasts.
 | `readEntry(id)` | one entry with its secret |
 | `addEntry(input)`, `updateEntry(id, patch)`, `removeEntry(id)` | the kind cannot change; a new `secret` replaces the old one whole |
 | `listGrants()`, `addGrant({ entry, holder })`, `removeGrant(id)` | access that lasts ([Access](#access)); `removeEntry` also removes its entry's |
+| `listRequests()`, `addRequest(request)`, `removeRequest(id)` | `{ requests, damaged }`, open requests kept [over a restart](#no-answer-yet). `removeRequest` also works while locked |
 | `change(work)` | runs such calls and `log.append` together, all or none. What they replace or remove is overwritten in the database file (`secure_delete`), and the write-ahead log is emptied; while another program reads the database, that waits for a later checkpoint |
 
 - **Kinds**: `token` (`value`), `login` (`username`, `password`), `ssh-key` (`privateKey`, optional `publicKey`), `file`
@@ -64,9 +65,9 @@ has at least one host or command and what those look like, and refusing Claude s
 | --- | --- | --- |
 | `vault.status` | | `state`: `off`, `none`, `locked` or `unlocked` (with `unlockedSince`); `runningSince`, when oIDE started; `retryAt` while there is a wait; `refused: 'insecure'` when this page came over plain HTTP |
 | `vault.create` | `passphrase` | `{ recoveryCode, status }`: the only time that code is given. The Vault is left unlocked |
-| `vault.unlock` | `passphrase` | the status. While it is unlocked already, this only checks the passphrase |
+| `vault.unlock` | `passphrase` | the status, with `agents: { carryOn, needAnswer }`: [what it did for the agents that waited](#after-an-unlock). While it is unlocked already, this only checks the passphrase |
 | `vault.lock` | | the status. At once, for everyone; an unlock under way fails |
-| `vault.recover` | `code`, `passphrase` (the new one) | the status. The code stays valid. When the new passphrase cannot be set, the Vault is locked again |
+| `vault.recover` | `code`, `passphrase` (the new one) | as `vault.unlock`. The code stays valid. When the new passphrase cannot be set, the Vault is locked again |
 | `vault.replaceRecoveryCode` | `passphrase` | `{ recoveryCode }`, once. Needs the Vault unlocked |
 | `vault.confirmTab` | `passphrase` | `{ proof, validUntil }`, for [this browser tab](#is-it-the-person). Needs the Vault unlocked; on the desktop `unavailable` |
 
@@ -84,7 +85,7 @@ has at least one host or command and what those look like, and refusing Claude s
   started, written by the next unlock. Wrong tries are not logged. An unlock that cannot be logged leaves the Vault locked;
   a new recovery code is answered even if its row fails, since it is given only once.
 - **The orchestrator** is refused all of them, and its feature file `vault.md` says so.
-- **Telemetry**: `vault_created`, `vault_unlocked`, `vault_entry_added`, `vault_request_decided` and `vault_ask_waited` ([telemetry](telemetry.md)).
+- **Telemetry**: `vault_created`, `vault_unlocked`, `vault_entry_added`, `vault_request_decided`, `vault_ask_waited`, `vault_agent_told` and `vault_fetch_ended` ([telemetry](telemetry.md)).
 
 More on what is protected: [security](security.md#the-vault).
 
@@ -170,7 +171,7 @@ answer them, and nothing is written to `.oide/permissions.json`.
 
 | `how` | Lets in | Kept | Ends |
 | --- | --- | --- | --- |
-| `once` | that agent, at that host or in that exact command | in memory | with that one use, on archive, restart or revoke |
+| `once` | that agent, at that host, for that exact web request or in that exact command | in memory | with that one use, on archive, restart or revoke |
 | `session` | that agent | in memory | when the agent is archived or removed, on restart or revoke. A lock does not end it |
 | `always`, an agent | that agent, also one Autopilot or a schedule started | encrypted (`vault_grants`) | on revoke, or when the agent is deleted. Not on archive |
 | `always`, a project | all agents of the project. Unattended ones only with its mark `unattended`, off by default | encrypted | on revoke, or when the project is removed |
@@ -179,12 +180,12 @@ answer them, and nothing is written to `.oide/permissions.json`.
   or reviewing its work, however far back. Also one whose starter cannot be found any more. It is read from the agent's spec.
 - **Only for the entry's hosts and commands** ([rules](#where-an-entry-may-be-used-servicesvaultplacests)). Any other use asks
   also with access (`outside`), and `session` and `always` are refused as the answer (`once_only`). The entry as it is at the answer counts.
-- **While locked** nothing is granted: every call fails with `locked`. Requests, session and always access are there again after the unlock.
+- **While locked** nothing is granted: every call fails with `locked`. Requests, session and always access are there again after the unlock, and open requests that access covers are then allowed.
 - **Removing an entry** ends all access to it. A project removed while the Vault is locked leaves its rows, which then let nobody in.
 
 ### Asking (`vault_list` and `vault_ask`)
 
-Two tools of [oIDE's MCP server](mcp-server.md). `VaultAsks` (`services/vault/ask.ts`) is main's side; texts and input are in `packages/mcp-server/src/vault.ts`.
+Two tools of [oIDE's MCP server](mcp-server.md); a third, [`vault_fetch`](#web-requests-vault_fetch), asks and uses in one call, and all below holds for it too. `VaultAsks` (`services/vault/ask.ts`) is main's side; texts and input are in `packages/mcp-server/src/vault.ts`.
 
 - **`vault_list`**: id, name, note, kind, hosts and commands of each entry. While locked it says only that the Vault is locked.
 - **`vault_ask { entry, host | command, reason }`**: `entry` is a name (upper or lower case) or an id; a name that two entries share needs the id. It
@@ -196,23 +197,141 @@ Two tools of [oIDE's MCP server](mcp-server.md). `VaultAsks` (`services/vault/as
 - **No permission prompt.** They are pre-allowed in every CLI, and `vault_ask` waits for the person in every mode, Auto and Bypass too.
 - **Who asks**: the agent whose endpoint was called. Project, card or schedule and starter come from its spec. What the agent
   writes about that is ignored.
+- **A call waits 10 minutes at most** (`VAULT_ANSWER_WAIT_MS`), also for a locked Vault: [No answer yet](#no-answer-yet).
 - **While a call waits** the agent is `needs-permission`, with `vaultWait` in its summary: `since`, `locked`, and `requestId` once there is a request.
   It is the oldest one when several wait; at most 5 do. The notice says that the agent waits for the Vault, and names no entry.
-- **While locked** nothing can be looked up, so the call waits for the unlock and asks then. A call dropped before that leaves no request.
-- **A dropped call** (the CLI gave up, the agent was stopped) stops waiting. Its request stays open, and a yes after that is there for the next call or use.
+- **While locked** nothing can be looked up, so the call waits for the unlock and asks then. A call that is over before that leaves no request.
+- **A dropped call** (the CLI gave up, the agent was stopped) stops waiting. Its request stays open. The agent hears the answer as after 10 minutes, unless the person stopped it.
 - After a no: "`<name>` was denied. Do not ask for the same thing again. Carry on without it, or say what is blocked."
+
+### No answer yet
+
+After 10 minutes `vault_ask`, or a `vault_fetch` or `vault_run` that waits for the person, returns: there is no answer yet (or: the Vault is still locked), carry on with other work, or end the turn and say what
+is blocked. This holds for every agent. The words are `VAULT_WORDS` (`packages/protocol/src/vault.ts`), shared by the tool's answers and the later messages.
+
+- **The request stays open**, and the log gets `no-answer` with `stillOpen`, once per request. For a locked Vault the row has no entry, since what the agent called it was not looked up.
+- **`vaultWait` stays**, now with `noAnswer`, also after the turn ended. It says nothing about the status and holds no running slot. The transcript gets a `vault-no-answer` line.
+- **Asking the same again** waits another 10 minutes for the same request.
+- **The later answer is one message** to the agent, an [oIDE notice](agent-supervisor.md): `vault-allowed`, `vault-denied`, `vault-gone` (the entry was removed) or
+  `vault-unlocked` ("Ask again for what you need and carry on"). It goes through `AgentsService.send`, so an agent whose turn ended is queued under
+  Max running. At a permission prompt it goes out once that is answered. A call that still waits gets the answer itself, and then there is no message.
+- **Not woken** (`AgentsService.sendVaultNotice` answers why): `budget` (its card is over budget), `stopped` (by the person), `limit` (its plan limit) or `blocked` (`send` refused).
+  The agent has `vaultWait.notWoken`, and `vault.listRequests` keeps the answered request with `untold: { decision, why }`. The message goes out when that has changed.
+  Until then the answer is in memory only: after a restart such an agent is told to ask again.
+- **Archived or removed**: its requests are closed, and it gets no message.
+
+#### After an unlock
+
+Calls that still wait ask now. Of the agents whose call was over, one whose request is covered by always access goes on, one whose request is still open waits on, and one
+that waited only for the unlock is told to ask again (or that it can use the entry, when it has access). Each gets one message at most: with several things to say it is `vault-unlocked`.
+
+`agents` counts each agent once. `needAnswer`: it has an open request, or was told to ask again for something it has no access to. `carryOn`: every other
+agent that goes on. An agent that could not be woken is in neither.
+
+#### After a restart
+
+The Vault is locked at every start. Requests made while it was unlocked are encrypted in `vault_requests` and open again after the unlock. What was asked while it was locked was only in
+memory: that agent is told to ask again. The supervisor keeps `vaultWait` for both.
+
+**For a tool that uses an entry**, as `vault_fetch` and `vault_run`: wait with `VaultAsks.ask`, and call `VaultAccess.request` after its yes. A tool that waits on `onClosed` by itself is not known as a
+waiting call, so the agent would get a message as well.
+
+### Web requests (`vault_fetch`)
+
+oIDE sends one web request with a token or a login added, and gives the agent the answer. `VaultFetches` (`services/vault/fetch.ts`) sends it;
+`redact.ts` removes the value.
+
+- **Input**: `entry`, `method` (default GET; not TRACE or CONNECT), `url`, `headers`, `body` (text), `reason`, and `credential`, how it goes in:
+
+  | `as` | Where | For |
+  | --- | --- | --- |
+  | `bearer` (default for a token) | `Authorization: Bearer` | tokens |
+  | `header`, with `header` | that header, the token alone. `Authorization` is possible, the forbidden ones below are not | tokens |
+  | `basic` (default for a login) | `Authorization: Basic`; for a token with the `username` the agent gives | both |
+  | `form`, with `secretAt` and `usernameAt` | those fields of a form body | both |
+  | `json`, with `secretAt` and `usernameAt` | those places of a JSON body, as JSON Pointers (`/auth/token`) | both |
+
+  Never in the address: addresses are shown and logged. Files and SSH keys cannot be used (`wrong_kind`).
+- **Refused before anyone is asked**: a user name in the URL; anything but plain ASCII in it (a host with look-alike letters must be
+  written as `xn--…`); plain HTTP, but to `localhost` or `127.0.0.1` when the entry names that host and port (`localhost:3000`; port 80 is `localhost:80`);
+  the headers `Host`, `Authorization`, `Cookie`, `Accept-Encoding` and those for proxies, the connection and the length; headers that tell a server
+  another method or address than the person saw (`X-HTTP-Method-Override`, `X-Original-URL`); a line break in a header.
+- **The request** the person sees has the method and the full URL. The agent's body and headers are not shown. A `once` is for exactly that method and URL; a
+  `once` from `vault_ask` for the host is for any one request there.
+- **Another host or port than the entry's**, also a look-alike one, always asks (`outside`) and can only be allowed once. Before the
+  value is read the sender checks again: the entry's host, or a `once` for this host.
+- **The connection** goes to the name that was checked, with normal certificate checks, through no proxy, also when the environment sets one. Redirects are not
+  followed: the agent gets the answer with its `Location`.
+- **Limits** (`VAULT_FETCH_LIMITS`): 60 seconds, 1 MB each way.
+- **The answer**: status, headers and body. The value is replaced by `[secret removed]`: as it is, in Base64 (also inside something longer, as the Basic pair, and wrapped over lines),
+  URL-encoded, and escaped in JSON or HTML. A login's user name is not removed. `Set-Cookie` is left out, and the answer says so. A body that is not text (by its type, its
+  encoding or its bytes; also a compressed one) or is too large comes back as type and size only. A service that writes the value in another way, such as reversed or as a hash, gets it through. The search
+  is linear in the size of the answer: it runs in main, where neither the time limit nor a revoke could stop it.
+- **Ended early** by a revoke, removing the entry, archiving or removing the agent, a lock, a dropped call or the time limit. The service may have got the request all the same, and the agent is told that.
+- **Logged**: the use with method, host, path without the query, and the result: the status, or `stopped` with why. Errors of the connection are kept as their code
+  (`ECONNREFUSED`) only.
+
+### Commands with a secret (`vault_run`)
+
+For programs that need the credential themselves, such as `npm publish`. `VaultRuns` (`services/vault/run.ts`) runs exactly the command
+the person allowed, gives it the secret, and removes the value from the output (`services/vault/redact.ts`). **This protects against
+accidents, not against a hostile agent**: [what it does not protect against](#what-vault_run-does-not-protect-against).
+
+`vault_run { entry, program, args, secretIn, reason }`, for the same agents as `vault_ask`. The answer is the command, its exit code and the end of its output.
+
+| `secretIn` | The command gets |
+| --- | --- |
+| `{ way: 'stdin' }` | the value on its standard input, with no line break added |
+| `{ way: 'env', variable }` | the value in that variable |
+| `{ way: 'login', usernameVariable, passwordVariable }` | a login's user name and password in two variables. The other ways give a login's password alone |
+| `{ way: 'file', variable? }` | the path of a temporary file, in the variable, in place of `{file}` in `args`, or both |
+
+- **Asking.** Without access it opens a request and waits, as `vault_ask` does, [10 minutes at most](#no-answer-yet); that tool is not needed first. The request, the access and
+  the log hold `use: { command, secretIn }`. **A screen that shows a request must show both**, and say that this way protects against accidents only. A `once` is for that command with
+  that `secretIn`, so one given through `vault_ask`, which has no `secretIn`, does not cover it.
+- **The command as text**: each argument is one word; one that is not plain is in quotes as JSON writes it, so no two commands read the
+  same. An argument with a shell sign (`&&`, `$(…)`) is always outside the entry's commands and asks each time.
+- **No shell.** Arguments reach the program as they are. On Windows a `.cmd` or `.bat` program (`npm`) can only run through `cmd.exe`: oIDE
+  uses Windows' own, puts each argument in quotes, and refuses arguments with ``& | < > ^ % ! " ( )`` or a line break.
+- **The program**: a name is looked up on the PATH only. PATH folders that are relative, empty or inside the agent's folder are left out,
+  also for what the command starts. A path is read from the agent's folder and shown in full, so it does not count as `npm`. It runs in the agent's worktree or project folder.
+- **The environment** is the agents' allow-list plus the variables named. Refused as names (`isForbiddenVariable`): everything on that list
+  (`PATH`, `HOME`, proxies), loaders (`LD_*`, `DYLD_*`), start files and options (`BASH_ENV`, `NODE_OPTIONS`, `PYTHONPATH`, `JAVA_TOOL_OPTIONS`, …) and
+  programs that others start (`GIT_SSH_COMMAND`, `EDITOR`, …), in upper or lower case.
+- **The temporary file** is in `<userData>/vault-run/`, mode 0600 in a folder of mode 0700, and is deleted when the command ends, fails or oIDE quits. The folder is emptied at every start.
+- **It ends** after 10 minutes, and at once on revoke, when the entry is removed, on archive, on lock, at quit, and when the CLI drops the call. The whole
+  process group goes: SIGTERM, then SIGKILL after 2 seconds (Windows: `taskkill /T /F`). What a command leaves running ends with it. A
+  `once` is used up at the start, so it is not in the list to revoke; removing the entry, a lock or Archive stops that command.
+- **Output**: the last 1 MB of each stream is read and the last 30,000 characters go to the agent. The value is removed first, so no piece is left at a cut.
+- **Removed**: the value as it is, in Base64 (also inside a longer text, such as `user:password`), URL-encoded and escaped in JSON (also in JSON inside JSON) or HTML, and a login's
+  user name. Also each line of the value, the value of a setting (`NAME=value`, `name: value`, also when it is the only line) and each text in JSON, of 8 characters or more.
+- **Not for SSH keys** (`wrong_kind`).
+- **Logged**: the command and `secretIn`, then the same with `result`: `ok`, `code` (the exit code) and `stopped` (`revoked`, `removed`, `archived`, `locked`, `cancelled`, `timed-out`, `quit`).
+- **Permission modes and rules do not count here**, plan mode included: only the access does.
+- Telemetry: `vault_command_run`.
+
+#### What `vault_run` does not protect against
+
+- **A command that hides or sends the value.** It can print it in another form (reversed, in hex, compressed, one letter a line, half on each stream), write it to a
+  file the agent reads, or send it to any host. oIDE does not look at what a command does.
+- **A secret inside a line of another layout**, printed alone: the password in a `.netrc` line or in a URL (`https://user:password@host`). Only the whole line is known. Also a setting value under 8 characters.
+- **Code the agent can change.** `npm publish` runs the scripts in `package.json`, and a script given by its path can be edited after the yes. Session and always access let every command through that begins with the entry's words, whatever follows.
+- **Other programs of the same OS user**, agents included, while it runs: they can read its environment (`/proc/<pid>/environ`), its memory and the temporary file.
+- **What the program keeps**: its own logs, caches and settings (`gcloud auth` saves a sign-in), and what it did before a revoke.
+- **A process that leaves the group** (`setsid`, a service it asks to start). On Windows also what is still running once the command itself has ended.
+- **The file after a crash**, until oIDE starts again.
 
 ### Asking (inside main)
 
-`request({ agent, entry, use, reason })`, with `use` as `{ host }` or `{ command }`. The caller says which agent asks; it must know that itself, not from the agent.
+`request({ agent, entry, use, reason })`, with `use` as `{ host }`, `{ host, method, url }` or `{ command }`. The caller says which agent asks; it must know that itself, not from the agent.
 
-- **`{ state: 'allowed', access, done }`**: this one use may go ahead. Call `done({ ok, code })` after it, for the log. The check and
+- **`{ state: 'allowed', access, done }`**: this one use may go ahead. Call `done({ ok, code, stopped })` after it, for the log. The check and
   the use of a `once` are one step, so two uses at the same moment cannot share it.
 - **`{ state: 'waiting', request }`**: the person has not answered. The same agent, entry and use again gives the same request, with its first reason.
 - A reason is needed, at most 1,000 characters; at most 5 requests are open per agent (`too_many`).
 - `invalid_host` and `invalid_command` refuse what the person could not read as it is, such as a command with a line break or an
   invisible character. The orchestrator cannot ask (`forbidden`).
-- **`onClosed(fn)`**: a request is not open any more, with the answer or `gone` (its agent, entry or project went away). After a yes, call `request` again: that uses the access.
+- **`onClosed(fn)`**: a request is not open any more, with the answer or `gone` (its agent, entry or project went away), and `{ request, tell }`; `tell`: the agent is there and does not know yet. After a yes, call `request` again: that uses the access.
 - **`ask(…)`**, for `vault_ask`: as `request`, but it uses nothing and has no `done`. It answers with the entry's name and kind too.
 - **`onEnd(fn)`**: access ended before its time. Close the uses under way with it (`access` is its id; without one, all of the entry) and return how many. A `once` is used up when its use starts, so only removing the entry reaches that use.
 
@@ -220,7 +339,7 @@ Two tools of [oIDE's MCP server](mcp-server.md). `VaultAsks` (`services/vault/as
 
 | Command | Input | Answer |
 | --- | --- | --- |
-| `vault.listRequests` | | the open ones, oldest first: agent, project, card or schedule, who started it, `unattended`, entry, `use`, `outside`, `reason` |
+| `vault.listRequests` | | the open ones, oldest first: agent, project, card or schedule, who started it, `unattended`, entry, `use`, `outside`, `reason`. Then answered ones whose agent [could not be woken](#no-answer-yet) (`untold`); they cannot be answered again |
 | `vault.answerRequest` | `id`, `decision` (`once`, `session`, `denied`, or `always` with `to` and `passphrase`) | `{ request, decision }` |
 | `vault.listAccess` | | `{ access, damaged }`; what is damaged lets nobody in and can only be revoked |
 | `vault.giveAccess` | `how: 'session'`, `entry`, `agent`; or `how: 'always'`, `entry`, `to`, `passphrase` | the access |
@@ -235,7 +354,7 @@ Two tools of [oIDE's MCP server](mcp-server.md). `VaultAsks` (`services/vault/as
 - **One `always` per holder**: giving a project another mark replaces the old access and ends the uses under way with it.
 - An agent can have session and always access at once. Each is revoked on its own.
 - **Event** `vault.accessChanged`: `{ entry }`, also after a use. Read the lists again.
-- **Logged**: each request, decision, use and result, and `no-answer` for a request that nobody can answer any more. What cannot be
+- **Logged**: each request, decision, use and result, and `no-answer` for a request that nobody can answer any more, or, with `stillOpen`, whose agent went on without an answer. What cannot be
   logged is not allowed; a revoke works all the same.
 
 ## The audit log (`store.vault.log`, `vault/log.ts`)
@@ -244,7 +363,7 @@ Schemas: `packages/protocol/src/vault.ts`. A row is `{ seq, at, event }`, and th
 
 | `kind` | Holds |
 | --- | --- |
-| `access` | an agent's request, a decision or a use: agent, project, `work` (card or schedule), `startedBy`, entry, `reason` (the agent's own words), `target` (host or command), `decision` (`once`, `session`, `always`, `denied`, `no-answer`, `revoked`), `decidedBy` (`person` or an earlier `grant`), `result` (`ok` and an HTTP status or exit code), `unattended` (with `always` for a project) |
+| `access` | an agent's request, a decision or a use: agent, project, `work` (card or schedule), `startedBy`, entry, `reason` (the agent's own words), `target` (host, with method and path for a web request, or command and `secretIn`), `decision` (`once`, `session`, `always`, `denied`, `no-answer`, `revoked`), `stillOpen` (with `no-answer`: it can still be answered), `decidedBy` (`person` or an earlier `grant`), `result` (`ok`, and an HTTP status or exit code or why it was `stopped`), `unattended` (with `always` for a project) |
 | `person` | `create`, `unlock`, `lock`, `recovery-code-used`, `recovery-code-replaced`; with an entry `add`, `edit` (and `changed`, which parts), `replace`, `remove`, `show`, `copy` |
 | `oide` | `restarted`, which leaves the Vault locked |
 
@@ -291,5 +410,5 @@ with it; its SSH agent is built, but not connected to the Vault or to agents yet
 
 Tests: `packages/store/test/vault-log.test.ts` for the log, and `packages/store/test/vault.test.ts`, which also searches the raw bytes of the database, its WAL file and a
 `VACUUM INTO` copy for texts, passphrases, codes and the key. For the commands: `services/vault/vault.test.ts`,
-`services/vault/entries.test.ts`, `services/vault/access.test.ts` (who is let in, as a table), `services/vault/ask.test.ts` (the two tools over HTTP, with a real supervisor and the fake CLI), `services/vault/person.test.ts`, `server/http.test.ts`, `handlers/vault.test.ts` (which searches the
+`services/vault/entries.test.ts`, `services/vault/access.test.ts` (who is let in, as a table), `services/vault/ask.test.ts` (`vault_list` and `vault_ask` over HTTP, with a real supervisor and the fake CLI), `services/vault/waiting.test.ts` (no answer in time, late answers, unlock, restart, Max running, with a fake clock), `services/vault/fetch.test.ts` (against servers on this computer that echo the credential), `services/vault/run.test.ts` (real processes) and `services/vault/redact.test.ts`, `services/vault/person.test.ts`, `server/http.test.ts`, `handlers/vault.test.ts` (which searches the
 answers, events, logs and errors for passphrases, codes and values) and `test/integration/vault.test.ts`.
