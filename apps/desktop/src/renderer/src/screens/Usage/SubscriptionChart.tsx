@@ -271,8 +271,9 @@ export function SubscriptionChart({ model, windowName, tokensOnly }: Subscriptio
   );
 }
 
-/** The chart's key: swatches drawn like the marks, names in text ink. */
-export function SubscriptionLegend({ windowName, burn }: { windowName?: string | undefined; burn: boolean }) {
+/** The chart's key: swatches drawn like the marks, names in text ink. On a phone the reset lines (`resets`) too: many have no room for the word. */
+export function SubscriptionLegend({ windowName, burn, resets }: { windowName?: string | undefined; burn: boolean; resets: boolean }) {
+  const phone = usePhone();
   return (
     <ul className="m-0 p-0 list-none flex flex-wrap gap-x-4 gap-y-1 text-[11.5px] text-ink-3" aria-label="Legend" data-testid="subscription-legend">
       <li className="flex items-center gap-1.5">
@@ -290,6 +291,14 @@ export function SubscriptionLegend({ windowName, burn }: { windowName?: string |
             <circle cx="8" cy="5" r="3" fill="var(--color-bad)" />
           </svg>
           {windowName ?? 'Quota'} quota burn per hour
+        </li>
+      )}
+      {phone && burn && resets && (
+        <li className="flex items-center gap-1.5">
+          <svg width="16" height="10" aria-hidden="true">
+            <line x1="8" x2="8" y1="0" y2="10" stroke="var(--color-ink-3)" strokeWidth="1.5" />
+          </svg>
+          Reset of the plan window
         </li>
       )}
       <li className="flex items-center gap-1.5">

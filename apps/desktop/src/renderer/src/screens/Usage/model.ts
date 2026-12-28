@@ -480,14 +480,18 @@ export function fitLabels(labels: ReadonlyArray<string | undefined>, width: numb
   return [];
 }
 
-/** Where "Reset" starts beside each reset line at `xs` (ascending), or undefined where it would touch the one before. It ends before `right`. */
+/**
+ * Where "Reset" starts beside each reset line at `xs` (ascending): on its right, else on its left, or undefined where it
+ * would run into another line or word, or past the chart (0 to `right`).
+ */
 export function fitResets(xs: readonly number[], right: number): Array<number | undefined> {
   const width = 'Reset'.length * LABEL_CHAR;
-  let end = -Infinity;
-  return xs.map((x) => {
-    const start = x + 4 + width <= right ? x + 4 : x - 4 - width;
-    if (start < end + LABEL_GAP) return undefined;
-    end = start + width;
+  let end = 0;
+  return xs.map((x, i) => {
+    const after = x + 4 + width <= Math.min(right, xs[i + 1] ?? right);
+    const start = after ? x + 4 : x - 4 - width;
+    if (start < Math.max(end, after ? 0 : (xs[i - 1] ?? 0))) return undefined;
+    end = start + width + LABEL_GAP;
     return start;
   });
 }

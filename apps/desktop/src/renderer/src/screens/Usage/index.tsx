@@ -346,7 +346,7 @@ function PerSubscription({ range }: { range: UsageRange }) {
                 )}
                 <SubscriptionChart model={model} windowName={windowName} tokensOnly={antigravity} />
                 <div className="mt-2">
-                  <SubscriptionLegend windowName={windowName} burn={!antigravity && model.hasBurn} />
+                  <SubscriptionLegend windowName={windowName} burn={!antigravity && model.hasBurn} resets={model.resets.length > 0} />
                 </div>
                 <p className="m-0 mt-2 text-[11.5px] text-ink-3" data-testid="subscription-footnote">
                   {subscriptionFootnote(data)}

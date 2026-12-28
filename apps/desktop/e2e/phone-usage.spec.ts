@@ -74,6 +74,11 @@ const labelFaults = () =>
         seen.push({ text, r });
         labels++;
       }
+      // Nor does a reset line run through a word.
+      for (const line of chart.querySelectorAll('[data-testid="subscription-reset"] line')) {
+        const l = line.getBoundingClientRect();
+        for (const o of seen) if (l.left > o.r.left && l.left < o.r.right && l.top < o.r.bottom - 1 && o.r.top < l.bottom - 1) faults.push(`a reset line through "${o.text}"`);
+      }
     }
     return { faults, labels };
   });
@@ -148,10 +153,11 @@ test('a day of the subscription chart is read by touch, with its burn', async ()
   const last = subscriptionUsage('30d').buckets.at(-1)!;
   await expect(card.getByTestId('chart-readout')).toContainText(`${last.label} · ${last.activeHours} active`);
   await expect(card.getByTestId('chart-readout')).toContainText(/tok\/h total.*tok\/h cache read.*quota/);
-  // Two resets a day: every one has its line, and the names that show do not run into each other.
+  // Two resets a day: every one has its line, no name is crossed by one, and the legend says what they are.
   await card.getByRole('combobox', { name: 'Plan window' }).selectOption('five_hour');
   await expect(card.getByTestId('subscription-body')).toHaveAttribute('aria-busy', 'false');
   await expect(card.getByTestId('subscription-reset')).toHaveCount(60);
+  await expect(card.getByTestId('subscription-legend')).toContainText('Reset of the plan window');
   expect((await labelFaults()).faults).toEqual([]);
   await phoneShot(page, 'usage', 'subscription-5-hour');
 });

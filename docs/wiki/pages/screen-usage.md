@@ -305,7 +305,8 @@ In a window narrower than 700px ([phone](phone.md)) everything is one column and
   the last, by an estimate of their width, and keeps the first and last inside the chart.
 - **Per subscription** is drawn for the width it has (`useWidth`), so one unit of the drawing is one pixel. The values in and
   above the bars show only where a column is 60px wide or more, so not on a phone held upright: the line under the chart has
-  them. Every reset keeps its line; `fitResets` leaves out the word "Reset" where it would touch the one before.
+  them. Every reset keeps its line; `fitResets` leaves out the word "Reset" where another line or word is in its way (a 5-hour
+  window resets many times), so the legend names the lines too.
 - **Lists are blocks** (`MeterList`): the name on its own line, the meter, then the values, which wrap. **By project** has tokens,
   share of all tokens, then sessions. Flow's By project has all of its up to seven values; one without data keeps its name
   ("Flaky checks: —"), as no column head says what it is.

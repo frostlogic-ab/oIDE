@@ -352,7 +352,11 @@ describe('labels on a phone', () => {
   });
 
   it('names a reset only where the name fits, on the left of the last one', () => {
-    expect(fitResets([50, 60, 200], 300)).toEqual([54, undefined, 204]);
+    // Not over the line at 60 or the one at 110, but beside them.
+    expect(fitResets([50, 60, 110, 200], 300)).toEqual([12, 64, 114, 204]);
+    // Resets every 5px: no word anywhere between the lines.
+    const dense = fitResets(Array.from({ length: 50 }, (_, i) => 40 + i * 5), 300);
+    expect(dense.slice(1, -1).every((at) => at === undefined)).toBe(true);
     const [at] = fitResets([290], 300);
     expect(at! + width('Reset')).toBeLessThan(290);
   });
