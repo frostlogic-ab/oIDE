@@ -43,7 +43,6 @@ const KNOWN: Array<{ shot: RegExp; fault: RegExp; card: string }> = [
   { shot: /^review-844x390$/, fault: new RegExp(`^button "(Merge into main|Open pull request|Request a review|Send feedback to agent)": ${CUT_OFF}`), card: TURNED },
   { shot: /^source-control-844x390$/, fault: new RegExp(`^(a "Review |button "More actions for ).*": ${CUT_OFF}`), card: TURNED },
   { shot: /^(board|board-search|task-card-3)-(390x844|360x800)$/, fault: new RegExp(`^button "(${CARD})": (18|36)px high$`), card: OPENS_BY_CARD },
-  { shot: /^design-on-cards-390x844$/, fault: /^(a "Export the usage table as a file people can open in a spread"|button "and 3 more"): 15px high$/, card: 'c_kmgbotx59o: the links to the cards of a design' },
   { shot: /^focus-(slash|artifact-picker)-390x844$/, fault: /^button "(Actions for this message|Jump to latest)": covered by/, card: 'fine: the list lies over the transcript while it is open' },
   { shot: /^focus-sketch(-drawn)?-390x844$/, fault: new RegExp(`^button "": ${CUT_OFF}`), card: "c_sbfhfxxubr: the last button of the sketch's toolbar" },
   { shot: /^(review-(diff|comment)|task-merge-2)-390x844$/, fault: /^button "Comment on line \d+": 32px high$/, card: 'fine: a diff row is 32px (wiki screen-review.md); a tap on the line itself does the same' },
@@ -771,7 +770,7 @@ test('a design: its rules, cards, plan, export, unsaved edits and variants', asy
   const undo = await instead('artifacts.designCards', { cards, total: 6, done: 2 });
   await openArtifact(DESIGN);
   await look('design-on-cards');
-  await ask(button(/^and 3 more/), 'design-cards', { no: 'Close' });
+  await ask(button('On cards: 2 of 6 done'), 'design-cards', { no: 'Close' });
   await more();
   await ask(menuItem(/^Plan the build/), 'design-plan-build', { sizes: WITH_KEYBOARD, no: /^(Cancel|Close)/ });
   await undo();

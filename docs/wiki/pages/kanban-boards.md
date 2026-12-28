@@ -744,7 +744,8 @@ design, check the result against it).
   `cardColumnState`); `total` and `done` count every linking card, past the 50). Past the 50 the
   section says "Showing the first 50 of N". Each card shows
   "<card> (<board>)" and its column ("Shipped (done)" in green). The strip shows three; its **and N
-  more** button opens a dialog with every linked card. A link opens the board on that card (route
+  more** button opens a dialog with every linked card. On a phone the strip is one 44px button, "On cards: 3 of 7 done",
+  that opens this dialog, however few cards there are. A link opens the board on that card (route
   `artifacts { artifactId, open, cardId }`). A design's Plan the build uses the same list to warn that
   the design is already on cards ([screen-artifacts.md › Plan the build](screen-artifacts.md#plan-the-build)).
 - **Telemetry**: `board_design_linked { action: link | unlink, by: user | agent }`.
