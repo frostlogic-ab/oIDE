@@ -19,6 +19,7 @@ import { WEB_APP_FILES, WEB_APP_HEAD } from './web-app.js';
  *
  *   GET  /                          the React app (out/renderer) with a per-run session token
  *   POST /_oide/invoke              one `window.oide.invoke` call → IpcRouter.dispatch (same Zod contract), from the tab in `x-oide-tab`
+ *                                   (`vault.*`: with that tab's proof in `x-oide-vault-proof`)
  *   GET  /_oide/events?token=…&tab=…   Server-Sent Events: every main → renderer event, for the tab with that id
  *   POST /_oide/tab                 the tab in the `x-oide-tab` header got focus or the person's input
  *   GET  /_frame/<key>/artifact/<id>/…   what `oide-artifact://<id>/…` serves in the desktop app
@@ -59,6 +60,8 @@ export interface WebServerOptions {
   log: Logger & { info?(...a: unknown[]): void };
   /** Per-run token; random by default. */
   token?: string;
+  /** The tab with this id has an event stream now, or its stream ended. A lost network ends it too: the tab may be back. */
+  onTab?: (id: string, connected: boolean) => void;
   /** Per-run key in frame URLs; random by default. */
   frameKey?: string;
 }
@@ -209,6 +212,19 @@ function requestHost(req: IncomingMessage): string {
   return (req.headers.host ?? '').toLowerCase();
 }
 
+const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+/**
+ * What the page sends and gets cannot be read on the way: it is open on localhost (an SSH tunnel included), or the proxy in
+ * front says HTTPS (`X-Forwarded-Proto`; with several values, all must). Without that header the answer is no.
+ * This protects the person's own page. It proves nothing about the sender: a program on the server can send any header.
+ */
+export function isSecure(req: IncomingMessage): boolean {
+  if (LOCAL_HOSTS.has(requestHost(req).replace(/:\d+$/, ''))) return true;
+  const proto = req.headers['x-forwarded-proto'];
+  return !!proto && String(proto).split(',').every((p) => p.trim().toLowerCase() === 'https');
+}
+
 /** A request the app page itself made: its Origin (when sent) is this host, and fetch metadata does not say cross-site. */
 export function isSameOrigin(req: IncomingMessage): boolean {
   const site = req.headers['sec-fetch-site'];
@@ -297,9 +313,11 @@ export function createWebServer(o: WebServerOptions): WebServer {
 
   /** A stream is over: it is no window any more, and whoever kept its tab is told. */
   const leave = (res: ServerResponse) => {
+    const id = clients.get(res);
     if (!clients.delete(res)) return;
     const told = tabs.get(res)?.told;
     tabs.delete(res);
+    if (id) o.onTab?.(id, false);
     for (const fn of told ?? []) fn();
   };
 
@@ -359,6 +377,7 @@ export function createWebServer(o: WebServerOptions): WebServer {
     // The ids of the dialogs still open: a tab drops any it shows that closed while it was away.
     writeEvent(res, { instance, dialogs: o.openDialogs().map((d) => d.id) }, 'hello');
     clients.set(res, id);
+    if (id) o.onTab?.(id, true);
     for (const d of o.openDialogs()) writeEvent(res, { event: 'web.dialog', payload: d });
     const beat = setInterval(() => {
       if (!res.destroyed) res.write(': ping\n\n');
@@ -386,8 +405,15 @@ export function createWebServer(o: WebServerOptions): WebServer {
     const tab = tabId(req.headers['x-oide-tab']);
     // Asking the orchestrator is a use: a tab reports its input only every few seconds.
     if (tab && asksOrchestrator(request)) tabUsed(tab);
-    const result = await o.router.dispatch(request, { senderId: 1, frameUrl: 'oide-web:', ...(tab ? { tab } : {}) });
     const command = request && typeof request === 'object' ? (request as { command?: unknown }).command : undefined;
+    const vaultProof = req.headers['x-oide-vault-proof'];
+    const result = await o.router.dispatch(request, {
+      senderId: 1,
+      frameUrl: 'oide-web:',
+      secure: isSecure(req),
+      ...(tab ? { tab } : {}),
+      ...(typeof vaultProof === 'string' ? { vaultProof } : {}),
+    });
     json(res, 200, result.ok ? { ok: true, value: webOutput(command, result.value, frameKey) } : result);
   };
 

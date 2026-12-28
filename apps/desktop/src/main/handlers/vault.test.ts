@@ -3,13 +3,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { inspect } from 'node:util';
 import { afterEach, describe, expect, it } from 'vitest';
-import { Events, VAULT_PASSPHRASE_LIMITS, type VaultCreated, type VaultStatus } from '@oide/protocol';
+import { Commands, Events, VAULT_PASSPHRASE_LIMITS, type VaultCreated, type VaultStatus } from '@oide/protocol';
 import { openDatabase, VaultStore, type Database } from '@oide/store';
-import { IpcRouter } from '../ipc/router.js';
+import { IpcRouter, type InvokeMeta } from '../ipc/router.js';
 import { CrashReports } from '../reliability/crash-reports.js';
 import { LogManager } from '../reliability/logger.js';
 import { Redactor } from '../reliability/redact.js';
 import type { Services } from '../services/index.js';
+import { VaultPerson } from '../services/vault/person.js';
 import { VaultService } from '../services/vault/vault.js';
 import { registerVaultHandlers } from './vault.js';
 
@@ -17,7 +18,7 @@ const PASS = 'MARKER-first passphrase';
 const NEXT = 'MARKER-second passphrase';
 const WRONG = 'MARKER-wrong passphrase';
 const WRONG_CODE = 'MARKER-wrong code';
-const meta = { senderId: 1, frameUrl: 'file:///app/index.html' };
+const desktop: InvokeMeta = { senderId: 1, frameUrl: 'file:///app/index.html' };
 
 const databases: Database[] = [];
 const dirs: string[] = [];
@@ -33,7 +34,7 @@ class NoRedaction extends Redactor {
 }
 
 /** The real handlers, router, service and store; the logs are real files, at the level that logs most. */
-function setup(opts: { enabled?: boolean } = {}) {
+function setup(opts: { enabled?: boolean; web?: boolean } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'oide-vault-'));
   dirs.push(dir);
   const redactor = new NoRedaction();
@@ -48,8 +49,8 @@ function setup(opts: { enabled?: boolean } = {}) {
     const store = new VaultStore(d, { scryptCost: { N: 2 ** 10, r: 8, p: 1 } });
     const vault = new VaultService({ store, enabled: opts.enabled ?? true, changed: (s) => void told.push(Events['vault.changed'].parse(s)), log: logs.main });
     const router = new IpcRouter({ log: logs.main, observeFailure: (_c, f) => void failures.push(f) });
-    registerVaultHandlers(router, { vault } as unknown as Services);
-    return { vault, run: (command: string, input?: unknown) => router.dispatch({ command, input }, meta) };
+    registerVaultHandlers(router, { vault, vaultPerson: new VaultPerson({ vault, web: opts.web ?? false }) } as unknown as Services);
+    return { vault, run: (command: string, input?: unknown, meta = desktop) => router.dispatch({ command, input }, meta) };
   };
   const files = () => {
     logs.flush();
@@ -122,6 +123,34 @@ describe('the vault.* commands', () => {
     };
     for (const [command, input] of Object.entries(inputs)) expect(await t.run(command, input), command).toMatchObject({ ok: false, error: { code: 'unavailable' } });
     expect(t.d.db.prepare('SELECT count(*) AS n FROM vault_header').get()).toEqual({ n: 0 });
+  });
+});
+
+describe('on a server', () => {
+  const tab: InvokeMeta = { senderId: 1, frameUrl: 'oide-web:', tab: 'tab-aaaaaaaa', secure: true };
+  const plain = { ...tab, secure: false };
+
+  it('every command but the status is refused over plain HTTP, and the status says why', async () => {
+    const t = setup({ web: true });
+    await ok(t.run('vault.create', { passphrase: PASS }, tab));
+    expect(await ok(t.run('vault.status', undefined, tab))).not.toHaveProperty('refused');
+    expect(await ok(t.run('vault.status', undefined, plain))).toMatchObject({ state: 'unlocked', refused: 'insecure' });
+    // All of them, so a new one cannot be forgotten.
+    for (const command of Object.keys(Commands).filter((c) => c.startsWith('vault.') && c !== 'vault.status')) {
+      const input = command === 'vault.lock' ? undefined : { passphrase: PASS, code: 'x' };
+      expect(await t.run(command, input, plain), command).toMatchObject({ ok: false, error: { code: 'insecure' } });
+    }
+    expect(t.vault.status().state).toBe('unlocked');
+    expect(t.told).toHaveLength(1);
+  });
+
+  it('a tab gets its proof, which no log holds', async () => {
+    const t = setup({ web: true });
+    await ok(t.run('vault.create', { passphrase: PASS }, tab));
+    const { proof } = await ok<{ proof: string }>(t.run('vault.confirmTab', { passphrase: PASS }, tab));
+    expect(proof).toMatch(/^[\w-]{43}$/);
+    expect(await t.run('vault.confirmTab', { passphrase: WRONG }, tab)).toMatchObject({ ok: false, error: { code: 'wrong_passphrase' } });
+    for (const text of [...t.files(), JSON.stringify(t.told)]) for (const secret of ['MARKER', proof]) expect(text).not.toContain(secret);
   });
 });
 

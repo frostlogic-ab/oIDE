@@ -77,6 +77,7 @@ export const ORCHESTRATOR_LEFT_OUT: Readonly<Record<string, string>> = {
   'vault.lock': VAULT_REASON,
   'vault.recover': VAULT_REASON,
   'vault.replaceRecoveryCode': VAULT_REASON,
+  'vault.confirmTab': VAULT_REASON,
 };
 
 /**
