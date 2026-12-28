@@ -319,7 +319,7 @@ Everything in `renderer/src/components` that opens, or stands over a screen.
 | `ResizableAside`, `Sheet` as a sheet | `focus-inspector-details`, `doc-outline`, `design-files`, `files-activity`, `marketplace-details` | Nothing | |
 | `ScheduleDialog` | `schedule`, `settings/schedule-edit` | Nothing | |
 | `ShortcutsOverlay` | `shortcuts` | Nothing | |
-| `SketchDialog` and its question | `focus-sketch`, `focus-sketch-drawn`, `focus-sketch-discard` | Opens with the selection tool, so the first stroke draws nothing; the toolbar's last button is cut off (c_sbfhfxxubr) | medium |
+| `SketchDialog` and its question | `focus-sketch`, `focus-sketch-drawn`, `focus-sketch-discard` | Nothing | |
 | `SlashMenu` | `focus-slash` | Nothing | |
 | `TelemetryConsent` | `first-question` | Nothing | |
 | `WebConnectionBanner` | `connection-banner` | Nothing | |

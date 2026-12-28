@@ -45,7 +45,6 @@ const KNOWN: Array<{ shot: RegExp; fault: RegExp; card: string }> = [
   { shot: /^(board|board-search|task-card-3)-(390x844|360x800)$/, fault: new RegExp(`^button "(${CARD})": (18|36)px high$`), card: OPENS_BY_CARD },
   { shot: /^design-on-cards-390x844$/, fault: /^(a "Export the usage table as a file people can open in a spread"|button "and 3 more"): 15px high$/, card: 'c_kmgbotx59o: the links to the cards of a design' },
   { shot: /^focus-(slash|artifact-picker)-390x844$/, fault: /^button "(Actions for this message|Jump to latest)": covered by/, card: 'fine: the list lies over the transcript while it is open' },
-  { shot: /^focus-sketch(-drawn)?-390x844$/, fault: new RegExp(`^button "": ${CUT_OFF}`), card: "c_sbfhfxxubr: the last button of the sketch's toolbar" },
   { shot: /^(review-(diff|comment)|task-merge-2)-390x844$/, fault: /^button "Comment on line \d+": 32px high$/, card: 'fine: a diff row is 32px (wiki screen-review.md); a tap on the line itself does the same' },
 ];
 
