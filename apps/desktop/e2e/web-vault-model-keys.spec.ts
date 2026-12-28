@@ -81,5 +81,5 @@ test('locked: the agent on that model waits and says why, Settings says to unloc
   await page.getByRole('dialog', { name: 'Unlock the vault' }).getByLabel('Passphrase').fill(PASSPHRASE);
   await page.keyboard.press('Enter');
   await expect(page.getByLabel('API key or token')).toBeEnabled();
-  await expect.poll(async () => ((await invoke('agents.list', {})) as Array<{ id: string; status: string }>).find((a) => a.id === agent!.id)?.status, { timeout: 30_000 }).not.toBe('queued');
+  await expect.poll(async () => ((await invoke('agents.list')) as Array<{ id: string; status: string }>).find((a) => a.id === agent!.id)?.status, { timeout: 30_000 }).not.toBe('queued');
 });
