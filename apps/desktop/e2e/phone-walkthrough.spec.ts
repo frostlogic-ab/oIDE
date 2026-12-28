@@ -217,6 +217,7 @@ test('Agents: verified work that can merge from the Line', async () => {
     list.map((a) => (a.title === AGENTS.ready ? { ...a, verification: { state: 'verified', round: 0, maxRounds: 3, checks: 'passed', reviewer: 'off', startedAt: Date.now() - 60_000, finishedAt: Date.now() } } : a)),
   );
   await page.reload();
+  await main().getByRole('radio', { name: 'Line' }).tap();
   const merge = button('Merge', main()).first();
   await expect(merge).toBeVisible({ timeout: 15_000 });
   await merge.scrollIntoViewIfNeeded();
@@ -572,6 +573,18 @@ test('a doc, a design and a whiteboard', async () => {
   await expect(page.locator('.excalidraw').first()).toBeVisible({ timeout: 20_000 });
   await settle(1000);
   await look('whiteboard', { sizes: ALL });
+});
+
+test('a design: its menu, and a new frame on its canvas', async () => {
+  await openArtifact(DESIGN);
+  await button(/^More actions for/).tap();
+  await look('design-more');
+  await page.keyboard.press('Escape');
+  await page.getByRole('radio', { name: /Canvas/ }).or(button(/Canvas/)).first().tap();
+  await settle(900);
+  await button('Add frame').first().tap();
+  await look('design-add-frame', { sizes: WITH_KEYBOARD });
+  await button('Cancel', dialog()).tap();
 });
 
 test('a board: a card, its menus and the dialogs', async () => {
