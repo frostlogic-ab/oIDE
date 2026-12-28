@@ -1,11 +1,12 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Button, Checkbox, Dialog, TextField } from '@oide/ui';
 import { closeVaultDialog, createVault, recoverVault, replaceRecoveryCode, useVault } from '../../stores/vault';
 import { copyText } from '../Focus/actions';
 import { FormProblem, NEEDS_HTTPS, NEEDS_HTTPS_WHY } from './parts';
 import { alertText, PassphraseField } from './PassphraseField';
+import { FormDialog } from './FormDialog';
 import { UnlockForm } from './UnlockForm';
-import { newPassphraseProblem, useVaultForm } from './form';
+import { newPassphraseProblem, noPassphrase, useVaultForm } from './form';
 
 const FORM = 'flex flex-col gap-3.5';
 
@@ -39,42 +40,11 @@ export function VaultDialogs() {
   return <UnlockDialog />;
 }
 
-/**
- * `busy`: the dialog stays until main has answered, since the answer may hold a recovery code that is given only once.
- * Its fields take no `autoFocus`: `Dialog` focuses the first one, and can then give the focus back to what had it before.
- */
-function FormDialog({ title, description, submit, formId, busy, children }: { title: string; description?: string; submit: string; formId: string; busy: boolean; children: ReactNode }) {
-  const close = () => {
-    if (!busy) closeVaultDialog();
-  };
-  return (
-    <Dialog
-      open
-      onClose={close}
-      width={400}
-      title={title}
-      description={description}
-      footer={
-        <>
-          <Button size={32} disabled={busy} onClick={close}>
-            Cancel
-          </Button>
-          <Button size={32} variant="primary" type="submit" form={formId} loading={busy}>
-            {submit}
-          </Button>
-        </>
-      }
-    >
-      {children}
-    </Dialog>
-  );
-}
-
 function UnlockDialog() {
   const id = useId();
   const [busy, setBusy] = useState(false);
   return (
-    <FormDialog title="Unlock the vault" submit="Unlock" formId={id} busy={busy}>
+    <FormDialog onClose={closeVaultDialog} title="Unlock the vault" submit="Unlock" formId={id} busy={busy}>
       <UnlockForm id={id} className={FORM} onBusy={setBusy} />
     </FormDialog>
   );
@@ -103,7 +73,7 @@ function CreateDialog({ onCode }: { onCode: (code: string) => void }) {
     },
   });
   return (
-    <FormDialog title="Create the vault" description="You enter this passphrase after every restart of oIDE." submit="Continue" formId={id} busy={form.busy}>
+    <FormDialog onClose={closeVaultDialog} title="Create the vault" description="You enter this passphrase after every restart of oIDE." submit="Continue" formId={id} busy={form.busy}>
       <form id={id} onSubmit={form.submit} className={FORM}>
         <PassphraseField
           ref={passphraseRef}
@@ -140,7 +110,7 @@ function RecoverDialog() {
     },
   });
   return (
-    <FormDialog title="Use the recovery code" submit="Open the vault" formId={id} busy={form.busy}>
+    <FormDialog onClose={closeVaultDialog} title="Use the recovery code" submit="Open the vault" formId={id} busy={form.busy}>
       <form id={id} onSubmit={form.submit} className={FORM}>
         <TextField
           ref={codeRef}
@@ -170,14 +140,14 @@ function ReplaceCodeDialog({ onCode }: { onCode: (code: string) => void }) {
   const form = useVaultForm({
     fields: { passphrase: ref },
     secret: 'passphrase',
-    check: () => (passphrase ? undefined : { at: 'passphrase', text: 'Enter the passphrase.' }),
+    check: () => noPassphrase(passphrase),
     send: async () => {
       onCode(await replaceRecoveryCode(passphrase));
       setPassphrase('');
     },
   });
   return (
-    <FormDialog title="Replace the recovery code" description="You get a new code. The old one stops working at once." submit="Replace" formId={id} busy={form.busy}>
+    <FormDialog onClose={closeVaultDialog} title="Replace the recovery code" description="You get a new code. The old one stops working at once." submit="Replace" formId={id} busy={form.busy}>
       <form id={id} onSubmit={form.submit} className={FORM}>
         <PassphraseField ref={ref} value={passphrase} onChange={form.typing(setPassphrase)} readOnly={form.busy} error={form.errorAt('passphrase')} />
         <FormProblem text={form.errorAt('form')} />

@@ -1,10 +1,12 @@
+import { rm } from 'node:fs/promises';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { expectFieldText, expectFingerSize, expectInReach, goToScreen, phoneShot } from './phone';
+import { giveAccess, invoker, makeRepo } from './vault-setup';
 import { launchWebApp, type LaunchedWebApp } from './web-app';
 
 /**
  * The Vault on a phone (wiki screen-vault.md › On a phone), on the built web server: found in More, made, locked and
- * unlocked with a finger, given a token and an SSH key, and closed to a page that came over plain HTTP.
+ * unlocked with a finger, given a token and an SSH key, which are edited, replaced, shown, copied and removed, and closed to a page that came over plain HTTP.
  */
 
 const AREA = 'vault';
@@ -14,13 +16,18 @@ const PLAIN_HOST = 'oide-server.test';
 
 let ctx: LaunchedWebApp;
 let page: Page;
+let project: { dir: string; repo: string };
 
 test.describe.configure({ mode: 'serial', timeout: 120_000 });
 test.beforeAll(async () => {
-  ctx = await launchWebApp({ OIDE_VAULT_PREVIEW: '1' }, { phone: true, hosts: [PLAIN_HOST], browserArgs: [`--host-resolver-rules=MAP ${PLAIN_HOST} 127.0.0.1`] });
+  project = makeRepo();
+  ctx = await launchWebApp({ OIDE_VAULT_PREVIEW: '1', OIDE_WEB_BROWSE_ROOT: project.repo, OIDE_WEB_START_PATH: project.repo }, { phone: true, hosts: [PLAIN_HOST], browserArgs: [`--host-resolver-rules=MAP ${PLAIN_HOST} 127.0.0.1`] });
   page = ctx.page;
 });
-test.afterAll(() => ctx?.close());
+test.afterAll(async () => {
+  await ctx?.close();
+  await rm(project.dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
+});
 
 const main = () => page.getByRole('main');
 const dialog = (name: string) => page.getByRole('dialog', { name, exact: true });
@@ -188,7 +195,7 @@ test('oIDE makes an SSH key, and its public half is copied', async () => {
   const entry = dialog('GitHub deploy key');
   await expect(entry.getByText('New key made. Copy its public half to the server.')).toBeVisible();
   await checkSheet(entry, '15-new-key-made', false);
-  await entry.getByRole('button', { name: 'Copy' }).tap();
+  await entry.getByRole('button', { name: 'Copy', exact: true }).tap();
   const line = await entry.getByTestId('vault-public-key').innerText();
   expect(line).toMatch(/^ssh-ed25519 /);
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(line);
@@ -213,6 +220,96 @@ test('the other forms fit too', async () => {
   // Nothing is typed: it closes at once.
   await form.getByRole('button', { name: 'Close' }).tap();
   await expect(form).toBeHidden();
+  expect(ctx.consoleErrors).toEqual([]);
+});
+
+/** Gives a wrong passphrase first, then the right one with the button `send`. */
+const givePassphrase = async (scope: Locator, send: string) => {
+  const field = scope.getByLabel('Passphrase', { exact: true });
+  await field.fill('not the passphrase');
+  await scope.getByRole('button', { name: send, exact: true }).tap();
+  await expect(field).toHaveAttribute('aria-invalid', 'true');
+  await expect(field).toHaveAccessibleDescription('That is not the passphrase. Try again.');
+  await field.fill(PASSPHRASE);
+  await scope.getByRole('button', { name: send, exact: true }).tap();
+};
+
+test('an entry is edited, and a new address takes the passphrase', async () => {
+  const opened = invoker(page)('projects.open', {});
+  await page.getByRole('button', { name: 'Select this folder' }).tap();
+  await page.getByRole('button', { name: 'Trust project' }).tap();
+  const { id: projectId } = (await opened) as { id: string };
+  await giveAccess(page, { entry: 'GitHub deploy key', projectId, passphrase: PASSPHRASE });
+  await expect(main().getByRole('button', { name: /^GitHub deploy key/ })).toContainText('oide and 1 agent');
+  await main().getByRole('button', { name: /^GitHub deploy key/ }).tap();
+  const entry = dialog('GitHub deploy key');
+  await entry.getByRole('button', { name: 'Edit' }).tap();
+  const form = dialog('Edit GitHub deploy key');
+  await form.getByLabel('Note for agents').fill('Pushes to our GitHub repositories.');
+  await expect(form.getByLabel('Passphrase')).toHaveCount(0);
+  await form.getByRole('button', { name: 'Save' }).tap();
+  await expect(entry.getByText('Saved.')).toBeVisible();
+
+  await entry.getByRole('button', { name: 'Edit' }).tap();
+  await form.getByLabel('Only these addresses').fill('ssh.github.com,');
+  await expect(form.getByText('oide and 1 agent already have access. They can also use the key for ssh.github.com once you save.')).toBeVisible();
+  await checkSheet(form, '21-edit');
+  await page.goBack();
+  await expectForFinger(dialog('Discard your changes?'), false);
+  await dialog('Discard your changes?').getByRole('button', { name: 'Keep editing' }).tap();
+  await givePassphrase(form, 'Save');
+  await expect(entry.getByText('ssh.github.com', { exact: true })).toBeVisible();
+});
+
+test('its key is replaced with one oIDE makes, and a token with a pasted one', async () => {
+  const entry = dialog('GitHub deploy key');
+  const before = await entry.getByTestId('vault-public-key').innerText();
+  await entry.getByRole('button', { name: 'Replace value…' }).tap();
+  await checkSheet(dialog('Replace GitHub deploy key'), '22-replace-an-ssh-key', false);
+  await dialog('Replace GitHub deploy key').getByRole('button', { name: 'Replace', exact: true }).tap();
+  await expect(entry.getByText('New key made. Copy its public half to the server.')).toBeVisible();
+  await expect(entry.getByTestId('vault-public-key')).not.toHaveText(before);
+  await entry.getByRole('button', { name: 'Close' }).tap();
+
+  await main().getByRole('button', { name: /^Sentry token/ }).tap();
+  await dialog('Sentry token').getByRole('button', { name: 'Replace value…' }).tap();
+  const replace = dialog('Replace Sentry token');
+  await checkSheet(replace, '23-replace');
+  await replace.getByLabel('New value').fill(`${MARKER}-2`);
+  await replace.getByRole('button', { name: 'Replace', exact: true }).tap();
+  await expect(dialog('Sentry token').getByText('Replaced. Access stays as it was.')).toBeVisible();
+});
+
+test('a value is shown until the page loses the focus, and copied', async () => {
+  const entry = dialog('Sentry token');
+  await entry.getByRole('button', { name: 'Show…' }).tap();
+  const show = dialog('Show Sentry token?');
+  await checkSheet(show, '24-show');
+  await givePassphrase(show, 'Show');
+  await expect(entry.getByText(`${MARKER}-2`, { exact: true })).toBeVisible();
+  await checkSheet(entry, '25-shown', false);
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+  await expect(entry.getByRole('img', { name: 'Hidden' })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.outerHTML)).not.toContain('MARKER');
+
+  await entry.getByRole('button', { name: 'Copy…' }).tap();
+  const copy = dialog('Copy Sentry token?');
+  await checkSheet(copy, '26-copy');
+  await givePassphrase(copy, 'Copy');
+  await expect(page.getByText('Copied. It is cleared from the clipboard after 60 seconds, if this page is still open.')).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(`${MARKER}-2`);
+  await entry.getByRole('button', { name: 'Close' }).tap();
+});
+
+test('an entry is removed, and it says who loses access', async () => {
+  await main().getByRole('button', { name: /^GitHub deploy key/ }).tap();
+  await dialog('GitHub deploy key').getByRole('button', { name: 'Remove…' }).tap();
+  const ask = dialog('Remove GitHub deploy key?');
+  await expect(ask.getByText('oide and 1 agent lose access at once. The log is kept.')).toBeVisible();
+  await checkSheet(ask, '27-remove', false);
+  await ask.getByRole('button', { name: 'Remove entry' }).tap();
+  await expect(dialog('GitHub deploy key')).toBeHidden();
+  await expect(main().getByRole('listitem')).toHaveCount(1);
   expect(ctx.consoleErrors).toEqual([]);
 });
 

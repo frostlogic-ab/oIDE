@@ -49,7 +49,7 @@ import { VaultConfirmTabInput, VaultCreated, VaultCreateInput, VaultRecoverInput
 // Its entries.
 import { VaultAccessChanged, VaultAccessInfo, VaultAccessList, VaultAccessRevoked, VaultAnswerRequestInput, VaultGiveAccessInput, VaultLastUse, VaultRequest, VaultRequestAnswered, VaultRevokeAccessInput } from './vault.js';
 import { VaultLogChanged, VaultLogCheck, VaultLogQuery, VaultLogRead } from './vault.js';
-import { VaultAddEntryInput, VaultEditEntryInput, VaultEntryChanged, VaultEntryIdInput, VaultEntryList, VaultEntrySummary, VaultMakeSshKeyInput, VaultReplaceValueInput, VaultRevealInput, VaultValue } from './vault.js';
+import { VaultAddEntryInput, VaultClearCopiedInput, VaultClipboardCleared, VaultEditEntryInput, VaultEntryChanged, VaultEntryIdInput, VaultEntryList, VaultEntrySummary, VaultMakeSshKeyInput, VaultReplaceValueInput, VaultRevealInput, VaultValue } from './vault.js';
 import {
   LspAt,
   LspCompletionItem,
@@ -1898,10 +1898,14 @@ export const Commands = {
   'vault.editEntry': cmd(VaultEditEntryInput, VaultEntrySummary),
   /** Another value for the same entry; who has access keeps it. */
   'vault.replaceValue': cmd(VaultReplaceValueInput, VaultEntrySummary),
+  /** Make another SSH key in main for the same entry. The answer holds its public half only. */
+  'vault.replaceSshKey': cmd(VaultEntryIdInput, VaultEntrySummary),
   /** Remove it for good, and with it all access. Its rows in the log stay. */
   'vault.removeEntry': cmd(VaultEntryIdInput, Ok),
   /** The value, to show or to copy. Needs the passphrase each time, and is logged. */
   'vault.reveal': cmd(VaultRevealInput, VaultValue),
+  /** The window put a value on the clipboard: main takes it off again after a minute, on the desktop. */
+  'vault.clearCopied': cmd(VaultClearCopiedInput, VaultClipboardCleared),
   // Who may use an entry, while the Vault is unlocked. Apart from the permission prompts: nothing that answers those answers these.
   /** The open requests of agents, oldest first. */
   'vault.listRequests': cmd(Void, z.array(VaultRequest)),

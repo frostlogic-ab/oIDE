@@ -85,7 +85,7 @@ has at least one host or command and what those look like, and refusing Claude s
   started, written by the next unlock. Wrong tries are not logged. An unlock that cannot be logged leaves the Vault locked;
   a new recovery code is answered even if its row fails, since it is given only once.
 - **The orchestrator** is refused all of them, and its feature file `vault.md` says so.
-- **Telemetry**: `vault_created`, `vault_unlocked`, `vault_entry_added`, `vault_request_decided`, `vault_ask_waited`, `vault_agent_told`, `vault_fetch_ended`, `vault_command_run` and `vault_ssh_login` ([telemetry](telemetry.md)).
+- **Telemetry**: `vault_created`, `vault_unlocked`, `vault_entry_added`, `vault_entry_managed`, `vault_request_decided`, `vault_ask_waited`, `vault_agent_told`, `vault_fetch_ended`, `vault_command_run` and `vault_ssh_login` ([telemetry](telemetry.md)).
 
 More on what is protected: [security](security.md#the-vault).
 
@@ -125,8 +125,10 @@ need the Vault unlocked.
 | `vault.makeSshKey` | `name`, `note`, `hosts` | the new entry, with the public half (`publicKey`) of a new Ed25519 key |
 | `vault.editEntry` | `id`, and what changes of `name`, `note`, `hosts`, `commands`; `passphrase` | the entry. `hosts` and `commands` are the whole new list |
 | `vault.replaceValue` | `id`, `value` of the same kind | the entry. It keeps its id, and with it who has access |
+| `vault.replaceSshKey` | `id` of an SSH key | the entry, with the public half of a new Ed25519 key |
 | `vault.removeEntry` | `id` | `ok`. Access is to an id, and no other entry gets it, so all access ends. The log keeps its rows; the row itself is overwritten |
 | `vault.reveal` | `id`, `how` (`show`, `copy`), `passphrase` | the value, the only answer that holds one |
+| `vault.clearCopied` | `text`, which the window just copied | `{ clears }`: false on a server |
 
 - **A value** is `{ kind, … }`: `token` (`token`, without spaces around it), `login` (`username`, `password`), `ssh-key`
   (`privateKey`), `file` (`content`). A login's user name counts as secret too. At most 64 KB each.
@@ -138,6 +140,9 @@ need the Vault unlocked.
   one away, a name, a note and a new value need none. A wrong one counts for [the wait](#commands).
 - **An SSH key** pasted in is read first ([vault-ssh](vault-ssh.md#keys-keysts)); its errors say what is wrong. One made by
   oIDE leaves main only through `reveal`, like every other value.
+- **A copied value** is taken off the clipboard after a minute, and at quit, unless something else is there by then (`VaultClipboard`,
+  `services/vault/clipboard.ts`). Main keeps a hash of it, not the text. On a server the clipboard is the browser's, so the page does it
+  ([screen-vault](screen-vault.md#what-is-done-with-an-entry)) and does not send this command.
 - **Logged**: `add`, `edit` with what changed (`name`, `note`, `hosts-added`, `hosts-removed`, `commands-added`,
   `commands-removed`), never the text; `replace`, `remove`, `show`, `copy`. What cannot be logged does not happen.
 - **Error codes**: `needs_passphrase`, `no_place`, `invalid_host`, `invalid_command`, `wrong_kind`, `claude_sign_in`, and those of
