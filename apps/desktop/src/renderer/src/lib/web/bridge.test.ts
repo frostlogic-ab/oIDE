@@ -93,6 +93,23 @@ describe('createWebBridge', () => {
     expect(bridge.platform).toBe('linux');
   });
 
+  it("sends the proof from vault.confirmTab with this tab's later vault.* commands, and with nothing else", async () => {
+    const proof = 'p'.repeat(43);
+    const { bridge, fetchMock } = setup(async (_url, init) => jsonResponse({ ok: true, value: String(init.body).includes('vault.confirmTab') ? { proof, validUntil: 1 } : null }));
+    const sent = async (command: Parameters<typeof bridge.invoke>[0]) => {
+      await bridge.invoke(command, undefined as never);
+      return (fetchMock.mock.calls.at(-1)![1].headers as Record<string, string>)['x-oide-vault-proof'];
+    };
+    expect(await sent('vault.lock')).toBeUndefined();
+    expect(await sent('vault.confirmTab')).toBeUndefined();
+    expect(await sent('vault.lock')).toBe(proof);
+    expect(await sent('app.info')).toBeUndefined();
+    // Another page load has its own.
+    const other = setup();
+    await other.bridge.invoke('vault.lock', undefined as never);
+    expect(other.fetchMock.mock.calls.at(-1)![1].headers).not.toHaveProperty('x-oide-vault-proof');
+  });
+
   describe('tells the server when this tab is used', () => {
     const uses = (m: { mock: { calls: Array<[string, RequestInit]> } }) => m.mock.calls.filter(([url]) => url === '/_oide/tab');
 

@@ -4,9 +4,9 @@ An encrypted place in oIDE for credentials: tokens, logins, SSH keys and small f
 grant, and never see its value where oIDE can use it for them. Decisions and the exact format:
 [ADR 0068](../../adr/0068-the-vault.md). Related: [storage](storage.md), [security](security.md).
 
-**Built so far: the storage, the audit log, and the commands that make, unlock, lock and recover the Vault.** There is no
-screen, command for entries, grant or use by agents yet. **It is off** until its security review has passed: start oIDE with
-`OIDE_VAULT_PREVIEW=1` to try it, and put no real key in.
+**Built so far: the storage, the audit log, the commands that make, unlock, lock and recover the Vault, and the check that a
+command comes from the person.** There is no screen, command for entries, grant or use by agents yet. **It is off** until its
+security review has passed: start oIDE with `OIDE_VAULT_PREVIEW=1` to try it, and put no real key in.
 
 ## Why not `SecretStore`
 
@@ -60,21 +60,23 @@ handlers are in `handlers/vault.ts`, the schemas in `packages/protocol/src/vault
 
 | Command | Input | Answer |
 | --- | --- | --- |
-| `vault.status` | | `state`: `off`, `none`, `locked` or `unlocked` (with `unlockedSince`); `runningSince`, when oIDE started; `retryAt` while there is a wait |
+| `vault.status` | | `state`: `off`, `none`, `locked` or `unlocked` (with `unlockedSince`); `runningSince`, when oIDE started; `retryAt` while there is a wait; `refused: 'insecure'` when this page came over plain HTTP |
 | `vault.create` | `passphrase` | `{ recoveryCode, status }`: the only time that code is given. The Vault is left unlocked |
 | `vault.unlock` | `passphrase` | the status. While it is unlocked already, this only checks the passphrase |
 | `vault.lock` | | the status. At once, for everyone; an unlock under way fails |
 | `vault.recover` | `code`, `passphrase` (the new one) | the status. The code stays valid. When the new passphrase cannot be set, the Vault is locked again |
 | `vault.replaceRecoveryCode` | `passphrase` | `{ recoveryCode }`, once. Needs the Vault unlocked |
+| `vault.confirmTab` | `passphrase` | `{ proof, validUntil }`, for [this browser tab](#is-it-the-person). Needs the Vault unlocked; on the desktop `unavailable` |
 
 - **Event** `vault.changed`: the new status, to every window and tab, after each change and when a wait begins. None is sent when
-  a wait ends: `retryAt` says when.
+  a wait ends: `retryAt` says when. It never says `refused`: it goes to every tab, and each may have come another way, so a
+  page keeps that from its own `vault.status`.
 - **Locked at every start and at quit.** Once unlocked it stays so, with no time limit.
 - **A new passphrase** has at least 12 characters, without spaces around it. One that is only checked has no such rule.
 - **The wait.** The third wrong passphrase or code in a row starts a wait of 5 seconds, and each further one doubles it, up to
   5 minutes. During it even the right one is refused (`wait`). One count for all callers and commands, in memory; a right one
   or a restart ends it.
-- **Error codes**: `unavailable` (off), `wait`, and those of `VaultError`: `wrong_passphrase`, `wrong_code`, `locked`, `none`,
+- **Error codes**: `unavailable` (off), `insecure` (plain HTTP), `wait`, `needs_proof` and `needs_passphrase` ([below](#is-it-the-person)), and those of `VaultError`: `wrong_passphrase`, `wrong_code`, `locked`, `none`,
   `exists`, `damaged`, `invalid`.
 - **Logged**: `create`, `unlock`, `lock`, `recovery-code-used`, `recovery-code-replaced`, and `restarted` with the time oIDE
   started, written by the next unlock. Wrong tries are not logged. An unlock that cannot be logged leaves the Vault locked;
@@ -83,6 +85,29 @@ handlers are in `handlers/vault.ts`, the schemas in `packages/protocol/src/vault
 - **Telemetry**: `vault_created` and `vault_unlocked` ([telemetry](telemetry.md)).
 
 More on what is protected: [security](security.md#the-vault).
+
+## Is it the person?
+
+`VaultPerson` (`services/vault/person.ts`, `services.vaultPerson`). Whatever only the person may do calls
+`requirePerson(meta, level, passphrase?)` with the `InvokeMeta` of the command. It throws unless the person sent it:
+
+| `level` | Desktop | Server |
+| --- | --- | --- |
+| `approve` (once, this session) | passes | the tab's proof, or `needs_proof` |
+| `always` (also Show and Copy) | the passphrase in the same command, or `needs_passphrase` | the same, each time; a proof is not enough |
+
+- **Why.** On a server any program can load the page, take the session token and choose a tab id, so neither proves anything.
+- **HTTPS.** On a server every command but `vault.status` is refused (`insecure`) for a page that came over plain HTTP,
+  before anything is looked at: the passphrase is not checked and does not count as a try. What counts as secure:
+  [web mode](web-mode.md#https-or-localhost-for-the-vault). A new handler goes through `secure(…)` in `handlers/vault.ts`; a test calls
+  every `vault.*` command over plain HTTP.
+- **The proof**: 32 random bytes, answered to `vault.confirmTab`. Main keeps it in memory per tab id and compares it in constant
+  time. The page has it only in the memory of its web bridge (`lib/web/bridge.ts`), which sends it with that tab's later
+  `vault.*` commands (`x-oide-vault-proof`, `InvokeMeta.vaultProof`), so no command has a field for it.
+- **It ends** after 12 hours, when the Vault locks, and when the tab is gone: 2 minutes without its event stream (`TAB_PROOF`).
+  A phone that loses its network for less keeps it. A reload is a new tab.
+- **The orchestrator's sender never passes**, whatever its settings.
+- **Not `confirmNative`**: in web mode it asks every tab, and the first answer wins.
 
 ## The audit log (`store.vault.log`, `vault/log.ts`)
 
@@ -134,5 +159,5 @@ Vault or to agents yet). It needs OpenSSH 8.9 or later as the client; on Windows
   removed credential at its provider too.
 
 Tests: `packages/store/test/vault-log.test.ts` for the log, and `packages/store/test/vault.test.ts`, which also searches the raw bytes of the database, its WAL file and a
-`VACUUM INTO` copy for texts, passphrases, codes and the key. For the commands: `services/vault/vault.test.ts`,
+`VACUUM INTO` copy for texts, passphrases, codes and the key. For the commands: `services/vault/vault.test.ts`, `services/vault/person.test.ts`, `server/http.test.ts`,
 `handlers/vault.test.ts` (which searches the logs and errors for passphrases and codes) and `test/integration/vault.test.ts`.
