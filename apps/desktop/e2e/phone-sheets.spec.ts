@@ -6,11 +6,13 @@ import { launchWebApp, type LaunchedWebApp } from './web-app';
 /**
  * Side panels as sheets on a phone (wiki phone.md), on the Marketplace, whose extension details are one: Close, Esc and the
  * browser's Back close it and leave nothing in the history, focus goes in and back, its content stays mounted when the
- * phone is turned; and at 1280px it is the panel it was. The built web server in a real browser.
+ * phone is turned or the window made wide; and at 1280px it is the panel it was. The built web server in a real browser.
  */
 
 const PHONE = { width: 390, height: 844 };
 const TURNED = { width: 844, height: 390 };
+/** A window made wide (a tablet's split view): the panel is beside main there. */
+const WIDE = { width: 844, height: 900 };
 const AREA = 'sheets';
 
 test.describe.configure({ timeout: 90_000 });
@@ -128,7 +130,7 @@ test.describe('on a phone', () => {
     await expectClosed(page);
   });
 
-  test('a draft in the panel survives turning the phone', async () => {
+  test('a draft in the panel survives turning the phone, and a window made wide', async () => {
     await openSheet(page);
     // This panel has no field of its own: one put into its content is lost if the content is mounted again.
     await panel(page).evaluate((el) => {
@@ -139,6 +141,11 @@ test.describe('on a phone', () => {
     const draft = page.getByLabel('Draft');
     await draft.fill('half a thought');
     await page.setViewportSize(TURNED);
+    await expect.poll(async () => (await box(sheet(page))).width).toBe(TURNED.width);
+    await expect(draft).toHaveValue('half a thought');
+    await expect(draft).toBeFocused();
+    expect(await steps(page)).toBe(1);
+    await page.setViewportSize(WIDE);
     await expect(sheet(page)).toHaveCount(0);
     await expect(panel(page)).toBeVisible();
     await expect(draft).toHaveValue('half a thought');

@@ -50,7 +50,7 @@
 .oide-md hr { border: 0; border-top: 1px solid var(--color-line); margin: 0.8em 0; }
 /* Only Focus's own markdown: `.oide-md` is the class of artifact documents too (Artifacts/artifacts.css, whose padding a
    phone has no room for). A wide table scrolls inside itself, its columns no narrower than their longest word. */
-@media (width < 700px) {
+@media (width < 700px) or ((pointer: coarse) and (height < 500px) and ((device-width < 500px) or (device-height < 500px))) {
   .oide-md-chat { padding: 0; }
   .oide-md-chat table { display: block; width: max-content; max-width: 100%; overflow-x: auto; }
   .oide-md-chat th, .oide-md-chat td { min-width: 104px; }

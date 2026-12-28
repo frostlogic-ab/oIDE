@@ -51,7 +51,7 @@ import { invokeOr, ipcErrorCode, ipcErrorMessage, oide } from '../../lib/bridge'
 import { trackArtifactCompareLayout, trackArtifactCompareOpened, trackArtifactPreviewSize, trackArtifactVariants, trackArtifactVersionRestored, trackDesignEdit } from '../../lib/telemetry';
 import { isWebMode, webDesignExport } from '../../lib/web/bridge';
 import { MAIN_MIN_CLASS } from '../../lib/panels';
-import { usePhone } from '../../lib/phone';
+import { usePhone, useTurned, useWritingLow } from '../../lib/phone';
 import { useKeyboardOpen } from '../../lib/viewport';
 import { useKeymapScope } from '../../lib/useKeymap';
 import { useAgents } from '../../stores/agents';
@@ -221,6 +221,8 @@ export function Viewer({
   const requestInsert = (what: InsertWhat, file?: File) => setInsertRequest((r) => ({ n: (r?.n ?? 0) + 1, what, ...(file ? { file } : {}) }));
   const [checking, setChecking] = useState(false);
   const phone = usePhone();
+  const turned = useTurned();
+  const writingLow = useWritingLow();
   /** On a phone: the artifact, or its agent. */
   const part = useArtifactPart(meta.id);
   const showArtifact = () => useArtifactFeedback.getState().showPart(meta.id, 'artifact');
@@ -1062,6 +1064,10 @@ export function Viewer({
         ...(multi ? [`${meta.fileCount} files`] : []),
       ].join(' · ');
 
+  const switches = phone && !quiet && !meta.brokenImport && !noFiles && (
+    <ArtifactPartSwitch meta={meta} label={research ? 'Record' : extType ? extType.label : KIND_LABEL[kind]} part={part} views={fileMode ? undefined : viewSwitch} inHeader={turned} />
+  );
+
   return (
     <section
       aria-label={`${meta.title} (open)`}
@@ -1083,7 +1089,9 @@ export function Viewer({
         onBack={requestClose}
         headingRef={headingRef}
         badge={anyDirty && <Badge tone="warn">Unsaved changes</Badge>}
-        strip={research ? <ResearchStrip artifactId={meta.id} /> : <DesignCardsStrip meta={meta} />}
+        switches={turned && switches}
+        hidden={writingLow && part === 'agent'}
+        strip={turned && part === 'agent' ? null : research ? <ResearchStrip artifactId={meta.id} /> : <DesignCardsStrip meta={meta} />}
         actions={
           <>
             {!phone && planBuild.available && !meta.brokenImport && !noFiles && (
@@ -1255,7 +1263,7 @@ export function Viewer({
         </div>
       ) : (
       <>
-      {phone && !quiet && <ArtifactPartSwitch meta={meta} label={research ? 'Record' : extType ? extType.label : KIND_LABEL[kind]} part={part} views={fileMode ? undefined : viewSwitch} />}
+      {!turned && switches}
       <div className="flex-1 min-h-0 flex phone:relative">
         <AgentSide part={part} meta={meta} version={base.version} versions={detail.versions} onCompare={(from, to) => openCompare({ from, to })} />
       <main aria-label={`${meta.title} content`} className={cn('flex-1 min-h-0 flex gap-4 p-4 phone:p-0', MAIN_MIN_CLASS, phone && part === 'agent' && 'invisible')}>

@@ -89,7 +89,7 @@ export {
   type ContextMenuVia,
 } from './useContextMenu.js';
 export { watchLongPress } from './longPress.js';
-export { PHONE_QUERY, TOUCH_QUERY, isPhone, isTouch } from './touch.js';
+export { PHONE_QUERY, TOUCH_QUERY, TURNED_QUERY, isPhone, isTouch, isTurned } from './touch.js';
 export { Tooltip, type TooltipProps, type TooltipPlacement } from './Tooltip.js';
 export {
   TeachingTip,

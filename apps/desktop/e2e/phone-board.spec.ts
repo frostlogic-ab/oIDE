@@ -399,8 +399,8 @@ test('a card is edited with the keyboard open, gets a photo, and a comment that 
   await page.goBack();
   await page.getByRole('dialog', { name: 'Discard what you typed?' }).getByRole('button', { name: 'Keep editing' }).tap();
   await expect(text).toHaveValue(/One more line\.$/);
-  // Turned, the card is a panel beside the board with the description further down: the text and its focus go along.
-  await page.setViewportSize({ width: 844, height: 390 });
+  // In a window made wide (a tablet's split view) the card is a panel beside the board with the description further down: the text and its focus go along.
+  await page.setViewportSize({ width: 844, height: 900 });
   await expect(page.getByRole('complementary', { name: 'Card' })).toBeVisible();
   await expect(text).toHaveCount(0);
   const turned = page.getByRole('textbox', { name: 'Description (Markdown)' });

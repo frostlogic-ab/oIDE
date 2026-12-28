@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { TURNED_QUERY } from '@oide/ui';
 import { files as mockFiles, mockHash } from '../../lib/mock/scm';
 import { keymap } from '../../lib/keymap';
 import { useAgents } from '../../stores/agents';
@@ -959,7 +960,7 @@ describe('the selection toolbar', () => {
 });
 
 describe('Files on a phone', () => {
-  beforeEach(() => void vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} })));
+  beforeEach(() => void vi.stubGlobal('matchMedia', (q: string) => ({ matches: q !== TURNED_QUERY, addEventListener: () => {}, removeEventListener: () => {} })));
   afterEach(async () => {
     cleanup();
     vi.unstubAllGlobals();
@@ -1125,5 +1126,17 @@ describe('Files on a phone', () => {
     expect(screen.getByRole('separator', { name: 'Resize the terminal panel' }).getAttribute('aria-valuenow')).toBe('360');
     fireEvent.click(screen.getByRole('button', { name: 'Hide the terminal panel' }));
     expect(screen.queryByRole('separator', { name: 'Resize the terminal panel' })).toBeNull();
+  });
+
+  it('turned, the terminal has the whole height without a handle, with Hide beside its tabs', async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} }));
+    await setup();
+    act(() => useTerminals.getState().openShell('files', OIDE));
+    onTestFinished(() => useTerminals.setState({ groups: {}, sessions: {} }));
+    const hide = await screen.findByRole('button', { name: 'Hide the terminal panel' });
+    expect(screen.queryByRole('separator', { name: 'Resize the terminal panel' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Full height' })).toBeNull();
+    fireEvent.click(hide);
+    expect(screen.queryByRole('button', { name: 'Hide the terminal panel' })).toBeNull();
   });
 });

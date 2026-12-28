@@ -456,7 +456,7 @@ function FocusBody({ agent, subagentId, commandId, stops, projectName, warnAt, d
       {/* A size container: the header and the permission prompt adapt to the session width. */}
       <main
         ref={sessionRef}
-        className="group/session @container flex-1 min-w-[360px] min-h-0 flex flex-col @max-[705px]/focus:min-w-0 @max-[705px]/focus:overflow-x-hidden @max-[705px]/focus:overflow-y-auto phone:scroll-pb-28"
+        className="group/session @container flex-1 min-w-[360px] min-h-0 flex flex-col focus-narrow:min-w-0 focus-narrow:overflow-x-hidden focus-narrow:overflow-y-auto phone:scroll-pb-28"
         onPointerDown={panels?.leave}
         onFocus={panels?.leave}
         aria-label={command ? `Background command ${commandLabel(command)}` : sub ? `Subagent ${sub.name}` : agent.title}

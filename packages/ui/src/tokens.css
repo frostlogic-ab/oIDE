@@ -9,11 +9,32 @@
 @source "./";
 
 /*
- * Phone and finger (docs/wiki/pages/phone.md). `phone:` is a narrow window: size and layout follow it. `touch:` is
- * a finger as the main pointer: hit areas follow it. touch.ts holds the same two queries for code.
+ * The narrow layout of Focus and Agents (the design's 760px layout, less the rail of then). It follows the room of the
+ * screen, not the window, and a turned phone has it too: that is wide, but too low for columns that scroll apart.
+ * Before `phone:` and `touch:`, which win over it.
  */
-@custom-variant phone (@media (width < 700px));
+@custom-variant focus-narrow {
+  @container focus (width < 705px) { @slot; }
+  @media (width < 700px) or ((pointer: coarse) and (height < 500px) and ((device-width < 500px) or (device-height < 500px))) { @slot; }
+}
+@custom-variant wall-narrow {
+  @container wall (width < 705px) { @slot; }
+  @media (width < 700px) or ((pointer: coarse) and (height < 500px) and ((device-width < 500px) or (device-height < 500px))) { @slot; }
+}
+@custom-variant wall-wide {
+  @container wall (width >= 705px) {
+    @media not ((width < 700px) or ((pointer: coarse) and (height < 500px) and ((device-width < 500px) or (device-height < 500px)))) { @slot; }
+  }
+}
+
+/*
+ * Phone and finger (docs/wiki/pages/phone.md). `phone:` is a phone's window, upright (narrow) or turned (low, under a
+ * finger): size and layout follow it. `touch:` is a finger as the main pointer: hit areas follow it. `turned:` is only
+ * the turned one, for what has to take less height: it wins over both. touch.ts holds the same queries for code.
+ */
+@custom-variant phone (@media (width < 700px) or ((pointer: coarse) and (height < 500px) and ((device-width < 500px) or (device-height < 500px))));
 @custom-variant touch (@media (pointer: coarse));
+@custom-variant turned (@media (width >= 560px) and (pointer: coarse) and (height < 500px) and ((device-width < 500px) or (device-height < 500px)));
 
 @theme {
   --color-*: initial;

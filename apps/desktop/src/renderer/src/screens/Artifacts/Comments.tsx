@@ -869,8 +869,10 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
   };
 
   const where = picked ? pinWhere({ page: picked.page || meta.entry, selector: picked.selector, tag: picked.tag }) : '';
+  /** The line under the page only says which version this is. */
+  const idle = !(pickable && (commenting || drafting || design.pending || varCount)) && !selecting && !dirty;
   return (
-    <div className="flex-1 min-w-0 min-h-0 flex phone:flex-col" onKeyDown={selecting || (layersOpen && pickable) ? design.onKeyDown : undefined}>
+    <div className="flex-1 min-w-0 min-h-0 flex phone:flex-col turned:flex-row" onKeyDown={selecting || (layersOpen && pickable) ? design.onKeyDown : undefined}>
     {layersOpen && pickable && (
       <LayersPanel
         {...layers.panel}
@@ -963,8 +965,8 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
           />
         )}
       </div>
-      {/* On a phone a sheet or the comment form needs this line's room. */}
-      <div className={cn('contents phone:flex phone:items-center phone:gap-2 phone:min-h-11 phone:px-2', phone && (designOpen || layersOpen || picked) && 'phone:hidden')}>
+      {/* On a phone a sheet or the comment form needs this line's room, on a turned one the page itself. */}
+      <div className={cn('contents phone:flex phone:items-center phone:gap-2 phone:min-h-11 phone:px-2', phone && (designOpen || layersOpen || picked) && 'phone:hidden', idle && 'turned:hidden')}>
       <span className="phone:flex-1 phone:min-w-0 text-[11.5px] text-ink-3" aria-live="polite">
         {placing && selecting && touch
           ? `Tap where the new ${placing === 'frame' ? 'frame' : 'text'} goes: before or after an element, or inside a frame from its middle.`

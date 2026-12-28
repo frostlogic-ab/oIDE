@@ -72,7 +72,7 @@ function SpawnHost() {
     <ScreenErrorBoundary
       screen="spawn"
       // Over the screen area (between header, rail and status bar), as a screen's own error panel is.
-      fallbackClassName="fixed top-11 left-14 right-0 bottom-[26px] phone:left-0 phone:bottom-14 z-40 flex items-center justify-center p-6 bg-ground"
+      fallbackClassName="fixed top-11 left-14 right-0 bottom-[26px] phone:left-0 phone:bottom-14 turned:bottom-11 z-40 flex items-center justify-center p-6 bg-ground"
       onError={() => {
         // A crashed draft cannot be restored or discarded: drop the dock tab so it does not linger.
         if (!useSpawnDock.getState().docked) return;

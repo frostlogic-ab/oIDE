@@ -89,7 +89,7 @@ export function AgentListButton() {
   const panels = useSidePanelsContext();
   if (!panels) return null;
   return (
-    <span className="hidden @max-[705px]/focus:flex mr-auto -ml-2">
+    <span className="hidden focus-narrow:flex mr-auto -ml-2">
       <Button
         ref={panels.buttons.list}
         variant="ghost"

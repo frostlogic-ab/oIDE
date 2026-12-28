@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { PHONE_QUERY } from '@oide/ui';
 import type { AgentSummary, LandingMode, LineRun, LocalLandingStatus, OideBridge, PermissionRequest } from '@oide/protocol';
 import { installFallbackBridge } from '../../../lib/bridge';
 import { keymap } from '../../../lib/keymap';
@@ -957,7 +958,7 @@ describe('The line by touch and on a phone', () => {
   describe('checks nobody accepted', () => {
     const calls = () => invoke.mock.calls.filter(([c]) => c === 'checks.accept');
     const show = (command: string) => {
-      device('(width < 700px)');
+      device(PHONE_QUERY);
       seed(lineAgents(true));
       checks = { checks: [{ id: 'tests', name: 'Tests', command, timeoutSec: 900 }], hash: 'h1', accepted: false, trusted: true, acceptedBefore: false };
       render(<WallScreen />);
@@ -983,7 +984,7 @@ describe('The line by touch and on a phone', () => {
   });
 
   it('with a mouse in a wider window a row is its title alone, and has no "…"', () => {
-    device('(width < 700px)');
+    device(PHONE_QUERY);
     render(<WallScreen />);
     expect(text('Partition the events table')).toBe('Partition the events table');
     expect(within(column('Working')).queryByRole('button', { name: /^Actions for/ })).toBeNull();

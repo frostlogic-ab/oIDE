@@ -48,16 +48,16 @@ export interface ComposerProps {
 
 /**
  * The compact composer's layout (a narrow host): the text takes a full-width row of its own and the
- * "Message tools" row sits beneath it, Send at its right end. The Artifacts agent panel's new-agent
+ * "Message tools" row sits beneath it, Send at its right end. A turned phone has no height for two rows: one, as in Focus. The Artifacts agent panel's new-agent
  * composer (StartAgent) uses the same classes so the two cannot drift apart.
  */
 export const COMPACT_COMPOSER = {
   /** The column holding the text row, then the tools row. */
-  rows: 'flex flex-col gap-1',
+  rows: 'flex flex-col gap-1 turned:flex-row turned:items-end',
   /** Added to the textarea. */
-  text: 'w-full',
+  text: 'w-full turned:flex-1',
   /** The `role="group" aria-label="Message tools"` row. */
-  tools: 'flex items-center gap-2',
+  tools: 'flex items-center gap-2 turned:shrink-0',
   /** Added to the Send button: pushes it to the right end of the tools row. */
   send: 'ml-auto',
 } as const;

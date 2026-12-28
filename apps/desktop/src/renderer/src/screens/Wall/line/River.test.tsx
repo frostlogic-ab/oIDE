@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { PHONE_QUERY } from '@oide/ui';
 import { validateTelemetryEvent, type AgentSummary, type OideBridge } from '@oide/protocol';
 import { installFallbackBridge } from '../../../lib/bridge';
 import { keymap } from '../../../lib/keymap';
@@ -239,7 +240,7 @@ describe('River: the chips by touch and on a phone', () => {
   });
 
   it('there is no such row with a mouse in a wider window, nor without a chip', async () => {
-    device('(width < 700px)');
+    device(PHONE_QUERY);
     await renderLine();
     expect(screen.queryByTestId('river-chips')).toBeNull();
     expect(chips().length).toBeGreaterThan(0);

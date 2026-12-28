@@ -134,7 +134,7 @@ export const LineRow = memo(function LineRow({ agent, surface, onOpen, onFocus, 
 /** A row with its status as text: at least 44px by touch, and as high as its text. */
 export const ROW_TEXT = 'min-h-[34px] touch:min-h-11 py-1.5 text-[13px]';
 /** By touch the wide line has narrow columns: rows a finger can press, but no room for more than the title. */
-const WIDE_LINE_HIDDEN = '@min-[705px]/wall:hidden';
+const WIDE_LINE_HIDDEN = 'wall-wide:hidden';
 
 export function RowTitle({ children }: { children: string }) {
   return <span className="line-clamp-2 leading-[17px] [overflow-wrap:anywhere]">{children}</span>;

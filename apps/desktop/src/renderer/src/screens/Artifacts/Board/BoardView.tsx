@@ -279,8 +279,8 @@ export function BoardView({ boardId, board, cards, searching, pendingIds, select
               aria-label={`${col.name}, ${plural(total, 'card')}${isCollapsed ? ', collapsed' : ''}`}
               className={cn(
                 'relative shrink-0 h-full min-h-0 flex flex-col rounded-xl border border-transparent',
-                // On a phone the next column shows by 28px, so it is seen that there is one.
-                isCollapsed ? 'w-10 touch:w-12' : 'w-[280px] phone:w-[calc(100%-40px)]',
+                // On a phone the next column shows by 28px, so it is seen that there is one. Turned it has room for the whole of it.
+                isCollapsed ? 'w-10 touch:w-12' : 'w-[280px] phone:w-[calc(100%-40px)] turned:w-[280px]',
                 'phone:snap-start',
                 dropHere && 'border-accent/60',
                 drag?.kind === 'column' && drag.id === col.id && 'opacity-50',
@@ -383,7 +383,7 @@ export function BoardView({ boardId, board, cards, searching, pendingIds, select
                         type="button"
                         data-new-card={col.id}
                         onClick={() => setAdding(col.id)}
-                        className="w-full h-8 touch:min-h-11 flex items-center gap-1.5 px-2 rounded-md text-[12.5px] text-ink-3 hover:bg-raised hover:text-ink-2"
+                        className="w-full h-8 touch:min-h-11 flex turned:hidden items-center gap-1.5 px-2 rounded-md text-[12.5px] text-ink-3 hover:bg-raised hover:text-ink-2"
                       >
                         <Icon name="plus" size={14} />
                         New card<span className="sr-only"> in {col.name}</span>
@@ -455,7 +455,7 @@ export function BoardView({ boardId, board, cards, searching, pendingIds, select
   );
 }
 
-/** The row above a phone's board: every column by name with its count (its matches while searching). A tap goes to it. */
+/** The row above a phone's board: every column by name with its count (its matches while searching). A tap goes to it. Turned, the cards need its height more. */
 function ColumnNames({ columns, current, onPick }: { columns: Array<{ id: string; name: string; color: BoardColumn['color']; count: number }>; current: string | undefined; onPick: (id: string) => void }) {
   const row = useRef<HTMLElement>(null);
   // Only its own box scrolls: `scrollIntoView` could move the page too.
@@ -468,7 +468,7 @@ function ColumnNames({ columns, current, onPick }: { columns: Array<{ id: string
     box.scrollLeft += p.left + p.width / 2 - (b.left + b.width / 2);
   }, [current]);
   return (
-    <nav ref={row} aria-label="Go to column" className="relative shrink-0 -mx-2 -mt-2 mb-1 px-2 flex overflow-x-auto motion-safe:scroll-smooth [scrollbar-width:none]">
+    <nav ref={row} aria-label="Go to column" className="relative shrink-0 -mx-2 -mt-2 mb-1 px-2 flex turned:hidden overflow-x-auto motion-safe:scroll-smooth [scrollbar-width:none]">
       {columns.map((c) => (
         <button
           key={c.id}

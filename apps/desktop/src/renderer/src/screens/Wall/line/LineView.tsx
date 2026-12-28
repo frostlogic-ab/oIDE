@@ -16,11 +16,11 @@ import { River, RiverChips } from './River';
 
 export function LineView({ scope, query }: { scope: Scope; query: string }) {
   return (
-    <div role="group" aria-label="The line" className="flex flex-col flex-1 min-h-0 @max-[705px]/wall:flex-none @max-[705px]/wall:[reading-flow:flex-visual]">
+    <div role="group" aria-label="The line" className="flex flex-col flex-1 min-h-0 wall-narrow:flex-none wall-narrow:[reading-flow:flex-visual]">
       <River scope={scope} query={query} />
       <RiverChips scope={scope} query={query} />
       {/* Below the answers when narrow; `reading-flow` above makes Tab follow what is on screen. */}
-      <div className="flex flex-1 min-h-0 border-t border-line-6 @max-[705px]/wall:order-last @max-[705px]/wall:flex-none @max-[705px]/wall:flex-col @max-[705px]/wall:border-t-0">
+      <div className="flex flex-1 min-h-0 border-t border-line-6 wall-narrow:order-last wall-narrow:flex-none wall-narrow:flex-col wall-narrow:border-t-0">
         {LINE_STEPS.map((step) =>
           step === 'landed' ? <LandedColumn key={step} scope={scope} query={query} /> : <LineColumn key={step} step={step} scope={scope} query={query} />,
         )}
