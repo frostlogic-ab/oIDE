@@ -892,8 +892,21 @@ layout below follows the first, what is pressed the second. With a mouse in a wi
   Start triage is off stands under it.
 - **Writing.** The description and comment boxes take at most 45% of the visible height and scroll into view with their button,
   above the keyboard. **Add image** opens the phone's photos ([Images](#images)). Delete comment always shows.
-- Tests: "On a phone" in `Board.test.tsx`, and `apps/desktop/e2e/phone-board.spec.ts` (by finger at 390 × 844 and 360 × 800, and
-  with a mouse).
+- **The header** has Back, the title, Search cards and **More**, which has the rest: New card, Plan with an agent…, Research…, Columns
+  and properties, then what ⋯ has elsewhere.
+- **Search** (`PhoneBoardSearch`, in the header's `instead`) takes the whole of row 1, and the status rows give their room to the
+  matches. The keyboard's Search key closes only the keyboard. Close search and Back drop the text.
+- **The status strip is stacked rows** (`STRIP_ROW` and `STRIP_TEXT` in `ArtifactHeader.tsx`), each only when it has something to
+  say, its text in full with the buttons beside or under it: Autopilot (also why its switch can't go on; a tap on a held line shows
+  the number behind it), the landing hold with its commands, the work that waits for landing (**and 2 more** shows the others), the
+  issue sync with why Sync now waits, the flow line. Together they take at most 45% of the visible height, then they scroll.
+- **Columns and properties**: a name has a line of its own, its color, role or type and its buttons are under it, and the dialog
+  has one scroller. Done and a change of tab save a name still being typed (`saveTyped`): a tap on an iPhone takes no focus from it.
+- **Plan with an agent** does not focus the goal by touch, and leaves out its description while the keyboard is open, so the goal
+  and Start planning are both in view above it.
+- Tests: "On a phone" in `Board.test.tsx`, "on a phone" in `LandingHoldBar.test.tsx`, "by touch" in `PlanDialog.test.tsx`, and by finger
+  at 390 × 844 and 360 × 800 `apps/desktop/e2e/phone-board.spec.ts` (the board and its cards, also with a mouse) and
+  `apps/desktop/e2e/phone-board-header.spec.ts` (all of the above).
 
 ### What the agent is doing
 

@@ -1607,7 +1607,7 @@ An artifact and its Agent panel do not fit beside each other in 390px, so a phon
   Inline (`startingCodeLayout`), designs on Overlay, and a layout picked there is not remembered for wide windows.
 - **Agent**: a conversation's × always shows by touch, Enter makes a new line, and the message box with the ask above it stays at the
   lower edge, above the keyboard (`usePhoneDock`, as in Focus). The box for a new conversation does the same.
-- A board has the switch too. Its header buttons and cards on a phone are other cards.
+- A board has the switch too. Its header, status rows and cards: [kanban-boards](kanban-boards.md#on-a-phone).
 - **Tests**: "On a phone" in `AgentPanel.test.tsx` and `Editors.test.tsx`, and `apps/desktop/e2e/phone-artifact-viewer.spec.ts`.
 
 ### Drag and drop
