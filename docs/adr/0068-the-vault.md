@@ -1,6 +1,6 @@
 # ADR 0068: The Vault
 
-- Status: accepted (the storage and the log are built; commands, screens, grants and use by agents follow)
+- Status: accepted (the storage, the log and the commands to open and lock it are built; entries, screens, grants and use by agents follow)
 - Date: 2026-12-27
 - Departs from: the build brief, which keeps secrets only in the OS keychain through `safeStorage`
 

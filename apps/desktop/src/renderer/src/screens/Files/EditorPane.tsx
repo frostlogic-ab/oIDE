@@ -3,17 +3,18 @@
  * opened). One model per open tab, view state kept per tab, Ctrl/Cmd+S saves through files.write.
  * With Settings › Editor › Auto save on (the default), an edited file is also written a moment after
  * the last keystroke (and before its tab closes), so Ctrl/Cmd+S is never needed.
- * Markdown tabs show the rendered page alone (`mdView` preview) or the source beside it (edit);
- * SVG tabs do the same with the rendered image. Raster images (png, jpg, webp, ico...) have no
+ * Markdown tabs show the rendered page alone (`mdView` preview) or the source beside it (edit; on a phone
+ * the source alone); SVG tabs do the same with the rendered image. Raster images (png, jpg, webp, ico...) have no
  * model: they open in the image viewer, with its crop / resize / convert tools.
  * A changed file (`diff`) shows a Monaco diff editor instead: the version `files.changes` compares
  * against on the left (or above, unified), the tab's own model on the right, still editable (the
  * same model, so unsaved edits, the dirty dot and Ctrl/Cmd+S work in both views).
  */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Spinner } from '@oide/ui';
 import type { LspDiagnostic } from '@oide/protocol';
 import { ipcErrorMessage, oide } from '../../lib/bridge';
+import { usePhone, useTouch } from '../../lib/phone';
 import { toast } from '../../stores/ui';
 import type { DiffLayout } from './diffView';
 import { autoSaveOn, onTabsMoved, onTabsReloaded, setPendingSavesFlusher, setPendingSavesHolder, setTabsSaver, useFiles, type FileTab } from './filesStore';
@@ -24,10 +25,11 @@ import { RasterImage, ImageView } from './ImageViewer';
 import { extOf, isRasterImagePath, isSvgPath, svgDataUrl } from './imageFiles';
 import { MarkdownPreview } from './MarkdownPreview';
 import { trackImageOpened, type ImageTelemetryFormat } from '../../lib/telemetry';
-import type { MarkdownView } from './markdownLinks';
+import { showsPreview, type MarkdownView } from './markdownLinks';
+import { placeSelectionBar, type SelectionPlace } from './selectionBar';
 import { adoptPeekModel, lspAttach, lspDetach, modelUri, setLspFixHandler, setLspOpenHandler } from './monaco/lsp';
 import { attachNpmVersions } from './monaco/npmVersions';
-import { BASE_OPTIONS, FILE_MINIMAP, languageFor, languageLabel, monaco } from './monaco/setup';
+import { BASE_OPTIONS, FILE_MINIMAP, languageFor, languageLabel, monaco, windowOptions } from './monaco/setup';
 
 export interface SelectionInfo {
   path: string;
@@ -43,6 +45,8 @@ export interface EditorStatus {
   dirty: boolean;
   saving: boolean;
   readOnly: boolean;
+  /** There is something to undo (the Undo button of touch). */
+  canUndo?: boolean;
   /** Set while the changes show: what they are measured against (HEAD, or the branch's base). */
   against?: 'head' | 'branch';
   /** A raster image tab (no cursor, nothing to save). */
@@ -190,12 +194,22 @@ export interface EditorPaneProps {
 export interface EditorActions {
   /** Move to the next error or warning (Monaco's F8) and show it. */
   nextProblem(): void;
+  /** By touch there are no keys for these: the file bar has buttons. All work in the plain editor and in a diff. */
+  undo(): void;
+  /** Open Monaco's find field. */
+  find(): void;
+  /** Ask an agent about the selection, or about the file at the cursor's line. */
+  ask(): void;
 }
 
 /** Re-render the preview this long after the last keystroke. */
 const PREVIEW_DEBOUNCE_MS = 150;
 
 export default function EditorPane({ tabs, active, reveal, onStatus, onDirty, onAsk, sendTo, saveRef, mdView, onOpenFile, diff, onOpenLocation, actionsRef, onUpgradeDependency, onFixProblems }: EditorPaneProps) {
+  const phone = usePhone();
+  const touch = useTouch();
+  const touchRef = useRef(touch);
+  touchRef.current = touch;
   const host = useRef<HTMLDivElement>(null);
   const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
   const diffHost = useRef<HTMLDivElement>(null);
@@ -212,7 +226,8 @@ export default function EditorPane({ tabs, active, reveal, onStatus, onDirty, on
   const [imageReload, setImageReload] = useState(0);
   // Discard changes rewrote the open image: show what is on disk now.
   useEffect(() => onTabsReloaded((ids) => ids.includes(activeRef.current.id) && isRasterImagePath(activeRef.current.path) && setImageReload((n) => n + 1)), []);
-  const [selection, setSelection] = useState<(SelectionInfo & { top: number; left: number }) | null>(null);
+  const [selection, setSelection] = useState<(SelectionInfo & { place: SelectionPlace }) | null>(null);
+  const selectionBar = useRef<HTMLDivElement>(null);
   const cb = useRef({ onStatus, onDirty, onAsk, onOpenLocation, onUpgradeDependency, onFixProblems });
   cb.current = { onStatus, onDirty, onAsk, onOpenLocation, onUpgradeDependency, onFixProblems };
   const mdRef = useRef(mdView);
@@ -222,6 +237,7 @@ export default function EditorPane({ tabs, active, reveal, onStatus, onDirty, on
   const [rev, setRev] = useState(0);
   const revTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const showEditor = mdView !== 'preview';
+  const showPreview = showsPreview(mdView, phone);
   // The diff replaces the editor (and the Markdown preview) while it can show; a binary or
   // unreadable original falls back to the plain editor with a note.
   const showDiff = Boolean(diff) && load.state === 'ready' && (original === 'loading' || original === 'ready');
@@ -247,6 +263,7 @@ export default function EditorPane({ tabs, active, reveal, onStatus, onDirty, on
       dirty: e ? isDirty(e) : false,
       saving: Boolean(e?.pending),
       readOnly: e?.readOnly ?? false,
+      canUndo: Boolean(e && !e.readOnly && e.model.canUndo()),
       ...(e?.autoSaveFailed ? { autoSaveFailed: true } : {}),
       ...(diffActive.current && againstRef.current ? { against: againstRef.current } : {}),
       ...overrides,
@@ -272,6 +289,17 @@ export default function EditorPane({ tabs, active, reveal, onStatus, onDirty, on
         ed.focus();
         void ed.getAction('editor.action.marker.next')?.run();
       },
+      // On the model, not through the editor: that needs the focus, which would open the keyboard.
+      undo: () => {
+        const e = entries.get(activeRef.current.id);
+        if (e && !e.readOnly) void e.model.undo();
+      },
+      find: () => void current()?.getAction('actions.find')?.run(),
+      ask: () => {
+        const ed = current();
+        const sel = ed && currentSelection(ed, activeRef.current.path);
+        if (sel) cb.current.onAsk(sel);
+      },
     };
 
   // Create the editor once.
@@ -279,7 +307,8 @@ export default function EditorPane({ tabs, active, reveal, onStatus, onDirty, on
     if (!host.current) return;
     const ed = monaco.editor.create(host.current, {
       ...BASE_OPTIONS,
-      minimap: FILE_MINIMAP,
+      ...windowOptions(phone, touch),
+      minimap: { ...FILE_MINIMAP, enabled: !phone },
       model: null,
       // Language servers: go straight to the definition; several references open the peek.
       gotoLocation: { multipleDefinitions: 'goto', multipleTypeDefinitions: 'goto', multipleDeclarations: 'goto', multipleImplementations: 'peek', multipleReferences: 'peek' },
@@ -307,11 +336,14 @@ export default function EditorPane({ tabs, active, reveal, onStatus, onDirty, on
         const s = ed.getSelection();
         if (!sel || !s || s.isEmpty()) return setSelection(null);
         const pos = ed.getScrolledVisiblePosition(s.getStartPosition());
-        if (!pos) return setSelection(null);
-        setSelection({ ...sel, top: Math.max(4, pos.top - 40), left: Math.max(8, pos.left) });
+        const end = ed.getScrolledVisiblePosition(s.getEndPosition());
+        // By touch the toolbar has a fixed place, also for a selection that starts or ends out of view.
+        if (!pos && !touchRef.current) return setSelection(null);
+        setSelection({ ...sel, place: { ...(pos ? { start: pos } : {}), ...(end ? { bottom: end.top + end.height } : {}) } });
       }),
       ed.onDidScrollChange((ev) => {
-        setSelection(null);
+        // By touch the keyboard that opens for the selection scrolls too.
+        if (!touchRef.current) setSelection(null);
         // Side by side: the page follows the source, proportionally.
         const pv = previewRef.current;
         if (mdRef.current !== 'edit' || !pv || !ev.scrollTopChanged) return;
@@ -428,8 +460,11 @@ export default function EditorPane({ tabs, active, reveal, onStatus, onDirty, on
     const de = monaco.editor.createDiffEditor(diffHost.current, {
       ...BASE_OPTIONS,
       originalEditable: false,
+      ...windowOptions(phone, touch),
+      ...diffWindowOptions(phone),
       renderSideBySide: diff?.layout === 'split',
-      // The layout is the user's pick: never switch to unified on its own when the pane is narrow.
+      // The layout is the user's pick: never switch to unified on its own when the pane is narrow. On a phone the
+      // screen asks for unified itself (`shownDiffView`).
       useInlineViewWhenSpaceIsLimited: false,
       renderMarginRevertIcon: false,
       ignoreTrimWhitespace: false,
@@ -501,6 +536,29 @@ export default function EditorPane({ tabs, active, reveal, onStatus, onDirty, on
   useEffect(() => {
     diffRef.current?.updateOptions({ renderSideBySide: diff?.layout === 'split' });
   }, [diff?.layout]);
+
+  // The phone was turned, or a trackpad came or went.
+  useEffect(() => {
+    editorRef.current?.updateOptions({ ...windowOptions(phone, touch), minimap: { ...FILE_MINIMAP, enabled: !phone } });
+    diffRef.current?.updateOptions({ ...windowOptions(phone, touch), ...diffWindowOptions(phone) });
+  }, [phone, touch]);
+
+  // The selection toolbar is as wide as its agent's name: measured, then placed. The keyboard that opens makes the box lower.
+  useLayoutEffect(() => {
+    const bar = selectionBar.current;
+    const box = bar?.parentElement;
+    if (!bar || !box || !selection) return;
+    const place = () => {
+      const at = placeSelectionBar({ width: bar.offsetWidth, height: bar.offsetHeight }, { width: box.clientWidth, height: box.clientHeight }, selection.place, touch);
+      bar.style.top = `${at.top}px`;
+      bar.style.left = `${at.left}px`;
+    };
+    place();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(place);
+    ro.observe(box);
+    return () => ro.disconnect();
+  }, [selection, touch, sendTo?.label]);
 
   // Switching between the changes and the editor: lay the shown one out at once, report its cursor.
   useEffect(() => {
@@ -576,7 +634,7 @@ export default function EditorPane({ tabs, active, reveal, onStatus, onDirty, on
           {original === 'binary' ? 'The changes to this file cannot be shown (binary or too large).' : 'The changes to this file could not be read.'}
         </div>
       )}
-      {mdView && !showDiff && load.state === 'ready' && isSvgPath(active.path) && (
+      {showPreview && !showDiff && load.state === 'ready' && isSvgPath(active.path) && (
         <ImageView
           key={active.id}
           src={svgDataUrl(previewSource)}
@@ -590,7 +648,7 @@ export default function EditorPane({ tabs, active, reveal, onStatus, onDirty, on
           className={`flex-1 min-w-0 ${mdView === 'edit' ? 'border-l border-line' : ''}`}
         />
       )}
-      {mdView && !showDiff && load.state === 'ready' && !isSvgPath(active.path) && (
+      {showPreview && !showDiff && load.state === 'ready' && !isSvgPath(active.path) && (
         <MarkdownPreview
           source={previewSource}
           path={active.path}
@@ -615,14 +673,14 @@ export default function EditorPane({ tabs, active, reveal, onStatus, onDirty, on
       )}
       {selection && load.state === 'ready' && showEditor && !showDiff && (
         <div
-          className="absolute z-10 flex gap-1 p-1 rounded-[9px] bg-card border border-line-3 shadow-[0_8px_24px_rgba(0,0,0,0.45)] font-sans"
-          style={{ top: selection.top, left: selection.left }}
+          ref={selectionBar}
+          className="absolute z-10 flex phone:flex-wrap gap-1 p-1 max-w-[calc(100%-16px)] rounded-[9px] bg-card border border-line-3 shadow-[0_8px_24px_rgba(0,0,0,0.45)] font-sans"
           role="toolbar"
           aria-label="Selection actions"
         >
           <button
             type="button"
-            className="h-7 px-2.5 rounded-sm bg-accent text-on-accent font-semibold text-[12px] border-0 cursor-pointer hover:brightness-110"
+            className="shrink-0 h-7 touch:h-11 px-2.5 rounded-sm bg-accent text-on-accent font-semibold text-[12px] border-0 cursor-pointer hover:brightness-110"
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => cb.current.onAsk(selection)}
           >
@@ -631,7 +689,7 @@ export default function EditorPane({ tabs, active, reveal, onStatus, onDirty, on
           {sendTo && (
             <button
               type="button"
-              className="h-7 px-2.5 rounded-sm bg-transparent text-ink text-[12px] border-0 cursor-pointer hover:bg-raised"
+              className="min-w-0 truncate h-7 touch:h-11 px-2.5 rounded-sm bg-transparent text-ink text-[12px] border-0 cursor-pointer hover:bg-raised"
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => sendTo.run(selection)}
             >
@@ -643,6 +701,9 @@ export default function EditorPane({ tabs, active, reveal, onStatus, onDirty, on
     </div>
   );
 }
+
+/** The strip and the button column a diff keeps beside its text: a phone gives that room to the text. */
+const diffWindowOptions = (phone: boolean): monaco.editor.IDiffEditorOptions => ({ renderOverviewRuler: !phone, renderGutterMenu: !phone });
 
 function currentSelection(ed: monaco.editor.ICodeEditor, path: string): SelectionInfo | null {
   const model = ed.getModel();

@@ -3,7 +3,7 @@ import type { Project, Technique } from '@oide/protocol';
 import { Button, Dialog, Icon, Toggle, cn } from '@oide/ui';
 import { invokeOr, ipcErrorMessage, oide } from '../../lib/bridge';
 import { toast } from '../../stores/ui';
-import { H1, LoadFailed, Rd, Row, SavedToProject, inp, inpSm } from './ui';
+import { H1, LoadFailed, Rd, Row, SavedToProject, fullOnPhone, inp, inpSm } from './ui';
 import { ExtensionTechniques } from '../../extensions/ExtensionTechniques';
 
 const EDIT_FIELDS = ['name', 'description', 'text', 'placement', 'enabledByDefault'] as const;
@@ -167,7 +167,7 @@ export function TechniquesSection({ projects, builtIns }: { projects: Project[];
         <h2 className="m-0 flex-1 text-[11px] font-semibold tracking-[0.08em] uppercase text-ink-3">
           {techs.length} {techs.length === 1 ? 'technique' : 'techniques'} · {onT.length} on by default
         </h2>
-        <button type="button" onClick={() => void add()} className="h-[30px] px-3 rounded-[7px] border border-line-3 bg-transparent text-ink text-[12.5px] hover:bg-raised">
+        <button type="button" onClick={() => void add()} className="h-[30px] touch:min-h-11 px-3 rounded-[7px] border border-line-3 bg-transparent text-ink text-[12.5px] hover:bg-raised">
           + Add technique
         </button>
       </div>
@@ -232,10 +232,10 @@ export function TechniquesSection({ projects, builtIns }: { projects: Project[];
                     />
                   </label>
                   <div className="flex gap-4 flex-wrap items-end">
-                    <label className="flex flex-col gap-1.5 text-[12px] text-ink-2">
+                    <label className={cn('flex flex-col gap-1.5 text-[12px] text-ink-2', fullOnPhone)}>
                       Add it to
                       <select
-                        className={cn(inp, 'w-[300px]')}
+                        className={cn(inp, 'w-[300px]', fullOnPhone)}
                         value={t.placement}
                         onChange={(e) => update(t.id, { placement: e.target.value as Technique['placement'] }, true)}
                         aria-describedby={`${panelId}-hint`}
@@ -253,12 +253,12 @@ export function TechniquesSection({ projects, builtIns }: { projects: Project[];
                   </span>
                   <div className="flex gap-2 flex-wrap">
                     {t.builtIn && edited && (
-                      <button type="button" onClick={() => setConfirmReset(t)} className="h-[30px] px-3 rounded-[7px] border border-line-3 bg-transparent text-ink text-[12.5px] hover:bg-raised">
+                      <button type="button" onClick={() => setConfirmReset(t)} className="h-[30px] touch:min-h-11 px-3 rounded-[7px] border border-line-3 bg-transparent text-ink text-[12.5px] hover:bg-raised">
                         Reset to default
                       </button>
                     )}
                     {!t.builtIn && (
-                      <button type="button" onClick={() => setConfirmDelete(t)} className="h-[30px] px-3 rounded-[7px] border border-[#5A2E33] bg-transparent text-bad text-[12.5px] hover:bg-bad-bg">
+                      <button type="button" onClick={() => setConfirmDelete(t)} className="h-[30px] touch:min-h-11 px-3 rounded-[7px] border border-[#5A2E33] bg-transparent text-bad text-[12.5px] hover:bg-bad-bg">
                         Delete technique
                       </button>
                     )}
@@ -278,7 +278,7 @@ export function TechniquesSection({ projects, builtIns }: { projects: Project[];
         <span className="text-ink-3">First message</span>
         <span className="text-ink">[Your goal from Spawn agent]</span>
         {msg.map((t) => (
-          <span key={t.id} className="pl-2.5 border-l-2 border-accent whitespace-pre-wrap">
+          <span key={t.id} className="pl-2.5 border-l-2 border-accent whitespace-pre-wrap phone:break-words">
             {t.text || '(empty)'}
           </span>
         ))}
@@ -286,7 +286,7 @@ export function TechniquesSection({ projects, builtIns }: { projects: Project[];
           <>
             <span className="text-ink-3 mt-1">Appended to the system prompt</span>
             {sys.map((t) => (
-              <span key={t.id} className="pl-2.5 border-l-2 border-violet whitespace-pre-wrap">
+              <span key={t.id} className="pl-2.5 border-l-2 border-violet whitespace-pre-wrap phone:break-words">
                 {t.text || '(empty)'}
               </span>
             ))}

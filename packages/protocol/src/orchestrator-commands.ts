@@ -42,11 +42,13 @@ export type OideInvokeInput = z.infer<typeof OideInvokeInput>;
 /** Most commands one `oide_commands` call lists in full (with schemas); it says how many more matched. */
 export const OIDE_COMMANDS_LIMIT = 40;
 
+const VAULT_REASON = "The Vault is the person's alone: you cannot see its state, open it, lock it or change it, whatever they allow you. Never ask for its passphrase or recovery code.";
+
 /**
  * Commands the orchestrator is refused, each with the sentence it is told. Only commands that exist to show the
  * window itself (a native picker the person clicks, the window reporting its own screens), the person's own answer
- * to a countdown or sign-in (hard rule 2), and the person's own channel to the orchestrator. Everything else in
- * `Commands` is available.
+ * to a countdown or sign-in (hard rule 2), the person's own channel to the orchestrator, and the whole Vault (ADR 0068).
+ * Everything else in `Commands` is available.
  */
 export const ORCHESTRATOR_LEFT_OUT: Readonly<Record<string, string>> = {
   'dialog.pickFolder': 'It only opens a folder picker for the person to click. Ask them to pick the folder in the window, or give a command that takes a path.',
@@ -68,6 +70,13 @@ export const ORCHESTRATOR_LEFT_OUT: Readonly<Record<string, string>> = {
   'orchestrator.thread': "It is the whole history of your panel and would fill your context. Work from this conversation, plans_list and live state.",
   'orchestrator.setRealtimeKey': 'The person types their own API key in Settings › Orchestrator; never handle a key.',
   'orchestrator.drive': "Taking the window, Show me again and Stop of a drive are the person's alone.",
+  // Every `vault.*` command, also those that only read (a test fails for one that is missing here).
+  'vault.status': VAULT_REASON,
+  'vault.create': VAULT_REASON,
+  'vault.unlock': VAULT_REASON,
+  'vault.lock': VAULT_REASON,
+  'vault.recover': VAULT_REASON,
+  'vault.replaceRecoveryCode': VAULT_REASON,
 };
 
 /**

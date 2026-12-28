@@ -1,13 +1,17 @@
+import { readFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
+import { join } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { invoker, makeLineRepo } from './autopilot-setup';
-import { expectFieldText, expectFingerSize, goToScreen, phoneShot, touch } from './phone';
+import { expectFieldText, expectFingerSize, expectInReach, goToScreen, phoneShot, touch } from './phone';
+import { DIRTY_LEFTOVER, LEFTOVER, LONG_CHECK, launchFilledSettings, makeSettingsProject, type FilledSettings } from './settings-setup';
 import { launchWebApp, type LaunchedWebApp } from './web-app';
 
 /**
  * Settings on a phone (wiki screen-settings.md › On a phone): the list of sections, then one section at full width with a
- * Back button; search, a link to one setting, the help texts and a saved change, by touch. And at 1280px the two columns
- * it always had. The built web server in a real browser.
+ * Back button; search, a link to one setting, the help texts and a saved change, by touch. Then what is inside: every
+ * section, tab and project panel with its forms open and long names in them, and those forms edited and saved. And at 1280px
+ * the two columns and the forms it always had. The built web server in a real browser.
  */
 
 const PHONE = { width: 390, height: 844 };
@@ -224,6 +228,255 @@ test.describe('on a phone', () => {
   });
 });
 
+test.describe('the forms inside the sections, on a phone', () => {
+  let project: ReturnType<typeof makeSettingsProject>;
+  let ctx: FilledSettings;
+  let page: Page;
+  const main = () => page.getByRole('main');
+  const saved = async <T>() => (await ctx.invoke('settings.get', undefined)) as T;
+
+  test.beforeAll(async () => {
+    project = makeSettingsProject();
+    ctx = await launchFilledSettings(project.root);
+    page = ctx.page;
+  });
+  test.afterAll(async () => {
+    await ctx?.close();
+    await rm(project.root, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
+  });
+  test.beforeEach(async () => {
+    await page.setViewportSize(PHONE);
+    await openList(page);
+  });
+
+  /** Nothing lies outside the window, and the section has nothing to scroll to sideways, which nobody would look for. */
+  async function expectFits(what: string): Promise<void> {
+    await expectInReach(page);
+    // A wide box may scroll inside itself; the section must not.
+    expect(await main().evaluate((el) => el.scrollWidth - el.clientWidth), `${what} is wider than the phone`).toBeLessThanOrEqual(0);
+    // At its end too, only the section has scrolled: hidden text outside its box would let the app itself slide away.
+    const top = await main().evaluate((el) => {
+      const at = el.scrollTop;
+      el.firstElementChild!.lastElementChild!.scrollIntoView({ block: 'end' });
+      const y = document.querySelector('header')!.getBoundingClientRect().top;
+      el.scrollTop = at;
+      return y;
+    });
+    expect(top, `the top bar in ${what}`).toBe(0);
+  }
+
+  /** What a section opens on request: the widest forms are not there before. */
+  const FORMS: Record<string, () => Promise<Locator>> = {
+    'Claude Code': async () => {
+      await main().getByRole('button', { name: '+ Add account' }).tap();
+      return main().getByRole('textbox', { name: 'Name', exact: true });
+    },
+    Orchestrator: async () => {
+      await main().getByRole('radio', { name: /OpenAI Realtime/ }).tap();
+      await main().getByRole('button', { name: 'Change shortcut for Push to talk' }).tap();
+      return main().getByPlaceholder('API key');
+    },
+    Techniques: async () => {
+      await main().getByRole('button', { name: /^Keep it small/ }).tap();
+      return main().getByRole('combobox', { name: 'Add it to' });
+    },
+    Projects: async () => {
+      await main().getByRole('button', { name: /^Rerun only the failing test files of Unit/ }).tap();
+      const show = main().getByRole('button', { name: 'Show', exact: true });
+      if (await show.isVisible()) await show.tap();
+      await expect(main().getByText(LEFTOVER)).toBeVisible();
+      return main().getByRole('textbox', { name: /^Command of Unit/ });
+    },
+    'Keyboard shortcuts': async () => {
+      await main().getByRole('button', { name: 'Change shortcut for Open the command bar' }).tap();
+      return main().getByRole('button', { name: 'New shortcut for Open the command bar' });
+    },
+  };
+
+  for (const size of [PHONE, SMALL_PHONE]) {
+    test(`every section, tab and project panel fits, with its forms open, at ${size.width}px`, async () => {
+      await page.setViewportSize(size);
+      const shot = async (name: string) => {
+        expect((await box(page.getByRole('banner'))).y, `the top bar in ${name}`).toBe(0);
+        await phoneShot(page, AREA, `section-${name.toLowerCase().replace(/[^a-z]+/g, '-')}`);
+      };
+      for (const name of SECTIONS) {
+        await openSection(page, name);
+        // What a section draws after a load.
+        if (name === 'Projects') await expect(main().getByRole('textbox', { name: /^Command of Unit/ })).toBeVisible();
+        if (name === 'Permissions') await expect(main().getByRole('button', { name: /^Remove pnpm/ })).toBeVisible();
+        await shot(name);
+        await expectFits(name);
+        const form = await FORMS[name]?.();
+        if (form) {
+          await expectFits(`${name}, its form open`);
+          if (name !== 'Keyboard shortcuts') await expectFieldText(main());
+          await form.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+          await shot(`${name} form`);
+        }
+        if (name === 'Projects') {
+          await main().getByText(LEFTOVER).evaluate((el) => el.scrollIntoView({ block: 'center' }));
+          await shot('Projects leftovers');
+        }
+        if (name === 'Claude Code') {
+          await page.getByRole('tab', { name: 'Models' }).tap();
+          await main().getByRole('radio', { name: /^Routed by orchestrator/ }).tap();
+          await expect(main().getByRole('group', { name: 'Complex subagent tasks' })).toBeVisible();
+          await main().getByRole('radiogroup', { name: 'Orchestrator model' }).evaluate((el) => el.scrollIntoView({ block: 'center' }));
+          await shot('Models preset');
+          await main().getByRole('button', { name: '+ Add model' }).tap();
+          await expectFits('Models');
+          await expectFieldText(main());
+          await main().getByRole('textbox', { name: 'Base URL' }).evaluate((el) => el.scrollIntoView({ block: 'center' }));
+          await shot('Models add a model');
+        }
+        await back(page).tap();
+      }
+    });
+  }
+
+  test('a model preset is edited and saved by touch', async () => {
+    await openSection(page, 'Claude Code');
+    await page.getByRole('tab', { name: 'Models' }).tap();
+    await main().getByRole('tab', { name: /^Cheap/ }).tap();
+    await main().getByRole('radio', { name: /^Separate subagent model/ }).tap();
+    const pill = main().getByRole('radiogroup', { name: 'Subagents model' }).getByRole('radio', { name: 'Opus' });
+    await expectFingerSize(pill);
+    await pill.tap();
+    await expect(pill).toBeChecked();
+    const effort = main().getByRole('combobox', { name: 'Subagents effort' });
+    await expectFingerSize(effort);
+    // Below its model, as wide as the block they share.
+    const [models, field] = [await box(main().getByRole('radiogroup', { name: 'Subagents model' })), await box(effort)];
+    expect(field.y).toBeGreaterThanOrEqual(models.y + models.height);
+    expect(field.width).toBeGreaterThan(280);
+    await effort.selectOption('xhigh');
+    const cheap = async () => (await saved<{ models: { presets: Array<{ name: string; strategy: unknown }> } }>()).models.presets.find((p) => p.name === 'Cheap')!.strategy;
+    await expect.poll(cheap).toMatchObject({ kind: 'subagent-model', subagents: { model: 'opus', effort: 'xhigh' } });
+  });
+
+  test('an API key is typed and saved by touch, and Push to talk names the microphone button', async () => {
+    await openSection(page, 'Orchestrator');
+    await main().getByRole('radio', { name: /OpenAI Realtime/ }).tap();
+    const key = main().getByPlaceholder('API key');
+    expect((await box(key)).width).toBeGreaterThan(300);
+    await key.fill('sk-e2e-not-a-real-key');
+    const save = main().getByRole('button', { name: 'Save key' });
+    await expectFingerSize(save);
+    await save.tap();
+    await expect(main().getByLabel('Key stored')).toBeVisible();
+    expect(await ctx.invoke('orchestrator.status', undefined)).toMatchObject({ realtimeKeys: { 'openai-realtime': true } });
+    await expect(main().getByText(/tap the microphone button at the top right/)).toBeVisible();
+    await expect(page.getByRole('banner').getByRole('button', { name: 'Talk to the orchestrator' })).toBeVisible();
+    await main().getByRole('button', { name: 'Remove the OpenAI Realtime API key' }).tap();
+    await expect(main().getByRole('radio', { name: /^On the server/ })).toBeChecked();
+  });
+
+  test('a project check is changed and saved by touch', async () => {
+    await openSection(page, 'Projects');
+    const name = main().getByRole('textbox', { name: 'Name of Smoke' });
+    const command = main().getByRole('textbox', { name: 'Command of Smoke' });
+    const [a, b] = [await box(name), await box(command)];
+    expect(b).toMatchObject({ x: a.x, width: a.width });
+    expect(b.y).toBeGreaterThanOrEqual(a.y + a.height);
+    for (const label of ['Move Smoke up', 'Remove Smoke']) await expectFingerSize(main().getByRole('button', { name: label }));
+    await command.fill('node -e "process.exit(1 - 1)"');
+    await main().getByRole('spinbutton', { name: 'Timeout of Smoke in seconds' }).fill('90');
+    const save = main().getByRole('button', { name: 'Save checks' });
+    await expectFingerSize(save);
+    await save.tap();
+    // oIDE shows the commands before anything may run them.
+    const question = page.getByRole('dialog');
+    await expect(question).toContainText('process.exit(1 - 1)');
+    await expectInReach(question);
+    await question.getByRole('button', { name: /^(?!Cancel)/ }).last().tap();
+    await expect(save).toBeDisabled();
+    const file = JSON.parse(readFileSync(join(project.repo, '.oide', 'checks.json'), 'utf8')) as { checks: unknown[] };
+    expect(file.checks).toMatchObject([{ id: 'unit', command: LONG_CHECK }, { id: 'smoke', command: 'node -e "process.exit(1 - 1)"', timeoutSec: 90 }]);
+  });
+
+  test('a schedule is changed and saved by touch', async () => {
+    await openSection(page, 'Agents');
+    const row = main().getByRole('list', { name: 'Schedules' }).getByRole('listitem');
+    const edit = row.getByRole('button', { name: 'Edit' });
+    await expectFingerSize(edit);
+    await edit.scrollIntoViewIfNeeded();
+    await phoneShot(page, AREA, 'schedule');
+    await edit.tap();
+    const dialog = page.getByRole('dialog', { name: 'Edit schedule' });
+    await dialog.getByRole('textbox', { name: 'Goal' }).fill('Look for dependency updates in every package');
+    await dialog.getByRole('radio', { name: 'Daily' }).tap();
+    await dialog.getByLabel('At', { exact: true }).fill('06:30');
+    await expectInReach(dialog);
+    await expectFieldText(dialog);
+    await phoneShot(page, AREA, 'schedule-edit');
+    await dialog.getByRole('button', { name: 'Save schedule' }).tap();
+    await expect(dialog).toBeHidden();
+    await expect(row).toContainText('Look for dependency updates in every package');
+    expect(await ctx.invoke('schedules.list', undefined)).toMatchObject([{ spec: { goal: 'Look for dependency updates in every package' }, rule: { kind: 'daily', time: '06:30' } }]);
+  });
+
+  test("a leftover worktree's size and Delete are in view, and it still asks first", async () => {
+    await openSection(page, 'Projects');
+    const show = main().getByRole('button', { name: 'Show', exact: true });
+    await show.tap();
+    const card = main().getByRole('listitem').filter({ hasText: LEFTOVER });
+    for (const size of [SMALL_PHONE, PHONE]) {
+      await page.setViewportSize(size);
+      await card.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+      await expect(card).toBeInViewport({ ratio: 1 });
+      await expect(card.getByText(/^Size: [\d.]+ (B|KB|MB)$/)).toBeInViewport({ ratio: 1 });
+      await expect(card.getByRole('button', { name: `Delete branch ${LEFTOVER}` })).toBeInViewport({ ratio: 1 });
+    }
+    const remove = card.getByRole('button', { name: `Delete branch ${LEFTOVER}` });
+    await expectFingerSize(remove);
+    await remove.tap();
+    const question = page.getByRole('dialog', { name: `Delete ${LEFTOVER}?` });
+    await expect(question).toContainText('Stack the payment methods in a small window');
+    await expectInReach(question);
+    await phoneShot(page, AREA, 'leftover-delete');
+    await question.getByRole('button', { name: 'Cancel' }).tap();
+    await expect(card).toBeVisible();
+    await remove.tap();
+    await question.getByRole('button', { name: 'Delete branch and 1 commit' }).tap();
+    await expect(card).toHaveCount(0);
+    await expect(main().getByText(DIRTY_LEFTOVER)).toBeVisible();
+  });
+
+  test('a tap on a shortcut recorder explains itself, a tap anywhere leaves it, and Reset works', async () => {
+    await ctx.invoke('settings.update', { patch: { keybindings: { 'agent.next': ['L'] } } });
+    await openSection(page, 'Keyboard shortcuts');
+    const change = (name: string) => main().getByRole('button', { name: `Change shortcut for ${name}` });
+    const recorder = (name: string) => main().getByRole('button', { name: `New shortcut for ${name}` });
+    await expectFingerSize(change('Next agent'));
+    await change('Next agent').tap();
+    await expect(recorder('Next agent')).toHaveText('Needs a hardware keyboard');
+    await expect(main().getByText('Press the new keys on it. Without one, tap Cancel or anywhere else.')).toBeVisible();
+    await phoneShot(page, AREA, 'recorder');
+    // A scroll is no tap.
+    await touch(page, { x: 200, y: 600 }, { path: [{ x: 200, y: 560 }, { x: 200, y: 520 }], holdMs: 80 });
+    await expect(recorder('Next agent')).toHaveCount(1);
+    await page.waitForTimeout(400);
+    await main().getByText('Previous agent', { exact: true }).tap();
+    await expect(recorder('Next agent')).toHaveCount(0);
+
+    await change('Next agent').tap();
+    await change('Previous agent').tap();
+    await expect(recorder('Next agent')).toHaveCount(0);
+    await expect(recorder('Previous agent')).toBeVisible();
+    await main().getByRole('button', { name: 'Cancel' }).tap();
+    await expect(recorder('Previous agent')).toHaveCount(0);
+
+    await main().getByRole('button', { name: 'Reset shortcut for Next agent' }).tap();
+    await expect.poll(async () => (await saved<{ keybindings: Record<string, unknown> }>()).keybindings).toEqual({});
+    // With the recorder open, Back leaves the section as ever.
+    await change('Next agent').tap();
+    await page.goBack();
+    await expect(list(page)).toBeVisible();
+    expect(ctx.consoleErrors).toEqual([]);
+  });
+});
+
 test('a field that saves when it loses the focus is saved by leaving with Back, and kept when the phone is turned', async () => {
   const ctx = await launch(true);
   const { page } = ctx;
@@ -292,5 +545,54 @@ test('with a mouse at 1280px it is the two columns it was, the list at its saved
     expect(await page.evaluate(() => history.state)).toBeNull();
   } finally {
     await ctx.close();
+  }
+});
+
+test('with a mouse at 1280px the forms keep their sizes and their places', async () => {
+  const project = makeSettingsProject();
+  const ctx = await launchFilledSettings(project.root, { phone: false });
+  const { page } = ctx;
+  const main = page.getByRole('main');
+  const open = (name: string) => list(page).getByRole('button', { name, exact: true }).click();
+  const size = async (l: Locator) => {
+    const { width, height } = await box(l);
+    return [Math.round(width), Math.round(height)];
+  };
+  try {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await goToScreen(page, 'Settings');
+    expect(await size(main.getByRole('textbox', { name: 'Extra CLI flags' }))).toEqual([282, 34]);
+    await page.getByRole('tab', { name: 'Models' }).click();
+    const ways = await Promise.all((await main.getByRole('radiogroup', { name: 'How agents pick models' }).getByRole('radio').all()).map(box));
+    expect(new Set(ways.map((b) => b.y)).size).toBe(1);
+    const agent = main.getByRole('group', { name: 'Orchestrator' });
+    const [models, effort] = [await box(agent.getByRole('radiogroup')), await box(agent.getByRole('combobox'))];
+    expect(effort.x).toBeGreaterThan(models.x + models.width);
+    expect(effort.height).toBe(32);
+
+    await open('Orchestrator');
+    await main.getByRole('radio', { name: /OpenAI Realtime/ }).click();
+    const [key, save] = [await box(main.getByPlaceholder('API key')), await box(main.getByRole('button', { name: 'Save key' }))];
+    expect([key.width, key.height, save.height]).toEqual([240, 34, 30]);
+    expect(save.x).toBe(key.x + key.width + 8);
+    await expect(main.getByText(/microphone button/)).toHaveCount(0);
+
+    await open('Projects');
+    expect(await size(main.getByRole('textbox', { name: 'Name of Smoke' }))).toEqual([160, 34]);
+    expect(await size(main.getByRole('button', { name: 'Remove Smoke' }))).toEqual([30, 30]);
+    await main.getByRole('button', { name: 'Show', exact: true }).click();
+    await expect(main.getByRole('table').getByRole('columnheader')).toHaveText(['Branch / folder', 'Agent', 'Last commit', 'Merged', 'Size', 'Actions']);
+
+    await open('Keyboard shortcuts');
+    await main.getByRole('button', { name: 'Change shortcut for Next agent' }).click();
+    const recorder = main.getByRole('button', { name: 'New shortcut for Next agent' });
+    await expect(recorder).toHaveText('Press keys…');
+    // With a keyboard at hand a click elsewhere leaves it waiting, as before.
+    await main.getByRole('heading', { name: 'Shortcuts', exact: true }).click();
+    await expect(recorder).toBeVisible();
+    expect(ctx.consoleErrors).toEqual([]);
+  } finally {
+    await ctx.close();
+    await rm(project.root, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
   }
 });

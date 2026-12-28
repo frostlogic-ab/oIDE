@@ -323,7 +323,8 @@ export default function SettingsScreen() {
           </div>
         )}
         {!listOnly && (
-          <main ref={mainRef} data-settings-section={section} className={cn('flex-1 overflow-y-auto px-8 py-[22px] phone:px-4 phone:py-4 box-border', MAIN_MIN_CLASS)}>
+          // `relative`: it holds screen-reader-only text, which is absolute and would otherwise make the app itself scroll.
+          <main ref={mainRef} data-settings-section={section} className={cn('relative flex-1 overflow-y-auto px-8 py-[22px] phone:px-4 phone:py-4 box-border', MAIN_MIN_CLASS)}>
             <div className="max-w-[760px] flex flex-col">
               {loadErrors.length > 0 && <LoadErrorsBanner errors={loadErrors} projects={projects.map((p) => ({ id: p.id, name: p.name }))} />}
               {!settings ? (

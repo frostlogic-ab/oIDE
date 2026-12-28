@@ -17,7 +17,7 @@ const CHANNELS: ReadonlyArray<{ value: UpdateChannel; label: string }> = [
 ];
 
 const primaryBtn =
-  'inline-flex items-center justify-center h-[30px] px-3 rounded-[7px] border-0 bg-accent text-ground text-[12.5px] font-semibold hover:opacity-90 disabled:opacity-50 whitespace-nowrap';
+  'inline-flex items-center justify-center h-[30px] touch:min-h-11 px-3 rounded-[7px] border-0 bg-accent text-ground text-[12.5px] font-semibold hover:opacity-90 disabled:opacity-50 whitespace-nowrap';
 
 export function formatChecked(at: number | undefined, now = Date.now()): string {
   if (!at) return 'Never checked';
@@ -107,7 +107,7 @@ export function UpdatesSection({ settings }: { settings: Settings }) {
       </Row>
       <Row title="Check automatically" desc="At startup and every 6 hours.">
         {({ titleId }) => (
-          <label className="flex items-center gap-2 cursor-pointer">
+          <label className="flex items-center gap-2 touch:min-h-11 cursor-pointer">
             <input
               type="checkbox"
               className="accent-accent"
@@ -121,7 +121,7 @@ export function UpdatesSection({ settings }: { settings: Settings }) {
       </Row>
       <Row title="Download automatically" desc="Download a new version in the background as soon as it is found. Off: the Update button downloads it.">
         {({ titleId }) => (
-          <label className="flex items-center gap-2 cursor-pointer">
+          <label className="flex items-center gap-2 touch:min-h-11 cursor-pointer">
             <input
               type="checkbox"
               className="accent-accent"
@@ -135,7 +135,7 @@ export function UpdatesSection({ settings }: { settings: Settings }) {
       </Row>
       <Row title="Install when oIDE closes" desc="Install a downloaded update when you quit oIDE, after agents stop. Off: it waits for Restart to update.">
         {({ titleId }) => (
-          <label className="flex items-center gap-2 cursor-pointer">
+          <label className="flex items-center gap-2 touch:min-h-11 cursor-pointer">
             <input
               type="checkbox"
               className="accent-accent"

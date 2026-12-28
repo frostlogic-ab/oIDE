@@ -90,7 +90,7 @@ export function TerminalTabs({ group, label, newCwd, newContext, autoStart, visi
 
   return (
     <section aria-label={label} className="flex-1 min-h-0 flex flex-col">
-      <div className="flex items-center gap-0.5 h-8 pl-1 pr-1.5 border-b border-line bg-panel shrink-0">
+      <div className="flex items-center gap-0.5 h-8 touch:h-12 pl-1 pr-1.5 border-b border-line bg-panel shrink-0">
         <div role="tablist" aria-label={`${label}: open terminals`} className="flex-1 min-w-0 flex items-stretch h-full overflow-x-auto [scrollbar-width:none]">
           {list.map((s, i) => {
             const selected = s.key === active?.key;
@@ -118,7 +118,7 @@ export function TerminalTabs({ group, label, newCwd, newContext, autoStart, visi
                   aria-label={`Close ${s.context ? `${s.context} › ` : ''}${s.title}`}
                   title={s.status === 'running' ? 'Close and stop the process' : 'Close'}
                   onClick={() => closeTab(i)}
-                  className={`w-5 h-5 mr-1 flex items-center justify-center rounded-xs border-0 bg-transparent text-ink-3 cursor-pointer hover:bg-raised hover:text-ink ${selected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 focus:opacity-100'}`}
+                  className={`w-5 h-5 mr-1 touch:w-11 touch:h-11 touch:mr-0 flex items-center justify-center rounded-xs border-0 bg-transparent text-ink-3 cursor-pointer hover:bg-raised hover:text-ink ${selected ? 'opacity-100' : 'opacity-0 touch:opacity-100 group-hover:opacity-100 focus:opacity-100'}`}
                 >
                   <Icon name="close" size={12} />
                 </button>

@@ -8,8 +8,8 @@ import { useTerminals } from '../../stores/terminals';
 import { toast } from '../../stores/ui';
 import { Rd, inpSm, outlineBtn, savePatch } from './ui';
 
-const smallBtn = 'h-7 px-2.5 rounded-sm border border-line-3 bg-transparent text-ink text-[12px] hover:bg-raised';
-const ghostBtn = 'h-7 px-2.5 rounded-sm border-0 bg-transparent text-ink-3 text-[12px] hover:text-ink';
+const smallBtn = 'h-7 touch:min-h-11 px-2.5 rounded-sm border border-line-3 bg-transparent text-ink text-[12px] hover:bg-raised';
+const ghostBtn = 'h-7 touch:min-h-11 px-2.5 rounded-sm border-0 bg-transparent text-ink-3 text-[12px] hover:text-ink';
 
 /**
  * Settings › Claude Code › Accounts (ADR 0021). Each account is its own Claude Code sign-in (a
@@ -64,7 +64,7 @@ export function AccountsList({ settings }: { settings: Settings }) {
               {key === DEFAULT_ACCOUNT && <span className="px-2 py-0.5 rounded-sm bg-selected text-[11.5px] text-ink-2">CLI's own sign-in</span>}
               <SignInState state={signedIn} />
               <div className="flex-1" />
-              <label className="flex items-center gap-1.5 text-[12px] text-ink-2 cursor-pointer">
+              <label className="flex items-center gap-1.5 touch:min-h-11 text-[12px] text-ink-2 cursor-pointer">
                 <input
                   type="radio"
                   name="spawn-default-account"
@@ -139,7 +139,7 @@ function LabelInput({ value, accountKey }: { value: string; accountKey: AccountK
       type="text"
       aria-label="Account name"
       maxLength={ACCOUNT_LABEL_MAX}
-      className={cn(inpSm, 'h-[28px] w-[180px] font-semibold')}
+      className={cn(inpSm, 'h-[28px] w-[180px] phone:w-full font-semibold')}
       value={draft}
       onChange={(e) => setDraft(e.target.value)}
       onBlur={() => void commit()}
@@ -174,11 +174,11 @@ function AddAccountForm({ onClose, onAdded }: { onClose: () => void; onAdded: (i
         void submit();
       }}
     >
-      <label className="flex items-center gap-2 text-[12.5px]">
+      <label className="flex items-center gap-2 phone:w-full text-[12.5px]">
         Name
-        <input autoFocus type="text" maxLength={ACCOUNT_LABEL_MAX} className={cn(inpSm, 'w-[200px]')} placeholder="Work" value={label} onChange={(e) => setLabel(e.target.value)} />
+        <input autoFocus type="text" maxLength={ACCOUNT_LABEL_MAX} className={cn(inpSm, 'w-[200px] phone:flex-1')} placeholder="Work" value={label} onChange={(e) => setLabel(e.target.value)} />
       </label>
-      <Rd className="flex-1 min-w-[200px]">A sign-in terminal opens next. Sign in there with the other account.</Rd>
+      <Rd className="flex-1 min-w-[200px] phone:basis-full">A sign-in terminal opens next. Sign in there with the other account.</Rd>
       <button type="button" className={ghostBtn} onClick={onClose}>
         Cancel
       </button>

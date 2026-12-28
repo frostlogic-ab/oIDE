@@ -418,6 +418,15 @@ The [orchestrator](orchestrator.md) ([ADR 0059](../../adr/0059-an-orchestrator-a
 | `voice_out_stopped` | main | `by` [barge-in, voice, esc, button, paused] | How do people stop the orchestrator speaking: talking over it, saying stop or cancel, Esc twice, Stop, or pausing notifications? One per stop of speech under way. |
 | `voice_out_model_download` | main | `outcome` [done, failed, cancelled], `source` [setup, settings, prompt] (the one voice setup offer, Settings › Orchestrator, or a reply that could not be spoken) | Do downloads of the Kokoro voice model finish, fail or get cancelled, and where did they start? One per download. |
 
+### Vault (`events/vault.ts`)
+
+[The Vault](vault.md) ([ADR 0068](../../adr/0068-the-vault.md)). Never a passphrase, a code, an entry, a name or how often a try was wrong.
+
+| Event | From | Properties | Product question |
+| --- | --- | --- | --- |
+| `vault_created` | main | none | Do people make a Vault? One per Vault made. |
+| `vault_unlocked` | main | `how` [passphrase, code] (`code`: the recovery code, with a new passphrase) | Do people who have a Vault go on using it, and how often do they need the recovery code because the passphrase is forgotten? One each time a locked Vault opens; not for the one just made, nor for a passphrase checked while it is open. |
+
 ### Which version each user runs
 
 The app version reaches Umami three ways, so it can be read from whichever view fits the question:
@@ -474,7 +483,7 @@ the tiles with the agent count).
    section, create `events/<section>.ts` exporting `<SECTION>_EVENTS = { ... } as const`, then add it to
    `TELEMETRY_EVENT_SECTIONS` and spread it into `TELEMETRY_EVENTS` in `telemetry/catalogue.ts`.
 2. Emit it: in main from the observer section it belongs to, `main/telemetry/observers/<section>.ts`
-   (`agents`, `source-control`, `files`, `projects`, `artifacts`, `settings`, `agent-events`; named like
+   (`agents`, `source-control`, `files`, `projects`, `artifacts`, `settings`, `vault`, `agent-events`; named like
    the catalogue's sections), or `telemetry.track(...)`; in the renderer only for `from: 'renderer'`
    events, over `telemetry.track`. Each section exports maps from IPC command name (`commands`, `failures`)
    or emitted event name (`emitted`) to a handler that gets a small context: `emit`, `error`, `now`, the

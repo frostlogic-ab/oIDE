@@ -46,3 +46,68 @@
 .action-widget .monaco-list-rows {
   min-width: 100%;
 }
+
+/*
+ * Find by touch: 16px text, or an iPhone zooms the page for the field. In a phone's window the widget is a bar over the
+ * whole width with buttons for a finger; Monaco itself would shrink it to a field without Next and Previous.
+ */
+@media (pointer: coarse) {
+  .monaco-editor .find-widget .monaco-inputbox > .ibwrapper > :is(.input, .mirror) {
+    font-size: 16px;
+  }
+}
+@media (pointer: coarse) and (width < 700px) {
+  .monaco-editor .find-widget.find-widget {
+    left: 0 !important;
+    right: 0 !important;
+    width: auto !important;
+    max-width: none !important;
+    height: auto !important;
+    margin-top: 0;
+    padding: 0;
+    border-radius: 0;
+  }
+  .monaco-editor .find-widget.find-widget > :is(.find-part, .replace-part) {
+    align-items: center;
+    margin: 0 0 0 40px;
+  }
+  .monaco-editor .find-widget.find-widget > .find-part {
+    margin-right: 48px;
+  }
+  .monaco-editor .find-widget.find-widget > .replace-part > .monaco-findInput {
+    flex: 1;
+    width: auto !important;
+  }
+  .monaco-editor .find-widget.find-widget .monaco-inputbox {
+    width: 100% !important;
+  }
+  .monaco-editor .find-widget.find-widget .monaco-inputbox > .ibwrapper > :is(.input, .mirror) {
+    padding-block: 8px;
+  }
+  .monaco-editor .find-widget.find-widget :is(.find-actions, .replace-actions) {
+    height: 44px;
+  }
+  .monaco-editor .find-widget.find-widget .button {
+    display: flex;
+    flex: none;
+    width: 44px;
+    height: 44px;
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+  }
+  .monaco-editor .find-widget.find-widget .button.toggle {
+    width: 40px;
+    height: 100%;
+  }
+  .monaco-editor .find-widget.find-widget .button.toggle.disabled,
+  /* Too small for a finger, and no room for more: Match case, Whole word, Regex, Preserve case. The Search panel has them. */
+  .monaco-editor .find-widget.find-widget .monaco-findInput > .controls,
+  .monaco-editor .find-widget.find-widget .codicon-find-selection {
+    display: none;
+  }
+  .monaco-editor .find-widget.find-widget > .button.codicon-widget-close {
+    top: 0;
+    right: 2px;
+  }
+}

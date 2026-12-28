@@ -90,6 +90,7 @@ import { CardBudgetService } from './card-budget.js';
 import type { TerminalService } from './terminals.js';
 import type { UpdaterService } from './updater.js';
 import { bundledChangelog, WhatsNewService } from './whats-new.js';
+import { VaultService } from './vault/vault.js';
 import { WorktreePool } from './worktree-pool.js';
 import { OrphanSweep } from './orphan-sweep.js';
 import { WorktreePrewarmer } from './worktree-prewarm.js';
@@ -108,6 +109,8 @@ export interface Services {
   terminals: TerminalService;
   store: Store;
   secrets: SqliteSecretStore;
+  /** The Vault (ADR 0068): opened and locked by the person only. Off without `OIDE_VAULT_PREVIEW=1`. */
+  vault: VaultService;
   worktrees: WorktreeManager;
   /** Warm worktrees: finished builders' worktrees kept ready for the next ones. */
   pool: WorktreePool;
@@ -662,6 +665,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     notices.push({ level: 'warning', message: 'Secure storage (the OS keychain) is not available, so oIDE will not save API keys or tokens. Custom model keys and MCP secrets cannot be stored until it is.' });
   }
   settings.onChange((s) => ctx.emit('settings.changed', s));
+  // Off until its security review has passed, so that nobody puts a real key in.
+  const vault = new VaultService({ store: store.vault, enabled: process.env.OIDE_VAULT_PREVIEW === '1', changed: (status) => void ctx.emit('vault.changed', status), log: ctx.log });
   // Do not disturb: while notifications are paused the orchestrator says nothing aloud (read at each line).
   const paused = () => notificationsPausedUntil(settings.get().agents.notifications) !== undefined;
 
@@ -3020,6 +3025,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     terminals: opts.terminals,
     store,
     secrets,
+    vault,
     worktrees,
     pool,
     artifacts,
@@ -3107,6 +3113,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     async dispose() {
       if (disposed) return;
       disposed = true;
+      vault.dispose();
       cleanupScheduler.stop();
       orphans.stop();
       // Trash folders not deleted yet are swept at the next start.

@@ -7,6 +7,7 @@ import { projects } from './projects.js';
 import { settings } from './settings.js';
 import { sourceControl } from './source-control.js';
 import type { CommandHandler, EmittedHandler, FailureHandler, ObserverSection } from './state.js';
+import { vault } from './vault.js';
 
 /**
  * Every observer section, named like the protocol catalogue's sections. A new event goes into the
@@ -21,6 +22,7 @@ export const OBSERVER_SECTIONS: readonly ObserverSection[] = [
   projects,
   artifacts,
   settings,
+  vault,
   agentEvents,
 ];
 
