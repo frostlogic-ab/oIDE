@@ -326,7 +326,7 @@ function ProjectPanel({
               aria-controls={bodyId}
               aria-labelledby={nameId}
               onClick={toggle}
-              className="max-w-full min-w-0 flex items-center gap-2 h-7 px-1 -mx-1 border-0 rounded-md bg-transparent text-left text-ink hover:bg-raised"
+              className="max-w-full min-w-0 flex items-center gap-2 h-7 touch:min-h-11 px-1 -mx-1 border-0 rounded-md bg-transparent text-left text-ink hover:bg-raised"
             >
               <Icon
                 name={expanded ? 'chevron-down' : 'chevron-right'}
@@ -344,7 +344,7 @@ function ProjectPanel({
           {(chips.length > 0 || dirty) && (
             <ul
               aria-label={`Summary of ${p.name}`}
-              className="m-0 p-0 list-none flex items-center gap-1.5 flex-wrap"
+              className="m-0 p-0 list-none flex items-center gap-1.5 touch:gap-y-[22px] touch:py-[5px] flex-wrap"
             >
               {dirty && (
                 <li>
@@ -360,6 +360,8 @@ function ProjectPanel({
                     onClick={() => reveal(c.target)}
                     className={cn(
                       chipCls,
+                      // 22px to look at, 44px for a finger; the list leaves that room between its lines.
+                      'touch:relative touch:after:absolute touch:after:inset-x-0 touch:after:-inset-y-[11px]',
                       c.warn
                         ? 'border-warn-line bg-warn-bg-2 text-warn'
                         : 'border-line-3 bg-panel text-ink-2 hover:text-ink hover:border-line-hover',
@@ -372,7 +374,7 @@ function ProjectPanel({
               ))}
             </ul>
           )}
-          <label className="flex items-center gap-2 cursor-pointer text-[12.5px] text-ink-2">
+          <label className="flex items-center gap-2 touch:min-h-11 cursor-pointer text-[12.5px] text-ink-2">
             <input
               type="checkbox"
               className="accent-accent"

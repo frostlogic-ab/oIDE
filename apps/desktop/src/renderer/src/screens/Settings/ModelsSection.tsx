@@ -19,12 +19,12 @@ import { ipcErrorMessage, oide } from '../../lib/bridge';
 import { useCli } from '../../stores/cli';
 import { toast } from '../../stores/ui';
 import { CustomModelForm, PROVIDER_LABEL } from './CustomModelForm';
-import { H1, Pills, Rd, Row, Sec, inp, outlineBtn, savePatch } from './ui';
+import { H1, Pills, Rd, Row, Sec, fullOnPhone, inp, outlineBtn, savePatch } from './ui';
 
 const FAMILY_LABEL: Record<string, string> = { haiku: 'Haiku', sonnet: 'Sonnet', opus: 'Opus', fable: 'Fable' };
 const EFFORT_LABEL: Record<Effort, string> = { low: 'low', medium: 'medium', high: 'high', xhigh: 'x-high', max: 'max' };
 /** Canvas: 32px, 12px, chrome-free card field. Not `inp` (34px / 13px). */
-const EFFORT_SELECT = 'h-8 px-2 rounded-md border border-line-3 bg-card text-ink text-[12px] outline-none focus:border-accent box-border';
+const EFFORT_SELECT = 'h-8 touch:min-h-11 phone:w-full px-2 rounded-md border border-line-3 bg-card text-ink text-[12px] outline-none focus:border-accent box-border';
 const EFFORTS: Array<{ value: Effort; label: string }> = [
   { value: 'low', label: 'Effort: Low' },
   { value: 'medium', label: 'Effort: Medium' },
@@ -170,9 +170,9 @@ export function ModelsSection({ settings, builtIns, embedded = false }: { settin
       />
 
       {preset && (
-        <div role="tabpanel" id={`preset-panel-${preset.id}`} aria-labelledby={`preset-tab-${preset.id}`} className="flex flex-col gap-3.5 mt-3 p-4 rounded-xl border border-line-2 bg-panel">
+        <div role="tabpanel" id={`preset-panel-${preset.id}`} aria-labelledby={`preset-tab-${preset.id}`} className="flex flex-col gap-3.5 mt-3 p-4 phone:p-3 rounded-xl border border-line-2 bg-panel">
           <div className="flex items-center gap-2.5 flex-wrap">
-            <span className="flex-1 text-[12.5px] text-ink-3">{summary}</span>
+            <span className="flex-1 phone:basis-full text-[12.5px] text-ink-3">{summary}</span>
             {builtIns?.some((b) => b.id === preset.id) && (
               <button
                 type="button"
@@ -181,7 +181,7 @@ export function ModelsSection({ settings, builtIns, embedded = false }: { settin
                   const b = builtIns.find((x) => x.id === preset.id);
                   if (b) savePreset({ ...preset, strategy: structuredClone(b.strategy) });
                 }}
-                className="h-7 px-2.5 rounded-sm border border-line-3 bg-transparent text-ink-2 text-[12px] hover:bg-raised disabled:opacity-50"
+                className="h-7 touch:min-h-11 px-2.5 rounded-sm border border-line-3 bg-transparent text-ink-2 text-[12px] hover:bg-raised disabled:opacity-50"
               >
                 Reset to default
               </button>
@@ -191,7 +191,7 @@ export function ModelsSection({ settings, builtIns, embedded = false }: { settin
             <span id="pstrat" className="text-[12px] font-semibold text-ink-2">
               How agents pick models
             </span>
-            <div role="radiogroup" aria-labelledby="pstrat" className="grid grid-cols-3 gap-2">
+            <div role="radiogroup" aria-labelledby="pstrat" className="grid grid-cols-3 phone:grid-cols-1 gap-2">
               {STRATEGIES.map((s) => {
                 const on = preset.strategy.kind === s.kind;
                 return (
@@ -213,11 +213,11 @@ export function ModelsSection({ settings, builtIns, embedded = false }: { settin
               })}
             </div>
           </div>
-          {/* One grid: the pill groups share a column so the effort selects line up (as on Spawn). */}
-          <div className="grid grid-cols-[170px_max-content_max-content] items-center gap-x-2.5 gap-y-2">
+          {/* One grid: the pill groups share a column so the effort selects line up (as on Spawn). On a phone each agent's name, model and effort stand below each other. */}
+          <div className="grid grid-cols-[170px_max-content_max-content] phone:grid-cols-1 items-center gap-x-2.5 gap-y-2 phone:gap-y-4">
             {slotsOf(preset.strategy).map(({ key, label, slot }) => (
-              <div key={key} role="group" aria-label={label} className="grid grid-cols-subgrid col-span-3 items-center justify-items-start">
-                <span className="text-[12.5px] text-ink-2">{label}</span>
+              <div key={key} role="group" aria-label={label} className="grid grid-cols-subgrid phone:grid-cols-1 col-span-3 phone:col-span-1 items-center justify-items-start phone:gap-y-1.5">
+                <span className="text-[12.5px] phone:font-semibold text-ink-2">{label}</span>
                 <Pills label={`${label} model`} options={key === 'lead' ? modelOptions : familyOptions} value={slot.model.toLowerCase().startsWith(CUSTOM_PREFIX) ? slot.model : slot.model.toLowerCase()} onChange={(m) => setSlot(key, { model: m })} />
                 <select aria-label={`${label} effort`} className={EFFORT_SELECT} value={slot.effort ?? 'medium'} onChange={(e) => setSlot(key, { effort: e.target.value as Effort })}>
                   {EFFORTS.map((o) => (
@@ -247,7 +247,7 @@ export function ModelsSection({ settings, builtIns, embedded = false }: { settin
               <select
                 aria-label={`${FAMILY_LABEL[fam]} version`}
                 aria-describedby={titleId}
-                className={cn(inp, 'w-[220px]')}
+                className={cn(inp, 'w-[220px]', fullOnPhone)}
                 value={v}
                 onChange={(e) => void savePatch({ models: { versions: { [fam]: e.target.value } } })}
               >
@@ -365,18 +365,18 @@ function YourModels({ customs, presets }: { customs: CustomModel[]; presets: Foc
                   {status.text}
                 </span>
                 {m.hasKey && <span className="text-[12px] text-ink-3">Key stored</span>}
-                <div className="flex-1" />
-                <button type="button" className="h-7 px-2.5 rounded-sm border border-line-3 bg-transparent text-ink text-[12px] hover:bg-raised" onClick={() => void test(m.id)}>
+                <div className="flex-1 phone:hidden" />
+                <button type="button" className="h-7 touch:min-h-11 px-2.5 rounded-sm border border-line-3 bg-transparent text-ink text-[12px] hover:bg-raised" onClick={() => void test(m.id)}>
                   Test connection
                 </button>
-                <button type="button" className="h-7 px-2.5 rounded-sm border-0 bg-transparent text-ink-3 text-[12px] hover:text-ink" onClick={() => setForm({ open: true, editing: m })} aria-label={`Edit ${m.name}`}>
+                <button type="button" className="h-7 touch:min-h-11 px-2.5 rounded-sm border-0 bg-transparent text-ink-3 text-[12px] hover:text-ink" onClick={() => setForm({ open: true, editing: m })} aria-label={`Edit ${m.name}`}>
                   Edit
                 </button>
-                <button type="button" className="h-7 px-2.5 rounded-sm border-0 bg-transparent text-ink-3 text-[12px] hover:text-ink" onClick={() => setConfirmRemove(m)} aria-label={`Remove ${m.name}`}>
+                <button type="button" className="h-7 touch:min-h-11 px-2.5 rounded-sm border-0 bg-transparent text-ink-3 text-[12px] hover:text-ink" onClick={() => setConfirmRemove(m)} aria-label={`Remove ${m.name}`}>
                   Remove
                 </button>
               </div>
-              <div className="font-mono text-[11.5px] leading-[1.7] text-ink-3 px-2.5 py-2 rounded-md bg-chrome">
+              <div className="font-mono text-[11.5px] leading-[1.7] text-ink-3 px-2.5 py-2 rounded-md bg-chrome phone:wrap-anywhere">
                 {envLines(m).map(([k, v]) => (
                   <div key={k}>
                     {k}=<span className="text-ink-2">{v}</span>

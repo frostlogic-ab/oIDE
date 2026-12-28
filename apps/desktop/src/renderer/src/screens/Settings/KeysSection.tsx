@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Button, Dialog, Kbd } from '@oide/ui';
 import { DEFAULT_BINDINGS, comboLabel, keymap, type Keymap } from '../../lib/keymap';
 import { actionLabel as labelOf } from '../../lib/shortcuts';
+import { useTouch } from '../../lib/phone';
 import { useKeymapVersion } from '../../lib/useKeymap';
 import { ComboRecorder } from './ComboRecorder';
 import { H1, Rd, Row, Sec, outlineBtn } from './ui';
@@ -14,6 +15,7 @@ import { H1, Rd, Row, Sec, outlineBtn } from './ui';
 export function KeysSection({ km = keymap }: { km?: Keymap }) {
   useKeymapVersion(km);
   const mac = km.mac;
+  const touch = useTouch();
   const bindings = km.getBindings();
   const actions = Object.keys({ ...DEFAULT_BINDINGS, ...bindings });
   const [recording, setRecording] = useState<{ action: string; combo?: string } | null>(null);
@@ -31,7 +33,8 @@ export function KeysSection({ km = keymap }: { km?: Keymap }) {
     }
     const action = returnFocusTo.current;
     returnFocusTo.current = null;
-    if (action) changeButtons.current.get(action)?.focus();
+    // Left by a tap on another control, that one keeps the focus.
+    if (action && (document.activeElement ?? document.body) === document.body) changeButtons.current.get(action)?.focus({ preventScroll: true });
   }, [recording]);
 
   return (
@@ -39,6 +42,7 @@ export function KeysSection({ km = keymap }: { km?: Keymap }) {
       <H1>Keyboard shortcuts</H1>
       <Rd>
         Shortcuts work in the oIDE window only, never system-wide. Single keys are ignored while you type in a field. Choose Change, then press the new keys.
+        {touch && ' That needs a hardware keyboard; Reset works without one.'}
       </Rd>
       <Sec>Shortcuts</Sec>
       {actions.map((action) => {

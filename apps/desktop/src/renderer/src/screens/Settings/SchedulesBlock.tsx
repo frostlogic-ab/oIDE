@@ -102,10 +102,10 @@ function ScheduleRow({ s, onEdit, onDelete }: { s: ScheduleView; onEdit: () => v
     <li className="rounded-lg border border-line-2 bg-card px-3.5 py-3 flex flex-col gap-1.5">
       <div className="flex items-center gap-3 min-w-0">
         <div className="flex flex-col min-w-0 flex-1">
-          <span className="text-[13px] text-ink truncate" title={s.spec.goal.slice(0, 500)}>
+          <span className="text-[13px] text-ink truncate phone:whitespace-normal phone:wrap-anywhere" title={s.spec.goal.slice(0, 500)}>
             {label}
           </span>
-          <span className="text-[12px] text-ink-3 truncate">
+          <span className="text-[12px] text-ink-3 truncate phone:whitespace-normal phone:wrap-anywhere">
             <span className="font-mono">{project?.name ?? 'Project not open'}</span> · {describeRule(s.rule)}
           </span>
         </div>

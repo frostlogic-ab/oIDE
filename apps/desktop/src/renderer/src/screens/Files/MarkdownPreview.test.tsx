@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useUi } from '../../stores/ui';
 import { renderMarkdown } from '../../lib/markdown';
+import { showsPreview } from './markdownLinks';
 import { MarkdownPreview } from './MarkdownPreview';
 
 const invokeOr = vi.fn((..._args: unknown[]) => Promise.resolve({ ok: true }));
@@ -79,5 +80,12 @@ describe('MarkdownPreview: an external link main refuses', () => {
     expect(toast.message).toMatch(/^Could not open /);
     expect(toast.message).toContain('https://example.com');
     expect(toast.message).toContain('That host is not allowed');
+  });
+});
+
+describe('the page beside its source', () => {
+  it('shows with Edit in a wide window; a phone shows Edit or Preview, not both', () => {
+    expect([showsPreview('preview', false), showsPreview('edit', false), showsPreview(undefined, false)]).toEqual([true, true, false]);
+    expect([showsPreview('preview', true), showsPreview('edit', true), showsPreview(undefined, true)]).toEqual([true, false, false]);
   });
 });

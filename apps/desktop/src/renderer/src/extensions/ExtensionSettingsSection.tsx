@@ -11,7 +11,7 @@ import { invokeOr, ipcErrorMessage, oide } from '../lib/bridge';
 import { extensionSettingsId, navigate } from '../stores/router';
 import { useSettings } from '../stores/settings';
 import { toast } from '../stores/ui';
-import { H1, Rd, Row, Sec, inp, inpSm, outlineBtn, savePatch } from '../screens/Settings/ui';
+import { H1, Rd, Row, Sec, fullOnPhone, inp, inpSm, outlineBtn, savePatch } from '../screens/Settings/ui';
 import { isOnSomewhere } from './model';
 import { ExtensionStatusLines } from './ExtensionStatusView';
 import { useExtensionStatuses } from './statuses';
@@ -75,7 +75,7 @@ function MarketplaceIndexRow() {
             type="url"
             aria-labelledby={titleId}
             aria-describedby={descId}
-            className={cn(inpSm, 'w-[320px]')}
+            className={cn(inpSm, 'w-[320px]', fullOnPhone)}
             placeholder="Built-in list only"
             spellCheck={false}
             value={draft}
@@ -175,7 +175,7 @@ function FieldControl({
 
   if (field.type === 'boolean' && !field.secret) {
     return (
-      <label className="flex items-center gap-2 cursor-pointer">
+      <label className="flex items-center gap-2 touch:min-h-11 cursor-pointer">
         <input
           type="checkbox"
           className="accent-accent"
@@ -208,7 +208,7 @@ function FieldControl({
           aria-labelledby={labelledBy}
           aria-describedby={describedBy}
           placeholder={field.hasValue ? 'Replace value' : 'Enter value'}
-          className={`${inp} w-[220px]`}
+          className={`${inp} w-[220px] ${fullOnPhone}`}
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={(e) => {
@@ -266,7 +266,7 @@ function FieldControl({
       spellCheck={false}
       aria-labelledby={labelledBy}
       aria-describedby={describedBy}
-      className={`${inp} w-[280px] font-mono text-[12.5px]`}
+      className={`${inp} w-[280px] ${fullOnPhone} font-mono text-[12.5px]`}
       value={draft}
       onChange={(e) => setDraft(e.target.value)}
       onBlur={commit}

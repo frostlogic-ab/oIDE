@@ -67,7 +67,7 @@ export function LspStatusControl({
           title={`${problemSummary(counts)}. Go to the next problem (F8)`}
           aria-label={`${problemSummary(counts)}. Go to the next problem`}
           aria-keyshortcuts="F8"
-          className="inline-flex items-center gap-1.5 h-6 px-1.5 rounded-sm border-0 bg-transparent text-[11.5px] text-ink-3 cursor-pointer hover:bg-raised hover:text-ink"
+          className="inline-flex items-center gap-1.5 h-6 touch:h-11 px-1.5 rounded-sm border-0 bg-transparent text-[11.5px] text-ink-3 cursor-pointer hover:bg-raised hover:text-ink"
         >
           <span className="inline-flex items-center gap-0.5" style={{ color: counts.errors ? C.bad : undefined }}>
             <Icon name="alert-circle" size={12} />
@@ -91,7 +91,7 @@ export function LspStatusControl({
             const r = e.currentTarget.getBoundingClientRect();
             setMenu({ x: r.left, y: r.bottom + 2 });
           }}
-          className="inline-flex items-center gap-1.5 h-6 max-w-[220px] px-1.5 rounded-sm border-0 bg-transparent text-[11.5px] text-ink-3 cursor-pointer hover:bg-raised hover:text-ink disabled:cursor-default disabled:hover:bg-transparent"
+          className="inline-flex items-center gap-1.5 h-6 touch:h-11 max-w-[220px] px-1.5 rounded-sm border-0 bg-transparent text-[11.5px] text-ink-3 cursor-pointer hover:bg-raised hover:text-ink disabled:cursor-default disabled:hover:bg-transparent"
         >
           <span aria-hidden="true" className={`w-[7px] h-[7px] rounded-full shrink-0 ${status.state === 'starting' ? 'animate-pulse' : ''}`} style={{ background: DOT[status.state] }} />
           <span className="truncate">{text.label}</span>

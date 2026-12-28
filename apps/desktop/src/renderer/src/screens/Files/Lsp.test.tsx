@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { LspDiagnostic } from '@oide/protocol';
 import { useRouter } from '../../stores/router';
 import { useScope } from '../../stores/scope';
@@ -18,11 +18,16 @@ import { useSearch } from './searchStore';
 import type { EditorPaneProps } from './EditorPane';
 
 vi.mock('./EditorPane', () => ({
-  default: ({ active, reveal }: EditorPaneProps) => (
-    <div data-testid="editor">
-      {active.path}
-      {reveal ? ` at ${reveal.line}:${reveal.column ?? 0}` : ''}
-    </div>
+  default: ({ active, reveal, onStatus }: EditorPaneProps) => (
+    <>
+      <div data-testid="editor">
+        {active.path}
+        {reveal ? ` at ${reveal.line}:${reveal.column ?? 0}` : ''}
+      </div>
+      <button type="button" onClick={() => onStatus({ line: 1, column: 1, language: 'JSON', dirty: false, saving: false, readOnly: false })}>
+        Report status
+      </button>
+    </>
   ),
 }));
 
@@ -105,6 +110,23 @@ describe('Files tree problem decorations', () => {
     expect(items.map((b) => b.textContent)).toEqual(['Error: Broken linkLn 4', 'Warning: Long lineLn 8']);
     fireEvent.click(items[1]!);
     await waitFor(() => expect(screen.getByTestId('editor').textContent).toBe('README.md at 8:2'));
+  });
+
+  it('on a phone the server, the counts and the place in the file are in the File activity sheet', async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} }));
+    onTestFinished(() => void vi.unstubAllGlobals());
+    const tree = await setup();
+    fireEvent.click(await within(tree).findByRole('treeitem', { name: /^package\.json/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Report status' }));
+    act(() => useLsp.getState().setProblems(ROOT, 'package.json', [diag(3, 1, 'Broken link')]));
+    const next = { name: /Go to the next problem/ };
+    expect(within(await screen.findByLabelText('File status')).queryByRole('button', next)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /^File activity, 1 problem/ }));
+    const sheet = await screen.findByRole('dialog', { name: 'File activity' });
+    expect(within(sheet).getByText(/^Ln 1, Col 1/)).toBeTruthy();
+    // It closes the sheet: the problem is in the editor under it.
+    fireEvent.click(within(sheet).getByRole('button', next));
+    expect(screen.queryByRole('dialog', { name: 'File activity' })).toBeNull();
   });
 
   it('Fix with an agent: a row, or the header for all, opens Spawn with a goal to fix them', async () => {

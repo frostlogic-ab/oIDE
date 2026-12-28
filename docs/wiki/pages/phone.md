@@ -125,7 +125,7 @@ When every panel is what people come for, and all of them do not fit in one colu
 and its agent). `ResizableAside` takes `part={{ shown }}` for that: on a phone it
 fills the nearest positioned box while shown and is `hidden` otherwise, always mounted, without a handle; elsewhere it is the panel
 it always was. Hide `<main>` with `visibility: hidden`, not `hidden`: it keeps its scroll place.
-With Monaco in it, also `opacity: 0` and `inert`: its minimap sets its own visibility ([Files](screen-files.md#on-a-phone)).
+With Monaco in it, also `opacity: 0` and `inert`: parts of it set their own visibility ([Files](screen-files.md#on-a-phone)).
 
 **Back closes what is open.** The router keeps its routes in memory, so the browser's Back leaves oIDE. `useBackStep(open, close)`
 (`lib/backStep.ts`) gives whatever is open an entry of its own in the browser's history: Back, or Android's back gesture, calls
@@ -196,7 +196,8 @@ toasts and the banner.
 `phone-board.spec.ts` covers [a kanban board](kanban-boards.md#on-a-phone).
 `phone-orchestrator.spec.ts` covers [the orchestrator](orchestrator.md#on-a-phone): its panel, countdown, driving banner and voice lines.
 `phone-settings.spec.ts` covers [Settings](screen-settings.md#on-a-phone).
-`phone-files.spec.ts` covers the tree, search, tabs and activity of [Files](screen-files.md#on-a-phone).
+`phone-files.spec.ts` covers the tree, search, tabs and activity of [Files](screen-files.md#on-a-phone), `phone-files-editor.spec.ts`
+[an open file](screen-files.md#an-open-file-on-a-phone).
 `phone-autopilot.spec.ts` covers [Autopilot](screen-autopilot.md#on-a-phone).
 `phone-dialogs.spec.ts` covers [New project](new-project.md#on-a-phone), [web mode's picker and questions](web-mode.md#dialogs-on-a-phone),
 Research, What's new, the shortcuts and the [teaching tips](design-system.md#teaching-tips).

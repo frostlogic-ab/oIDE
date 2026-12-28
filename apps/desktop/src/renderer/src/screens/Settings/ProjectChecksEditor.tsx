@@ -6,7 +6,7 @@ import { trackChecksSuggestion } from '../../lib/telemetry';
 import { toast } from '../../stores/ui';
 import { EXAMPLE_CHECK, checkIdFromName, rerunFilesErrors, slowCheckHint, suggestChecks } from '../Review/checks';
 import { ChecksAcceptBanner, type useProjectChecks } from '../Review/ProjectChecks';
-import { GroupHeading, Rd, inpSm, inpInvalid, outlineBtn } from './ui';
+import { GroupHeading, Rd, fullOnPhone, inpSm, inpInvalid, outlineBtn, primaryBtn } from './ui';
 
 /** What `useProjectChecks` returns: the panel reads it (for its "3 checks" chip) and hands it down. */
 export type ProjectChecksState = ReturnType<typeof useProjectChecks>;
@@ -234,7 +234,7 @@ export function ProjectChecksEditor({ project, checks, onDirtyChange }: { projec
                     aria-invalid={e.name ? true : undefined}
                     placeholder="Name (Tests)"
                     maxLength={L.maxName}
-                    className={cn(inpSm, 'w-[160px]', e.name && dirty && inpInvalid)}
+                    className={cn(inpSm, 'w-[160px]', fullOnPhone, e.name && dirty && inpInvalid)}
                     value={d.name}
                     onChange={(ev) => update(d.key, { name: ev.target.value })}
                   />
@@ -244,7 +244,7 @@ export function ProjectChecksEditor({ project, checks, onDirtyChange }: { projec
                     placeholder="pnpm test"
                     spellCheck={false}
                     maxLength={L.maxCommand}
-                    className={cn(inpSm, 'flex-1 min-w-[200px] font-mono', e.command && dirty && inpInvalid)}
+                    className={cn(inpSm, 'flex-1 min-w-[200px] phone:basis-full font-mono', e.command && dirty && inpInvalid)}
                     value={d.command}
                     onChange={(ev) => update(d.key, { command: ev.target.value.replace(/[\r\n]+/g, ' ') })}
                   />
@@ -262,7 +262,7 @@ export function ProjectChecksEditor({ project, checks, onDirtyChange }: { projec
                     />
                     <span className="text-[12px] text-ink-3">s</span>
                   </span>
-                  <span className="flex items-center gap-1">
+                  <span className="flex items-center gap-1 phone:ml-auto">
                     <IconBtn icon="arrow-up" label={`Move ${label} up`} disabled={i === 0} onClick={() => move(i, -1)} />
                     <IconBtn icon="arrow-down" label={`Move ${label} down`} disabled={i === drafts.length - 1} onClick={() => move(i, 1)} />
                     <IconBtn icon="trash" label={`Remove ${label}`} onClick={() => setDrafts((ds) => ds.filter((x) => x.key !== d.key))} />
@@ -270,29 +270,29 @@ export function ProjectChecksEditor({ project, checks, onDirtyChange }: { projec
                 </div>
                 {dirty && (e.name || e.command || e.timeout) && <span className="text-[12px] text-bad">{[e.name, e.command, e.timeout && `Timeout: ${e.timeout}`].filter(Boolean).join(' · ')}</span>}
                 {slow && <span className="text-[12px] text-warn">{slow}.</span>}
-                <div className="flex items-center gap-1.5 min-w-0">
+                <div className="flex items-center gap-1.5 min-w-0 phone:flex-wrap">
                   <button
                     type="button"
                     aria-expanded={open}
                     aria-controls={rerunId}
                     aria-label={`Rerun only the failing test files of ${label}`}
                     onClick={() => toggleRerun(openKey(d))}
-                    className="inline-flex items-center gap-1 h-[24px] px-1 -ml-1 rounded-[6px] bg-transparent border-0 text-[12px] text-ink-2 hover:text-ink hover:bg-raised"
+                    className="inline-flex items-center gap-1 h-[24px] touch:min-h-11 px-1 -ml-1 rounded-[6px] bg-transparent border-0 text-[12px] text-ink-2 hover:text-ink hover:bg-raised"
                   >
                     <Icon name="chevron-right" size={12} className={cn('transition-transform', open && 'rotate-90')} />
                     Rerun only the failing test files
                   </button>
-                  {!open && <span className="font-mono text-[11.5px] text-ink-4 truncate">{hasRerun(d) ? d.rerunCommand : 'not set'}</span>}
+                  {!open && <span className="font-mono text-[11.5px] text-ink-4 truncate phone:whitespace-normal phone:break-all">{hasRerun(d) ? d.rerunCommand : 'not set'}</span>}
                 </div>
                 {!open && rerunError && <span className="text-[12px] text-bad">{rerunError}</span>}
                 {open && (
-                  <div id={rerunId} className="flex flex-col gap-1.5 pl-4">
+                  <div id={rerunId} className="flex flex-col gap-1.5 pl-4 phone:pl-0">
                     <Rd>
                       When a test fails, oIDE reruns only the failing test files, one at a time, with this command instead of the whole check. The check's own command writes the report (Vitest JSON
                       or JUnit XML). Clear both to remove it.
                     </Rd>
-                    <label className="flex items-center gap-2 text-[12px] text-ink-3">
-                      <span className="w-[96px] shrink-0">Rerun command</span>
+                    <label className="flex items-center gap-2 phone:flex-wrap phone:gap-y-1 text-[12px] text-ink-3">
+                      <span className="w-[96px] phone:w-full shrink-0">Rerun command</span>
                       <input
                         aria-label={`Rerun command of ${label}`}
                         aria-invalid={e.rerunCommand ? true : undefined}
@@ -300,20 +300,20 @@ export function ProjectChecksEditor({ project, checks, onDirtyChange }: { projec
                         placeholder="pnpm vitest run {files}"
                         spellCheck={false}
                         maxLength={L.maxCommand}
-                        className={cn(inpSm, 'flex-1 min-w-[200px] font-mono', e.rerunCommand && dirty && inpInvalid)}
+                        className={cn(inpSm, 'flex-1 min-w-[200px] phone:basis-full font-mono', e.rerunCommand && dirty && inpInvalid)}
                         value={d.rerunCommand}
                         onChange={(ev) => update(d.key, { rerunCommand: ev.target.value.replace(/[\r\n]+/g, ' ') })}
                       />
                     </label>
-                    <label className="flex items-center gap-2 text-[12px] text-ink-3">
-                      <span className="w-[96px] shrink-0">Report file</span>
+                    <label className="flex items-center gap-2 phone:flex-wrap phone:gap-y-1 text-[12px] text-ink-3">
+                      <span className="w-[96px] phone:w-full shrink-0">Report file</span>
                       <input
                         aria-label={`Report file of ${label}`}
                         aria-invalid={e.rerunReport ? true : undefined}
                         aria-describedby={rerunError ? rerunErrorId : undefined}
                         placeholder="test-report.json"
                         spellCheck={false}
-                        className={cn(inpSm, 'flex-1 min-w-[200px] font-mono', e.rerunReport && dirty && inpInvalid)}
+                        className={cn(inpSm, 'flex-1 min-w-[200px] phone:basis-full font-mono', e.rerunReport && dirty && inpInvalid)}
                         value={d.rerunReport}
                         onChange={(ev) => update(d.key, { rerunReport: ev.target.value.replace(/[\r\n]+/g, '') })}
                       />
@@ -365,7 +365,7 @@ export function ProjectChecksEditor({ project, checks, onDirtyChange }: { projec
         </button>
         <button
           type="button"
-          className="inline-flex items-center justify-center h-[30px] px-3 rounded-[7px] border border-transparent bg-accent text-on-accent font-semibold text-[12.5px] hover:brightness-110 disabled:opacity-50"
+          className={primaryBtn}
           disabled={!dirty || invalid || busy}
           onClick={() => void save()}
         >
@@ -416,7 +416,7 @@ function IconBtn({ icon, label, disabled, onClick }: { icon: 'arrow-up' | 'arrow
       title={label}
       disabled={disabled}
       onClick={onClick}
-      className="w-[30px] h-[30px] inline-flex items-center justify-center rounded-[7px] border border-line-3 bg-transparent text-ink-2 hover:bg-raised hover:text-ink disabled:opacity-40"
+      className="w-[30px] h-[30px] touch:w-11 touch:h-11 inline-flex items-center justify-center rounded-[7px] border border-line-3 bg-transparent text-ink-2 hover:bg-raised hover:text-ink disabled:opacity-40"
     >
       <Icon name={icon} size={14} />
     </button>

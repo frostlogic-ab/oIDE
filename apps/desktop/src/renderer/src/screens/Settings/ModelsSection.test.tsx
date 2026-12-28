@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { CliInfo } from '@oide/protocol';
 import { useCli } from '../../stores/cli';
@@ -84,5 +84,31 @@ describe('Settings › Claude Code › Models › Model versions', () => {
     render(<Page />);
     expect(screen.getByText(/"Latest" passes the family name to the Claude Code CLI, which picks the model\..*The versions listed are the ones this oIDE release knows\./)).toBeTruthy();
     expect(screen.queryByText(/list comes from the CLI/)).toBeNull();
+  });
+});
+
+describe('Settings › Claude Code › Models › Presets', () => {
+  /** The agents of the preset shown, each a group with its name, its model and its effort. */
+  const agents = () => within(screen.getByRole('tabpanel')).getAllByRole('group');
+
+  it('on a phone the ways to pick models and each agent stand below each other, at full width', () => {
+    render(<Page />);
+    fireEvent.click(screen.getByRole('radio', { name: /^Routed by orchestrator/ }));
+    const ways = screen.getByRole('radiogroup', { name: 'How agents pick models' });
+    for (const grid of [ways, agents()[0]!.parentElement!, ...agents()]) expect(grid.classList.contains('phone:grid-cols-1')).toBe(true);
+    for (const agent of agents()) expect(within(agent).getByRole('combobox').classList.contains('phone:w-full')).toBe(true);
+  });
+
+  it('saves the model and the effort of one agent and keeps the others', async () => {
+    render(<Page />);
+    fireEvent.click(screen.getByRole('tab', { name: /^Balanced/ }));
+    await act(async () => fireEvent.click(screen.getByRole('radio', { name: /^Separate subagent model/ })));
+    await waitFor(() => expect(agents().map((a) => a.getAttribute('aria-label'))).toEqual(['Orchestrator', 'Subagents']));
+    const saved = () => useSettings.getState().settings!.models.presets.find((p) => p.name === 'Balanced')!.strategy;
+    await act(async () => fireEvent.click(within(screen.getByRole('radiogroup', { name: 'Subagents model' })).getByRole('radio', { name: 'Haiku' })));
+    await waitFor(() => expect(saved()).toMatchObject({ subagents: { model: 'haiku' } }));
+    await act(async () => fireEvent.change(combo('Subagents effort'), { target: { value: 'low' } }));
+    await waitFor(() => expect(saved()).toMatchObject({ kind: 'subagent-model', subagents: { model: 'haiku', effort: 'low' } }));
+    expect(saved().lead).toEqual({ model: 'opus', effort: 'high' });
   });
 });

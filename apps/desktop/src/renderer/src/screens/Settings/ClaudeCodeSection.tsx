@@ -8,7 +8,7 @@ import { toast } from '../../stores/ui';
 import { AccountsList } from './AccountsList';
 import { CliInstallHelp } from './CliInstallHelp';
 import { ModelsSection } from './ModelsSection';
-import { H1, Rd, Row, Sec, describedBy, inp, inpSm, outlineBtn, savePatch } from './ui';
+import { H1, Rd, Row, Sec, describedBy, fullOnPhone, inp, inpSm, outlineBtn, savePatch } from './ui';
 
 export const MODE_OPTIONS: Array<{ value: PermissionMode; label: string }> = [
   { value: 'auto', label: 'Auto: approves safe actions, pauses on risky ones' },
@@ -103,7 +103,7 @@ function ClaudeCliTab({ settings, goModels }: { settings: Settings; goModels: ()
           </span>
         </div>
         {health === 'sign-in' && (
-          <button type="button" onClick={signIn} className="h-[30px] px-3 rounded-[7px] border-0 bg-accent text-on-accent font-semibold text-[12.5px]">
+          <button type="button" onClick={signIn} className="h-[30px] touch:min-h-11 px-3 rounded-[7px] border-0 bg-accent text-on-accent font-semibold text-[12.5px]">
             Sign in
           </button>
         )}
@@ -112,7 +112,7 @@ function ClaudeCliTab({ settings, goModels }: { settings: Settings; goModels: ()
           onClick={() => void check()}
           disabled={checking}
           className={cn(
-            'h-[30px] px-3 rounded-[7px] border bg-transparent text-[12.5px] disabled:opacity-50',
+            'h-[30px] touch:min-h-11 px-3 rounded-[7px] border bg-transparent text-[12.5px] disabled:opacity-50',
             tone === 'ok' ? 'border-ok-line text-[#C9E9DA]' : tone === 'warn' ? 'border-warn-line text-warn' : tone === 'idle' ? 'border-line-3 text-ink-2' : 'border-bad-line text-bad-bright',
           )}
         >
@@ -164,7 +164,7 @@ function ClaudeCliTab({ settings, goModels }: { settings: Settings; goModels: ()
         }
       >
         {({ titleId, descId }) => (
-          <label className="flex items-center gap-2 cursor-pointer">
+          <label className="flex items-center gap-2 touch:min-h-11 cursor-pointer">
             <input
               type="checkbox"
               className="accent-accent"
@@ -207,12 +207,12 @@ export function CliPathInput({ section, value, labelledBy, describedById }: { se
     }
   };
   return (
-    <span className="inline-flex items-center gap-2">
+    <span className={cn('inline-flex items-center gap-2', fullOnPhone)}>
       <input
         type="text"
         aria-labelledby={labelledBy}
         aria-describedby={describedById}
-        className={cn(inpSm, 'w-[200px]')}
+        className={cn(inpSm, 'w-[200px] phone:flex-1')}
         placeholder="auto-detect"
         value={draft}
         onChange={(e) => setDraft(e.target.value)}
@@ -239,7 +239,7 @@ export function ExtraFlagsInput({ section, value, labelledBy, describedById, pla
       type="text"
       aria-labelledby={labelledBy}
       aria-describedby={describedById}
-      className={cn(inpSm, 'w-[282px]')}
+      className={cn(inpSm, 'w-[282px]', fullOnPhone)}
       placeholder={placeholder}
       value={draft}
       onChange={(e) => setDraft(e.target.value)}

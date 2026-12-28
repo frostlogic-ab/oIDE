@@ -27,7 +27,7 @@ import {
   WorkingTimeSetting,
   useCliFound,
 } from './autopilotRows';
-import { H1, Rd, Row, Sec, inp, outlineBtn, savePatch } from './ui';
+import { H1, Rd, Row, Sec, fullOnPhone, inp, outlineBtn, savePatch } from './ui';
 import { SchedulesBlock } from './SchedulesBlock';
 
 // Moved to autopilotRows.tsx (shared with the Autopilot screen); kept here for the callers that import them from Settings.
@@ -94,7 +94,7 @@ export function AgentsSection({ settings }: { settings: Settings }) {
           <select
             aria-labelledby={titleId}
             aria-describedby={descId}
-            className={cn(inp, 'w-[260px]')}
+            className={cn(inp, 'w-[260px]', fullOnPhone)}
             value={a.worktreeLocation}
             onChange={(e) => void savePatch({ agents: { worktreeLocation: e.target.value } })}
           >
@@ -126,7 +126,7 @@ export function AgentsSection({ settings }: { settings: Settings }) {
         desc={`When you ask, an agent (an artifact or board agent too) can start new agents in its own project: each in its own worktree, queued behind Max running, never in Bypass or a mode looser than its own, at most ${AGENT_START_LIMITS.live} at a time. Agents it starts cannot start more.`}
       >
         {({ titleId, descId }) => (
-          <label className="flex gap-2 items-center cursor-pointer">
+          <label className="flex gap-2 items-center touch:min-h-11 cursor-pointer">
             <input
               type="checkbox"
               className="accent-accent"
@@ -251,7 +251,7 @@ export function AgentsSection({ settings }: { settings: Settings }) {
                 ['error', 'hits an error'],
               ] as const
             ).map(([key, label]) => (
-              <label key={key} className="flex gap-2 items-center cursor-pointer">
+              <label key={key} className="flex gap-2 items-center touch:min-h-11 cursor-pointer">
                 <input
                   type="checkbox"
                   className="accent-accent"
@@ -266,7 +266,7 @@ export function AgentsSection({ settings }: { settings: Settings }) {
       </Row>
       <Row title="App icon badge" desc="Show how many agents need you on the dock icon (macOS) or launcher (Linux); on Windows, flash the taskbar button when one starts to.">
         {({ titleId }) => (
-          <label className="flex gap-2 items-center cursor-pointer">
+          <label className="flex gap-2 items-center touch:min-h-11 cursor-pointer">
             <input
               type="checkbox"
               className="accent-accent"

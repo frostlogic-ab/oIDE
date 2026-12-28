@@ -22,7 +22,7 @@ import { useGit, useGitData } from '../SourceControl/gitStore';
 import { C, commitAuthor, shortBranch, timeAgo } from '../SourceControl/model';
 import { useChanges, useCheckoutChanges } from './changesStore';
 import { upgradeGoal, type UpgradeRequest } from './dependencies';
-import { effectiveDiffView, type DiffView } from './diffView';
+import { effectiveDiffView, shownDiffView, tabDiffView, type DiffView } from './diffView';
 import type { EditorActions, EditorPaneProps, EditorStatus, SelectionInfo } from './EditorPane';
 import { autoSaveOn, flushPendingSaves, joinPath, openFileDialog, saveTabs, tabId, useFiles, type FileTab } from './filesStore';
 import { useSetting } from '../../stores/settings';
@@ -39,6 +39,7 @@ import { ResizableAside } from '../../components/ResizableAside';
 import { MAIN_MIN_CLASS, PANELS } from '../../lib/panels';
 import { usePhone, useTouch } from '../../lib/phone';
 import { useBackStep } from '../../lib/backStep';
+import { onResize } from '../../lib/roomAbove';
 import { useTerminals } from '../../stores/terminals';
 import { FILES_TERMINALS, TerminalDock, toggleFilesTerminal } from './TerminalDock';
 import { tabLabels } from './tabLabels';
@@ -292,7 +293,8 @@ export default function FilesScreen() {
   const change = active ? activeChanges?.byPath.get(active.path) : undefined;
   // A raster image has no text to compare: it always opens in the image viewer.
   const raster = Boolean(active && isRasterImagePath(active.path));
-  const diffView: DiffView = active && !raster ? effectiveDiffView(files.diffView[active.id], files.diffLayout, change) : 'off';
+  const pickedDiffView: DiffView = active && !raster ? effectiveDiffView(files.diffView[active.id], files.diffLayout, change) : 'off';
+  const diffView = shownDiffView(pickedDiffView, phone);
   const canDiff = Boolean(active && !raster && effectiveDiffView(undefined, files.diffLayout, change) !== 'off');
   // Editing keeps the tab on the view it shows: the save (auto save, a second after the first edit)
   // makes a clean file "changed", which must not swap the editor you type in for its diff.
@@ -300,12 +302,12 @@ export default function FilesScreen() {
   const changesKnown = Boolean(active?.external || activeChanges);
   useEffect(() => {
     if (!active || !activeDirty || !changesKnown || raster) return;
-    if (useFiles.getState().diffView[active.id] === undefined) files.setDiffView(active.id, diffView);
+    if (useFiles.getState().diffView[active.id] === undefined) files.setDiffView(active.id, pickedDiffView);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active?.id, activeDirty, changesKnown]);
   const pickDiffView = (view: DiffView) => {
     if (!active || view === diffView) return;
-    files.setDiffView(active.id, view);
+    files.setDiffView(active.id, tabDiffView(view, files.diffLayout, phone));
     trackDiffView(view);
   };
   // Markdown and SVG open on their rendered view ("markdown" names the view state of both).
@@ -454,6 +456,47 @@ export default function FilesScreen() {
     ];
   };
 
+  /** About the open file, not needed to edit it: at the right of the file bar, on a phone in the File activity sheet. */
+  const statusDetails = active && status && (
+    <>
+      <LspStatusControl
+        status={lspStatus}
+        problems={problems}
+        onNextProblem={() => {
+          setActivityOpen(false);
+          actionsRef.current?.nextProblem();
+        }}
+        onRestart={restartLsp}
+        onInstall={installLsp}
+      />
+      {status.readOnly && <span>Read only</span>}
+      <span className="font-mono">
+        {mdView !== 'preview' && !status.image && `Ln ${status.line}, Col ${status.column}`}
+        {status.language ? `${mdView !== 'preview' && !status.image ? ' · ' : ''}${active.path.endsWith('.json') ? 'JSON' : status.language}` : ''}
+      </span>
+      {diffView !== 'off' && status.against && (
+        <span title={status.against === 'head' ? 'Uncommitted changes, against the last commit' : 'Everything this branch changed, against where it left its base branch'}>
+          {status.against === 'head' ? 'vs last commit' : 'vs base branch'}
+        </span>
+      )}
+    </>
+  );
+  /** A finger has no Ctrl+Z, Ctrl+F or Ctrl+S: the file bar has them while there is text to edit. */
+  const editButtons = handheld && active && !raster && status && mdView !== 'preview';
+
+  // A phone's toasts stand above the file bar, not on Save: a "Saved" would hide it.
+  const fileBar = useRef<HTMLElement>(null);
+  const barShown = phone && !browsing && Boolean(active) && !raster;
+  useLayoutEffect(() => {
+    if (!barShown) return;
+    const root = document.documentElement.style;
+    const stop = onResize([fileBar.current], () => root.setProperty('--toast-lift', `${fileBar.current?.offsetHeight ?? 0}px`));
+    return () => {
+      stop();
+      root.removeProperty('--toast-lift');
+    };
+  }, [barShown]);
+
   return (
     <>
       <HeaderSlot name="actions">
@@ -471,7 +514,7 @@ export default function FilesScreen() {
 
       {/* Hidden behind the tree of a phone, not removed: the editor keeps its place. Parts of Monaco (the minimap) stay visible
           inside a hidden box, so it is see-through and `inert` too. */}
-      <main className={`flex-1 ${MAIN_MIN_CLASS} min-h-0 flex flex-col`} inert={phone && browsing} style={phone && browsing ? { visibility: 'hidden', opacity: 0 } : undefined}>
+      <main className={`relative flex-1 ${MAIN_MIN_CLASS} min-h-0 flex flex-col`} inert={phone && browsing} style={phone && browsing ? { visibility: 'hidden', opacity: 0 } : undefined}>
         <div className="flex items-stretch bg-chrome border-b border-line min-h-9">
           {phone && (
             <button
@@ -624,19 +667,19 @@ export default function FilesScreen() {
             />
           )}
         </div>
-        {active && (
+        {active && !(phone && raster) && (
           // The tab bar holds only the open files; everything else about the open file sits in this bar below it.
-          <footer aria-label="File status" className="flex items-center gap-2 min-h-8 pl-2 bg-chrome border-t border-line shrink-0 overflow-x-auto">
+          <footer ref={fileBar} aria-label="File status" className="flex items-center gap-2 min-h-8 pl-2 phone:relative phone:px-1 phone:gap-1 phone:flex-wrap bg-chrome border-t border-line shrink-0 overflow-x-auto">
             {canDiff && (
-              <div role="group" aria-label="Changes view" className="flex items-center gap-0.5 p-[2px] rounded-md border border-line-2 bg-card shrink-0">
-                {DIFF_VIEWS.filter((o) => o.view !== 'off' || !markdown /* Markdown leaves its changes through Preview / Edit */).map((o) => (
+              <div role="group" aria-label="Changes view" className="flex items-center gap-0.5 p-[2px] touch:py-0 rounded-md border border-line-2 bg-card shrink-0">
+                {DIFF_VIEWS.filter((o) => (o.view !== 'off' || !markdown) /* Markdown leaves its changes through Preview / Edit */ && (o.view !== 'split' || !phone)).map((o) => (
                   <button
                     key={o.view}
                     type="button"
                     aria-pressed={diffView === o.view}
                     title={o.title}
                     onClick={() => pickDiffView(o.view)}
-                    className={`inline-flex items-center gap-1.5 h-6 px-2 rounded-sm border-0 text-[11.5px] cursor-pointer ${diffView === o.view ? 'bg-selected text-ink' : 'bg-transparent text-ink-3 hover:text-ink-2'}`}
+                    className={`inline-flex items-center justify-center gap-1.5 h-6 touch:h-11 touch:min-w-11 px-2 rounded-sm border-0 text-[11.5px] cursor-pointer ${diffView === o.view ? 'bg-selected text-ink' : 'bg-transparent text-ink-3 hover:text-ink-2'}`}
                   >
                     <Icon name={o.icon} size={13} />
                     {o.label}
@@ -645,7 +688,7 @@ export default function FilesScreen() {
               </div>
             )}
             {markdown && (
-              <div role="group" aria-label={previewKind === 'svg' ? 'SVG view' : 'Markdown view'} className="flex items-center gap-0.5 p-[2px] rounded-md border border-line-2 bg-card shrink-0">
+              <div role="group" aria-label={previewKind === 'svg' ? 'SVG view' : 'Markdown view'} className="flex items-center gap-0.5 p-[2px] touch:py-0 rounded-md border border-line-2 bg-card shrink-0">
                 {(
                   [
                     { view: 'preview', label: 'Preview', icon: 'eye', title: previewKind === 'svg' ? 'Show the image' : 'Show the rendered page' },
@@ -664,7 +707,7 @@ export default function FilesScreen() {
                       files.setMdView(active.id, o.view);
                       trackMarkdownView(o.view, 'button', previewKind);
                     }}
-                    className={`inline-flex items-center gap-1.5 h-6 px-2 rounded-sm border-0 text-[11.5px] cursor-pointer ${mdView === o.view ? 'bg-selected text-ink' : 'bg-transparent text-ink-3 hover:text-ink-2'}`}
+                    className={`inline-flex items-center justify-center gap-1.5 h-6 touch:h-11 touch:min-w-11 px-2 rounded-sm border-0 text-[11.5px] cursor-pointer ${mdView === o.view ? 'bg-selected text-ink' : 'bg-transparent text-ink-3 hover:text-ink-2'}`}
                   >
                     <Icon name={o.icon} size={13} />
                     {o.label}
@@ -673,28 +716,33 @@ export default function FilesScreen() {
               </div>
             )}
             {status && (
-              <div className="flex items-center gap-2.5 ml-auto pr-3 text-[11.5px] text-ink-3 shrink-0">
-                <LspStatusControl status={lspStatus} problems={problems} onNextProblem={() => actionsRef.current?.nextProblem()} onRestart={restartLsp} onInstall={installLsp} />
-                {status.readOnly && <span>Read only</span>}
-                <span className="font-mono">
-                  {mdView !== 'preview' && !status.image && `Ln ${status.line}, Col ${status.column}`}
-                  {status.language ? `${mdView !== 'preview' && !status.image ? ' · ' : ''}${active.path.endsWith('.json') ? 'JSON' : status.language}` : ''}
-                </span>
-                {diffView !== 'off' && status.against && (
-                  <span title={status.against === 'head' ? 'Uncommitted changes, against the last commit' : 'Everything this branch changed, against where it left its base branch'}>
-                    {status.against === 'head' ? 'vs last commit' : 'vs base branch'}
+              <div className="flex items-center gap-2.5 phone:gap-0 ml-auto pr-3 phone:pr-0 text-[11.5px] text-ink-3 shrink-0">
+                {!phone && statusDetails}
+                {phone && status.readOnly && <span className="px-2">Read only</span>}
+                {/* On a phone it would push the buttons about under the finger with every save. */}
+                {autoSave && !status.autoSaveFailed && status.saving && (
+                  <span role="status" className="phone:sr-only">
+                    Saving…
                   </span>
                 )}
-                {autoSave && !status.autoSaveFailed && status.saving && <span role="status">Saving…</span>}
-                {dirty[active.id] && (!autoSave || status.autoSaveFailed) && (
+                {editButtons && (
+                  // The keyboard stays as it is: a press on a button does not take the focus.
+                  <div role="group" aria-label="Edit" className="flex items-center" onMouseDown={(e) => e.preventDefault()}>
+                    {diffView !== 'off' && <IconButton icon="agents" aria-label="Ask an agent about this" className="text-ink-2!" onClick={() => actionsRef.current?.ask()} />}
+                    <IconButton icon="undo" aria-label="Undo" className="text-ink-2!" disabled={!status.canUndo} onClick={() => actionsRef.current?.undo()} />
+                    <IconButton icon="search" aria-label="Find in this file" className="text-ink-2!" onClick={() => actionsRef.current?.find()} />
+                  </div>
+                )}
+                {(editButtons || (dirty[active.id] && (!autoSave || status.autoSaveFailed))) && !(handheld && status.readOnly) && (
                   <button
                     type="button"
-                    className="h-6 px-2 rounded-sm border border-line-3 bg-transparent text-ink text-[11.5px] cursor-pointer hover:bg-raised disabled:opacity-50"
-                    disabled={status.saving}
+                    className="h-6 touch:h-11 px-2 touch:px-3 rounded-sm border border-line-3 bg-transparent text-ink text-[11.5px] touch:text-[13px] cursor-pointer hover:bg-raised disabled:opacity-50"
+                    disabled={status.saving || !dirty[active.id]}
+                    onMouseDown={(e) => handheld && e.preventDefault()}
                     onClick={() => void saveRef.current?.()}
                     aria-keyshortcuts="Control+S Meta+S"
                   >
-                    {status.saving ? 'Saving…' : 'Save'}
+                    {status.saving && !handheld ? 'Saving…' : 'Save'}
                   </button>
                 )}
               </div>
@@ -710,6 +758,7 @@ export default function FilesScreen() {
         sheet={{ open: activityOpen && !browsing, onClose: () => setActivityOpen(false), title: 'File activity' }}
         className="flex flex-col gap-3 p-4 bg-panel border-l border-line box-border overflow-auto"
       >
+        {phone && statusDetails && <div className="flex flex-wrap items-center gap-x-3 gap-y-1 min-h-11 text-[12.5px] text-ink-3">{statusDetails}</div>}
         {active && problems && problems.list.length > 0 && (
           <ProblemsList
             list={problems.list}
