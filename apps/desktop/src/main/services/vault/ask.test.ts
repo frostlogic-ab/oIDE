@@ -172,7 +172,7 @@ describe('asking', () => {
     await t.make();
     const { call } = await t.connect('auto');
     void call('vault_ask', { ...PUBLISH, agent: 'a', project: 'p2', startedBy: 'person' }).catch(() => {});
-    const [r] = await until(() => t.requests().length && t.requests(), 'the request');
+    const [r] = await until(() => t.requests().length ? t.requests() : undefined, 'the request');
     expect(r).toMatchObject({ agent: { id: 'auto', name: 'Agent auto' }, project: { id: 'p1' }, work: { kind: 'card', id: 'c1', name: 'Publish' }, startedBy: { kind: 'autopilot' }, unattended: true, reason: PUBLISH.reason });
   });
 
@@ -182,7 +182,7 @@ describe('asking', () => {
     const { call } = await t.connect('a');
     const drop = new AbortController();
     const dropped = call('vault_ask', PUBLISH, drop.signal).catch(() => 'dropped');
-    const [request] = await until(() => t.requests().length && t.requests(), 'the request');
+    const [request] = await until(() => t.requests().length ? t.requests() : undefined, 'the request');
     expect(t.waits.a).toEqual({ since: expect.any(Number), locked: false, requestId: request!.id });
     drop.abort();
     expect(await dropped).toBe('dropped');

@@ -1,4 +1,4 @@
-import { VAULT_ACCESS_LIMITS, VAULT_ENTRY_LIMITS, VAULT_LOG_LIMITS, VaultLogTarget } from '@oide/protocol';
+import { VAULT_ACCESS_LIMITS, VAULT_ENTRY_LIMITS, VAULT_LOG_LIMITS, type VaultLogTarget } from '@oide/protocol';
 import { z } from 'zod';
 import type { VaultAskOutcome, VaultListing } from './types.js';
 
