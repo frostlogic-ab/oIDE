@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { createElement } from 'react';
-import { cleanup, render, screen } from '@testing-library/react';
+import { createElement, Fragment, StrictMode, useState } from 'react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Dialog } from './Dialog.js';
 
@@ -81,6 +81,51 @@ describe('Dialog focus', () => {
     const { unmount } = render(createElement(Dialog, { open: true, onClose: () => {}, title: 'Confirm', footer }));
     unmount();
     expect(focus.mock.calls).toEqual([[{ preventScroll: touch }]]);
+    expect(document.activeElement).toBe(opener);
+  });
+
+  /** A button that opens a dialog whose field has `autoFocus`; Next replaces it with a second one like it. */
+  function Page() {
+    const [step, setStep] = useState(0);
+    const dialog = (n: number) =>
+      createElement(
+        Dialog,
+        { key: n, open: step === n, onClose: () => setStep(0), title: `Step ${n}`, position: 'top' },
+        createElement('input', { 'aria-label': `Name ${n}`, autoFocus: true }),
+        createElement('button', { type: 'button', onClick: () => setStep(n + 1) }, 'Next'),
+      );
+    return createElement(Fragment, null, createElement('button', { type: 'button', onClick: () => setStep(1) }, 'Open'), dialog(1), dialog(2));
+  }
+
+  /** Past the dialog's own timer, which moves the focus in. */
+  const settle = () => act(() => new Promise((done) => setTimeout(done, 5)));
+
+  async function openPage(strict: boolean): Promise<HTMLElement> {
+    render(strict ? createElement(StrictMode, null, createElement(Page)) : createElement(Page));
+    const opener = screen.getByRole('button', { name: 'Open' });
+    opener.focus();
+    fireEvent.click(opener);
+    await settle();
+    expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Name 1' }));
+    return opener;
+  }
+
+  it.each([
+    ['', false],
+    [' (StrictMode)', true],
+  ])('a field with autoFocus has the focus while open, and the opener gets it back on close%s', async (_name, strict) => {
+    const opener = await openPage(strict);
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.activeElement).toBe(opener);
+  });
+
+  it('a dialog that replaces another keeps its autoFocus, and gives the focus back to the first opener', async () => {
+    const opener = await openPage(false);
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    await settle();
+    expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Name 2' }));
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
     expect(document.activeElement).toBe(opener);
   });
 });
