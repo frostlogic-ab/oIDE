@@ -24,7 +24,8 @@ misbehaving agent. All credentials were made up. The [verdict](#verdict) is at t
 ## Known limits
 
 None lets an agent approve a request. "The spec accepts" quotes the Vault spec. The two of medium severity, L2 and L3, were also
-accepted by the person on 2026-12-28, in answer to the reviewing agent; its comment on the card "Security review of the Vault before real keys go in" quotes the answer.
+accepted by the person on 2026-12-28, in their own comment (`m_enriqnw2yn`) on the card "Security review of the Vault before real keys go in":
+"I accept L2 and L3 as known limits of the Vault."
 
 | | Severity | What | State |
 | --- | --- | --- | --- |
