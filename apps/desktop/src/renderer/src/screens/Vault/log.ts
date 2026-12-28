@@ -224,10 +224,10 @@ export function starterText(s: VaultLogStarter): string {
   return s.kind === 'agent' ? `The agent ${s.name}` : { person: 'You', autopilot: 'Autopilot', schedule: 'A schedule' }[s.kind];
 }
 
-/** "between 11:05 and 13:20 today", "between 21 Dec 23:10 and today 09:02", "after today 11:05", or "" for the whole log. */
+/** "between 11:05 and 13:20 today", "between 23:10 on 21 Dec and 09:02 today", "after 11:05 today", or "" for the whole log. */
 export function problemTimes({ from, to }: VaultLogProblem, now = Date.now()): string {
-  const day = (ts: number) => dayHeading(ts, now).replace(/^(?:Today|Yesterday)$/, (d) => d.toLowerCase());
-  const full = (ts: number) => `${clockTime(ts)} ${/^\d/.test(day(ts)) ? 'on ' : ''}${day(ts)}`;
+  const day = (ts: number) => dayHeading(ts, now);
+  const full = (ts: number) => `${clockTime(ts)} ${/^(?:Today|Yesterday)$/.test(day(ts)) ? day(ts).toLowerCase() : `on ${day(ts)}`}`;
   if (from !== undefined && to !== undefined) return `between ${day(from) === day(to) ? clockTime(from) : full(from)} and ${full(to)}`;
   if (from !== undefined) return `after ${full(from)}`;
   return to !== undefined ? `before ${full(to)}` : '';

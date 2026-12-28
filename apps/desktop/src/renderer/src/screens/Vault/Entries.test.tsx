@@ -127,7 +127,7 @@ describe('the list', () => {
     await show();
     const rows = within(screen.getByRole('region', { name: 'Entries' })).getAllByRole('listitem');
     expect(rows.map((r) => r.textContent)).toEqual(['GitHub deploy keySSH key · only github.comoide and 1 agentUsed 00:05', 'npm publish tokenToken · only npm publish, npm viewNo access givenNever used']);
-    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Entries']);
+    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Entries', 'Log']);
   });
 
   it('an empty one says what to do; damaged entries are counted', async () => {
