@@ -5,6 +5,7 @@ import { connect, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { fileURLToPath } from 'node:url';
 import { inspect } from 'node:util';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -489,7 +490,7 @@ describe('4. other ways around the person', () => {
 
   it('extensions have no way to the Vault', () => {
     for (const p of ['packages/extension-api/src', 'packages/extension-host/src', 'extensions']) {
-      for (const { f, text } of sourcesOf(new URL(`../../${p}`, import.meta.url).pathname)) expect(/vault/i.test(text), f).toBe(false);
+      for (const { f, text } of sourcesOf(fileURLToPath(new URL(`../../${p}`, import.meta.url)))) expect(/vault/i.test(text), f).toBe(false);
     }
   });
 });
@@ -795,6 +796,10 @@ describe('10. a Claude sign-in goes in nowhere', () => {
     expect(await send({ url: `${url}?t=${SIGN_IN}` })).toBe('claude_sign_in');
     expect(await send({ headers: { 'X-Mine': SIGN_IN } })).toBe('claude_sign_in');
     expect(await send({ method: 'POST', body: JSON_FORM })).toBe('claude_sign_in');
+    // The entry is a token, so each of these would be sent next to its value.
+    for (const credential of [{ as: 'basic', username: SIGN_IN }, { as: 'header', header: SIGN_IN }, { as: 'form', secretAt: SIGN_IN }, { as: 'json', secretAt: `/${SIGN_IN}` }, { as: 'json', secretAt: '/x', usernameAt: `/${SIGN_IN}` }]) {
+      expect(await send({ method: 'POST', credential }), JSON.stringify(credential)).toBe('claude_sign_in');
+    }
     t.vault.lock();
     expect(await codeOf(t.asks.ask({ agentId: 'a' }, { entry: 'x', use: { host: 'a.example' }, reason: SIGN_IN }))).toBe('claude_sign_in');
   });

@@ -85,7 +85,7 @@ export class VaultFetches {
     const plan = readFetch(input);
     const { use } = plan;
     const { reason } = input;
-    refuseSignInFromAgent({ use, reason }, [...plan.headers.flat(), plan.body ?? '']);
+    refuseSignInFromAgent({ use, reason }, [...plan.headers.flat(), plan.body ?? '', ...Object.values(plan.credential ?? {})]);
     const check = (id: string): VaultEntrySummary => {
       const entry = vaultEntrySummary(this.o.store.readEntry(id));
       credentialFor(entry.kind, plan.credential);

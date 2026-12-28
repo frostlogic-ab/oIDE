@@ -167,7 +167,7 @@ At least one host or command (`no_place`). SSH keys take hosts, files take comma
 ### Claude sign-ins are refused
 
 Hard rule 3: `claude_sign_in`, by the shape of the text, in every field of an entry, and in what an agent asks or has sent: its reason, command, address,
-headers and body (`refuseSignInFromAgent`), also while locked. Access, refresh and web session tokens
+headers, body and where the credential goes, such as the user name (`refuseSignInFromAgent`), also while locked. Access, refresh and web session tokens
 (`sk-ant-` with `oat`, `ort` or `sid`), also with a line break inside; and the sign-in as JSON, by a token field next to one
 only Claude's has, even when the tokens in it look different. API keys (`sk-ant-api…`, `sk-ant-admin…`) can go in. It finds a
 mistake, not someone who hides the text, for example as base64.

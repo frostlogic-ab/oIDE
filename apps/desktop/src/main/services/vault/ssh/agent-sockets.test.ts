@@ -304,7 +304,8 @@ describe('with a real sshd', () => {
     expect(t.outcomes).toEqual(process.platform === 'linux' ? ['no_process'] : expect.anything());
   });
 
-  it('a known limit (L3 of the security review): a program that sets SSH_AUTH_SOCK to the path counts as the agent', async () => {
+  it('a known limit (L3 of the security review): a program that sets SSH_AUTH_SOCK to the path counts as the agent', async (ctx) => {
+    ctx.skip(process.platform !== 'linux', 'only Linux tells the variables of a process');
     // Its own process is known, and this ssh is not below it.
     const t = await agent({ pid: () => 999_999_999 });
     await t.allow('session');
