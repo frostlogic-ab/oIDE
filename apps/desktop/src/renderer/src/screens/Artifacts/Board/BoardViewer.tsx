@@ -8,9 +8,10 @@
  * board back and says why. Calls go one after another, in the order they were made. When an agent
  * changes the board, `artifacts.changed` reloads `detail` and the board follows.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { applyBoardOps, cardContentHash, parseBoard, resolveRoles, serializeBoard, type AgentSummary, type ArtifactMeta, type ResearchSource, type BoardCard, type BoardOp, type CardImageUpload, type BoardOpResult, type BoardPlanSource, type CommandOutput, type KanbanBoard } from '@oide/protocol';
-import { Button, Dialog, Icon, IconButton, Menu, Tooltip, cn } from '@oide/ui';
+import { Button, Dialog, Icon, IconButton, Menu, Tooltip, cn, type MenuItem } from '@oide/ui';
+import { useBackStep } from '../../../lib/backStep';
 import { ipcErrorMessage, oide } from '../../../lib/bridge';
 import { boardFlowLine, plural } from '../../../lib/format';
 import { MAIN_MIN_CLASS, PANELS } from '../../../lib/panels';
@@ -20,7 +21,7 @@ import { useAgents } from '../../../stores/agents';
 import { useAutopilot } from '../../../stores/autopilot';
 import { useSettings } from '../../../stores/settings';
 import { toast } from '../../../stores/ui';
-import { ArtifactHeader, ArtifactHeaderStrip } from '../ArtifactHeader';
+import { ArtifactHeader, ArtifactHeaderStrip, STRIP_ROW, STRIP_TEXT } from '../ArtifactHeader';
 import { useArtifactFeedback } from '../feedbackStore';
 import { AgentSide, ArtifactPartSwitch, useArtifactPart } from '../phone';
 import { authorLabel, relativeTime } from '../model';
@@ -90,7 +91,8 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
   const board = local ?? ('board' in saved ? saved.board : null);
   latest.current = board;
 
-  const [query, setQuery] = useState('');
+  const search = useBoardSearch();
+  const { query } = search;
   const [openCard, setOpenCard] = useState<string | null>(initialCardId ?? null);
   /** The open card has text typed and not saved (description or comment). */
   const cardDirty = useRef(false);
@@ -349,6 +351,23 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
   const hasSync = !!issues.status?.sources;
   // Boards of a project (Autopilot), boards that read GitHub issues, and boards that shipped cards get the strip.
   const showStrip = !!meta.projectId || hasSync || !!flowLine;
+  /** On a phone the open search has row 1, and the strip gives its room to the cards. */
+  const phoneSearch = phone && search.expanded;
+  const moreItems: MenuItem[] = [
+    ...(phone
+      ? [
+          { id: 'new-card', label: 'New card', icon: 'plus' as const, disabled: !board, onSelect: () => void addCard() },
+          { id: 'plan', label: 'Plan with an agent…', icon: 'agents' as const, disabled: !board, onSelect: () => setPlanning('header') },
+          { id: 'research', label: 'Research…', icon: 'research' as const, onSelect: () => setResearching('board_header') },
+          { id: 'settings', label: 'Columns and properties', icon: 'settings' as const, disabled: !board, onSelect: () => setSettings('properties') },
+        ]
+      : []),
+    { id: 'sources', label: 'Sources (GitHub issues)', onSelect: () => setSettings('sources') },
+    ...(meta.projectId ? [{ id: 'readiness', label: 'Autopilot readiness', onSelect: () => openReadiness('menu') }] : []),
+    { id: 'rename', label: 'Rename', onSelect: onRename },
+    ...(onMove ? moveMenuItems(meta, Object.values(agents), onMove) : []),
+    { id: 'delete', label: 'Delete', danger: true, icon: 'trash', onSelect: onDelete },
+  ];
 
   return (
     <section aria-label={`${meta.title} (open)`} className="flex-1 min-w-0 flex flex-col">
@@ -357,56 +376,73 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
         meta={metaLine}
         metaTitle={metaLine}
         onBack={close}
+        instead={phoneSearch && <PhoneBoardSearch search={search} />}
         actions={
           <>
-            <BoardSearch query={query} onQuery={setQuery} />
-            <Tooltip content="Plan with an agent…" placement="bottom" className="@min-[900px]:hidden!">
-              <Button size={32} icon="agents" onClick={() => setPlanning('header')} disabled={!board} aria-label="Plan with an agent…" className="@max-[900px]:w-8 @max-[900px]:px-0">
-                <span className="@max-[900px]:sr-only">Plan with an agent…</span>
-              </Button>
-            </Tooltip>
-            <Tooltip content="Research…" placement="bottom" className="@min-[900px]:hidden!">
-              <Button size={32} icon="research" onClick={() => setResearching('board_header')} aria-label="Research…" className="@max-[900px]:w-8 @max-[900px]:px-0">
-                <span className="@max-[900px]:sr-only">Research…</span>
-              </Button>
-            </Tooltip>
-            <Button size={32} variant="primary" icon="plus" onClick={() => void addCard()} disabled={!board}>
-              New card
-            </Button>
-            <Tooltip content="Columns and properties" placement="bottom-end">
-              <IconButton size={32} variant="outline" icon="settings" aria-label="Columns and properties" onClick={() => setSettings('properties')} disabled={!board} />
-            </Tooltip>
+            {phone ? <IconButton ref={search.button} size={32} variant="outline" icon="search" aria-label="Search cards" onClick={search.reveal} /> : <BoardSearch search={search} />}
+            {!phone && (
+              <>
+                <Tooltip content="Plan with an agent…" placement="bottom" className="@min-[900px]:hidden!">
+                  <Button size={32} icon="agents" onClick={() => setPlanning('header')} disabled={!board} aria-label="Plan with an agent…" className="@max-[900px]:w-8 @max-[900px]:px-0">
+                    <span className="@max-[900px]:sr-only">Plan with an agent…</span>
+                  </Button>
+                </Tooltip>
+                <Tooltip content="Research…" placement="bottom" className="@min-[900px]:hidden!">
+                  <Button size={32} icon="research" onClick={() => setResearching('board_header')} aria-label="Research…" className="@max-[900px]:w-8 @max-[900px]:px-0">
+                    <span className="@max-[900px]:sr-only">Research…</span>
+                  </Button>
+                </Tooltip>
+                <Button size={32} variant="primary" icon="plus" onClick={() => void addCard()} disabled={!board}>
+                  New card
+                </Button>
+                <Tooltip content="Columns and properties" placement="bottom-end">
+                  <IconButton size={32} variant="outline" icon="settings" aria-label="Columns and properties" onClick={() => setSettings('properties')} disabled={!board} />
+                </Tooltip>
+              </>
+            )}
             <Menu
               label={`More actions for ${meta.title}`}
               align="end"
               trigger={<Icon name="more" size={16} />}
               triggerClassName="h-8 w-8 rounded-md border border-line-3 text-ink-2 hover:bg-raised"
-              items={[
-                { id: 'sources', label: 'Sources (GitHub issues)', onSelect: () => setSettings('sources') },
-                ...(meta.projectId ? [{ id: 'readiness', label: 'Autopilot readiness', onSelect: () => openReadiness('menu') }] : []),
-                { id: 'rename', label: 'Rename', onSelect: onRename },
-                ...(onMove ? moveMenuItems(meta, Object.values(agents), onMove) : []),
-                { id: 'delete', label: 'Delete', danger: true, icon: 'trash', onSelect: onDelete },
-              ]}
+              items={moreItems}
             />
           </>
         }
         strip={
-          showStrip && (
-            <ArtifactHeaderStrip label="Board status">
+          showStrip &&
+          !phoneSearch && (
+            // On a phone its rows scroll before they take the room of the board.
+            <ArtifactHeaderStrip label="Board status" className="phone:relative phone:max-h-[calc(var(--app-height)*0.45)] phone:overflow-y-auto">
               {meta.projectId && <AutopilotBar meta={meta} board={'board' in saved ? saved.board : null} onOpenSettings={() => setSettings('columns')} readiness={readiness.stations} onOpenReadiness={openReadiness} toApprove={toApprove.length} onApproveCards={() => setApproving(true)} />}
               {meta.projectId && <LandingHoldBar projectId={meta.projectId} />}
-              {/* The Autopilot side keeps its width; this side takes what is left (basis 0), so its lines give way
-                  first: the flow line, then the sync line. Sync now (and the flow icon) always keep their room. */}
-              <div className={`flex-1 basis-0 flex items-center justify-end gap-2 ${hasSync ? (flowLine ? 'min-w-[128px]' : 'min-w-[96px]') : 'min-w-6'}`}>
-                <IssueSyncBar issues={issues} />
-                {flowLine && <FlowLine line={flowLine} />}
-              </div>
+              {phone ? (
+                <>
+                  {meta.projectId && <LandingHoldRow projectId={meta.projectId} />}
+                  {hasSync && (
+                    <div className={cn('flex items-center', STRIP_ROW)}>
+                      <IssueSyncBar issues={issues} phone />
+                    </div>
+                  )}
+                  {flowLine && (
+                    <div className={cn('flex items-center text-ink-3', STRIP_ROW)} data-testid="board-flow">
+                      <span className={STRIP_TEXT}>{flowLine}</span>
+                    </div>
+                  )}
+                </>
+              ) : (
+                // The Autopilot side keeps its width; this side takes what is left (basis 0), so its lines give way
+                // first: the flow line, then the sync line. Sync now (and the flow icon) always keep their room.
+                <div className={`flex-1 basis-0 flex items-center justify-end gap-2 ${hasSync ? (flowLine ? 'min-w-[128px]' : 'min-w-[96px]') : 'min-w-6'}`}>
+                  <IssueSyncBar issues={issues} />
+                  {flowLine && <FlowLine line={flowLine} />}
+                </div>
+              )}
             </ArtifactHeaderStrip>
           )
         }
       />
-      {meta.projectId && <LandingHoldRow projectId={meta.projectId} />}
+      {!phone && meta.projectId && <LandingHoldRow projectId={meta.projectId} />}
       <div role="status" aria-live="polite" className="sr-only">
         {message}
       </div>
@@ -559,12 +595,25 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
   );
 }
 
-/**
- * Search cards, in row 1 of the header: a 200px field, or below 760px of header width an icon button
- * that opens it. "/" (`board.search`) focuses it either way. With text in it, the field stays open.
- */
-function BoardSearch({ query, onQuery }: { query: string; onQuery: (q: string) => void }) {
+interface BoardSearchState {
+  query: string;
+  setQuery: (q: string) => void;
+  input: RefObject<HTMLInputElement | null>;
+  button: RefObject<HTMLButtonElement | null>;
+  expanded: boolean;
+  /** Opens the field and puts the focus in it. */
+  reveal: () => void;
+  /** Leaves an empty field: the button stands in for it again. */
+  leave: () => void;
+  /** Drops the text and closes the field, with the focus on the button. */
+  close: () => void;
+}
+
+/** Search cards: "/" (`board.search`) focuses the field, whichever of the forms below shows it. With text in it, the field stays open. */
+function useBoardSearch(): BoardSearchState {
+  const [query, setQuery] = useState('');
   const input = useRef<HTMLInputElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
   /** Narrow header: the field is open (its button or "/" opened it). */
   const [open, setOpen] = useState(false);
   const [focusTick, setFocusTick] = useState(0);
@@ -578,25 +627,69 @@ function BoardSearch({ query, onQuery }: { query: string; onQuery: (q: string) =
     setFocusTick((n) => n + 1);
   };
   useKeymapScope('board-search', { 'board.search': reveal });
-  const expanded = open || query !== '';
+  const [closed, setClosed] = useState(0);
+  useEffect(() => {
+    if (closed) button.current?.focus({ preventScroll: true });
+  }, [closed]);
+  const close = () => {
+    setQuery('');
+    setOpen(false);
+    setClosed((n) => n + 1);
+  };
+  const leave = () => {
+    if (!query) setOpen(false);
+  };
+  return { query, setQuery, input, button, expanded: open || query !== '', reveal, leave, close };
+}
+
+/** On a phone the open field has the whole of row 1; Close, or the browser's Back, drops the search. */
+function PhoneBoardSearch({ search }: { search: BoardSearchState }) {
+  useBackStep(true, search.close);
+  return (
+    <>
+      <label className="flex-1 min-w-0 flex items-center gap-1.5 h-9 touch:min-h-11 ml-1 px-2.5 rounded-md border border-line-3 bg-card text-ink-3 focus-within:border-accent box-border">
+        <Icon name="search" size={14} />
+        <span className="sr-only">Search cards</span>
+        <input
+          ref={search.input}
+          type="search"
+          enterKeyHint="search"
+          value={search.query}
+          onChange={(e) => search.setQuery(e.target.value)}
+          onKeyDown={(e) => {
+            // The cards are filtered already: the keyboard's Search key gives them its room.
+            if (e.key === 'Enter') e.currentTarget.blur();
+          }}
+          onBlur={search.leave}
+          placeholder="Search cards"
+          className="flex-1 min-w-0 bg-transparent border-0 outline-none text-ink text-[12.5px] placeholder:text-ink-3 [&::-webkit-search-cancel-button]:hidden"
+        />
+      </label>
+      {/* The press keeps the focus in the field: an empty one that lost it would be gone before the click. */}
+      <IconButton size={32} icon="close" aria-label="Close search" onMouseDown={(e) => e.preventDefault()} onClick={search.close} />
+    </>
+  );
+}
+
+/** Search cards, in row 1 of the header: a 200px field, or below 760px of header width an icon button that opens it. */
+function BoardSearch({ search }: { search: BoardSearchState }) {
+  const { query, expanded } = search;
   return (
     <>
       {!expanded && (
         <Tooltip content="Search cards" placement="bottom" anchorClassName="hidden! @max-[760px]:inline-flex!">
-          <IconButton size={32} variant="outline" icon="search" aria-label="Search cards" onClick={reveal} />
+          <IconButton ref={search.button} size={32} variant="outline" icon="search" aria-label="Search cards" onClick={search.reveal} />
         </Tooltip>
       )}
       <label className={`flex items-center gap-1.5 h-8 w-[200px] px-2.5 rounded-md border border-line-3 bg-card text-ink-3 focus-within:border-accent box-border${expanded ? '' : ' @max-[760px]:hidden'}`}>
         <Icon name="search" size={14} />
         <span className="sr-only">Search cards</span>
         <input
-          ref={input}
+          ref={search.input}
           type="search"
           value={query}
-          onChange={(e) => onQuery(e.target.value)}
-          onBlur={() => {
-            if (!query) setOpen(false);
-          }}
+          onChange={(e) => search.setQuery(e.target.value)}
+          onBlur={search.leave}
           placeholder="Search cards"
           className="flex-1 min-w-0 bg-transparent border-0 outline-none text-ink text-[12.5px] placeholder:text-ink-3"
         />
@@ -626,9 +719,10 @@ function FlowLine({ line }: { line: string }) {
  * The strip's issue line (kanban-boards.md › Sources): "12 issues · synced 3m ago" or why the board does
  * not sync, then Sync now. Below 820px of header width the line hides and Sync now's tooltip says it
  * (amber when it is a warning).
+ * On a phone the line shows in full, and under it why Sync now waits.
  * Nothing for a board without a source.
  */
-function IssueSyncBar({ issues }: { issues: IssueSync }) {
+function IssueSyncBar({ issues, phone = false }: { issues: IssueSync; phone?: boolean }) {
   const s = issues.status;
   // Re-render each minute so "synced 3m ago" and the 2-minute limit stay true.
   const [now, setNow] = useState(() => Date.now());
@@ -652,8 +746,9 @@ function IssueSyncBar({ issues }: { issues: IssueSync }) {
   return (
     <>
       {line && (
-        <span role="status" className={`min-w-0 truncate @max-[820px]:hidden ${warn ? 'text-warn' : 'text-ink-3'}`} title={line}>
+        <span role="status" className={cn(phone ? STRIP_TEXT : 'min-w-0 truncate @max-[820px]:hidden', warn ? 'text-warn' : 'text-ink-3')} title={line}>
           {line}
+          {phone && !s.reason && !s.syncing && blocked && <span className="block text-ink-3">{why}</span>}
         </span>
       )}
       <Button size={28} icon="refresh" className={`shrink-0${warn ? ' @max-[820px]:border-warn-line @max-[820px]:text-warn' : ''}`} onClick={() => void issues.syncNow()} disabled={blocked} title={line ? `${line}. ${why}` : why}>
