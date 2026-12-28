@@ -40,9 +40,13 @@ vi.mock('../../../lib/line', async (orig) => {
 
 /** What main answers about the past; undefined: the read fails. */
 let past: { landed?: AgentSummary[]; runs?: LineRun[] } = {};
+/** What main answers to `checks.forProject`; undefined: nothing. */
+let checks: unknown;
 const invoke = vi.fn(async (command: string, input?: unknown): Promise<unknown> => {
   if (command === 'agents.listArchived' && past.landed) return { items: past.landed, total: past.landed.length };
   if (command === 'autopilot.runs' && past.runs) return { runs: past.runs };
+  if (command === 'checks.forProject' && checks) return checks;
+  if (command === 'checks.accept') return { ok: true };
   if (command === 'agents.answerPermission') return { ok: true };
   if (command === 'scope.set') return (input as { scope: string }).scope;
   throw new Error(`[not_implemented] ${command}`);
@@ -74,6 +78,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.setSystemTime(NOON);
   past = {};
+  checks = undefined;
   seed();
   useProjects.setState({ list: projects, loaded: true });
   useSettings.setState({ settings });
@@ -897,6 +902,34 @@ describe('The line by touch and on a phone', () => {
     expect(rightClick).toContain('Stop');
     expect(useRouter.getState().route.screen).toBe('wall');
     expect(trackContextMenuOpened).toHaveBeenLastCalledWith('wall_line', 'touch');
+  });
+
+  describe('checks nobody accepted', () => {
+    const calls = () => invoke.mock.calls.filter(([c]) => c === 'checks.accept');
+    const show = (command: string) => {
+      device('(width < 700px)');
+      seed(lineAgents(true));
+      checks = { checks: [{ id: 'tests', name: 'Tests', command, timeoutSec: 900 }], hash: 'h1', accepted: false, trusted: true, acceptedBefore: false };
+      render(<WallScreen />);
+      return within(screen.getByTestId('checks-list-held'));
+    };
+
+    it('on a phone the banner has no commands, and Accept asks main, which lists them', async () => {
+      const banner = show('pnpm test');
+      fireEvent.click(await banner.findByRole('button', { name: 'Accept' }));
+      expect(banner.queryByText('pnpm test')).toBeNull();
+      await waitFor(() => expect(calls()).toEqual([['checks.accept', { projectId: expect.any(String), hash: 'h1' }]]));
+    });
+
+    it('a command main would cut in its question is shown in full first', async () => {
+      const long = `node -e "${'x'.repeat(400)}"`;
+      const banner = show(long);
+      fireEvent.click(await banner.findByRole('button', { name: 'Read commands' }));
+      expect(banner.getByText(long)).toBeTruthy();
+      expect(calls()).toEqual([]);
+      fireEvent.click(banner.getByRole('button', { name: 'Accept' }));
+      await waitFor(() => expect(calls()).toHaveLength(1));
+    });
   });
 
   it('with a mouse in a wider window a row is its title alone, and has no "…"', () => {
