@@ -169,6 +169,23 @@ describe('RealtimeVoiceService: OpenAI Realtime', () => {
     await server.waitFor(() => t.spoken.includes('The board is open.'));
   });
 
+  it("hands the model a reply without oIDE's internal ids, and says it without them with local voice too", async () => {
+    const t = setup();
+    const conn = await connected(t);
+    expect(t.service.relay('Approved the sign-in card (c_mebex13qc1), 1 of 20. Agent agt-dd46ee21-3637-4d03-9384-5d8d8b4ad229 is on it.')).toBe(true);
+    const item = await server.waitFor(() => conn.received.find((m) => m.type === 'conversation.item.create'));
+    expect(JSON.stringify(item)).toContain('Approved the sign-in card, 1 of 20. Agent is on it.');
+    expect(JSON.stringify(conn.received)).not.toMatch(/c_mebex13qc1|agt-|dd46ee21/);
+    // Nothing but an id: nothing to say.
+    expect(t.service.relay('45255dff-70ef-474f-a289-24a0266cdf70')).toBe(false);
+
+    conn.send({ type: 'response.created' });
+    await tick();
+    expect(t.service.relay('The board 45255dff-70ef-474f-a289-24a0266cdf70 is open.')).toBe(true);
+    conn.close(1011, 'server error');
+    await server.waitFor(() => t.spoken.includes('The board is open.'));
+  });
+
   it('Esc twice (closeAll) drops what it had not said yet: the person asked for quiet', async () => {
     const t = setup();
     const conn = await connected(t);

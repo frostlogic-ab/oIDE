@@ -58,6 +58,7 @@ async function setup(opts: { window?: boolean; bypass?: boolean; presentation?: 
   registerAutopilotHandlers(router, s, ctx);
 
   const pills: Extract<OrchestratorEvent, { kind: 'confirm' }>[] = [];
+  const spoken: string[] = [];
   let shown = 0;
   const confirmations = new ConfirmationService({
     emit: (e) => {
@@ -65,6 +66,7 @@ async function setup(opts: { window?: boolean; bypass?: boolean; presentation?: 
       shown++;
       pills.push(e);
     },
+    speak: (line) => spoken.push(line),
     seconds: () => 5,
     hasWindow: () => opts.window ?? true,
     bypass: () => opts.bypass ?? false,
@@ -95,9 +97,9 @@ async function setup(opts: { window?: boolean; bypass?: boolean; presentation?: 
       commands.push(request.command);
       return router.dispatch(request, ORCHESTRATOR_SENDER);
     },
-    confirm: (label, signal) => {
+    confirm: (label, spoken, signal) => {
       seen.push('countdown');
-      return confirmations.confirm({ for: 'command', label, ...(signal ? { signal } : {}) });
+      return confirmations.confirm({ for: 'command', label, spoken, ...(signal ? { signal } : {}) });
     },
     drive,
     track: (p) => tracked.push(p),
@@ -129,7 +131,7 @@ async function setup(opts: { window?: boolean; bypass?: boolean; presentation?: 
   const finish = (id: string) => void expect(confirmations.answer(id, 'now')).toBe(true);
   /** Runs while the window rests on the board, before the countdown. */
   const whileResting = (fn: () => void) => void (resting = fn);
-  return { drive, seen, whileResting, finish, artifacts, svc, boardId, edit, add, version, approvals, columnOf, pill, answer, turn, autopilot, commands, tracked, shown: () => shown };
+  return { drive, seen, whileResting, finish, artifacts, svc, boardId, edit, add, version, approvals, columnOf, pill, answer, turn, autopilot, commands, tracked, spoken, shown: () => shown };
 }
 
 describe('cards_approve: approving', () => {
@@ -234,6 +236,75 @@ describe('cards_approve: approving', () => {
     await run;
     expect(await t.svc.approve({ boardId: t.boardId, cardIds: [cardId], version: t.version() })).toMatchObject({ outcome: 'already-approved', cards: [{ result: 'already-approved' }] });
     expect(t.shown()).toBe(1);
+  });
+});
+
+describe('cards_approve: what is spoken', () => {
+  it('one card by its whole title', async () => {
+    const t = await setup();
+    const title = `Encrypt ${'the vault '.repeat(19)}`.trim();
+    const run = t.svc.approve({ boardId: t.boardId, cardIds: [await t.add(title)], version: t.version() });
+    await t.answer('now');
+    await run;
+    expect(t.spoken).toEqual([`Approve "${title}" for work`]);
+  });
+
+  it('2 and 20 cards by their count, while the pill names every one', async () => {
+    for (const n of [2, 20]) {
+      const t = await setup();
+      const ids: string[] = [];
+      for (let i = 0; i < n; i++) ids.push(await t.add(`${String.fromCharCode(97 + i)}${'-long title'.repeat(17)}`));
+      const run = t.svc.approve({ boardId: t.boardId, cardIds: ids, version: t.version() });
+      const { label } = await t.answer('now');
+      expect((await run).outcome).toBe('approved');
+      expect(t.spoken).toEqual([`Approve ${n} cards for work`]);
+      expect(label.match(/"[^"]+"/g)).toHaveLength(n);
+      for (let i = 0; i < n; i++) expect(label).toContain(`"${String.fromCharCode(97 + i)}-`);
+    }
+  });
+
+  it('says how many triage sent back', async () => {
+    const t = await setup();
+    const ids = [await t.add('A', 'Approved'), await t.add('B')];
+    const first = t.svc.approve({ boardId: t.boardId, cardIds: [ids[0]!], version: t.version() });
+    await t.answer('now');
+    await first;
+    await t.artifacts.setBoardTriage(t.boardId, ids[0]!, 'needs_person');
+    const run = t.svc.approve({ boardId: t.boardId, cardIds: ids, version: t.version(), asIs: true });
+    await t.answer('now');
+    await run;
+    expect(t.spoken.at(-1)).toBe('Approve 2 cards for work, 1 sent back by triage');
+  });
+
+  it('say and the reasons hold no id when cards were deleted, before or during the countdown', async () => {
+    for (const during of [false, true]) {
+      const t = await setup();
+      const [stays, ...gone] = [await t.add('Stays'), await t.add('Gone'), await t.add('Gone too')];
+      const version = t.version();
+      const remove = () => t.edit(gone.map((cardId) => ({ op: 'delete_card' as const, cardId })));
+      if (!during) await remove();
+      const run = t.svc.approve({ boardId: t.boardId, cardIds: [stays, ...gone], version });
+      if (during) {
+        const p = await t.pill();
+        await remove();
+        t.finish(p.id);
+      }
+      const answer = await run;
+      expect(answer.readAgain).toEqual(gone);
+      expect(answer.say).toContain('2 cards that are no longer on the board');
+      const texts = [answer.say, ...answer.cards.map((c) => c.reason ?? '')].join(' ');
+      for (const id of [stays, ...gone, t.boardId]) expect(texts).not.toContain(id);
+    }
+  });
+
+  it('calls one missing card a card that is no longer on the board, also for a version no longer kept', async () => {
+    const t = await setup();
+    const a = await t.add('A');
+    const one = await t.svc.approve({ boardId: t.boardId, cardIds: [a, 'c_nope'], version: t.version() });
+    expect(one.say).toMatch(/^Nothing was approved\. Changed since you read the board: a card that is no longer on the board\./);
+    const old = await t.svc.approve({ boardId: t.boardId, cardIds: [a, 'c_nope'], version: 999 });
+    expect(old.say).toContain('Read again: "A", a card that is no longer on the board.');
+    expect(old.say).not.toContain('c_nope');
   });
 });
 
