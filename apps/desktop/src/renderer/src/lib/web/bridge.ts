@@ -1,4 +1,4 @@
-import { Commands, Events, type IpcResult, type OideBridge } from '@oide/protocol';
+import { Commands, Events, type CommandOutput, type IpcResult, type OideBridge } from '@oide/protocol';
 import { connectionLost, isQueuedVoiceCommand, VoiceQueue, WebCallError } from './voiceQueue';
 
 /**
@@ -177,12 +177,20 @@ export function createWebBridge(marker: WebMarker, opts: { fetch?: typeof fetch;
     } else if (connected) setState('interrupted');
   });
 
+  /** That the Vault's passphrase was given in this tab. Only here, in memory: a reload or another tab asks again. */
+  let vaultProof: string | undefined;
+
   const call = async (command: string, input: unknown, signal?: AbortSignal): Promise<unknown> => {
     let res: Response;
     try {
       res = await doFetch('/_oide/invoke', {
         method: 'POST',
-        headers: { 'content-type': 'application/json', 'x-oide-token': marker.token, 'x-oide-tab': tabId },
+        headers: {
+          'content-type': 'application/json',
+          'x-oide-token': marker.token,
+          'x-oide-tab': tabId,
+          ...(vaultProof && command.startsWith('vault.') ? { 'x-oide-vault-proof': vaultProof } : {}),
+        },
         body: JSON.stringify({ command, input }),
         credentials: 'same-origin',
         cache: 'no-store',
@@ -197,7 +205,10 @@ export function createWebBridge(marker: WebMarker, opts: { fetch?: typeof fetch;
     } catch {
       /* not JSON (a proxy error page) */
     }
-    if (result && result.ok) return result.value;
+    if (result && result.ok) {
+      if (command === 'vault.confirmTab') vaultProof = (result.value as CommandOutput<'vault.confirmTab'>).proof;
+      return result.value;
+    }
     if (result && !result.ok) throw new WebCallError(`[${result.error.code ?? 'internal'}] ${result.error.message}`, true);
     throw new WebCallError(res.status === 401 || res.status === 403 ? '[forbidden] Sign in to this oIDE server again (reload the page)' : `[unavailable] The oIDE server answered ${res.status}`, false, res.status);
   };

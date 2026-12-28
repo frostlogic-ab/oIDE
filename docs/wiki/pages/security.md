@@ -157,7 +157,7 @@ and `frame-ancestors 'self'`. Native confirmations become browser dialogs answer
 id, checked against what was asked (picked paths realpath-resolved inside `OIDE_WEB_BROWSE_ROOT`,
 `/workspace` in docker-compose); no tab or no answer is Cancel. Because the browser page answers them,
 these confirmations guard against mistakes, not against a compromised renderer as they do on the
-desktop (ADR 0025).
+desktop (ADR 0025). So the [Vault](#the-vault) does not use them.
 
 A design's Export renders in a headless Chromium on the server (ADR 0025 amendment 2026-12-08,
 `server/chromium.ts`, `server/design-render.ts`), treated like the desktop's hidden window: a fresh
@@ -841,8 +841,15 @@ on, text from agents, cards and files that steers the orchestrator meets no coun
 - **Logs, errors, summaries of crashes**: no passphrase, code or key. A test searches for them, with redaction switched off.
   They are not given to `Redactor.addSecret`, which would keep them in memory for good. Electron's minidumps are the
   exception: see [Crash reports](#crash-reports).
-- **In web mode** the passphrase travels from the browser like any other command. HTTPS only, and a passphrase per tab, are not
-  built yet.
+- **In web mode only over HTTPS or on localhost**, since the passphrase and values travel from the browser. Over plain HTTP every
+  command but `vault.status` is refused (`insecure`) before the passphrase is looked at. This keeps the person from sending it in
+  the clear. It proves nothing about the sender: a program on the server can send `X-Forwarded-Proto` itself.
+- **Is it the person?** ([`requirePerson`](vault.md#is-it-the-person)) On a server a program, an agent included, can load the page
+  and send commands with its session token. So an approval there needs a random proof that `vault.confirmTab` gives one tab for the
+  passphrase. It is valid for 12 hours, until the tab is gone or the Vault locks. The tab id alone proves nothing. What
+  lasts needs the passphrase each time, on the desktop too. The orchestrator never passes.
+- **What the proof does not stop**: whoever reads the memory of the browser page has it, and whoever controls the server's OS
+  account can change oIDE itself.
 
 ## Extensions and custom tools
 

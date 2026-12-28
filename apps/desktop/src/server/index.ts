@@ -139,6 +139,7 @@ async function start(): Promise<void> {
     previewDrafts: () => services.previewDrafts,
     extensionUi: (origin) => services.extensions.uiSite(origin),
     openDialogs: () => broker.open(),
+    onTab: (id, connected) => services.vaultPerson.tab(id, connected),
     platform: process.platform,
     allowedHosts: config.allowedHosts,
     designExport: !!exportArtifactPage,

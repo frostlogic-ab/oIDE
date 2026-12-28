@@ -90,6 +90,7 @@ import { CardBudgetService } from './card-budget.js';
 import type { TerminalService } from './terminals.js';
 import type { UpdaterService } from './updater.js';
 import { bundledChangelog, WhatsNewService } from './whats-new.js';
+import { VaultPerson } from './vault/person.js';
 import { VaultService } from './vault/vault.js';
 import { WorktreePool } from './worktree-pool.js';
 import { OrphanSweep } from './orphan-sweep.js';
@@ -111,6 +112,8 @@ export interface Services {
   secrets: SqliteSecretStore;
   /** The Vault (ADR 0068): opened and locked by the person only. Off without `OIDE_VAULT_PREVIEW=1`. */
   vault: VaultService;
+  /** Whether a command comes from the person, for what the Vault lets only them do. */
+  vaultPerson: VaultPerson;
   worktrees: WorktreeManager;
   /** Warm worktrees: finished builders' worktrees kept ready for the next ones. */
   pool: WorktreePool;
@@ -667,6 +670,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   settings.onChange((s) => ctx.emit('settings.changed', s));
   // Off until its security review has passed, so that nobody puts a real key in.
   const vault = new VaultService({ store: store.vault, enabled: process.env.OIDE_VAULT_PREVIEW === '1', changed: (status) => void ctx.emit('vault.changed', status), log: ctx.log });
+  const vaultPerson = new VaultPerson({ vault, web: !!ctx.activeTab });
   // Do not disturb: while notifications are paused the orchestrator says nothing aloud (read at each line).
   const paused = () => notificationsPausedUntil(settings.get().agents.notifications) !== undefined;
 
@@ -3026,6 +3030,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     store,
     secrets,
     vault,
+    vaultPerson,
     worktrees,
     pool,
     artifacts,
