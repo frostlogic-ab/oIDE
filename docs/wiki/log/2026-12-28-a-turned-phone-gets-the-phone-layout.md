@@ -12,3 +12,9 @@ orchestrator below the window. Written down in [phone](../pages/phone.md#a-turne
 - Found on the way and not fixed: the swipe test of `phone-terminal.spec.ts` fails with and without this change (c_jbq4fkhl2p).
 
 No telemetry: how a layout fits is no product question.
+
+After the review, the same day:
+
+- **Files**: the terminal covered a file opened while it was open. Now the one opened, touched or focused last is in front ([screen-files](../pages/screen-files.md#on-a-phone)).
+- **`writing-low:`**: with the keyboard open, a dialog's title and footer left no room for its field (Spawn, New artifact, Add custom). The whole dialog scrolls there.
+- A board's focus goes to the New card button that shows, and a test finds a phone asked for by its width alone.

@@ -12,7 +12,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type Keyb
 import { BOARD_COLORS, acceptanceCriteria, boardPlanColumn, blockersOf, type AutopilotHoldReason, isBlocked, resolveRoles, type AgentSummary, type BoardCard, type BoardColumn, type BoardOp, type BoardOpResult, type KanbanBoard } from '@oide/protocol';
 import { Button, Dialog, Icon, Menu, Select, StatusDot, Tooltip, cn, useContextMenu, type ContextMenuBinding, type MenuItem } from '@oide/ui';
 import { plural } from '../../../lib/format';
-import { usePhone, useTouch } from '../../../lib/phone';
+import { usePhone, useTouch, useTurned } from '../../../lib/phone';
 import { isImeComposing } from '../../../lib/ime';
 import { cardChips, cardStyle, cardsToApprove, chipStyle, COLOR_LABEL, dropIndex, laneStyle, triageStateOf, type CardApproval } from './boardModel';
 import { OnceTip } from '../../../components/OnceTip';
@@ -109,6 +109,7 @@ export function BoardView({ boardId, board, cards, searching, pendingIds, select
   const root = useRef<HTMLDivElement>(null);
   const phone = usePhone();
   const touch = useTouch();
+  const turned = useTurned();
   /** On a phone: the column at the left edge, marked in the row of names. */
   const [columnInView, setColumnInView] = useState<string | null>(null);
   /** The column a name was tapped for: shown after the render that expands it. */
@@ -162,12 +163,12 @@ export function BoardView({ boardId, board, cards, searching, pendingIds, select
     if (value) trackBoardColumnCollapsed(columnRole(board, col.id), allByColumn.get(col.id)?.length ?? 0);
   };
 
-  /** The card after `card` in its column (or before it, or the column's New card button): what gets the focus when it goes. */
+  /** The card after `card` in its column (or before it, or the column's New card button, on a turned phone the one in its header): what gets the focus when it goes. */
   const neighbourSelector = (card: BoardCard) => {
     const shown = byColumn.get(card.column) ?? [];
     const i = shown.indexOf(card);
     const next = shown[i + 1] ?? shown[i - 1];
-    return next ? cardSelector(next.id) : `[data-new-card="${CSS.escape(card.column)}"]`;
+    return next ? cardSelector(next.id) : `[data-new-card${turned ? '-header' : ''}="${CSS.escape(card.column)}"]`;
   };
 
   const move = async (card: BoardCard, column: string, index: number | undefined, viaKeyboard = false) => {
@@ -990,7 +991,7 @@ function ColumnHeader({ board, column, index, count, matches, collapsed, onColla
         </h3>
       )}
       <span className="flex-1" />
-      <button type="button" aria-label={`New card in ${column.name}`} title="New card" onClick={onAdd} className="h-6 w-6 touch:min-h-11 touch:min-w-11 grid place-items-center rounded-md text-ink-3 hover:bg-raised hover:text-ink">
+      <button type="button" data-new-card-header={column.id} aria-label={`New card in ${column.name}`} title="New card" onClick={onAdd} className="h-6 w-6 touch:min-h-11 touch:min-w-11 grid place-items-center rounded-md text-ink-3 hover:bg-raised hover:text-ink">
         <Icon name="plus" size={14} />
       </button>
       <button

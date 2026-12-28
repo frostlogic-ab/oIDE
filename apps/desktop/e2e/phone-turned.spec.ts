@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { expectInReach, goToScreen, phoneShot } from './phone';
+import { expectInReach, goToScreen, middleOf, phoneShot, touch } from './phone';
 import { AGENTS, BOARD, DESIGN, DOC, fillLibrary, launchWalk, openProject, READY_CARD, SHOP, WHITEBOARD, clearToasts, type Walk } from './walkthrough-data';
 
 /**
@@ -78,6 +78,88 @@ test('a turned phone has the bottom bar; a tablet, its keyboard open or not, has
   expect((await box(nav())).width).toBe(56);
   await cdp.send('Emulation.clearDeviceMetricsOverride');
   await cdp.detach();
+});
+
+test('with a mouse a low window changes nothing: rail, status bar and the wide sizes', async () => {
+  const context = await page.context().browser()!.newContext({ viewport: { width: 1280, height: 400 } });
+  try {
+    const desktop = await context.newPage();
+    await desktop.goto(walk.url);
+    const rail = desktop.getByRole('navigation', { name: 'Primary' });
+    await expect(rail).toBeVisible({ timeout: 20_000 });
+    for (const size of [{ width: 1280, height: 400 }, TURNED]) {
+      await desktop.setViewportSize(size);
+      await desktop.waitForTimeout(200);
+      expect((await rail.boundingBox())!.width).toBe(56);
+      await expect(rail.getByRole('button', { name: /^More/ })).toHaveCount(0);
+      await expect(desktop.locator('[data-testid="status-projects"]')).toHaveCount(1);
+    }
+  } finally {
+    await context.close();
+  }
+});
+
+test('Files: the file or the terminal, whichever was opened or used last, is in front', async () => {
+  await goToScreen(page, 'Files');
+  const tree = page.getByRole('tree');
+  const file = (name: RegExp) => tree.getByRole('treeitem', { name }).first();
+  const editor = page.locator('.monaco-editor').first();
+  const terminal = page.locator('.oide-term').first();
+  /** Really on top, not only drawn. */
+  const onTop = async (l: Locator) => l.evaluate((el) => { const r = el.getBoundingClientRect(); return el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)); });
+  await expect(file(/package\.json/)).toBeVisible();
+  await page.setViewportSize(TURNED);
+  await button('Terminal').tap();
+  await expect(terminal).toBeVisible();
+  await page.goBack();
+  await file(/package\.json/).tap();
+  await expect(editor).toBeVisible({ timeout: 20_000 });
+  await expect.poll(() => onTop(editor)).toBe(true);
+  await expect(terminal).toBeHidden();
+  await phoneShot(page, AREA, 'files-over-terminal');
+  await button('Terminal').tap();
+  await expect.poll(() => onTop(terminal)).toBe(true);
+
+  // Upright both show. A tap in the file, then turn: the file stays, and keeps the focus on the way back.
+  await page.setViewportSize(PHONE);
+  await expect(editor).toBeVisible();
+  await expect(terminal).toBeVisible();
+  await touch(page, await middleOf(editor));
+  const typing = () => page.evaluate(() => document.activeElement?.closest('.monaco-editor') !== null);
+  await expect.poll(typing).toBe(true);
+  for (const size of [TURNED, PHONE]) {
+    await page.setViewportSize(size);
+    await expect.poll(() => onTop(editor)).toBe(true);
+    await page.waitForTimeout(300);
+    expect(await typing()).toBe(true);
+  }
+  await expect(terminal).toBeVisible();
+  // And the terminal, when that was used last.
+  await touch(page, await middleOf(terminal));
+  await page.setViewportSize(TURNED);
+  await expect.poll(() => onTop(terminal)).toBe(true);
+});
+
+test('a dialog scrolls as a whole with the keyboard open, so its field is in view and its button can be reached', async () => {
+  const dialog = page.getByRole('dialog').last();
+  const opened: Array<[string, RegExp, () => Promise<void>]> = [
+    ['spawn', /^Spawn agent/, () => button(/^Spawn agent/, main()).first().tap()],
+    ['new-artifact', /^Create/, async () => { await goToScreen(page, 'Artifacts'); await button(/New artifact/).tap(); }],
+    ['add-custom', /^Add tool/, async () => { await goToScreen(page, 'Marketplace'); await button('+ Add custom', main()).tap(); }],
+  ];
+  for (const [name, submit, open] of opened) {
+    await page.setViewportSize(TURNED);
+    await page.reload();
+    await open();
+    if (name === 'add-custom') expect((await box(dialog.getByText(/^Any MCP server/))).height).toBeLessThanOrEqual(1);
+    const field = dialog.getByRole('textbox').first();
+    await field.tap();
+    await page.setViewportSize(TURNED_KEYBOARD);
+    await expectTappable(field);
+    await phoneShot(page, AREA, `${name}-keyboard`);
+    await button(submit, dialog).scrollIntoViewIfNeeded();
+    await expect(button(submit, dialog)).toBeInViewport({ ratio: 0.99 });
+  }
 });
 
 test('Settings stays on its list, an open section with its draft stays, and a sheet too', async () => {
@@ -232,4 +314,9 @@ test('a board: whole columns beside each other, and an open card with what is ty
   }
   await expectInReach(card);
   await phoneShot(page, AREA, 'board-card');
+  await page.setViewportSize(TURNED_KEYBOARD);
+  await expect(text).toBeInViewport();
+  // Bringing the field into view moves the sheet's own box, not the app.
+  expect((await box(page.getByRole('banner').first())).y).toBe(0);
+  await phoneShot(page, AREA, 'board-card-keyboard');
 });

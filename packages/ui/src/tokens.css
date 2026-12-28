@@ -35,6 +35,12 @@
 @custom-variant phone (@media (width < 700px) or ((pointer: coarse) and (height < 500px) and ((device-width < 500px) or (device-height < 500px))));
 @custom-variant touch (@media (pointer: coarse));
 @custom-variant turned (@media (width >= 560px) and (pointer: coarse) and (height < 500px) and ((device-width < 500px) or (device-height < 500px)));
+/* A turned phone with its keyboard open: about 140px are left. `lib/viewport.ts` says when it is open; the window's height alone does not on an iPhone. */
+@custom-variant writing-low {
+  @media (width >= 560px) and (pointer: coarse) and (height < 500px) and ((device-width < 500px) or (device-height < 500px)) {
+    &:where([data-keyboard] *) { @slot; }
+  }
+}
 
 @theme {
   --color-*: initial;

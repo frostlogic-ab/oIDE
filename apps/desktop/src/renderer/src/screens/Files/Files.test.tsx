@@ -1139,4 +1139,59 @@ describe('Files on a phone', () => {
     fireEvent.click(hide);
     expect(screen.queryByRole('button', { name: 'Hide the terminal panel' })).toBeNull();
   });
+
+  describe('turned while the terminal is open', () => {
+    let turned = false;
+    const listeners = new Set<() => void>();
+    const turn = (on: boolean) => {
+      turned = on;
+      act(() => [...listeners].forEach((l) => l()));
+    };
+    /** An open file with the terminal under it, upright. */
+    const both = async () => {
+      turned = false;
+      listeners.clear();
+      vi.stubGlobal('matchMedia', (q: string) => ({ get matches() { return q !== TURNED_QUERY || turned; }, addEventListener: (_: string, l: () => void) => void listeners.add(l), removeEventListener: (_: string, l: () => void) => void listeners.delete(l), addListener: () => {}, removeListener: () => {} }));
+      const header = document.body.appendChild(document.createElement('div'));
+      useUi.getState().setHeaderSlot('actions', header);
+      onTestFinished(() => {
+        useUi.getState().setHeaderSlot('actions', null);
+        header.remove();
+      });
+      const { tree } = await setup();
+      fireEvent.click(await readme(tree));
+      act(() => useTerminals.getState().openShell('files', OIDE));
+      onTestFinished(() => useTerminals.setState({ groups: {}, sessions: {} }));
+      await screen.findByRole('button', { name: 'Full height' });
+      return tree;
+    };
+    // By role: what is hidden behind the other one is not found.
+    const terminal = () => screen.queryByRole('tablist', { name: 'Terminals: open terminals' });
+    const button = () => screen.getByRole('button', { name: 'Terminal' });
+
+    it('a file opened from the tree stands in front of it, and the Terminal button brings it back', async () => {
+      const tree = await both();
+      turn(true);
+      expect(terminal()).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: 'Back to the file tree' }));
+      fireEvent.click(await readme(tree));
+      expect(terminal()).toBeNull();
+      expect(button().getAttribute('aria-pressed')).toBe('false');
+      expect(useTerminals.getState().groups.files?.open).toBe(true);
+      fireEvent.click(button());
+      expect(terminal()).toBeTruthy();
+    });
+
+    it('the one used last stays in view', async () => {
+      await both();
+      fireEvent.pointerDown(screen.getByRole('button', { name: 'Report status' }));
+      turn(true);
+      expect(terminal()).toBeNull();
+      turn(false);
+      expect(terminal()).toBeTruthy();
+      act(() => screen.getByRole('button', { name: 'Hide the terminal panel' }).focus());
+      turn(true);
+      expect(terminal()).toBeTruthy();
+    });
+  });
 });

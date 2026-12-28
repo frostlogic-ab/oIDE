@@ -12,9 +12,20 @@ describe('phone rules', () => {
     expect(css).toContain(`@custom-variant phone (@media ${PHONE_QUERY});`);
     expect(css).toContain(`@custom-variant touch (@media ${TOUCH_QUERY});`);
     expect(css).toContain(`@custom-variant turned (@media ${TURNED_QUERY});`);
+    expect(css).toContain(`@custom-variant writing-low {\n  @media ${TURNED_QUERY} {`);
     // The narrow layout of Focus and Agents, and the stylesheets that cannot use a variant.
     for (const name of ['focus', 'wall']) expect(css).toMatch(new RegExp(`@custom-variant ${name}-narrow \\{[^}]*\\}\\s*@media ${PHONE_QUERY.replace(/[()]/g, '\\$&')} \\{`));
     for (const file of ['Focus/focus.css', 'Files/monaco/monaco.css']) expect(read(`apps/desktop/src/renderer/src/screens/${file}`)).toContain(PHONE_QUERY);
+  });
+
+  it('nothing asks for a phone by its width alone, which misses a turned one', () => {
+    // Its toolbar is about its own width: excalidraw-theme.css says so.
+    const ownRule = ['excalidraw-theme.css'];
+    const root = join(import.meta.dirname, '../apps/desktop/src/renderer/src');
+    const found = readdirSync(root, { recursive: true, encoding: 'utf8' })
+      .filter((f) => /\.(tsx?|css)$/.test(f) && !/\.test\.tsx?$/.test(f) && !ownRule.some((o) => f.endsWith(o)))
+      .filter((f) => /@media[^{\n]*(width\s*<\s*700px|max-width:\s*(699|700)px)|max-\[(699|700)px\]:/.test(readFileSync(join(root, f), 'utf8').replaceAll(PHONE_QUERY, '').replaceAll('@max-[', '')));
+    expect(found).toEqual([]);
   });
 
   it('every field has 16px text by touch, over its own text size (no zoom on iPhones)', () => {

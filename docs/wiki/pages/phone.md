@@ -34,8 +34,11 @@ from 560px wide. It is defined last in `tokens.css`, so it wins over `phone:` an
   has its tools in one row.
 - **A board** has its columns side by side, 280px wide, without the row of column names. New card is in each column and under `···`.
 - **A `half` sheet** is the right half of the area, not the lower.
-- **Files**: the terminal always has the full height, with Hide beside its tabs; the legend scrolls with the tree.
+- **Files**: the terminal always has the full height, with Hide beside its tabs. It and the open file do not fit together: the one opened, touched or
+  focused last is in front ([screen-files](screen-files.md#on-a-phone)). The legend scrolls with the tree.
 - **With the keyboard open** (`useWritingLow()`) about 140px are left: the header of an artifact's agent and of the orchestrator goes, so the field stays in view.
+  In a `Dialog` (and Marketplace's `ModalShell`) title, body and footer scroll together. The variant for this state is **`writing-low:`**; it follows
+  `data-keyboard` on `<html>`, which `lib/viewport.ts` sets, since a query on the window's height does not see an iPhone's keyboard.
 
 Something new needs `turned:` only where its fixed rows leave no room to read or to type. A menu that is open while the phone is turned moves into the window.
 

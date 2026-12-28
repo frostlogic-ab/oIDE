@@ -218,7 +218,7 @@ const FOCUSABLE = 'a[href],button:not([disabled]),input:not([disabled]),select:n
  * input); Esc, Close and Cancel still do. Only a press that starts on the backdrop itself counts, so
  * a drag that begins inside the dialog and ends outside never closes it.
  * On a phone it fills the visible window, 8px from the edges and above the keyboard: header, tabs and footer always show,
- * the body scrolls; a low window drops the description. By touch the browser's Back closes it, and no field takes the focus by itself: that opens the keyboard.
+ * the body scrolls; a low window drops the description, and on a turned phone with the keyboard open all of it scrolls. By touch the browser's Back closes it, and no field takes the focus by itself: that opens the keyboard.
  */
 export function ModalShell({ title, description, onClose, children, footer, tabs, width = 720, dismissOnScrim = true }: {
   title: ReactNode;
@@ -286,20 +286,20 @@ export function ModalShell({ title, description, onClose, children, footer, tabs
         aria-describedby={description ? descId : undefined}
         tabIndex={-1}
         onKeyDown={onKeyDown}
-        className="max-w-full phone:w-full! phone:max-h-full flex flex-col bg-card border border-line-3 rounded-3xl shadow-dialog overflow-hidden outline-none"
+        className="max-w-full phone:w-full! phone:max-h-full flex flex-col bg-card border border-line-3 rounded-3xl shadow-dialog overflow-hidden writing-low:overflow-y-auto outline-none"
         style={{ width }}
       >
         <div className="flex items-center gap-3 px-5 pt-4 pb-3 phone:shrink-0 phone:px-4 phone:pt-2.5 phone:pb-2">
           <div className="flex-1 flex flex-col gap-[3px] min-w-0">
             <h2 id={titleId} className="m-0 text-[16px] font-semibold phone:wrap-anywhere">{title}</h2>
-            {description && <span id={descId} className="text-[12.5px] text-ink-3 [@media(width<700px)_and_(height<500px)]:sr-only">{description}</span>}
+            {description && <span id={descId} className="text-[12.5px] text-ink-3 phone:[@media(height<500px)]:sr-only">{description}</span>}
           </div>
           <button type="button" aria-label="Close" onClick={onClose} className="w-[30px] h-[30px] touch:shrink-0 touch:min-w-11 touch:min-h-11 touch:-mr-2.5 rounded-[7px] border-0 bg-transparent text-ink-3 hover:bg-raised hover:text-ink flex items-center justify-center">
             <Icon name="close" size={16} />
           </button>
         </div>
         {tabs}
-        <div className="flex flex-col gap-3.5 px-5 py-4 max-h-[calc(100vh-240px)] phone:max-h-none phone:min-h-0 phone:px-4 phone:py-3 overflow-auto">{children}</div>
+        <div className="flex flex-col gap-3.5 px-5 py-4 max-h-[calc(100vh-240px)] phone:max-h-none phone:min-h-0 phone:px-4 phone:py-3 overflow-auto writing-low:shrink-0 writing-low:overflow-visible">{children}</div>
         <div className="flex items-center gap-2 px-5 py-3 phone:shrink-0 phone:flex-wrap phone:px-4 phone:py-2 border-t border-line-2 bg-panel">{footer}</div>
       </div>
     </div>
