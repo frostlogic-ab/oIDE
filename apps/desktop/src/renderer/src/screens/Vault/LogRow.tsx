@@ -59,7 +59,7 @@ export function LogRow({ item, open, onToggle, withEntry, removed, access, exist
   return (
     <li data-log-row={item.key} data-open={open || undefined} className="border-t border-line first:border-t-0">
       {item.kind === 'ask' ? (
-        <button ref={toggle} type="button" aria-expanded={open} aria-controls={open ? details : undefined} onClick={onToggle} className={cn(row, open ? 'bg-raised' : 'bg-transparent hover:bg-raised')}>
+        <button ref={toggle} type="button" aria-expanded={open} aria-controls={open ? details : undefined} onClick={onToggle} className={cn(row, 'focus-visible:outline-offset-[-2px]', open ? 'bg-raised' : 'bg-transparent hover:bg-raised')}>
           {inside}
         </button>
       ) : (

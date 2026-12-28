@@ -359,6 +359,7 @@ it('the words for times, results and decisions', () => {
   const now = new Date(2026, 11, 28, 15, 0).getTime();
   const t = (d: number, h: number, m: number, y = 2026) => new Date(y, 11, d, h, m).getTime();
   expect(problemTimes({ from: t(27, 23, 10), to: t(28, 9, 2) }, now)).toBe('between 23:10 yesterday and 09:02 today');
+  expect(problemTimes({ from: t(28, 9, 2), to: t(28, 9, 2) }, now)).toBe('at 09:02 today');
   expect(problemTimes({ to: t(9, 9, 2) }, now)).toMatch(/^before 09:02 on .*9/);
   const host: VaultLogTarget = { host: 'a.example' };
   expect(resultText({ ok: false, code: 403 }, host).text).toBe('Failed: 403');
