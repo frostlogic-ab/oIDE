@@ -65,10 +65,10 @@ function LineAlarmBanner({ alarm }: { alarm: LineAlarmView }) {
       role="alert"
       aria-label={`The same tests fail in ${alarm.count} agents`}
       data-testid="line-alarm"
-      className="flex items-start gap-3 px-3.5 py-2.5 rounded-lg border border-warn-line bg-warn-bg text-[12.5px] text-ink-2"
+      className="flex phone:flex-wrap items-start gap-3 px-3.5 py-2.5 rounded-lg border border-warn-line bg-warn-bg text-[12.5px] text-ink-2"
     >
       <Icon name="warning" size={16} className="text-warn shrink-0 mt-[1px]" />
-      <div className="flex-1 min-w-0 flex flex-col gap-1">
+      <div className="flex-1 phone:basis-[calc(100%-28px)] min-w-0 flex flex-col gap-1">
         <span>
           <span className="text-warn font-semibold">The same tests fail in {alarm.count} agents.</span> oIDE held their work instead of sending each agent its
           failures. Look at main or the machine first, then run their checks again.
@@ -81,7 +81,7 @@ function LineAlarmBanner({ alarm }: { alarm: LineAlarmView }) {
         )}
         <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px]">
           {alarm.agents.map((a) => (
-            <button key={a.id} type="button" className="bg-transparent border-0 p-0 cursor-pointer text-link hover:text-link-hover hover:underline truncate max-w-[240px]" onClick={() => showTile(a.id)}>
+            <button key={a.id} type="button" className="bg-transparent border-0 p-0 cursor-pointer text-link hover:text-link-hover hover:underline truncate max-w-[240px] touch:min-h-11" onClick={() => showTile(a.id)}>
               {a.title}
             </button>
           ))}
@@ -99,7 +99,7 @@ function LineAlarmBanner({ alarm }: { alarm: LineAlarmView }) {
           </div>
         )}
       </div>
-      <Button variant="warn-outline" size={28} className="shrink-0" loading={busy} onClick={() => void rerun()}>
+      <Button variant="warn-outline" size={28} className="shrink-0 phone:ml-7" loading={busy} onClick={() => void rerun()}>
         {busy ? 'Running their checks…' : 'Run their checks again'}
       </Button>
     </section>
