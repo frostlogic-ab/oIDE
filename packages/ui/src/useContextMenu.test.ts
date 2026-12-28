@@ -99,6 +99,16 @@ describe('useContextMenu by touch', () => {
   const at = (clientX: number, clientY: number) => ({ touches: [{ clientX, clientY }] });
   const hold = (ms: number) => act(() => vi.advanceTimersByTime(ms));
 
+  it('gives the focus back without a scroll: a long press leaves it where it was, maybe far from the finger', () => {
+    const row = mount();
+    row.focus();
+    const focus = vi.spyOn(row, 'focus');
+    fireEvent.contextMenu(row, { clientX: 70, clientY: 110 });
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Open row-1' }));
+    expect(focus.mock.calls).toEqual([[{ preventScroll: true }]]);
+    expect(document.activeElement).toBe(row);
+  });
+
   it('a long press opens the menu at the finger, and lifting it does not click', () => {
     const onOpen = vi.fn();
     const row = mount({ onOpen });

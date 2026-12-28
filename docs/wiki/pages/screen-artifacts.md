@@ -1403,7 +1403,7 @@ Model, operations and agent tools: [kanban-boards.md](kanban-boards.md). Code: `
   [kanban-boards](kanban-boards.md#plan-with-an-agent)), the
   columns (`BoardView.tsx`) and, when a card is open, the card panel (`CardPanel.tsx`, a
   `ResizableAside`, panel `artifacts.board-card`, 420px, 320 to 760). Esc closes the card, then the
-  board. A `role="status"` live region says what moved.
+  board. A `role="status"` live region says what moved. On a phone: [kanban-boards](kanban-boards.md#on-a-phone).
 - **GitHub issues** ([kanban-boards](kanban-boards.md#sources-github-issues)): Columns and properties has a
   **Sources** tab (also More actions › Sources): add a GitHub Issues source (label, default `oide`; target
   column, never the queue), change its column, remove it; the last sync's result; the form is disabled with the

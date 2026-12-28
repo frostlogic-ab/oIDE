@@ -242,17 +242,19 @@ export function ReadinessPanel({
     }
     openSettingsFor(meta.id, meta.projectId, a.kind);
   };
+  const refresh = <IconButton icon="refresh" aria-label="Read the stations again" title="Read again" onClick={onRefresh} />;
   return (
-    <ResizableAside panel={PANELS.boardReadiness} aria-labelledby={headingId} className="min-h-0 flex flex-col bg-panel border-l border-line box-border" data-testid="readiness-panel">
-      <div className="flex items-center gap-2 px-4 h-11 border-b border-line shrink-0">
+    <ResizableAside panel={PANELS.boardReadiness} aria-labelledby={headingId} sheet={{ open: true, onClose, title: 'Autopilot readiness', actions: refresh }} className="min-h-0 flex flex-col bg-panel border-l border-line box-border" data-testid="readiness-panel">
+      {/* A phone has the sheet's own header. */}
+      <div className="phone:hidden flex items-center gap-2 px-4 h-11 border-b border-line shrink-0">
         <span id={headingId} className="text-[12px] font-semibold text-ink-3 uppercase tracking-[0.04em]">
           Autopilot readiness
         </span>
         <span className="flex-1" />
-        <IconButton icon="refresh" aria-label="Read the stations again" title="Read again" onClick={onRefresh} />
+        {refresh}
         <IconButton icon="close" aria-label="Close Autopilot readiness" title="Close" onClick={onClose} />
       </div>
-      <div className="flex-1 min-h-0 overflow-y-auto px-4 py-3 flex flex-col gap-3">
+      <div className="relative flex-1 min-h-0 overflow-y-auto px-4 py-3 flex flex-col gap-3">
         <p role="status" className="m-0 text-[12.5px] text-ink-2 leading-[1.45]">
           <strong className="font-semibold text-ink">
             Ready: {ready} of {total}
@@ -288,7 +290,7 @@ export function ReadinessPanel({
                           disabled={busy && a.do.kind === 'accept-checks'}
                           onClick={() => void run(s, a.do)}
                           {...(a.do.kind === 'accounts' ? { 'aria-expanded': poolOpen, 'aria-controls': `${headingId}-pool` } : {})}
-                          className="bg-transparent border-0 p-0 text-link hover:text-link-hover hover:underline cursor-pointer text-[12px] text-left disabled:opacity-50"
+                          className="touch:min-h-11 bg-transparent border-0 p-0 text-link hover:text-link-hover hover:underline cursor-pointer text-[12px] text-left disabled:opacity-50"
                         >
                           {a.do.kind === 'accounts' && poolOpen ? 'Done' : a.label}
                         </button>
@@ -301,7 +303,7 @@ export function ReadinessPanel({
                       <button
                         type="button"
                         onClick={() => openSettingsFor(meta.id, meta.projectId, 'accounts')}
-                        className="self-start bg-transparent border-0 p-0 text-link hover:text-link-hover hover:underline cursor-pointer text-[12px]"
+                        className="self-start touch:min-h-11 bg-transparent border-0 p-0 text-link hover:text-link-hover hover:underline cursor-pointer text-[12px]"
                       >
                         Edit in Settings
                       </button>

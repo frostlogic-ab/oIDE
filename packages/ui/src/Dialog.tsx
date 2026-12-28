@@ -1,6 +1,7 @@
 import { Children, useEffect, useId, useRef, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { cn } from './cn.js';
 import { IconButton } from './Button.js';
+import { isTouch } from './touch.js';
 
 const FOCUSABLE =
   'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
@@ -75,7 +76,8 @@ export function Dialog({
     }, 0);
     return () => {
       clearTimeout(t);
-      if (opener && document.contains(opener)) opener.focus();
+      // By touch the opener may be far from what was pressed (a long press moves no focus): no scroll to it.
+      if (opener && document.contains(opener)) opener.focus({ preventScroll: isTouch() });
     };
   }, [open, initialFocus]);
 
