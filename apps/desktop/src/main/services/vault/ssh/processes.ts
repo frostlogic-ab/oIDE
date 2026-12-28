@@ -154,24 +154,28 @@ export function readLsof(text: string): UnixSocket[] {
   return found;
 }
 
-/** Of `pids`, those with a Unix socket whose other end is in process `own`; if there is none, those with any Unix socket. */
-export function connectedTo(own: number, pids: number[], sockets: UnixSocket[]): Set<number> {
-  const ends = new Set(sockets.filter((s) => s.pid === own && s.at).map((s) => `->${s.at}`));
+/**
+ * Of `pids`, those connected to process `own` at the socket `path`: a connection it took there has that path as its name. If
+ * there is none, those connected to it anywhere, such as by a pipe of theirs; and if there is none either, those with any Unix socket.
+ */
+export function connectedTo(own: number, path: string, pids: number[], sockets: UnixSocket[]): Set<number> {
   const theirs = sockets.filter((s) => pids.includes(s.pid));
-  const connected = theirs.filter((s) => ends.has(s.name));
-  return new Set((connected.length ? connected : theirs).map((s) => s.pid));
+  const ours = sockets.filter((s) => s.pid === own && s.at);
+  const at = (ends: UnixSocket[]) => theirs.filter((s) => ends.some((e) => s.name === `->${e.at}`));
+  const found = [at(ours.filter((s) => s.name === path)), at(ours), theirs].find((f) => f.length) ?? [];
+  return new Set(found.map((s) => s.pid));
 }
 
 function listed(platform: NodeJS.Platform): SshProcesses {
   const { file, args, parse } = processListCommand(platform);
   return {
     list: async () => sshOf(parse(await stdoutOf(file, args))),
-    async askingAt(_path, among) {
+    async askingAt(path, among) {
       if (platform !== 'darwin' || !among.length) return among;
       const pids = among.map((p) => p.pid);
       const text = await stdoutOf('/usr/sbin/lsof', ['-nP', '-a', '-U', '-F', 'pfdn', '-p', [process.pid, ...pids].join(',')]);
       if (!text) return among;
-      const asking = connectedTo(process.pid, pids, readLsof(text));
+      const asking = connectedTo(process.pid, path, pids, readLsof(text));
       return among.filter((p) => asking.has(p.pid));
     },
     listNow: () => sshOf(parse(execFileSync(file, args, { ...OPTIONS, stdio: ['ignore', 'pipe', 'ignore'] }))),
