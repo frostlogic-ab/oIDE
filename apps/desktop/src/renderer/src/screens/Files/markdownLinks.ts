@@ -8,6 +8,9 @@ import { parentDir } from './treeOps';
 /** How a Markdown tab shows: the rendered page alone, or the source and the page side by side. */
 export type MarkdownView = 'preview' | 'edit';
 
+/** Whether the rendered page shows: alone, or beside the source it is edited in. A phone has no room for both. */
+export const showsPreview = (view: MarkdownView | undefined, phone: boolean): boolean => view === 'preview' || (view === 'edit' && !phone);
+
 // Not .mdx: the sanitiser would drop its JSX, so MDX opens as source like any other file.
 const MARKDOWN_EXT = /\.(md|markdown|mdown|mkd|mkdn)$/i;
 

@@ -22,6 +22,14 @@ export function effectiveDiffView(chosen: DiffView | undefined, layout: DiffLayo
   return chosen ?? layout;
 }
 
+/**
+ * What a phone makes of it: one column, whatever was picked. The pick itself stays (`tabDiffView`), for a wide window.
+ */
+export const shownDiffView = (view: DiffView, phone: boolean): DiffView => (phone && view === 'split' ? 'unified' : view);
+
+/** What to keep for a tab when `view` is picked: "Unified" on a phone means the changes, in the layout picked for wide windows. */
+export const tabDiffView = (view: DiffView, layout: DiffLayout, phone: boolean): DiffView => (phone && view === 'unified' ? layout : view);
+
 const LAYOUT_KEY = 'oide.files.diffLayout';
 
 export function loadDiffLayout(): DiffLayout {
