@@ -115,7 +115,7 @@ export function VoicePill({ view, shortcut, onDownload, onCancelDownload, onDism
     return (
       <div role="status" aria-label="Speech model download" data-orchestrator-ui="" className={`${SHELL} border-line-2`}>
         <MicIcon className="text-ink-3" />
-        <span className="min-w-0 truncate">
+        <span className="min-w-0 truncate phone:whitespace-normal">
           Downloading the speech model ({model.label}, {formatModelSize(model.bytes)}): {pct}%
         </span>
         <div className="h-1 w-24 shrink-0 overflow-hidden rounded-full bg-line-3" aria-hidden="true">
@@ -181,7 +181,8 @@ export function VoicePill({ view, shortcut, onDownload, onCancelDownload, onDism
   if (view.state === 'listening' || view.state === 'transcribing') {
     const text = lastWords(view.partial) || (view.state === 'transcribing' ? 'Working it out…' : 'Listening…');
     return (
-      <div data-orchestrator-ui="" className={`${SHELL} border-accent`}>
+      // On a phone the buttons go under the words once both do not fit in one row.
+      <div data-orchestrator-ui="" className={`${SHELL} ${WRAPS} phone:gap-y-2 border-accent`}>
         <div role="status" aria-live="polite" aria-label="Voice" className={LIVE}>
           <span className="relative flex shrink-0 items-center justify-center text-accent">
             <MicIcon />
@@ -192,7 +193,8 @@ export function VoicePill({ view, shortcut, onDownload, onCancelDownload, onDism
           <span className="min-w-0">
             <MicNotice text={view.micNotice} />
             <Notices notices={view.notices} />
-            <span dir="rtl" className={`block truncate text-left ${view.partial ? 'text-ink' : 'text-ink-3'}`}>
+            {/* One line, its start cut; on a phone the last two lines. */}
+            <span dir="rtl" className={`block truncate text-left phone:flex phone:flex-col phone:justify-end phone:max-h-[2lh] phone:whitespace-normal ${view.partial ? 'text-ink' : 'text-ink-3'}`}>
               <bdi dir="ltr">{text}</bdi>
             </span>
           </span>
@@ -207,7 +209,7 @@ export function VoicePill({ view, shortcut, onDownload, onCancelDownload, onDism
         </div>
         {/* Not for the wake word's request: it ends at a pause. */}
         {view.pressed && (
-          <div className="flex shrink-0 items-center gap-1.5">
+          <div className={BUTTONS}>
             {view.state === 'listening' && (
               <Button variant="primary" className="shrink-0" onClick={onSend}>
                 Send

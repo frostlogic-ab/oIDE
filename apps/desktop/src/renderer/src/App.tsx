@@ -12,6 +12,7 @@ import { DivergedDialog } from './screens/SourceControl/DivergedDialog';
 import { startStores } from './lib/boot';
 import { useKeymapScope } from './lib/useKeymap';
 import { commands } from './lib/commands';
+import { usePhone } from './lib/phone';
 import { useRouter } from './stores/router';
 import { useUi } from './stores/ui';
 import { useShortcutsOverlay } from './stores/shortcutsOverlay';
@@ -20,10 +21,12 @@ import { WebDialogs } from './components/WebDialogs';
 import { WebConnectionBanner } from './components/WebConnectionBanner';
 import { isWebMode } from './lib/web/bridge';
 import { ApprovalPillHost } from './components/orchestrator/ApprovalPill';
+import { DriveBanner } from './components/orchestrator/DriveBanner';
 import { VoicePillHost } from './components/orchestrator/VoicePill';
 import { VoiceOutHost } from './components/orchestrator/VoiceOutPill';
 
 export function App() {
+  const phone = usePhone();
   useEffect(() => startStores(), []);
 
   // App-level shortcuts; screens push their own scopes on top (wall, focus, …).
@@ -46,11 +49,12 @@ export function App() {
       <ResearchDialogHost />
       <ShortcutsOverlay />
       <DivergedDialog />
-      <ApprovalPillHost />
       {isWebMode() && <WebDialogs />}
       <BottomLines>
+        <ApprovalPillHost />
         <VoicePillHost />
         <VoiceOutHost />
+        {phone && <DriveBanner />}
         {isWebMode() && <WebConnectionBanner />}
         <Toasts />
       </BottomLines>

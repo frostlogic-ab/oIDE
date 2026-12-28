@@ -6,7 +6,7 @@
  * other kept plan) and End plan.
  */
 import { useEffect, useRef, useState } from 'react';
-import { Icon, Menu, cn, type MenuItem } from '@oide/ui';
+import { Icon, Menu, cn, isPhone, type MenuItem } from '@oide/ui';
 import { activePlan, PLAN_LIMITS, uiOpenRequestOf, type OrchestratorPlanStep, type PlanStepState, type UiOpenRequest } from '@oide/protocol';
 import { openUiRequest } from '../../lib/uiOpen';
 import { trackOrchestratorPanel } from '../../lib/telemetry';
@@ -21,6 +21,8 @@ const NONE: ReadonlySet<number> = new Set();
 function openProduced(step: OrchestratorPlanStep): void {
   if (!step.produced) return;
   trackOrchestratorPanel('plan-step');
+  // A phone's panel would cover it.
+  if (isPhone()) useOrchestrator.getState().closePanel();
   const open: UiOpenRequest = uiOpenRequestOf(step.produced);
   if (open.to === 'agent') {
     const artifactId = conversationArtifact(useAgents.getState().byId[open.agentId]);
@@ -118,7 +120,7 @@ function Step({ step, index, current, changed, liRef }: { step: OrchestratorPlan
     </>
   );
   const look = cn(
-    'h-6 px-2 flex items-center gap-1.5 rounded-md border text-[11.5px] whitespace-nowrap transition-colors',
+    'h-6 touch:h-11 px-2 flex items-center gap-1.5 rounded-md border text-[11.5px] whitespace-nowrap transition-colors',
     current ? 'border-accent text-ink bg-[color-mix(in_srgb,var(--color-accent)_14%,transparent)]' : 'border-line-2 bg-card',
     !current && (step.state === 'done' ? 'text-ink-2' : step.state === 'skipped' ? 'text-ink-4' : 'text-ink-3'),
     changed && 'ring-1 ring-warn bg-[color-mix(in_srgb,var(--color-warn)_14%,transparent)] motion-safe:animate-orch-pulse',

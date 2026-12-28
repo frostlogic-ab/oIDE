@@ -10,6 +10,7 @@ import { useOrchestrator } from '../../stores/orchestrator';
 import { useRouter } from '../../stores/router';
 import { useSettings } from '../../stores/settings';
 import { lastWords, NOTICE_MS, spokenTime, VoicePill, VoicePillHost } from './VoicePill';
+import { VoiceOutPill } from './VoiceOutPill';
 
 /** The pill (wiki voice-in.md › What came of a press): from the press until it listens, or the line that says why not. */
 
@@ -374,5 +375,30 @@ describe('VoicePillHost', () => {
       visible.mockRestore();
       vi.unstubAllGlobals();
     }
+  });
+});
+
+describe('voice lines on a phone', () => {
+  const model = { voice: 'af_heart', label: 'Kokoro voice', bytes: 1, installed: false };
+  const quiet = { speaking: false, model: null, needsModel: false, error: null, blocked: false };
+  const speaker = (view: object, touch: boolean) => {
+    render(<VoiceOutPill view={{ ...quiet, ...view } as never} touch={touch} onStop={nothing} onDownload={nothing} onCancelDownload={nothing} onDismiss={nothing} onDismissError={nothing} onShowReply={nothing} onDismissBlocked={nothing} />);
+    const text = document.body.textContent!;
+    cleanup();
+    return text;
+  };
+
+  it('the lines about its own voice name no key on touch', () => {
+    for (const view of [{ speaking: true }, { blocked: true }, { needsModel: true, model }, { error: 'No sound.' }]) expect(speaker(view, true)).not.toMatch(/Esc|key/);
+    expect(speaker({ blocked: true }, true)).toContain('Tap this page to turn sound on for its next reply.');
+    expect(speaker({ speaking: true }, false)).toContain('Esc twice stops');
+    expect(speaker({ blocked: true }, false)).toContain('Click or press a key on this page');
+  });
+
+  it('what is heard wraps, and the buttons can go under it', () => {
+    useVoiceIn.setState({ ...IDLE, state: 'listening', pressed: true, partial: 'Create a design for the sign-in page of the storefront' });
+    render(<Pill />);
+    expect(screen.getByText(/Create a design/).parentElement!.className).toContain('phone:whitespace-normal');
+    expect(screen.getByRole('status').parentElement!.className).toContain('phone:flex-wrap');
   });
 });
