@@ -199,10 +199,10 @@ export function AgentsSection({ settings }: { settings: Settings }) {
         approve into the board's queue column, one at a time, within Max running. These limits hold it back. Trusted projects only.
       </Rd>
       <PoolSetting settings={settings} />
-      <UsageCeilingSetting settings={settings} />
-      <StartsPerDaySetting settings={settings} />
-      <ReviewWipSetting settings={settings} />
-      <GateReserveSetting settings={settings} />
+      <UsageCeilingSetting id={settingsAnchorId('usage-ceiling')} settings={settings} />
+      <StartsPerDaySetting id={settingsAnchorId('starts-per-day')} settings={settings} />
+      <ReviewWipSetting id={settingsAnchorId('review-wip')} settings={settings} />
+      <GateReserveSetting id={settingsAnchorId('gate-reserve')} settings={settings} />
       <HoldWhileMainFailsSetting settings={settings} />
       <TriageSetting settings={settings} />
       <FixMainSetting settings={settings} />

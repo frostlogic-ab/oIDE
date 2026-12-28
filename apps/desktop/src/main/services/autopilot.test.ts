@@ -17,6 +17,7 @@ import {
   type FlowDispatch,
   type KanbanBoard,
   type PermissionMode,
+  CliInfo,
 } from '@oide/protocol';
 import { AUTOPILOT_KV_KEY, AutopilotService, orderQueue, waitsForPerson, type AutopilotConfirmInfo, type AutopilotDeps, type AutopilotTimers } from './autopilot.js';
 import { DISPATCH_WAITS_KV_KEY } from './dispatch-waits.js';
@@ -869,7 +870,9 @@ describe('AutopilotService (ADR 0039)', () => {
     h.limits.set('acc-second', T0 + 10 * 60_000);
     await ready(h, 'First');
     expect(h.spawned).toHaveLength(0);
-    expect((await h.status()).holding).toBe('rate_limited');
+    // Two minutes after the reset, on a whole minute.
+    const until = Math.ceil((T0 + 12 * 60_000) / 60_000) * 60_000;
+    expect(await h.status()).toMatchObject({ holding: 'rate_limited', holdUntil: until });
     h.clock.now = T0 + 11 * 60_000; // reset passed, inside the margin
     await h.svc.evaluate();
     expect(h.spawned).toHaveLength(0);
@@ -1096,7 +1099,12 @@ describe('AutopilotService (ADR 0039)', () => {
     h.usage[0]!.signedIn = 'no';
     await ready(h, 'First');
     expect(h.spawned).toHaveLength(0);
-    expect((await h.status()).holding).toBe('signed_out');
+    // The status names the account to sign in to.
+    expect(await h.status()).toMatchObject({ holding: 'signed_out', signedOut: { provider: 'claude', label: 'Second', account: 'acc-second' } });
+    expect(h.svc.switches().boards[0]!.hold).toEqual({ reason: 'signed_out', signedOut: 'claude' });
+    h.usage[0]!.signedIn = 'yes';
+    h.limits.set('acc-second', T0 + 10 * 60_000);
+    expect((await h.status()).signedOut).toBeUndefined();
     expect(waitsForPerson(summary('a', { status: 'error' }))).toBe(true);
   });
 
@@ -2323,6 +2331,20 @@ describe('AutopilotService: the account pool (autopilot.md › Which account a s
     expect(h.spawned.map((x) => x.accountId)).toEqual([undefined]);
   });
 
+  it('a signed-out Codex is named as Codex, also when Spawn falls back to a signed-out Claude Code because of it', async () => {
+    const h = harness({ titles: ['First'] });
+    withPool(h, { pick: 'round_robin', pool: [{ provider: 'codex' }] });
+    // As core.ts wires it: a Codex that says it is signed out is no pool member, so the pool falls back to Spawn's default.
+    h.deps.codexFound = () => false;
+    h.deps.providerCli = (p) => (p === 'codex' ? CliInfo.parse({ provider: 'codex', found: true, signedIn: 'no' }) : undefined);
+    h.usage[0]!.signedIn = 'no';
+    await ready(h, 'First');
+    const s = await h.status();
+    expect(s).toMatchObject({ holding: 'signed_out', signedOut: { provider: 'codex', label: 'Codex' } });
+    expect(s.signedOut).not.toHaveProperty('account');
+    expect(h.svc.switches().boards[0]!.hold).toEqual({ reason: 'signed_out', signedOut: 'codex' });
+  });
+
   it('a Codex member spawns with provider codex, no accountId, and Codex mode and model', async () => {
     const h = harness({ titles: ['First'] });
     withPool(h, { pick: 'round_robin', pool: [{ provider: 'codex' }] });
@@ -3021,7 +3043,7 @@ describe('Cards that wait too long (autopilot.md › Cards that wait too long)',
     await pass(h, 4 * HOUR);
     h.usage[0]!.signedIn = 'no';
     await h.svc.setPaused(false);
-    expect(texts(h)).toEqual([PAUSED, '3 approved cards on Backlog have waited more than 4 hours: the Claude Code CLI is not signed in (sign in from Settings › Claude Code).']);
+    expect(texts(h)).toEqual([PAUSED, '3 approved cards on Backlog have waited more than 4 hours: Second (Claude Code) is not signed in.']);
     // Back to a reason already said: not again.
     await h.svc.setPaused(true);
     expect(h.warned).toHaveLength(2);

@@ -392,9 +392,9 @@ export function PoolSetting({ settings }: { settings: Settings }) {
   );
 }
 
-export function UsageCeilingSetting({ settings, onSaved }: RowProps) {
+export function UsageCeilingSetting({ id, settings, onSaved }: RowProps & { id?: string }) {
   return (
-    <NumberSetting setting="agents.autopilot.usageCeiling"
+    <NumberSetting id={id} setting="agents.autopilot.usageCeiling"
       title="Hold starts at plan usage"
       desc="No Autopilot or scheduled start while the plan's tightest usage window is at or above this: your Claude Code plan, or Codex's when agents start on Codex. Antigravity reports no plan usage, so only the other limits apply to it."
       value={Math.round((settings.agents.autopilot?.usageCeiling ?? 0.8) * 100)}
@@ -407,9 +407,9 @@ export function UsageCeilingSetting({ settings, onSaved }: RowProps) {
   );
 }
 
-export function StartsPerDaySetting({ settings, onSaved }: RowProps) {
+export function StartsPerDaySetting({ id, settings, onSaved }: RowProps & { id?: string }) {
   return (
-    <NumberSetting setting="agents.autopilot.startsPerDay"
+    <NumberSetting id={id} setting="agents.autopilot.startsPerDay"
       title="Starts per board per day"
       desc="At most this many Autopilot starts from one board each day."
       value={settings.agents.autopilot?.startsPerDay ?? 20}
@@ -421,9 +421,9 @@ export function StartsPerDaySetting({ settings, onSaved }: RowProps) {
   );
 }
 
-export function ReviewWipSetting({ settings, onSaved }: RowProps) {
+export function ReviewWipSetting({ id, settings, onSaved }: RowProps & { id?: string }) {
   return (
-    <NumberSetting setting="agents.autopilot.reviewWip"
+    <NumberSetting id={id} setting="agents.autopilot.reviewWip"
       title="Hold starts when agents wait for you"
       desc="No Autopilot start while this many Autopilot agents wait for your review, an answer or a permission."
       value={settings.agents.autopilot?.reviewWip ?? 5}
@@ -436,9 +436,9 @@ export function ReviewWipSetting({ settings, onSaved }: RowProps) {
   );
 }
 
-export function GateReserveSetting({ settings, onSaved }: RowProps) {
+export function GateReserveSetting({ id, settings, onSaved }: RowProps & { id?: string }) {
   return (
-    <NumberSetting setting="agents.autopilot.gateReserve"
+    <NumberSetting id={id} setting="agents.autopilot.gateReserve"
       title="Keep running slots free for work being verified"
       desc="While work waits for its checks with the reviewer on, Autopilot keeps this many running slots free, so the reviewer or the agent's fix starts at once instead of waiting behind a new card. Only with Max running 3 or more; 0 turns it off. A busy board runs one agent fewer: raise Max running by one to keep the same number."
       value={settings.agents.autopilot?.gateReserve ?? 1}

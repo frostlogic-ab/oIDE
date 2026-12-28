@@ -26,9 +26,10 @@ import { invokeOr, ipcErrorMessage, oide } from '../../../lib/bridge';
 import { usePoolInfo } from '../../../lib/autopilotPool';
 import { PANELS } from '../../../lib/panels';
 import { useReadyWorktrees } from '../../../lib/readyWorktrees';
+import { returnToBoard } from '../../../lib/projectSettings';
 import { trackReadinessAction } from '../../../lib/telemetry';
 import { useProjects } from '../../../stores/projects';
-import { navigate, useRouter, type SettingsAnchor } from '../../../stores/router';
+import { navigate, type SettingsAnchor } from '../../../stores/router';
 import { useSettings } from '../../../stores/settings';
 import { useTerminals } from '../../../stores/terminals';
 import { toast } from '../../../stores/ui';
@@ -175,14 +176,6 @@ const SETTINGS_FOR: Partial<Record<ReadinessAction['kind'], { section: string; a
 
 /** Each agent CLI's own Settings section (how to install it, its path, its sign-in). */
 const CLI_SECTION: Record<AgentProvider, string> = { claude: 'cli', codex: 'codex', antigravity: 'antigravity' };
-
-/** Marks the board's route to reopen its viewer, so Back (Alt+Left) from Settings returns to this board with the panel open. */
-function returnToBoard(boardId: string): void {
-  const router = useRouter.getState();
-  // The route already says so when the board was opened as a step (router.ts); not when it came with `replace`.
-  const r = router.route;
-  if (r.screen === 'artifacts' && !(r.params.open && r.params.artifactId === boardId)) router.replace('artifacts', { artifactId: boardId, open: true });
-}
 
 /** Opens Settings on a block; Back returns to this board with the panel still open (its open state lives in `useReadinessPanel`). */
 export function openSettingsFor(boardId: string, projectId: string | undefined, kind: ReadinessAction['kind']): boolean {
