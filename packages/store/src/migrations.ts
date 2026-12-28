@@ -547,4 +547,21 @@ CREATE TABLE vault_log (
 );
 `,
   },
+  {
+    version: 21,
+    name: 'push devices',
+    // Browsers that get notifications from the web server (ADR 0069): the address of the browser's push service and the
+    // device's public keys. Local, never sent to the page or the logs. `last_success_at`: the service last took a message.
+    up: `
+CREATE TABLE push_devices (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  endpoint TEXT NOT NULL UNIQUE,
+  p256dh TEXT NOT NULL,
+  auth TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  last_success_at INTEGER
+);
+`,
+  },
 ];

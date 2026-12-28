@@ -22,7 +22,7 @@ and the Security and Settings screen pages once written.
   store-only shapes). Events that no longer validate read back as `{ type: 'unknown', rawType }`
   so a timeline never breaks.
 
-## Tables (migration 1, plus 2: `review_comments.side`, 3: archived agents, 4: daily usage rollup, 5: reviewer comments, 6: flow events, 7: schedules, 8: `checks_flaky` flow events, 12: `flow_events.landing`, 14: `checks_done` and `gate_batch` flow events with `flow_events.gate_batch`, 16: `slot_wait`, `review_done` and `asked` flow events, 17: plan usage samples, 18: `sent_back` flow events, 19: `flow_events.dispatch`, 20: the Vault's tables)
+## Tables (migration 1, plus 2: `review_comments.side`, 3: archived agents, 4: daily usage rollup, 5: reviewer comments, 6: flow events, 7: schedules, 8: `checks_flaky` flow events, 12: `flow_events.landing`, 14: `checks_done` and `gate_batch` flow events with `flow_events.gate_batch`, 16: `slot_wait`, `review_done` and `asked` flow events, 17: plan usage samples, 18: `sent_back` flow events, 19: `flow_events.dispatch`, 20: the Vault's tables, 21: push devices)
 
 | Table | Contents | Repository |
 | --- | --- | --- |
@@ -44,6 +44,7 @@ and the Security and Settings screen pages once written.
 | `extensions` | `InstalledExtension` JSON | `ExtensionsRepo`: `list`, `get`, `byName`, `upsert`, `remove` |
 | `custom_servers` | `CustomServer` JSON saved to "My settings" | `CustomServersRepo` (same API) |
 | `secrets` | key, ciphertext BLOB | `SqliteSecretStore` |
+| `push_devices` | browsers that get notifications from the web server (migration 21, [web mode › Notifications](web-mode.md#notifications)): name, the address at the browser's push service (unique), the device's public key and secret for encryption, turned on, last success. The address and keys never leave main | `PushDevicesRepo` (`store.pushDevices`): `list`, `get`, `byEndpoint`, `put`, `succeeded`, `remove`, `clear` |
 | `vault_header`, `vault_entries`, `vault_grants`, `vault_log` | the Vault (migration 20, [vault](vault.md)): one readable header row (JSON: key parameters, salts, the wrapped vault key); every other row is a random id or a sequence number and one encrypted BLOB. Row 0 of `vault_log` keeps the number and hash of its newest row. Nothing uses `vault_grants` yet | `VaultStore` (`store.vault`) |
 
 ### Events
@@ -151,7 +152,7 @@ file because an older build strips unknown fields when it rewrites `config.json`
 keeps ciphertext in `secrets`; `cipher` is `{ encrypt, decrypt, available? }`, which the desktop
 app fills from Electron `safeStorage` (writes refused when encryption is unavailable).
 `MemorySecretStore` for tests. Keys are namespaced and validated: `model:<id>`, `ext:<name>:<key>`,
-`mcp:<server>:token`, `mcp:<server>:env:<VAR>` (`secretKeys.*` helpers, `deletePrefix`). Claude
+`mcp:<server>:token`, `mcp:<server>:env:<VAR>`, `voice:<provider>`, `push:vapid` (the web server's key for [notifications](web-mode.md#notifications)) (`secretKeys.*` helpers, `deletePrefix`). Claude
 credentials are never stored; the namespaces leave no slot for them.
 
 The [Vault](vault.md) is separate: `SecretStore`'s key is in the OS keychain or, on a server, in a file that agents

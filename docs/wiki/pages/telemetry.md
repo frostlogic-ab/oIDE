@@ -107,7 +107,7 @@ test `apps/desktop/src/main/telemetry/umami.test.ts` holds a copy of those schem
 
 Synthetic URLs only: `/wall`, `/focus`, `/spawn`, `/source-control`, `/autopilot` ([screen-autopilot](screen-autopilot.md)), `/review`, `/files`, `/artifacts`,
 `/marketplace`, `/usage`, `/extension`, and `/settings/<section>` (`cli`, `models`, `antigravity`, `codex`, `agents`, `orchestrator`, `tech`, `perms`,
-`projects`, `artifacts`, `ext`, `keys`, `look`, `editor`, `privacy`, `updates`, `diag`). No agent ids, paths or
+`projects`, `artifacts`, `ext`, `keys`, `look`, `editor`, `notify` (web mode only, so never sent), `privacy`, `updates`, `diag`). No agent ids, paths or
 extension names. Events carry the current screen as their `url`.
 
 ## Event catalogue

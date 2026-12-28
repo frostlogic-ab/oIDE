@@ -1128,7 +1128,7 @@ command without one).
   the person signs in in the CLI's own terminal; the orchestrator shows them the CLI's own section, Settings › Claude
   Code, Antigravity or Codex, with `ui_open`; a test checks that each section a refusal names exists), the
   countdown's own buttons (`orchestrator.confirmAnswer`), the person's own channel and key (`orchestrator.send`,
-  `orchestrator.setRealtimeKey`) and web mode's dialog answers (`web.dialogAnswer`). `ORCHESTRATOR_LEFT_OUT_WHEN`
+  `orchestrator.setRealtimeKey`), web mode's dialog answers (`web.dialogAnswer`) and turning on a device's notifications (`push.subscribe`: only its own browser can). `ORCHESTRATOR_LEFT_OUT_WHEN`
   refuses a call only for some input: `projects.open` and `extensions.addFromFolder` with no path (they would only open
   a folder picker). With a path they run under their own rules, which accept only a folder the person picked this
   session or one already open in oIDE (SEC-08): there is no typed-path equivalent, so a new folder is opened by the
