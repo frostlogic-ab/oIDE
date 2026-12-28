@@ -1057,6 +1057,9 @@ with. A change to the list reaches both (`ChecksService`):
   opening it, and the look every 5 s while any run waits) is applied to the project's queued runs (`applyList`):
   `ChecksRun.checks` becomes the new list and is published, so Review and the tile show what will run. A save in
   Settings or an accept applies it before it returns. A read that started before a newer one is dropped.
+  A save writes the file and accepts it as one step: a read waits for a save under way, and starts again when a
+  save began while it read, so no look asks for the list being saved. A save that fails accepts nothing, and a
+  list something else wrote during the save still asks.
 - **Not accepted yet.** The run stays queued with `waiting: 'accept'` ("Checks changed: accept them"; the gate's
   steps say "Checks: changed, accept them"). It takes no slot, is never refused or sent back, and starts once
   the list is accepted (or put back to the accepted one). A start that finds the change first goes back to the
