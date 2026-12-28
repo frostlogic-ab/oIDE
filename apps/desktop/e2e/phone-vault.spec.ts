@@ -453,8 +453,12 @@ test.describe('an agent asks for an entry', () => {
   /** Starts the agent and opens it, as from a notification. */
   const ask = async (title: string, asked: Asked) => {
     const id = await askAs(invoke, projectId, title, asked);
-    await goToScreen(own.page, 'Agents');
-    await own.page.getByRole('main').getByRole('button', { name: new RegExp(`^${title}`) }).first().tap();
+    // The list moves when the new agent comes in, so a tap can land on the row beside it.
+    await expect(async () => {
+      await goToScreen(own.page, 'Agents');
+      await own.page.getByRole('main').getByRole('button', { name: new RegExp(`^${title}`) }).first().tap({ timeout: 5000 });
+      await expect(own.page.getByRole('heading', { name: title, exact: true, level: 1 })).toBeVisible({ timeout: 2000 });
+    }).toPass({ timeout: 20_000 });
     await expect(card()).toBeVisible({ timeout: 30_000 });
     return id;
   };
