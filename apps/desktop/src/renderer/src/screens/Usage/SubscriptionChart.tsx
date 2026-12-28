@@ -4,17 +4,16 @@
  * no chart library: per bucket a total-tokens bar in an accent tint with the cache-read bar in front of it, the burn
  * line in the status red through the buckets that have a reading, a dashed line at 100 and a tick at each reset.
  */
-import { useId, useState } from 'react';
+import { useId, useRef, useState, type MouseEvent } from 'react';
 import { cn } from '@oide/ui';
-import type { SubscriptionChartModel } from './model';
+import { usePhone } from '../../lib/phone';
+import { PHONE_LABEL, fitLabels, fitResets, type SubscriptionChartModel } from './model';
+import { Readout, useTapToRead, useWidth } from './Readout';
 
 /** viewBox units: the SVG scales with the card, so these are about pixels on a wide window. */
-const W = 1000;
-const H = 250;
-const PAD = { left: 40, right: 8, top: 30, bottom: 22 };
-const PLOT_W = W - PAD.left - PAD.right;
-const PLOT_H = H - PAD.top - PAD.bottom;
-const BASE = PAD.top + PLOT_H;
+const WIDE = { w: 1000, h: 250, pad: { left: 40, right: 8, top: 30, bottom: 22 } };
+/** On a phone the drawing is as wide as the card, so a unit is a pixel and the text keeps its size. */
+const NARROW = { h: 200, pad: { left: 32, right: 4, top: 26, bottom: 22 } };
 /** Value labels need a column at least this wide (7 days and the 13 weeks of the year view; not 30 days). */
 const LABEL_MIN_COLUMN = 60;
 
@@ -31,27 +30,50 @@ export interface SubscriptionChartProps {
 
 export function SubscriptionChart({ model, windowName, tokensOnly }: SubscriptionChartProps) {
   const clip = useId();
-  const [hover, setHover] = useState<number | null>(null);
+  const phone = usePhone();
+  const box = useRef<HTMLDivElement>(null);
+  const width = useWidth(box, phone, 300);
+  const { w: W, h: H, pad: PAD } = phone ? { ...NARROW, w: width } : WIDE;
+  const PLOT_W = W - PAD.left - PAD.right;
+  const PLOT_H = H - PAD.top - PAD.bottom;
+  const BASE = PAD.top + PLOT_H;
   const { columns, max } = model;
+  const tap = useTapToRead(columns.map((c) => c.key));
+  const [hovered, setHover] = useState<number | null>(null);
+  const hover = tap.on ? (tap.index < 0 ? null : tap.index) : hovered;
+  const point = tap.on ? tap.pick : setHover;
   const n = Math.max(1, columns.length);
   const cw = PLOT_W / n;
   const totalW = Math.min(cw * 0.8, 104);
   const cacheW = totalW * 0.64;
   // The tokens label sits in the cache-read bar's foot, dark on the accent: on one line ("14.2M tok/h") in a wide bar,
   // on two ("14.2M" over "tok/h") in a narrow one, left out where it does not fit (the tooltip and table have it).
-  const labelLines = (c: { cache: number }): 0 | 1 | 2 => (cacheW >= 54 && h(c.cache) >= 18 ? 1 : cacheW >= 30 && h(c.cache) >= 30 ? 2 : 0);
+  const [oneLine, twoLines] = phone ? [72, 36] : [54, 30];
+  const labelLines = (c: { cache: number }): 0 | 1 | 2 => (cacheW >= oneLine && h(c.cache) >= 18 ? 1 : cacheW >= twoLines && h(c.cache) >= twoLines ? 2 : 0);
   const labelled = cw >= LABEL_MIN_COLUMN;
-  const tickEvery = Math.ceil(columns.length / 14);
   const x = (i: number) => PAD.left + cw * (i + 0.5);
+  const tickEvery = Math.ceil(columns.length / 14);
+  const labelSize = phone ? PHONE_LABEL : 10.5;
+  const xLabels = phone
+    ? fitLabels(columns.map((c) => c.label), PLOT_W).map((l) => ({ index: l.index, at: PAD.left + l.center }))
+    : columns.flatMap((_, i) => ((columns.length - 1 - i) % tickEvery === 0 ? [{ index: i, at: x(i) }] : []));
+  const resetsAt = model.resets.map((p) => PAD.left + cw * p);
+  const resetLabels = phone ? fitResets(resetsAt, W) : resetsAt.map((rx) => rx + 4);
   const y = (v: number) => PAD.top + PLOT_H * (1 - Math.min(v, max) / max);
   const h = (v: number) => (v > 0 ? Math.max(2, BASE - y(v)) : 0);
   const burnName = `${windowName ?? 'Quota'} quota burn per hour`;
   const showBurn = !tokensOnly && model.hasBurn;
   const active = hover !== null ? columns[hover] : undefined;
+  const activeText = active && `${active.label} · ${active.activeHours} active ${active.activeHours === 1 ? 'hour' : 'hours'}`;
+  const tapNear = (e: MouseEvent<SVGSVGElement>) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    const px = r.width / W;
+    tap.pickNear(e.clientX, r.left + PAD.left * px, PLOT_W * px);
+  };
 
   return (
-    <div className="relative" onMouseLeave={() => setHover(null)}>
-      <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-auto block" role="group" aria-label="Tokens per hour against quota burn per hour" data-testid="subscription-chart">
+    <div ref={box} className="relative" onMouseLeave={() => setHover(null)}>
+      <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-auto block" role="group" aria-label="Tokens per hour against quota burn per hour" data-testid="subscription-chart" onClick={tap.on ? tapNear : undefined}>
         <defs>
           <clipPath id={clip}>
             <rect x={0} y={0} width={W} height={BASE} />
@@ -64,7 +86,7 @@ export function SubscriptionChart({ model, windowName, tokensOnly }: Subscriptio
               <line x1={PAD.left} x2={W - PAD.right} y1={y(t)} y2={y(t)} stroke={t === 0 ? 'var(--color-line-3)' : 'var(--color-line)'} strokeWidth={1} />
               {/* The 100 label wins over a tick label right next to it. */}
               {(t === 100 || Math.abs(y(t) - y(100)) >= 14) && (
-                <text x={PAD.left - 6} y={y(t)} dy="0.32em" textAnchor="end" fontSize={10.5} className="font-mono" fill="var(--color-ink-3)">
+                <text x={PAD.left - 6} y={y(t)} dy="0.32em" textAnchor="end" fontSize={labelSize} className="font-mono" fill="var(--color-ink-3)">
                   {Math.round(t)}
                 </text>
               )}
@@ -73,7 +95,7 @@ export function SubscriptionChart({ model, windowName, tokensOnly }: Subscriptio
           {/* The range average of every series. */}
           <line x1={PAD.left} x2={W - PAD.right} y1={y(100)} y2={y(100)} stroke="var(--color-ink-4)" strokeWidth={1} strokeDasharray="4 4" data-testid="subscription-average" />
           {max / 2 !== 100 && max !== 100 && (
-            <text x={PAD.left - 6} y={y(100)} dy="0.32em" textAnchor="end" fontSize={10.5} className="font-mono" fill="var(--color-ink-3)">
+            <text x={PAD.left - 6} y={y(100)} dy="0.32em" textAnchor="end" fontSize={labelSize} className="font-mono" fill="var(--color-ink-3)">
               100
             </text>
           )}
@@ -107,7 +129,7 @@ export function SubscriptionChart({ model, windowName, tokensOnly }: Subscriptio
             const lines = c.total > 0 ? labelLines(c) : 0;
             if (!lines) return null;
             return (
-              <text key={c.key} x={x(i)} y={BASE - 6} textAnchor="middle" fontSize={10} fontWeight={600} fill="var(--color-on-accent)" aria-hidden="true" data-testid="subscription-tokens-label">
+              <text key={c.key} x={x(i)} y={BASE - 6} textAnchor="middle" fontSize={phone ? PHONE_LABEL : 10} fontWeight={600} fill="var(--color-on-accent)" aria-hidden="true" data-testid="subscription-tokens-label">
                 {lines === 1 ? (
                   c.totalText
                 ) : (
@@ -135,7 +157,7 @@ export function SubscriptionChart({ model, windowName, tokensOnly }: Subscriptio
             {columns.map((c, i) =>
               c.burn !== undefined ? (
                 <g key={c.key}>
-                  <circle cx={x(i)} cy={y(c.burn)} r={4.5} fill="var(--color-bad)" stroke="var(--color-panel)" strokeWidth={2} data-testid="subscription-burn-dot" />
+                  <circle cx={x(i)} cy={y(c.burn)} r={phone && cw < 14 ? 3 : 4.5} fill="var(--color-bad)" stroke="var(--color-panel)" strokeWidth={2} data-testid="subscription-burn-dot" />
                   {labelled && (
                     <text x={x(i)} y={y(c.burn) - 10} textAnchor="middle" fontSize={11} fontWeight={600} fill="var(--color-ink)" {...HALO} data-testid="subscription-burn-label">
                       {c.burnText}
@@ -149,28 +171,28 @@ export function SubscriptionChart({ model, windowName, tokensOnly }: Subscriptio
 
         {/* A tick and "Reset" at each reset of the window. */}
         {showBurn &&
-          model.resets.map((p) => {
-            const rx = PAD.left + cw * p;
+          resetsAt.map((rx, i) => {
+            const labelX = resetLabels[i];
             return (
-              <g key={p} aria-hidden="true" data-testid="subscription-reset">
+              <g key={rx} aria-hidden="true" data-testid="subscription-reset">
                 <line x1={rx} x2={rx} y1={PAD.top - 16} y2={BASE} stroke="var(--color-ink-4)" strokeWidth={1} strokeOpacity={0.35} />
                 <line x1={rx} x2={rx} y1={PAD.top - 16} y2={PAD.top - 4} stroke="var(--color-ink-3)" strokeWidth={1.5} />
-                <text x={rx + 4} y={PAD.top - 7} fontSize={10.5} fill="var(--color-ink-3)">
-                  Reset
-                </text>
+                {labelX !== undefined && (
+                  <text x={labelX} y={PAD.top - 7} fontSize={labelSize} fill="var(--color-ink-3)">
+                    Reset
+                  </text>
+                )}
               </g>
             );
           })}
 
         {/* x axis */}
         <g aria-hidden="true">
-          {columns.map((c, i) =>
-            (columns.length - 1 - i) % tickEvery === 0 ? (
-              <text key={c.key} x={x(i)} y={BASE + 15} textAnchor="middle" fontSize={10.5} fill="var(--color-ink-3)">
-                {c.label}
-              </text>
-            ) : null,
-          )}
+          {xLabels.map(({ index, at }) => (
+            <text key={columns[index]!.key} x={at} y={BASE + 15} textAnchor="middle" fontSize={labelSize} fill="var(--color-ink-3)">
+              {columns[index]!.label}
+            </text>
+          ))}
         </g>
 
         {/* Hit targets: a whole column each, wider than its bar; keyboard focus shows the same tooltip. */}
@@ -185,58 +207,73 @@ export function SubscriptionChart({ model, windowName, tokensOnly }: Subscriptio
             tabIndex={0}
             role="img"
             aria-label={`${c.label}: ${c.totalText} total, ${c.cacheText} cache read${showBurn ? `, ${c.burnText ?? 'no quota reading'}` : ''}`}
-            onMouseEnter={() => setHover(i)}
-            onFocus={() => setHover(i)}
+            onMouseEnter={() => point(i)}
+            onFocus={() => point(i)}
             onBlur={() => setHover((v) => (v === i ? null : v))}
             className="outline-none focus-visible:fill-[var(--color-selected)] focus-visible:[fill-opacity:0.5]"
           />
         ))}
       </svg>
 
-      {active && hover !== null && (
+      {active && hover !== null && !tap.on && (
         <div
           role="tooltip"
           className="absolute z-10 px-2 py-1.5 rounded-md bg-raised border border-line-3 shadow-lg whitespace-nowrap pointer-events-none -translate-x-1/2"
           style={{ left: `${(x(hover) / W) * 100}%`, top: 0 }}
         >
-          <div className="text-[11px] text-ink-3">
-            {active.label} · {active.activeHours} active {active.activeHours === 1 ? 'hour' : 'hours'}
-          </div>
+          <div className="text-[11px] text-ink-3">{activeText}</div>
           <div className="text-[12px] text-ink font-mono">{active.totalText} total</div>
           <div className="text-[12px] text-ink-2 font-mono">{active.cacheText} cache read</div>
           {showBurn && <div className="text-[12px] text-ink-2 font-mono">{active.burnText ?? 'No quota reading'}</div>}
         </div>
       )}
 
-      <table className="sr-only" data-testid="subscription-table">
-        <caption>Tokens per hour{showBurn ? ` and ${burnName.toLowerCase()}` : ''}, per period</caption>
-        <thead>
-          <tr>
-            <th scope="col">Period</th>
-            <th scope="col">Active hours</th>
-            <th scope="col">Total tokens per hour</th>
-            <th scope="col">Cache-read tokens per hour</th>
-            {showBurn && <th scope="col">{burnName}</th>}
-          </tr>
-        </thead>
-        <tbody>
-          {columns.map((c) => (
-            <tr key={c.key}>
-              <th scope="row">{c.label}</th>
-              <td>{c.activeHours}</td>
-              <td>{c.totalText}</td>
-              <td>{c.cacheText}</td>
-              {showBurn && <td>{c.burnText ?? 'No reading'}</td>}
+      {tap.on && (
+        <Readout tap={tap}>
+          <div>{activeText}</div>
+          {active && (
+            <div className="flex flex-wrap justify-center gap-x-3 font-mono text-ink">
+              <span>{active.totalText} total</span>
+              <span>{active.cacheText} cache read</span>
+              {showBurn && <span>{active.burnText ? `${active.burnText} quota burn` : 'No quota reading'}</span>}
+            </div>
+          )}
+        </Readout>
+      )}
+
+      {/* The box hides it, not the table: a table ignores the width of `sr-only` and would make the page scroll sideways. */}
+      <div className="sr-only">
+        <table data-testid="subscription-table">
+          <caption>Tokens per hour{showBurn ? ` and ${burnName.toLowerCase()}` : ''}, per period</caption>
+          <thead>
+            <tr>
+              <th scope="col">Period</th>
+              <th scope="col">Active hours</th>
+              <th scope="col">Total tokens per hour</th>
+              <th scope="col">Cache-read tokens per hour</th>
+              {showBurn && <th scope="col">{burnName}</th>}
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {columns.map((c) => (
+              <tr key={c.key}>
+                <th scope="row">{c.label}</th>
+                <td>{c.activeHours}</td>
+                <td>{c.totalText}</td>
+                <td>{c.cacheText}</td>
+                {showBurn && <td>{c.burnText ?? 'No reading'}</td>}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }
 
-/** The chart's key: swatches drawn like the marks, names in text ink. */
-export function SubscriptionLegend({ windowName, burn }: { windowName?: string | undefined; burn: boolean }) {
+/** The chart's key: swatches drawn like the marks, names in text ink. On a phone the reset lines (`resets`) too: many have no room for the word. */
+export function SubscriptionLegend({ windowName, burn, resets }: { windowName?: string | undefined; burn: boolean; resets: boolean }) {
+  const phone = usePhone();
   return (
     <ul className="m-0 p-0 list-none flex flex-wrap gap-x-4 gap-y-1 text-[11.5px] text-ink-3" aria-label="Legend" data-testid="subscription-legend">
       <li className="flex items-center gap-1.5">
@@ -254,6 +291,14 @@ export function SubscriptionLegend({ windowName, burn }: { windowName?: string |
             <circle cx="8" cy="5" r="3" fill="var(--color-bad)" />
           </svg>
           {windowName ?? 'Quota'} quota burn per hour
+        </li>
+      )}
+      {phone && burn && resets && (
+        <li className="flex items-center gap-1.5">
+          <svg width="16" height="10" aria-hidden="true">
+            <line x1="8" x2="8" y1="0" y2="10" stroke="var(--color-ink-3)" strokeWidth="1.5" />
+          </svg>
+          Reset of the plan window
         </li>
       )}
       <li className="flex items-center gap-1.5">

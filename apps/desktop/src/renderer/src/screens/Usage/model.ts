@@ -457,6 +457,45 @@ export function indexAxisMax(top: number): number {
   return 10 * p;
 }
 
+/** Text size of the labels in a chart drawn for a phone (px). */
+export const PHONE_LABEL = 11;
+/** Width of one character of such a label, on the wide side, and the least room between two labels (px). */
+const LABEL_CHAR = 6.8;
+const LABEL_GAP = 5;
+
+/**
+ * The x labels that fit under a chart `width` px wide with one column per entry (undefined: a column without a label):
+ * every one, or every 2nd, 3rd, … counted from the last, so that none touch. `center` keeps a label inside the chart.
+ */
+export function fitLabels(labels: ReadonlyArray<string | undefined>, width: number): Array<{ index: number; center: number }> {
+  const all = labels.flatMap((text, index) => {
+    if (!text) return [];
+    const half = (text.length * LABEL_CHAR) / 2;
+    return [{ index, half, center: Math.max(half, Math.min(width - half, (width / labels.length) * (index + 0.5))) }];
+  });
+  for (let every = 1; every <= all.length; every++) {
+    const shown = all.filter((_, i) => (all.length - 1 - i) % every === 0);
+    if (shown.every((l, i) => i === 0 || l.center - l.half - (shown[i - 1]!.center + shown[i - 1]!.half) >= LABEL_GAP)) return shown.map(({ index, center }) => ({ index, center }));
+  }
+  return [];
+}
+
+/**
+ * Where "Reset" starts beside each reset line at `xs` (ascending): on its right, else on its left, or undefined where it
+ * would run into another line or word, or past the chart (0 to `right`).
+ */
+export function fitResets(xs: readonly number[], right: number): Array<number | undefined> {
+  const width = 'Reset'.length * LABEL_CHAR;
+  let end = 0;
+  return xs.map((x, i) => {
+    const after = x + 4 + width <= Math.min(right, xs[i + 1] ?? right);
+    const start = after ? x + 4 : x - 4 - width;
+    if (start < Math.max(end, after ? 0 : (xs[i - 1] ?? 0))) return undefined;
+    end = start + width + LABEL_GAP;
+    return start;
+  });
+}
+
 export interface SubscriptionColumn {
   key: string;
   label: string;
