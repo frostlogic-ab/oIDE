@@ -134,7 +134,8 @@ export async function hardToTap(scope: Locator): Promise<string[]> {
       const reaches44 = () => {
         const hits = (y: number) => target.contains(document.elementFromPoint(m.x, y));
         const middle = m.r.top + m.r.height / 2;
-        return hits(middle - 21) && hits(middle + 21);
+        // 42px of the 44: the hit area is drawn from inside the border, and ends between two pixels.
+        return hits(middle - 20.5) && hits(middle + 20.5);
       };
       // A field that fills its bordered box is 42px.
       const enough = c instanceof HTMLInputElement ? 41.5 : 43.5;

@@ -468,7 +468,7 @@ export function SubagentHeader({ agent, sub, now, onLead, onStop, stopRequested,
       <AgentListButton />
       <div className={cn('flex flex-col gap-[3px] flex-1 min-w-0', NARROW_TITLE)}>
         <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-[12px] text-ink-3 min-w-0 whitespace-nowrap">
-          <button type="button" onClick={onLead} className="min-w-0 truncate border-0 bg-transparent p-0 touch:py-3.5 touch:-my-3.5 text-link text-[12px] text-left hover:text-link-hover" title={agent.title}>
+          <button type="button" onClick={onLead} className="min-w-0 truncate border-0 bg-transparent p-0 touch:py-[15px] touch:-my-[15px] text-link text-[12px] text-left hover:text-link-hover" title={agent.title}>
             {agent.title}
           </button>
           <span aria-hidden="true">›</span>

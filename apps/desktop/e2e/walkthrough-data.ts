@@ -25,7 +25,6 @@ export const BOARD = 'Everything the storefront needs before the spring launch';
 export const DOC = 'Release notes for the spring launch of the storefront';
 export const DESIGN = 'Pricing page';
 export const WHITEBOARD = 'How a payment travels';
-export const RESEARCH = 'Which payment methods people expect';
 export const READY_CARD = 'Export the usage table as a file people can open in a spreadsheet';
 
 export const COMMAND = Array.from({ length: 30 }, (_, i) => `pnpm --filter @storefront/checkout exec vitest run src/step-${i + 1}.test.ts`).join(' &&\n');
@@ -324,7 +323,7 @@ export async function fillLibrary(walk: Walk): Promise<void> {
   });
 }
 
-/** One agent in each state, in three projects. The queued one comes last: the limit is as low as the running ones allow. */
+/** One agent in each state that lasts, in three projects. The spec starts the running and the queued one itself. */
 export async function fillAgents(walk: Walk): Promise<void> {
   await walk.invoke('settings.update', { patch: { agents: { maxRunning: 12 } } });
   const edits = { mode: 'acceptEdits' };
@@ -343,7 +342,6 @@ export async function fillAgents(walk: Walk): Promise<void> {
   await walk.spawn(DOCS, AGENTS.question, 'ask me', 'needs-permission');
   await walk.spawn(DOCS, AGENTS.short, 'run the short one', 'needs-permission');
   await walk.spawn(SHOP, AGENTS.permission, 'run the long one', 'needs-permission');
-  await walk.spawn(BILLING, AGENTS.running, 'Go [fake-scenario:slow]', null);
 }
 
 /** Everything the page said so far goes away, for a picture of the screen under it. */
