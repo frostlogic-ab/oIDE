@@ -1,7 +1,7 @@
-import { memo, useRef, useState } from 'react';
+import { memo, useCallback, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import type { Project } from '@oide/protocol';
-import { Icon, IconButton, SectionLabel, Spinner, StatusDot, cn, useContextMenu } from '@oide/ui';
+import { Button, Icon, IconButton, SectionLabel, Spinner, StatusDot, cn, useContextMenu } from '@oide/ui';
 import { onWall, useAgents } from '../../../stores/agents';
 import { useProjects } from '../../../stores/projects';
 import { openNewProject } from '../../../stores/newProject';
@@ -15,6 +15,7 @@ import { OnceTip } from '../../../components/OnceTip';
 import { StatusMark } from '../../../components/StatusMark';
 import { MARK_PHRASE } from '../../../lib/line';
 import { PANELS } from '../../../lib/panels';
+import { usePhone, useTouch } from '../../../lib/phone';
 import { agentMenuItems, agentMenuLabel } from '../../../lib/agentMenu';
 import { trackContextMenuOpened } from '../../../lib/telemetry';
 import { useArchiveAgent } from './VideoTakes';
@@ -35,8 +36,12 @@ export function openProject(): void {
  * Projects + sessions tree (Main.dc.html left aside, 248px). "All projects" and each project
  * header are the shared project scope switcher (they scope the Wall, Files and Source control).
  * Clicking an agent selects its tile, or its row on the line; from Archived it goes to the one of the two used last.
+ * On a phone it is the sheet `sheet` opens, and a project or an agent chosen there closes it.
  */
-export function ProjectSidebar() {
+export function ProjectSidebar({ sheet }: { sheet?: { open: boolean; onClose(): void } }) {
+  const phone = usePhone();
+  const close = sheet?.onClose;
+  const chosen = useCallback(() => close?.(), [close]);
   const projects = useProjects((s) => s.list);
   const scope = useScope((s) => s.scope);
   const line = useWall((s) => s.view === 'line');
@@ -46,35 +51,47 @@ export function ProjectSidebar() {
   // Opened from a project's right-click menu; keeps the project so it outlives its removal.
   const [dialog, setDialog] = useState<ProjectDialog>();
   return (
-    <ResizableAside panel={PANELS.wallProjects} aria-label="Projects" className="flex flex-col gap-1 px-2.5 py-3.5 bg-panel border-r border-line box-border overflow-y-auto">
-      <div className="flex items-center justify-between px-1.5 pb-2">
-        <SectionLabel as="h2">Projects</SectionLabel>
-        <IconButton icon="plus" aria-label="New project" title="New project: open a folder, clone or create a repository" onClick={openProject} />
-      </div>
+    <>
+      <ResizableAside panel={PANELS.wallProjects} sheet={sheet && { ...sheet, title: 'Projects' }} aria-label="Projects" className="flex flex-col gap-1 px-2.5 py-3.5 bg-panel border-r border-line box-border overflow-y-auto">
+        <div className="flex items-center justify-between px-1.5 pb-2">
+          <SectionLabel as="h2" className="phone:hidden">Projects</SectionLabel>
+          {phone ? (
+            <Button size={32} icon="plus" className="grow min-h-11" onClick={openProject}>
+              New project
+            </Button>
+          ) : (
+            <IconButton icon="plus" aria-label="New project" title="New project: open a folder, clone or create a repository" onClick={openProject} />
+          )}
+        </div>
 
-      <button
-        type="button"
-        aria-pressed={scope === 'all'}
-        title="Scopes the wall, Files and Source control"
-        onClick={() => void useScope.getState().setScope('all')}
-        className={cn(
-          'flex items-center gap-2 p-1.5 mb-1 border rounded-[7px] text-[13px] font-semibold text-left',
-          scope === 'all' ? 'border-line-3 bg-selected text-ink' : 'border-transparent bg-transparent text-ink-2 hover:bg-raised',
-        )}
-      >
-        <Icon name="projects" className="text-ink-3" />
-        <span className="flex-1">All projects</span>
-        <span className="text-ink-3 text-[12px] font-normal">{total}</span>
-      </button>
+        <button
+          type="button"
+          aria-pressed={scope === 'all'}
+          title="Scopes the wall, Files and Source control"
+          onClick={() => {
+            void useScope.getState().setScope('all');
+            chosen();
+          }}
+          className={cn(
+            'flex items-center gap-2 p-1.5 mb-1 touch:min-h-11 border rounded-[7px] text-[13px] font-semibold text-left',
+            scope === 'all' ? 'border-line-3 bg-selected text-ink' : 'border-transparent bg-transparent text-ink-2 hover:bg-raised',
+          )}
+        >
+          <Icon name="projects" className="text-ink-3" />
+          <span className="flex-1">All projects</span>
+          <span className="text-ink-3 text-[12px] font-normal">{total}</span>
+        </button>
 
-      {projects.map((p, i) => (
-        <ProjectGroup key={p.id} project={p} selected={scope === p.id} first={i === 0} onDialog={setDialog} />
-      ))}
+        {projects.map((p, i) => (
+          <ProjectGroup key={p.id} project={p} selected={scope === p.id} first={i === 0} onDialog={setDialog} onChosen={chosen} />
+        ))}
 
-      <div className="flex-1" />
-      {line ? <LineLegend /> : <TilesLegend />}
+        <div className="flex-1" />
+        {line ? <LineLegend /> : <TilesLegend />}
+      </ResizableAside>
+      {/* Outside the aside: on a phone Back closes the sheet, which hides everything in it. */}
       {dialog && <ProjectDialogs dialog={dialog} onClose={() => setDialog(undefined)} />}
-    </ResizableAside>
+    </>
   );
 }
 
@@ -133,10 +150,12 @@ function LegendRow({ color, children }: { color: string; children: string }) {
   );
 }
 
-function ProjectGroup({ project, selected, first, onDialog }: { project: Project; selected: boolean; first: boolean; onDialog: (d: ProjectDialog) => void }) {
+function ProjectGroup({ project, selected, first, onDialog, onChosen }: { project: Project; selected: boolean; first: boolean; onDialog: (d: ProjectDialog) => void; onChosen: () => void }) {
   const ids = useAgents(useShallow((s) => s.order.filter((id) => { const a = s.byId[id]; return !!a && a.projectId === project.id && onWall(a); })));
   const menu = useContextMenu({ keyOffset: 24, onOpen: (via) => trackContextMenuOpened('wall_project', via) });
   const rowRef = useRef<HTMLButtonElement>(null);
+  const phone = usePhone();
+  const touch = useTouch();
   return (
     <div className={cn('flex flex-col gap-0.5', !first && 'mt-1.5')} role="group" aria-label={project.name}>
       <div className="flex items-center gap-1">
@@ -146,11 +165,15 @@ function ProjectGroup({ project, selected, first, onDialog }: { project: Project
           aria-pressed={selected}
           title={`Show only ${project.name}`}
           aria-haspopup="menu"
-          onClick={() => void useScope.getState().setScope(selected ? 'all' : project.id)}
+          onClick={() => {
+            // In the sheet a tap always chooses: it closes, so nobody would see that the project was let go.
+            void useScope.getState().setScope(selected && !phone ? 'all' : project.id);
+            onChosen();
+          }}
           // Right click, or the keyboard's way in: the Menu key or Shift+F10 opens it under the row.
           {...menu.bind()}
           className={cn(
-            'flex flex-1 min-w-0 items-center gap-2 p-1.5 rounded-sm border-0 font-semibold text-[13px] text-left',
+            'flex flex-1 min-w-0 items-center gap-2 p-1.5 touch:min-h-11 rounded-sm border-0 font-semibold text-[13px] text-left',
             selected || menu.open ? 'bg-selected text-ink' : 'bg-transparent text-ink hover:bg-raised',
           )}
         >
@@ -160,14 +183,17 @@ function ProjectGroup({ project, selected, first, onDialog }: { project: Project
         </button>
         <ProjectStatusIcon projectId={project.id} />
         <PullButton project={project} />
+        {touch && (
+          <IconButton icon="more" iconSize={20} aria-label={`Actions for ${project.name}`} aria-haspopup="menu" aria-expanded={menu.open} onClick={(e) => menu.openFrom(e.currentTarget)} />
+        )}
       </div>
       {menu.open && menu.menu(projectMenuItems(project, useGit.getState().byProject[project.id]?.sync, onDialog, projectMenuCommandsFor(useExtensions.getState().installed, project.id, useExtensions.getState().projectStates[project.id])), `Actions for ${project.name}`)}
       {ids.map((id) => (
-        <SidebarAgent key={id} agentId={id} />
+        <SidebarAgent key={id} agentId={id} onChosen={onChosen} />
       ))}
       {/* Once there is an agent to scope: only the first project row offers it (the first copy to ask wins). */}
       {first && (
-        <OnceTip id="wall.project-scope" byTouch="Tap a project to show only its agents. It also scopes Files and Source control. Press and hold it to start an agent there, pull, commit or push." anchorRef={rowRef} when={ids.length > 0} placement="right" title="Focus on one project">
+        <OnceTip id="wall.project-scope" byTouch="Tap a project to show only its agents. It also scopes Files and Source control. Its ··· starts an agent there, pulls, commits or pushes." anchorRef={rowRef} when={ids.length > 0} placement="right" title="Focus on one project">
           Click a project to show only its agents. It also scopes Files and Source control. Right-click it to start an agent
           there, pull, commit or push.
         </OnceTip>
@@ -206,7 +232,7 @@ function PullButton({ project }: { project: Project }) {
           ? `${branch ?? 'This branch'} has diverged from ${upstream ?? 'its upstream'} (${behind} behind, ${ahead} to push). Rebase or merge to combine them.`
           : `${branch ?? 'This branch'} is ${behind} behind ${upstream ?? 'its upstream'}. Pull ${commits} (fast-forward only).`
       }
-      className="shrink-0 inline-flex items-center gap-1 h-[22px] px-1.5 rounded-sm border border-warn-line bg-transparent text-warn text-[11.5px] font-semibold hover:bg-warn-bg-2 disabled:opacity-60"
+      className="shrink-0 inline-flex items-center gap-1 h-[22px] touch:h-11 px-1.5 touch:px-3 rounded-sm border border-warn-line bg-transparent text-warn text-[11.5px] font-semibold hover:bg-warn-bg-2 disabled:opacity-60"
     >
       {busy ? <Spinner size={12} label={`Pulling ${project.name}`} /> : <Icon name="arrow-down" size={12} />}
       <span>Pull</span>
@@ -247,7 +273,7 @@ function selectFromArchived(agentId: string): void {
  * or the Menu key / Shift+F10, opens the agent's menu (`agentMenuItems`, the tile's). Subscribes to a few fields only;
  * the menu reads the whole agent.
  */
-const SidebarAgent = memo(function SidebarAgent({ agentId }: { agentId: string }) {
+const SidebarAgent = memo(function SidebarAgent({ agentId, onChosen }: { agentId: string; onChosen: () => void }) {
   const title = useAgents((s) => s.byId[agentId]?.title ?? '');
   const status = useAgents((s) => s.byId[agentId]?.status);
   const purpose = useAgents((s) => s.byId[agentId]?.purpose);
@@ -277,17 +303,20 @@ const SidebarAgent = memo(function SidebarAgent({ agentId }: { agentId: string }
     <>
       <button
         type="button"
-        onClick={select}
+        onClick={() => {
+          select();
+          onChosen();
+        }}
         {...menu.bind()}
         aria-current={focused ? 'true' : undefined}
         title={title}
         className={cn(
-          'flex items-start gap-2 py-[5px] pr-1.5 pl-8 rounded-sm border-0 text-left text-[13px] leading-[1.3]',
+          'flex items-start touch:items-center gap-2 py-[5px] pr-1.5 pl-8 touch:min-h-11 rounded-sm border-0 text-left text-[13px] leading-[1.3]',
           focused || menu.open ? 'bg-selected text-ink' : 'bg-transparent text-ink-2 hover:bg-raised',
         )}
       >
         {/* Full titles wrap to two lines (the canvas lists short names; ours are the agent's goal). */}
-        {status && <StatusDot status={status} size={7} className="mt-[5px]" />}
+        {status && <StatusDot status={status} size={7} className="mt-[5px] touch:mt-0" />}
         <span className="line-clamp-2 min-w-0 break-words">{title}</span>
       </button>
       {agent && menu.menu(agentMenuItems(agent, { surface: 'wall_sidebar_agent', archive: () => void archive() }), agentMenuLabel(agent))}

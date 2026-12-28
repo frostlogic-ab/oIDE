@@ -222,6 +222,7 @@ need their own `--output`.
 `phone-frame.spec.ts` covers the frame: the bottom bar, More, Status, the top bar with long names, the command bar, the Spawn chip,
 toasts and the banner.
 `phone-sheets.spec.ts` covers sheets and Back on the Marketplace's details, and that panel at 1280px.
+`phone-agents.spec.ts` covers [Agents](screen-wall.md#on-a-phone): the Projects sheet, Tiles and Archived.
 `phone-source-control.spec.ts` covers [Source control](screen-source-control.md#on-a-phone), `phone-review.spec.ts`
 [Review](screen-review.md#on-a-phone).
 `phone-spawn.spec.ts` covers [Spawn and Save as schedule](screen-spawn.md#on-a-phone).
@@ -229,7 +230,7 @@ toasts and the banner.
 `phone-artifacts.spec.ts` covers the Artifacts grid ([screen-artifacts](screen-artifacts.md#on-a-phone)), `phone-artifact-viewer.spec.ts`
 [an open artifact and its agent](screen-artifacts.md#an-open-artifact-on-a-phone).
 `phone-vault.spec.ts` covers the [Vault](screen-vault.md#on-a-phone).
-`phone-board.spec.ts` covers [a kanban board](kanban-boards.md#on-a-phone).
+`phone-board.spec.ts` covers [a kanban board](kanban-boards.md#on-a-phone), `phone-board-header.spec.ts` its header, status rows and settings.
 `phone-orchestrator.spec.ts` covers [the orchestrator](orchestrator.md#on-a-phone): its panel, countdown, driving banner and voice lines.
 `phone-settings.spec.ts` covers [Settings](screen-settings.md#on-a-phone).
 `phone-push.spec.ts` covers [Settings › Notifications](web-mode.md#notifications).

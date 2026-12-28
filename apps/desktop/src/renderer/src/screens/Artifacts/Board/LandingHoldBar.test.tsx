@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { LOCAL_LANDING_HOLDS, localLandingHoldActions, localLandingHoldDetailText, localLandingHoldLine, type LocalLandingHold, type LocalLandingProjectStatus } from '@oide/protocol';
+import { PHONE_QUERY } from '@oide/ui';
 import { useLanding } from '../../../stores/landing';
 import { oide } from '../../../lib/bridge';
 import { showMainChanges } from '../../../lib/showChanges';
@@ -78,6 +79,24 @@ describe('LandingHoldBar (the board strip says why landing holds)', () => {
     useLanding.setState({ status: { paused: false, projects: [held({ holding: 'main_dirty' })] } });
     render(<LandingHoldRow projectId="p1" />);
     expect(screen.queryByTestId('landing-hold-row')).toBeNull();
+  });
+
+  it('on a phone every wait can be read: the first, and the others after a tap', () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === PHONE_QUERY, addEventListener: () => {}, removeEventListener: () => {} }));
+    try {
+      const stopped = ['EBUSY', 'EPERM', 'ENOSPC'].map((error, i) => ({ agentId: `a${i}`, why: 'tries' as const, error, tries: 3 }));
+      useLanding.setState({ status: { paused: false, projects: [held({ queued: [], stopped })] } });
+      render(<LandingHoldBar projectId="p1" />);
+      const text = () => screen.getByTestId('landing-waits').textContent;
+      expect(text()).toContain('EBUSY');
+      expect(text()).not.toContain('EPERM');
+      fireEvent.click(screen.getByRole('button', { name: 'and 2 more' }));
+      for (const error of ['EBUSY', 'EPERM', 'ENOSPC']) expect(text()).toContain(error);
+      fireEvent.click(screen.getByRole('button', { name: 'Show less' }));
+      expect(text()).not.toContain('EPERM');
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('work that waits for its next try, and work the queue stopped landing, with the last error', () => {

@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentSummary, OideBridge } from '@oide/protocol';
+import { PHONE_QUERY } from '@oide/ui';
 import { installFallbackBridge } from '../../lib/bridge';
 import { keymap } from '../../lib/keymap';
 import { agents, projects, settings } from '../../lib/mock/fixtures';
@@ -146,6 +147,27 @@ describe('Wall › Archived', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Delete Webhook retries spike permanently' }));
     await waitFor(() => expect(invoke).toHaveBeenCalledWith('agents.deletePermanently', { agentId: 'arc-1' }));
     await waitFor(() => expect(screen.queryByRole('article', { name: /Webhook retries spike/ })).toBeNull());
+  });
+
+  it('on a phone a row is higher, and its ··· opens that menu with Delete permanently in place of the bin', async () => {
+    vi.stubGlobal('matchMedia', (q: string) => ({ matches: q === PHONE_QUERY, addEventListener: () => undefined, removeEventListener: () => undefined }));
+    try {
+      useWall.setState({ view: 'archived' });
+      render(<WallScreen />);
+      const row = await screen.findByRole('article', { name: /Finished task 0/ });
+      const [first, second] = within(screen.getByRole('list', { name: /Archived agents/ })).getAllByRole('listitem');
+      expect(parseInt(first!.style.height)).toBeGreaterThan(100);
+      expect(parseInt(second!.style.top)).toBeGreaterThan(parseInt(first!.style.height));
+      for (const text of ['+10', '−3', '2 files', '$0.50']) expect(within(row).getByText(text)).toBeTruthy();
+      expect(within(row).getByRole('link', { name: 'Open Finished task 0' })).toBeTruthy();
+      expect(within(row).getByRole('button', { name: 'Unarchive Finished task 0' })).toBeTruthy();
+      expect(within(row).queryByRole('button', { name: /^Delete/ })).toBeNull();
+      fireEvent.click(within(row).getByRole('button', { name: 'Actions for Finished task 0' }));
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Delete permanently…' }));
+      await waitFor(() => expect(invoke).toHaveBeenCalledWith('agents.deletePermanently', { agentId: 'arc-0' }));
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('a right-click or the Menu key on a row opens the archived agent menu; Unarchive puts it back', async () => {

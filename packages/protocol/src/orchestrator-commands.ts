@@ -113,9 +113,10 @@ export function driveDialogLabel(command: string): string | undefined {
 }
 
 /**
- * True for an export that asks the person where to save it in a native dialog. It is no picker of the list above: it runs
- * in either mode with no countdown, but not over what the person does once they took the window from a drive. A copied
- * image asks nothing, nor does a PNG or PDF without a save dialog (`saveDialog` false: a browser downloads it).
+ * True for an export that asks the person where to save it in a native dialog. It is no picker of the list above: in
+ * drive mode it runs with no countdown. It is refused in background mode, and once the person took the window from a
+ * drive: the dialog would open over what they do. A copied image asks nothing, nor does a PNG or PDF without a save
+ * dialog (`saveDialog` false: a browser downloads it).
  */
 export function exportOpensDialog(command: string, input: unknown, saveDialog: boolean): boolean {
   if (command === 'artifacts.exportVideo') return true;
