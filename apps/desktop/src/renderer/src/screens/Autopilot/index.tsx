@@ -27,6 +27,7 @@ import { MAIN_MIN_CLASS } from '../../lib/panels';
 import { usePhone } from '../../lib/phone';
 import { trackLineCompared } from '../../lib/telemetry';
 import { useAgents } from '../../stores/agents';
+import { openNewProject } from '../../stores/newProject';
 import { useProjects } from '../../stores/projects';
 import { navigate, useRouter, type ScreenParams } from '../../stores/router';
 import { useScope } from '../../stores/scope';
@@ -308,7 +309,7 @@ export default function AutopilotScreen() {
         {noProjects ? (
           <div className="px-6 phone:px-4 py-6 flex flex-col items-start gap-3" role="status">
             <p className="m-0 text-[13px] text-ink-2">Open a project to see its line</p>
-            <Button size={28} variant="secondary" onClick={() => void useProjects.getState().open()}>
+            <Button size={28} variant="secondary" onClick={() => openNewProject('open')}>
               Open a project…
             </Button>
           </div>
