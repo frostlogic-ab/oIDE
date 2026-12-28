@@ -44,8 +44,13 @@ const CONTROLS =
  * unless a box scrolls to it. A control of the page itself has to be in the window: the app does not scroll as a page.
  */
 export async function expectInReach(scope: Page | Locator): Promise<void> {
+  expect(await outOfReach(scope), 'controls a finger cannot reach').toEqual([]);
+}
+
+/** What `expectInReach` finds: one line for each control. */
+export async function outOfReach(scope: Page | Locator): Promise<string[]> {
   const root = 'viewportSize' in scope ? scope.locator('body') : scope;
-  const lost = await root.evaluate((el, selector) => {
+  return root.evaluate((el, selector) => {
     const SLACK = 1;
     const nameOf = (c: Element) => {
       const text = c.getAttribute('aria-label') ?? (c as HTMLInputElement).labels?.[0]?.textContent ?? c.textContent ?? '';
@@ -89,7 +94,69 @@ export async function expectInReach(scope: Page | Locator): Promise<void> {
     }
     return faults;
   }, CONTROLS);
-  expect(lost, 'controls a finger cannot reach').toEqual([]);
+}
+
+/**
+ * Every visible control in `scope` a finger may miss, one line each: under 44px high (its box, its label or the hit area
+ * around it, as `expectFingerSize` measures), or with something else on its middle. Links in running text are left out.
+ * All in one go in the page, for a screen with a hundred of them; it scrolls to each and back.
+ */
+export async function hardToTap(scope: Locator): Promise<string[]> {
+  return scope.evaluate((root, selector) => {
+    const faults = new Set<string>();
+    const boxes = [root, ...root.querySelectorAll('*')].filter((b) => b.scrollHeight > b.clientHeight || b.scrollWidth > b.clientWidth).map((b) => ({ b, top: b.scrollTop, left: b.scrollLeft }));
+    for (const c of root.querySelectorAll<HTMLElement>(selector)) {
+      if (c.closest('.monaco-editor, .excalidraw, [inert]') || !c.checkVisibility({ visibilityProperty: true, opacityProperty: true })) continue;
+      const own = c.getBoundingClientRect();
+      if (own.width <= 1 || own.height <= 1) continue;
+      if (c.tagName === 'A' && getComputedStyle(c).display === 'inline') continue;
+      const target = c instanceof HTMLInputElement && ['checkbox', 'radio'].includes(c.type) ? (c.labels?.[0] ?? c) : c;
+      const middleHit = () => {
+        const r = target.getBoundingClientRect();
+        const x = Math.max(0, r.left) + (Math.min(innerWidth, r.right) - Math.max(0, r.left)) / 2;
+        const y = Math.max(0, r.top) + (Math.min(innerHeight, r.bottom) - Math.max(0, r.top)) / 2;
+        return { r, x, y, at: document.elementFromPoint(x, y) };
+      };
+      let m = middleHit();
+      if (!m.at || !target.contains(m.at)) {
+        target.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+        m = middleHit();
+      }
+      const text = c.getAttribute('aria-label') ?? (c as HTMLInputElement).labels?.[0]?.textContent ?? c.textContent ?? '';
+      const name = `${c.getAttribute('role') ?? c.tagName.toLowerCase()} "${text.trim().replace(/\s+/g, ' ').slice(0, 60)}"`;
+      // Out of view with nothing of the window under it: a column beside the one a strip snaps to. `outOfReach` judges those.
+      if (!m.at) continue;
+      if (!target.contains(m.at)) {
+        const over = m.at.closest('[aria-label], [data-testid], [role], button, header, nav') ?? m.at;
+        faults.add(`${name}: covered by ${over.getAttribute('aria-label') ?? over.getAttribute('data-testid') ?? over.tagName.toLowerCase()}`);
+        continue;
+      }
+      const reaches44 = () => {
+        const hits = (y: number) => target.contains(document.elementFromPoint(m.x, y));
+        const middle = m.r.top + m.r.height / 2;
+        // 42px of the 44: the hit area is drawn from inside the border, and ends between two pixels.
+        return hits(middle - 20.5) && hits(middle + 20.5);
+      };
+      // A field that fills its bordered box is 42px.
+      const enough = c instanceof HTMLInputElement ? 41.5 : 43.5;
+      if (m.r.height >= enough || reaches44()) continue;
+      // At the edge of its box the hit area around it is out of view: measure it in the middle.
+      target.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+      m = middleHit();
+      if (!reaches44()) faults.add(`${name}: ${Math.round(m.r.height)}px high`);
+    }
+    for (const { b, top, left } of boxes) b.scrollTo({ top, left, behavior: 'instant' });
+    return [...faults];
+  }, CONTROLS);
+}
+
+/** Every visible field in `scope` with text under 16px, one line each. */
+export async function smallFields(scope: Locator): Promise<string[]> {
+  return scope.locator('input:visible, select:visible, textarea:visible').evaluateAll((fields) =>
+    (fields as HTMLInputElement[])
+      .filter((f) => !f.closest('.monaco-editor, .excalidraw') && !['checkbox', 'radio', 'range', 'color', 'file'].includes(f.type) && parseFloat(getComputedStyle(f).fontSize) < 16)
+      .map((f) => `field "${f.getAttribute('aria-label') ?? f.labels?.[0]?.textContent ?? f.id}": text of ${getComputedStyle(f).fontSize}`),
+  );
 }
 
 /** Every visible field in `scope` has text of 16px or more, whatever classes it has: an iPhone zooms the page for a smaller one. */

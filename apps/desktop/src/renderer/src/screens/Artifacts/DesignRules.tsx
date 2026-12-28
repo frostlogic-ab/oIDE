@@ -247,7 +247,7 @@ export function DesignRulesPicker({ open, onClose, title, description, projectId
         disabled={busy}
         onClick={onClick}
         className={cn(
-          'w-full flex items-center gap-2 min-h-8 px-2 py-1 rounded-md border-0 text-left text-[12.5px] disabled:opacity-60',
+          'w-full flex items-center gap-2 min-h-8 touch:min-h-11 px-2 py-1 rounded-md border-0 text-left text-[12.5px] disabled:opacity-60',
           chosen ? 'bg-selected text-ink' : 'bg-transparent text-ink-2 hover:bg-raised hover:text-ink',
         )}
       >
@@ -301,7 +301,7 @@ export function DesignRulesPicker({ open, onClose, title, description, projectId
               disabled={busy || !!blocker || (!!projectId && !options)}
               aria-describedby={writeId}
               onClick={write}
-              className="w-full flex items-center gap-2 min-h-8 px-2 py-1 rounded-md border-0 text-left text-[12.5px] bg-transparent text-link hover:bg-raised disabled:opacity-60 disabled:hover:bg-transparent"
+              className="w-full flex items-center gap-2 min-h-8 touch:min-h-11 px-2 py-1 rounded-md border-0 text-left text-[12.5px] bg-transparent text-link hover:bg-raised disabled:opacity-60 disabled:hover:bg-transparent"
             >
               <Icon name="pencil" size={14} className="shrink-0" />
               <span className="truncate min-w-0">Write them from the project…</span>

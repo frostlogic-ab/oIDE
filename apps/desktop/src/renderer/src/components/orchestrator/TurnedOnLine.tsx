@@ -18,19 +18,21 @@ export function TurnedOnLine({ popover }: { popover: boolean }) {
       <Icon name="check" size={14} className="shrink-0 text-ok" />
       <span className="min-w-0 flex-1">
         The orchestrator is on. Turn it off in{' '}
-        <button
-          type="button"
-          onClick={() => {
-            dismiss();
-            // The popover would cover the settings it opens; a pinned panel stays.
-            if (popover) useOrchestrator.getState().closePanel();
-            navigate('settings', { section: 'orchestrator' });
-          }}
-          className="text-link hover:underline"
-        >
-          Settings
-        </button>
-        .
+        <span className="whitespace-nowrap">
+          <button
+            type="button"
+            onClick={() => {
+              dismiss();
+              // The popover would cover the settings it opens; a pinned panel stays.
+              if (popover) useOrchestrator.getState().closePanel();
+              navigate('settings', { section: 'orchestrator' });
+            }}
+            className="text-link hover:underline touch:relative touch:after:absolute touch:after:-inset-3.5"
+          >
+            Settings
+          </button>
+          .
+        </span>
       </span>
       <IconButton icon="close" size={28} aria-label="Close" title="Close" onClick={dismiss} />
     </div>

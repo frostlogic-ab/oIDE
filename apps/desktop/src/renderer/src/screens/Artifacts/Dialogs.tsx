@@ -1333,7 +1333,7 @@ export function MoveToFolderDialog({ open, name, folders, current, moving, onClo
     >
       <div className="flex flex-col gap-2.5">
         <div className="flex items-center gap-2">
-          <label className="flex-1 flex items-center gap-1.5 h-8 touch:h-11 px-2.5 rounded-md border border-line-3 bg-ground text-ink-3 focus-within:border-accent">
+          <label className="flex-1 min-w-0 flex items-center gap-1.5 h-8 touch:h-11 px-2.5 rounded-md border border-line-3 bg-ground text-ink-3 focus-within:border-accent">
             <Icon name="search" size={14} />
             <span className="sr-only">Search folders</span>
             <input

@@ -206,12 +206,14 @@ mobile viewport. `apps/desktop/e2e/phone.ts` has:
   not scroll to it.
 - `expectFieldText(pageOrBox)`: every visible field has text of 16px or more. Call it on each form your card touches.
 - `expectFingerSize(control)`: 44px high, or a hit area of that height.
+- `outOfReach(pageOrBox)`, `hardToTap(box)`, `smallFields(box)`: the same three checks as lists of what fails, for a whole screen at
+  once. `hardToTap` also finds a control with something else on its middle; links in running text are left out.
 - `goToScreen(page, name)`: opens a screen from the bottom bar or from More, whichever has it (from the rail in a wide window).
 - `touch(page, at, { path, holdMs })`: a real finger: tap, scroll or long press. `locator.tap()` is enough for a tap. Give a drag
   `holdMs`: Chromium gives the first tap after a drag that ended at speed no `click`.
 
 A design's frame is laid out at half its width in the emulation (its origin is another, and the screen has two pixels per CSS pixel); a
-real phone does not do that. Look at designs in a context with `deviceScaleFactor: 1`.
+real phone does not do that. Look at designs with `launchWebApp(env, { phone: true, deviceScaleFactor: 1 })`.
 
 For the keyboard, tap a field and make the window 390 × 420 (`page.setViewportSize`): that is Chrome's behaviour. Without a field
 in focus it is only a low window, and the bottom bar stays. Safari's is covered by
@@ -221,6 +223,9 @@ in focus it is only a low window, and the bottom bar stays. Safari's is covered 
 screenshots over straight after the run that made them: the next run of any spec deletes them. Two runs at the same time
 need their own `--output`.
 
+`phone-walkthrough.spec.ts` opens everything once and saves the pictures of [What is still wrong](#what-is-still-wrong), with the profile
+of `walkthrough-data.ts`. A new screen, sheet, dialog or overlay gets a `look('<name>')` there and a row in that table; a fault that stays
+gets a line in its `KNOWN` list with its card.
 `phone-controls.spec.ts` covers the shared parts, and their desktop sizes with a mouse. From `apps/desktop`, after
 `pnpm run build:web`: `pnpm exec playwright test e2e/phone-controls.spec.ts`.
 `phone-frame.spec.ts` covers the frame: the bottom bar, More, Status, the top bar with long names, the command bar, the Spawn chip,
@@ -250,3 +255,140 @@ Research, What's new, the shortcuts and the [teaching tips](design-system.md#tea
 [reading and steering](screen-focus.md#reading-and-steering-on-a-phone).
 `phone-terminal.spec.ts` covers [terminals](#terminals): the bytes a real program gets, the clipboard and its box (on a plain HTTP host
 name), the size at 420px, the tabs, and a whole sign-in with a fake CLI.
+
+## What is still wrong
+
+The walkthrough of 2026-12-28 (card c_z8am1pc2hp) opened every screen of the built web app at 390 × 844 in Chromium, and every sheet,
+dialog, menu and overlay of the tables below but six, each with its reason there: the drop overlay, `ErrorBoundary`, `UpdateButton`, the popovers of the status bar,
+Export video, and a video take that plays. It used touch only, no key but typed text, and a full profile: four projects with long names and a fifth opened on the way, agents in every
+state, a board of 40 cards, artifacts of each kind. The main screens also at 360 × 800, 844 × 390 (turned) and 390 × 420 (keyboard open).
+`e2e/phone-walkthrough.spec.ts` does it again and saves the pictures; what its checks find and nobody fixed stands in its `KNOWN` list, by control and kind of fault, with the card.
+The pictures are not in git. The profile itself is filled by commands. Where the fake CLI or the test server cannot make a state (work that passed its checks, a conflict,
+evidence, a video session, a stopped orchestrator, a missing CLI), the page is told of it, and the tables say "told".
+
+**All eight tasks work by touch from start to end**: open a project (`task-open-1` to `-4`), start an agent (`task-start-1`, `-2`),
+answer its permission and its question (`task-answer-1` to `-3`), review and merge its work (`task-merge-1` to `-4`), approve a card
+(`task-card-1` to `-3`), write to an artifact's agent (`task-artifact-1`, `-2`), talk to the orchestrator, whose first message turns it on, and stop its answer, its countdown and
+its driving (`task-orchestrator-turned-on`, `orchestrator`, `task-orchestrator-stopped`, `orchestrator-countdown`, `task-orchestrator-drive`, `task-orchestrator-drive-stopped`), change a setting (`task-setting`).
+Only the orchestrator's own settings (a slow drive, a long countdown, no spoken answers) are set for its task by a command.
+
+How bad: **high** = a task cannot be done, **medium** = it can, but it is hard or easy to get wrong, **low** = ugly or unclear. Nothing upright is high.
+A name without a folder is in `test-results/phone/walkthrough/`, another in `test-results/phone/<folder>/` from the phone spec of that name;
+each ends in its size (`-390x844.png`), and `-p2`, `-p3` are the rest of a long screen.
+
+**A turned phone** (844 × 390) is wide, so it gets the desktop layout, and much of it does not fit: the text field and Send of an open artifact and
+of the orchestrator are below the window, and Merge in Review is cut off. This is the one **high** point (c_acw1symb06), and it is not repeated in the rows.
+
+### Screens
+
+| Screen (`registry.tsx`) | Pictures | State upright | Still wrong | How bad |
+| --- | --- | --- | --- | --- |
+| Agents (`wall`) | `agents-line`, `agents-tiles`, `agents-archived`, `agents-queued`, `agents-projects`, `agents-project-menu`, `agents-row-menu`, `agents-whole-request`, `agents-accept-checks`, `agents-merge-card`, `agents-merge-ready`, `agents/project-delete`, `line/answers` | Works | Checks nobody accepted fill the first screen, before the agents that wait (c_vgw7vw2rrb) | medium |
+| | | | A few texts say something else than what is there (c_8yzj4u5m9i) | low |
+| Focus (`focus`) | `focus`, `focus-running`, `focus-queued`, `focus-permission`, `focus-question`, `focus-plan`, `focus-failed`, `focus-stopped`, `focus-limited`, `focus-list`, `focus-inspector-*`, `focus-more`, `focus-mode-menu`, `focus-message-menu`, `focus-rename`, `focus-compact`, `focus-checks`, `focus-find`, `focus-subagents`, `focus-subagent`, `focus-background`, `focus-background-command`, `vault-approve/*` (an agent's Vault request) | Works | Empty header above the Inspector's tabs; the branch is cut to two letters; Find with the keyboard open covers the text (c_jik2qu7i12) | low |
+| Spawn an agent (`spawn`) | `spawn`, `spawn-context`, `spawn-advanced-*`, `spawn-draft`, `spawn-discard` | Works | After Spawn the new agent is not in view (c_ynnwb9nzon) | low |
+| Source control (`source-control`) | `source-control`, `-branch`, `-commit`, `-diverged`, `-revert`, `-remove-worktree`, `-row-menu` | Good | Nothing | |
+| Vault (`vault`) | `vault`, `vault-create`, `vault-code`, `vault-open`, `vault-add-entry`, `vault-entry`, `vault-locked`, `vault-recovery`, `vault/21-edit` to `vault/32-a-damaged-log`, who has access `vault/40-nobody-has-access` to `vault/47-who-has-access` | Works | A message covers the buttons of an entry until it goes (c_q4m60tk3wi) | low |
+| Autopilot (`autopilot`) | `autopilot`, `-dispatch`, `-checks`, `-changes`, `-runs` | Good | Nothing | |
+| Review (`review`) | `review`, `review-diff`, `review-file-menu`, `review-comment`, `review-summary`, `review-merge` | Works | "0 files changed" over an empty screen does not say why (c_8yzj4u5m9i) | low |
+| Files (`files`) | `files`, `files-editor`, `files-markdown`, `files-menu`, `files-row-menu`, `files-tab-menu`, `files-new-file`, `files-delete`, `files-unsaved`, `files-activity`, `files-search`, `files-terminal`, `files-editor/image`, `files-editor/diff` | Works | Project names are cut to a few letters; search leaves no room for results with the keyboard open (c_vlc0twcpus) | medium |
+| Artifacts (`artifacts`), the grid | `artifacts`, `-new`, `-import`, `-research`, `-select`, `-details`, `-item-menu`, `-folder-menu`, `-new-folder`, `-move-folder`, `-move-repository`, `-delete` | Works | Six rows of controls before the first artifact (c_2w4hx57q4v) | low |
+| Artifacts, a doc, design or whiteboard | `doc`, `doc-outline`, `doc-more`, `doc-comment`, `doc-code`, `doc-history`, `doc-compare`, `doc-agent`, `design`, `design-files`, `design-commenting`, `design-canvas`, `design-more`, `design-frame-menu`, `design-variants`, `whiteboard` | Works | Four rows of controls above it (c_2w4hx57q4v) | low |
+| | | | The source editor has 12.5px text, so an iPhone zooms (c_oe08yl48o6) | medium |
+| Artifacts, a board | `board`, `board-search`, `board-card`, `board-card-edit`, `board-card-menu`, `board-card-delete`, `board-column-menu`, `board-more`, `board-plan`, `board-settings`, `board-settings-columns`, `board-sources`, `board-readiness` | Works | A card shows its description last, about 1000px down (c_y0ipyxrqkb) | medium |
+| Marketplace (`marketplace`) | `marketplace`, `-details`, `-consent`, `-custom-*`, `marketplace/05-details-installed`, `marketplace/07-consent-update` | Good | Nothing | |
+| Settings (`settings`) | `settings`, one `settings-<section>` for each of the 17 sections, `settings/schedule-edit`, `settings/leftover-delete`, `settings/recorder`, `settings/section-models-add-a-model`, an open project `settings-project` to `-p6` | Works | Checkbox labels in Agents may be too small for a finger (c_vvbujs1hni) | low |
+| Usage (`usage`) | `usage`, `usage-p2` to `-p6` | Good | Nothing | |
+| An extension's own screen (`extension`) | `extension`, `more-extension` | Good | Nothing. No built-in extension has one: the browser preview's panel stands in for it | |
+
+### Panels, dialogs and overlays
+
+Everything in `renderer/src/components` that opens, or stands over a screen.
+
+| Part | Picture | Still wrong | How bad |
+| --- | --- | --- | --- |
+| `ArtifactPicker` | `focus-artifact-picker` | Nothing | |
+| `Attachments`: the list, an image in full | `focus-attachments`, `focus-image-preview` | Nothing | |
+| `Attachments`: the drop overlay | None: only a mouse drags files onto the page | | |
+| `CliNotReady` (no agent CLI found) | `no-cli`, `no-cli-spawn` | Nothing | |
+| `ErrorBoundary` | None: shows only after a crash of the page, which nothing here causes | | |
+| `LineRow` menu | `agents-row-menu` | Nothing | |
+| `NewProjectDialog` | `new-project-open`, `new-project-clone`, `new-project-new`, `dialogs/clone-progress` | Cancel does nothing visible while the git server does not answer (c_nweak65y55) | medium |
+| `OnceTip` | `tip`, `dialogs/tip-*` | Nothing | |
+| `ResizableAside`, `Sheet` as a sheet | `focus-inspector-details`, `doc-outline`, `design-files`, `files-activity`, `marketplace-details` | Nothing | |
+| `ScheduleDialog` | `schedule`, `settings/schedule-edit` | Nothing | |
+| `ShortcutsOverlay` | `shortcuts` | Nothing | |
+| `SketchDialog` and its question | `focus-sketch`, `focus-sketch-drawn`, `focus-sketch-discard` | Opens with the selection tool, so the first stroke draws nothing; the toolbar's last button is cut off (c_sbfhfxxubr) | medium |
+| `SlashMenu` | `focus-slash` | Nothing | |
+| `TelemetryConsent` | `first-question` | Nothing | |
+| `WebConnectionBanner` | `connection-banner` | Nothing | |
+| `WebDialogs`: the folder picker, the questions | `task-open-2`, `task-open-3`, `agents-accept-checks`, `dialogs/trust`, `dialogs/checks` | Nothing | |
+| `WhatsNew` | `dialogs/whats-new` | Nothing | |
+| `frame/CommandBar` | `command-bar` | Repeats some group names (c_8yzj4u5m9i) | low |
+| `frame/PhoneNav`, More | `more`, `more-extension` | Nothing | |
+| `frame/StatusSheet`, in place of `AccountsUsage`, `AutopilotStatus`, `CliStatus`, `CodexUsage`, `GateBatchStatus`, `NotificationsMenu` and `PlanUsage` | `status`, `frame/status-end`. Their popovers have none: they belong to the status bar, which a phone does not have | Nothing | |
+| `frame/Toasts`, `BottomLines` | `task-merge-4`, `frame/toast`, `frame/banner-and-toast` | Over the buttons of a Vault entry (c_q4m60tk3wi) | low |
+| `frame/SpawnDockTab` | `spawn-draft` | Nothing | |
+| `frame/UpdateButton` | None: only the desktop app updates itself | | |
+| `orchestrator/OrchestratorPanel` | `orchestrator`, `orchestrator-off`, `orchestrator-question`, `orchestrator/permission`, `orchestrator/chat-all` | Can show "[Request interrupted by user]" as your words (c_rtke09zq32) | low |
+| `orchestrator/PlanStepper` and its menu | `orchestrator-plan`, `orchestrator-plan-menu` | Nothing | |
+| `orchestrator/ApprovalPill` (the countdown) | `orchestrator-countdown`, `orchestrator/countdown-panel-closed` | Two offers to download a voice stand over it (c_2vpyzvw8w6) | medium |
+| `orchestrator/DriveBanner` | `task-orchestrator-drive`, `orchestrator/banner` | Nothing | |
+| `orchestrator/VoicePill`, `VoiceOutPill`, `VoiceSetupLine` | `orchestrator-voice`, `orchestrator-countdown`, `orchestrator/voice-line`, `orchestrator/all-lines-panel-open` | Both offers at once (c_2vpyzvw8w6) | medium |
+| `orchestrator/OrchestratorStopNotice` | `orchestrator-stopped` | Nothing | |
+| `orchestrator/TurnedOnLine` | `task-orchestrator-turned-on` | Nothing | |
+| `terminal/TerminalView`, `KeyBar`, `TerminalTabs` | `files-terminal`, `focus-inspector-terminal`, `terminal/bar`, `terminal/tabs` | A finger cannot scroll back (c_vmquy0bkvp) | medium |
+| `terminal/TerminalTabs`: Stop of a script or an install that runs | `files-stop-script`, from `files-run-menu` | Nothing | |
+| `terminal/TerminalView`'s menu, after a long press | `files-terminal-menu` | Nothing | |
+| `terminal/ClipboardBox` | `terminal/copy-box`, `terminal/paste-box` | Nothing | |
+| `terminal/SignInDialog` | `terminal/sign-in`, `terminal/sign-in-link` | Nothing | |
+
+### Dialogs and questions of the screens
+
+Every other dialog, in `renderer/src/screens` and `renderer/src/extensions`.
+
+| Screen | Dialog: picture | Still wrong | How bad |
+| --- | --- | --- | --- |
+| Agents | Accept checks: `agents-accept-checks`. The whole request: `agents-whole-request`. Merge (told): `agents-merge-ready`. Compact: `agents-compact`. Remove a project: `agents-project-remove`. Remove it and its folder: `agents/project-delete` | Nothing | |
+| Agents and Focus, a video session (told) | A take: `agents-video-take`. The session: `focus-video-session`. Archive: `focus-video-archive`. A take that plays has none: web mode has no `oide-video:` address, so the dialog says why it cannot play it | Says Wall for Agents (c_8yzj4u5m9i) | low |
+| Focus | Compact: `focus-compact`. Stop this command (told that it runs): `focus-stop-command`. An image or a captured page: `focus-image-preview`. A comment on a plan: `focus-read/plan-comment`. A Vault request: `vault-approve/2-the-whole-command`, `/3-confirm`, `/6-always` | Nothing | |
+| Spawn | Discard: `spawn-discard`. Save as schedule: `schedule` | Nothing | |
+| Source control | Commit, Revert, Switch branch, Rebase or merge, Remove worktree: `source-control-commit`, `-revert`, `-branch`, `-diverged`, `-remove-worktree`. Conflicts (told): `source-control-conflicts` | Nothing | |
+| Review | Throw this comment away: `review-comment-discard`. Merge: `review-merge`. It will conflict, and it stopped on conflicts (told): `review-merge-conflicts`, `review-merge-stopped`. An image of the evidence, and Compare with design (told): `review-evidence-image`, `review-compare`, `review-compare-overlay` | Nothing | |
+| Files | Unsaved changes, Delete, Discard changes, Replace: `files-unsaved`, `files-delete`, `files-discard`, `files/replace-dialog` | Nothing | |
+| Artifacts, the grid | New, and Discard this design brief: `artifacts-new`, `artifacts-new-discard`. Research: `artifacts-research`. Rename, Delete one, Delete those selected: `artifacts-rename`, `-delete`, `-delete-selected`. Move to a folder, to the repository, to Personal: `-move-folder`, `-move-repository`, `-move-personal`. Delete folder: `-delete-folder` | Nothing | |
+| An open artifact | Discard your changes: `design-discard-edits` (the one for another file of it has the same words). Export without your unsaved changes: `design-export-unsaved`, from `design-export-menu`. Stop it and end the conversation: `artifact-agent-stop`. Comment: `doc-comment` | Nothing | |
+| An open artifact: Export video | None: the web server does not offer it, only the desktop app does (`Viewer.tsx`, `webExport`) | | |
+| A design | On cards: `design-cards`. Plan the build: `design-plan-build`. Design rules: `design-rules`. Add frame and Frame width: `design-add-frame`, `design-frame-width`. Discard a variant with a comment: `design-discard-variant` | In the strip On cards (`design-on-cards`), the links are 15px high, right under each other (c_kmgbotx59o) | low |
+| A research record (told) | Create design, Write doc, Plan cards: `research-design`, `research-doc`, `research-plan` | Nothing | |
+| A board | Delete card, Delete column: `board-card-delete`, `board-column-delete`. Discard what you typed: `board-card-discard`. An image in full: `board-card-image`. Stop the agents (told): `board-stop-agents`. Plan, Columns and properties, Sources: `board-plan`, `board-settings`, `board-sources`. Approve cards: `board-header/approve`. Agents that wait for you: `board-header/waiting-agents` | Says Wall for Agents (c_8yzj4u5m9i) | low |
+| Marketplace | Install, Update: `marketplace-consent`, `marketplace/07-consent-update`. Uninstall, and Remove, which is the same dialog: `marketplace-uninstall`. Add custom: `marketplace-custom-*` | Nothing | |
+| Vault | Create, its code, the recovery code: `vault-create`, `vault-code`, `vault-recovery`. Unlock, Replace the code, needs HTTPS: `vault/7-unlock-dialog-wrong-passphrase`, `/9-replace-the-code`, `/10-needs-https`. Discard: `vault/13-discard`. Replace, Show, Copy, Remove an entry: `vault/23-replace`, `/24-show`, `/26-copy`, `/27-remove` | Nothing | |
+| Settings | Remove a model or an account: `settings-remove-model`, `settings-remove-account`. Reset the shortcuts: `settings-reset-shortcuts`. Delete a schedule: `settings-delete-schedule`. Delete or reset a technique: `settings-delete-technique`, `settings-reset-technique`. Keep fewer versions: `settings-keep-versions`. Design rules of a project: `settings-design-rules`. Delete what an agent left: `settings/leftover-delete`. Clear an extension's secret (told): `settings-clear-secret` | Says Wall for Agents (c_8yzj4u5m9i) | low |
+
+### What this cannot show
+
+It ran in Chromium on Linux that says it has a finger and a small window. So it says nothing about:
+
+- **Safari**: the bars that come and go, the page that moves under the keyboard (`visualViewport`), the zoom into a small field, the swipe from the edge, long press, Add to Home Screen.
+- **The real keyboard**: here it is only a lower window. Its bar with Done and suggestions, dictation, autocorrect, and how long it takes to open are not there.
+- **The real microphone and speaker**: the voice test gives the text itself. Asking for the microphone, Bluetooth, silent mode and sound that needs a tap first are not covered.
+- A real finger (size, wet glass, a thumb at the far corner), notch and home bar, sunlight, a weak network, a page the phone put to sleep.
+
+### Try on a real phone
+
+On an iPhone (Safari, then from the home screen) and an Android phone (Chrome), over HTTPS. About 15 minutes for each.
+
+1. Open oIDE. Scroll Agents: the bottom bar stays above the browser's bar and the home bar.
+2. Write to an agent. The text field and Send stand right above the keyboard, and the page does not zoom. Close the keyboard: nothing stays shifted.
+3. Allow a permission, answer a question, then swipe back: the sheet closes, not oIDE.
+4. Long press an agent's row and a word in a transcript: the first opens the menu, the second selects text.
+5. Open Review, comment on a line, merge.
+6. Open a board, drag through its columns, open a card, approve it.
+7. Draw a sketch, attach a photo from the camera, send both.
+8. Open a design's canvas: one finger moves it, two zoom it. The page itself does not zoom.
+9. Open a terminal: type fast, with autocorrect on, use Ctrl+C on the key bar, copy and paste.
+10. Talk to the orchestrator: allow the microphone, speak, hear the answer, stop it. Once with Bluetooth headphones, once with the ringer off.
+11. Lock the phone for two minutes, unlock: oIDE connects again by itself and nothing typed is lost.
+12. Turn the phone in Agents, an open doc and Review (known to be bad: c_acw1symb06).
+13. iPhone only: Add to Home Screen, turn on Notifications, send the test. Android: the back gesture in More, a sheet and Spawn.

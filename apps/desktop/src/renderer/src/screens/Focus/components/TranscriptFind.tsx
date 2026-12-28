@@ -204,7 +204,7 @@ export function FindBar({ find, hasMore, loading, onLoadOlder }: FindBarProps) {
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={onInputKey}
-          className="w-[200px] phone:w-auto phone:flex-1 phone:min-w-0 h-7 touch:h-9 px-1.5 rounded-sm border border-transparent bg-chrome text-[12.5px] text-ink placeholder:text-ink-4 outline-none focus:border-accent"
+          className="w-[200px] phone:w-auto phone:flex-1 phone:min-w-0 h-7 touch:h-11 px-1.5 rounded-sm border border-transparent bg-chrome text-[12.5px] text-ink placeholder:text-ink-4 outline-none focus:border-accent"
         />
         <span aria-live="polite" className={`min-w-[64px] phone:min-w-0 px-1 text-[11.5px] tabular-nums text-right whitespace-nowrap ${query.trim() && none ? 'text-bad' : 'text-ink-3'}`}>
           {label}

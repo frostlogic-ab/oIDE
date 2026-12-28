@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import type { AgentSummary, PermissionRequest } from '@oide/protocol';
 import { Button, Dialog, cn } from '@oide/ui';
+import { useTouch } from '../../../lib/phone';
 import { useKeymapScope, useShortcutLabel } from '../../../lib/useKeymap';
 import { useAgent } from '../../../stores/agents';
 import { answerPermission } from '../actions';
@@ -56,8 +57,11 @@ export function WholeRequestDialog() {
   const request = agent?.status === 'needs-permission' && agent.pendingPermission?.requestId === reading?.requestId ? agent.pendingPermission : undefined;
   const [busy, setBusy] = useState(false);
   const box = useRef<HTMLDivElement>(null);
-  const allowKey = useShortcutLabel('permission.allow');
-  const denyKey = useShortcutLabel('permission.deny');
+  const touch = useTouch();
+  const allowLabel = useShortcutLabel('permission.allow');
+  const denyLabel = useShortcutLabel('permission.deny');
+  const allowKey = touch ? '' : allowLabel;
+  const denyKey = touch ? '' : denyLabel;
   const close = () => useWall.getState().read(null);
   // Not open again when the person comes back to Agents.
   useEffect(() => close, []);

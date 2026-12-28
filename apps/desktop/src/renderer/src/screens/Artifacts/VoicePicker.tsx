@@ -90,7 +90,7 @@ export function VoicePicker({ value, onChange }: VoicePickerProps) {
             const isPlaying = playing === v.id;
             const radioId = `${name}-${v.id}`;
             return (
-              <div key={v.id} className={cn('flex items-center gap-2 px-2.5 h-10 border-b border-line last:border-b-0', selected && 'bg-selected')}>
+              <div key={v.id} className={cn('flex items-center gap-2 px-2.5 h-10 touch:h-[45px] border-b border-line last:border-b-0', selected && 'bg-selected')}>
                 <input
                   ref={(el) => {
                     radios.current[i] = el;
@@ -104,7 +104,7 @@ export function VoicePicker({ value, onChange }: VoicePickerProps) {
                   onChange={() => onChange({ ...value, id: v.id })}
                   className="accent-accent"
                 />
-                <label htmlFor={radioId} className="flex-1 min-w-0 flex items-baseline gap-2 cursor-pointer">
+                <label htmlFor={radioId} className="flex-1 min-w-0 flex items-baseline gap-2 cursor-pointer touch:min-h-11 touch:items-center">
                   <span className="text-[13px] text-ink">{v.label}</span>
                   {' '}
                   <span className="text-[12px] text-ink-3">
@@ -118,7 +118,7 @@ export function VoicePicker({ value, onChange }: VoicePickerProps) {
                   disabled={!VOICE_SAMPLES[v.id]}
                   onClick={() => (isPlaying ? stop() : play(v.id))}
                   className={cn(
-                    'w-7 h-7 shrink-0 inline-flex items-center justify-center rounded-md border border-line-3 bg-transparent hover:bg-raised disabled:opacity-50',
+                    'w-7 h-7 touch:size-11 shrink-0 inline-flex items-center justify-center rounded-md border border-line-3 bg-transparent hover:bg-raised disabled:opacity-50',
                     isPlaying ? 'text-accent' : 'text-ink-2',
                   )}
                 >

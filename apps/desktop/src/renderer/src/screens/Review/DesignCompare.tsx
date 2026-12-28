@@ -122,7 +122,7 @@ export function DesignCompareDialog({ agentId, shot, designs, onClose }: { agent
           {designs.length > 1 && (
             <label className="flex items-center gap-1.5 text-[12px] text-ink-3">
               Design
-              <select value={design?.id ?? ''} onChange={(e) => setDesignId(e.target.value)} className="h-[28px] rounded-[6px] border border-line-3 bg-chrome text-ink text-[12px] px-2">
+              <select value={design?.id ?? ''} onChange={(e) => setDesignId(e.target.value)} className="h-[28px] touch:h-11 rounded-[6px] border border-line-3 bg-chrome text-ink text-[12px] px-2">
                 {designs.map((d, i) => (
                   <option key={d.id} value={d.id}>
                     {designLabel(d, i)}
@@ -134,7 +134,7 @@ export function DesignCompareDialog({ agentId, shot, designs, onClose }: { agent
           {pages.length > 1 && design && (
             <label className="flex items-center gap-1.5 text-[12px] text-ink-3">
               Page
-              <select value={page} onChange={(e) => setPagePick({ designId: design.id, page: e.target.value })} className="h-[28px] max-w-[260px] rounded-[6px] border border-line-3 bg-chrome text-ink text-[12px] font-mono px-2">
+              <select value={page} onChange={(e) => setPagePick({ designId: design.id, page: e.target.value })} className="h-[28px] touch:h-11 max-w-[260px] rounded-[6px] border border-line-3 bg-chrome text-ink text-[12px] font-mono px-2">
                 {pages.map((p) => (
                   <option key={p} value={p}>
                     {p}

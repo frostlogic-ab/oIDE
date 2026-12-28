@@ -147,7 +147,7 @@ export function SearchPanel({
                 value={s.query}
                 onChange={(e) => s.update({ query: e.target.value })}
                 onKeyDown={onFieldKey}
-                className="flex-1 min-w-0 h-full bg-transparent border-0 outline-none pl-2 text-[12.5px] text-ink placeholder:text-ink-3"
+                className="flex-1 min-w-0 h-full touch:h-11 bg-transparent border-0 outline-none pl-2 text-[12.5px] text-ink placeholder:text-ink-3"
               />
               <Toggle label="Match case" pressed={s.matchCase} onClick={() => s.update({ matchCase: !s.matchCase })}>
                 Aa
@@ -169,7 +169,7 @@ export function SearchPanel({
                     spellCheck={false}
                     value={s.replacement}
                     onChange={(e) => s.update({ replacement: e.target.value })}
-                    className="flex-1 min-w-0 h-full bg-transparent border-0 outline-none px-2 text-[12.5px] text-ink placeholder:text-ink-3"
+                    className="flex-1 min-w-0 h-full touch:h-11 bg-transparent border-0 outline-none px-2 text-[12.5px] text-ink placeholder:text-ink-3"
                   />
                 </Field>
                 <IconButton

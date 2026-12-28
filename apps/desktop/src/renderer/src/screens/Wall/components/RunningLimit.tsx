@@ -15,7 +15,7 @@ export function LimitLink({ from, children }: { from: 'line' | 'tiles'; children
         trackWallLimitOpened(from);
         navigate('settings', { section: 'agents', anchor: 'max-running' });
       }}
-      className="p-0 border-0 bg-transparent font-[inherit] text-left text-link hover:text-link-hover hover:underline focus-visible:underline underline-offset-2 touch:relative touch:after:absolute touch:after:inset-x-0 touch:after:-inset-y-3.5"
+      className="p-0 border-0 bg-transparent font-[inherit] text-left text-link hover:text-link-hover hover:underline focus-visible:underline underline-offset-2 touch:inline-block touch:mb-2 touch:relative touch:after:absolute touch:after:inset-x-0 touch:after:-inset-y-3.5"
     >
       {children}
     </button>
