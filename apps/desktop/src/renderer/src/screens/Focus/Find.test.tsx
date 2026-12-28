@@ -212,6 +212,8 @@ describe('Find in transcript', () => {
       expect(document.activeElement).toBe(findInput());
       fireEvent.change(findInput()!, { target: { value: 'needle' } });
       expect(count()).toBe('2 of 3');
+      // The tail is paused, but "Jump to latest" waits until the bar is closed.
+      expect(screen.queryByRole('button', { name: /Jump to latest/ })).toBeNull();
       fireEvent.click(screen.getByRole('button', { name: 'Next match' }));
       expect(count()).toBe('3 of 3');
       expect(document.querySelector('[data-find="current"]')?.textContent).toContain('row 36 has the Needle');
@@ -223,6 +225,7 @@ describe('Find in transcript', () => {
       expect(findInput()!.value).toBe('needle');
       fireEvent.click(screen.getByRole('button', { name: 'Close find' }));
       expect(findInput()).toBeNull();
+      expect(screen.getByRole('button', { name: /Jump to latest/ })).toBeTruthy();
       expect(document.activeElement).not.toBe(document.body);
       expect(trackTranscriptFind).toHaveBeenCalledTimes(1);
     } finally {
