@@ -184,6 +184,17 @@ describe('OrchestratorHeardService: Needs you', () => {
   });
 });
 
+describe('OrchestratorHeardService: a locked Vault', () => {
+  it('is told at once: who waits longest and how many more, never what they asked for', () => {
+    const t = setup();
+    const waiting = ['a', 'b', 'c'].map((id) => agent(id, { status: 'turn-ended', vaultWait: { since: 1, locked: true, noAnswer: true } }));
+    t.svc.vaultLocked(waiting);
+    expect(t.sent[0]!.events).toEqual([expect.objectContaining({ kind: 'vault-locked', agent: expect.objectContaining({ agentId: 'a' }), detail: '2 more agents wait for it too' })]);
+    t.svc.vaultLocked(waiting.slice(0, 1));
+    expect(t.sent[1]!.events[0]).not.toHaveProperty('detail');
+  });
+});
+
 describe('OrchestratorHeardService: the switch and an orchestrator that is not running', () => {
   it('the switch off sends nothing and keeps nothing', () => {
     const t = setup({ enabled: false });

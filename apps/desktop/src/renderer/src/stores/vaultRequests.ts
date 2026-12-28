@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { create } from 'zustand';
-import type { AgentSummary, VaultAccessInfo, VaultEntrySummary, VaultRequest } from '@oide/protocol';
+import { waitsOnVault, type AgentSummary, type VaultAccessInfo, type VaultEntrySummary, type VaultRequest } from '@oide/protocol';
 import { ipcErrorCode, ipcErrorMessage, oide } from '../lib/bridge';
 import { onWebResumed } from '../lib/web/bridge';
 import { useVault } from './vault';
@@ -103,6 +103,12 @@ const TURN_OVER: ReadonlySet<AgentSummary['status']> = new Set(['has-question', 
 /** The Vault is what the agent stands still for: its call waits, or its turn ended without the answer. */
 export const heldByVault = (agent: Pick<AgentSummary, 'status' | 'vaultWait' | 'pendingPermission'>): boolean =>
   waitsForVault(agent) && ((agent.status === 'needs-permission' && !agent.pendingPermission) || (!!agent.vaultWait?.noAnswer && TURN_OVER.has(agent.status)));
+
+/** Every agent an unlock or an answer moves on, whatever project or screen it is on, the longest wait first. */
+export const vaultWaiters = (byId: Record<string, AgentSummary>): AgentSummary[] =>
+  Object.values(byId)
+    .filter(waitsOnVault)
+    .sort((x, y) => x.vaultWait!.since - y.vaultWait!.since || (x.id < y.id ? -1 : 1));
 
 /** The request the agent waits with, else its oldest open one, and how many more it has. */
 export function requestOf(data: VaultRequests | null, agent: Pick<AgentSummary, 'id' | 'vaultWait'>): { request: VaultRequest; more: number } | undefined {

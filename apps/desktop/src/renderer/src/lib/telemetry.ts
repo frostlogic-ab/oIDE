@@ -536,7 +536,7 @@ export function trackLineChipPinned(chip: ChipMark): void {
 }
 
 /** An answer card on the line was clicked: its kind and how many agents it stood for (bucketed), and for a permission whether it was allowed or denied. Never the command. */
-export function trackLineAnswered(card: 'permission' | 'question' | 'stopped' | 'limit' | 'merge' | 'review', agents: number, answer?: 'allow' | 'deny'): void {
+export function trackLineAnswered(card: 'permission' | 'question' | 'stopped' | 'limit' | 'merge' | 'review' | 'vault' | 'vault-request', agents: number, answer?: 'allow' | 'deny'): void {
   if (!usageOn()) return;
   send({ type: 'event', name: 'wall_line_answered', props: { card, agents: countBucket(agents), ...(answer && { answer }) } });
 }

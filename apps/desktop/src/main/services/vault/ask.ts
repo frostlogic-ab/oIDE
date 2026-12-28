@@ -1,4 +1,4 @@
-import type { AgentSummary, VaultEntryKind, VaultHostKey, VaultNotice, VaultNotWoken, VaultStatus, VaultUnlocked, VaultUse, VaultWait } from '@oide/protocol';
+import type { AgentSummary, VaultEntryKind, VaultHostKey, VaultNotice, VaultNotWoken, VaultStatus, VaultUnlocked, VaultUse, VaultWait, VaultWaitReason } from '@oide/protocol';
 import { VAULT_ACCESS_LIMITS, VAULT_ANSWER_WAIT_MS } from '@oide/protocol';
 import { mayUseVault } from '@oide/agent-core';
 import type { VaultAskOutcome, VaultBackend, VaultListing } from '@oide/mcp-server';
@@ -188,6 +188,15 @@ export class VaultAsks implements Omit<VaultBackend, 'fetch'> {
       this.show(id);
     }
     if (state === 'unlocked') this.carryOn();
+  }
+
+  /** Why each agent waits, as far as this run was told: also while the Vault is locked, so it never says for which entry. */
+  reasons(): VaultWaitReason[] {
+    const out = new Map<string, string>();
+    // As `show` picks them: a call that waits comes first, then the oldest one that is over.
+    for (const c of this.calls) if (!out.has(c.agent)) out.set(c.agent, c.asked.reason);
+    for (const [agent, [l]] of this.left) if (l?.asked && !out.has(agent)) out.set(agent, l.asked.reason);
+    return [...out].map(([agent, reason]) => ({ agent, reason }));
   }
 
   /** Something about the agent changed: perhaps it may be woken now. */

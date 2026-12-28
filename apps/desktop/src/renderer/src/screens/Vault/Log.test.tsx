@@ -53,6 +53,7 @@ function readLog(input: unknown) {
 
 async function invoke(command: string, input: unknown): Promise<unknown> {
   if (refused === command) throw new Error('[unavailable] The oIDE server cannot be reached');
+  if (command === 'vault.listRequests') return [];
   if (command === 'vault.listEntries') return { entries: [KEY], damaged: ['e-damaged'] };
   if (command === 'vault.listAccess') return { access, damaged: [] };
   if (command === 'vault.listUses') return [];

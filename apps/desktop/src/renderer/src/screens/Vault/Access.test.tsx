@@ -51,6 +51,7 @@ async function invoke(command: string, input: unknown): Promise<unknown> {
   if (command === 'vault.listEntries') return { entries: [DEPLOY, NPM], damaged: [] };
   if (command === 'vault.listAccess') return VaultAccessList.parse({ access, damaged: [] });
   if (command === 'vault.listUses') return [];
+  if (command === 'vault.listRequests') return [];
   sent.push([command, input]);
   Commands[command as 'vault.giveAccess'].input.parse(input);
   if (fail?.command === command) throw new Error(`[${fail.code}] ${fail.message}`);

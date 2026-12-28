@@ -5,7 +5,7 @@ import { LaunchError, Supervisor, WORKTREE_GONE, type AgentDriver, type DesignRu
 import { BranchGoneError, Git, WorktreePathTakenError, isInside, pathKey, samePath, type CreatedWorktree, type CreateWorktreeOptions, type WorktreeManager } from '@oide/git';
 import type { OideMcpServer } from '@oide/mcp-server';
 import { ENTRY_FILES, entryFileOf, readOideFile, type PlanUsageRepo, type SecretStore, type SettingsService, type Store } from '@oide/store';
-import { askedQuestions, bareModelFamily, budgetHeld, landingModeOf, notificationsPausedUntil, cleanAgentTitle, DEFAULT_ACCOUNT, isArtifactConversation, isEmptyOideBoard, isOverBudget, overBudgetText, providerOf, waitsAfterAutoBlock, isImportStubContent, modelFamilyOf, needsPerson, isSafeArtifactPath, LEGACY_IMPORT_STUB_MAX_BYTES, repairAgentSummary, type AgentEvent, type AgentSpec, type AgentSpecInput, type AgentStatus, type AgentSummary, type ArchiveReason, type ArtifactKind, type AutoBlocked, type Effort, type ModelFamily, type FlowDispatch, type FlowEventKind, type FlowGateBatch, type PermissionAnswer, type PermissionMode, type Project, type Settings, type UserMessage, type VaultNotice, type VaultNotWoken } from '@oide/protocol';
+import { askedQuestions, bareModelFamily, budgetHeld, landingModeOf, notificationsPausedUntil, cleanAgentTitle, DEFAULT_ACCOUNT, isArtifactConversation, isEmptyOideBoard, isOverBudget, overBudgetText, providerOf, waitsAfterAutoBlock, isImportStubContent, modelFamilyOf, needsPerson, restsOnVault, isSafeArtifactPath, LEGACY_IMPORT_STUB_MAX_BYTES, repairAgentSummary, type AgentEvent, type AgentSpec, type AgentSpecInput, type AgentStatus, type AgentSummary, type ArchiveReason, type ArtifactKind, type AutoBlocked, type Effort, type ModelFamily, type FlowDispatch, type FlowEventKind, type FlowGateBatch, type PermissionAnswer, type PermissionMode, type Project, type Settings, type UserMessage, type VaultNotice, type VaultNotWoken } from '@oide/protocol';
 import type { MainContext } from '../context.js';
 import { IpcError } from '../ipc/router.js';
 import { boundModelKey } from '../security/model-keys.js';
@@ -31,6 +31,7 @@ import type { GitService } from './git.js';
 import { JobEndHold } from './job-end-hold.js';
 import type { Platform } from './platform.js';
 import type { ProjectsService } from './projects.js';
+import { VaultWaitNotices, whoWaits } from './vault/wait-notices.js';
 import { UNKNOWN_SETUP_KEY, isBuilder, type WorktreePool } from './worktree-pool.js';
 
 /** Claude Code's edit tools, and Antigravity's (`edit_file` / `write_file`, path in `Path`). */
@@ -341,6 +342,13 @@ export class AgentsService {
   private readonly jobEnds = new JobEndHold();
   /** The last Auto-mode block each agent's notice told the person about (`autoBlocked.last.toolUseId`): told once. */
   private readonly autoBlockTold = new Map<string, string>();
+  private readonly vaultNotices = new VaultWaitNotices();
+  /** The last summary of each agent that waits for the Vault. */
+  private readonly vaultWaiting = new Map<string, AgentSummary>();
+  /** From `restore` until the Vault has looked at the agents too (`vaultRestored`): nothing is told yet. */
+  private vaultRestoring = false;
+  /** Told with the notice of a locked Vault that agents wait for (the orchestrator): set by core. */
+  vaultLockedNotice: ((agents: readonly AgentSummary[]) => void) | undefined;
   /** Agents whose summary failed the contract (logged once each; repaired or left out of `agents.list`). */
   private readonly contractWarned = new Set<string>();
   /** Agents restore() did not resume because the MCP server was down: still resumed on the next start. */
@@ -415,12 +423,14 @@ export class AgentsService {
       this.lastStatus.delete(id);
       this.jobEnds.cancel(id);
       this.autoBlockTold.delete(id);
+      this.vaultWaiting.delete(id);
       this.editing.clear(id);
       this.extensions?.revokeAgent(id);
       o.ctx.emit('agents.removed', { agentId: id });
       this.updateAttention();
     });
     this.supervisor.on('archived', (s) => {
+      this.vaultWaiting.delete(s.id);
       // Flow (Usage › Flow): a merge carries the agent's tokens then, so tokens per merged change
       // survive the 90-day sample retention.
       if (s.archived?.reason === 'merged') this.noteFlow(s.id, 'merged', { at: s.archived.at, value: o.store.usage.totals({ agentId: s.id }).total });
@@ -993,6 +1003,9 @@ export class AgentsService {
     // Auto-merge oIDE asked for: turned off as soon as the agent works again or leaves Verified.
     // Merge conflicts oIDE sent: dropped when the turn that had them ends without a submit (sent again later).
     if (s.prFix || s.mergeConflict || (s.pr?.autoMerge?.on && s.pr.autoMerge.byOide)) this.git?.noteSummary(s);
+    // A wait for the Vault can begin, or get its request, without a new status.
+    if (s.vaultWait) this.vaultWaiting.set(s.id, s);
+    if (s.vaultWait || this.vaultWaiting.delete(s.id)) this.vaultWaitsChanged();
     const prev = this.lastStatus.get(s.id);
     if (prev === s.status) {
       // The paths check lands after the status change: a review that needs a person joins the badge then.
@@ -1161,6 +1174,7 @@ export class AgentsService {
       AgentsService.WAITS_ON_USER.has(a.status) ||
       isOverBudget(a) ||
       waitsAfterAutoBlock(a) ||
+      (restsOnVault(a) && !verifying(a)) ||
       (a.status === 'ready-for-review' && needsPerson(a) && !verifying(a)) ||
       ((a.verification?.state === 'failed' || a.verification?.state === 'checks-missing' || listHeld(a)) && (a.status === 'ready-for-review' || a.status === 'done'));
     // Agents held for one line alarm count once, and so do a project's runs that wait for its changed list.
@@ -1177,6 +1191,36 @@ export class AgentsService {
     if (count === this.attentionCount && !flash) return;
     this.attentionCount = count;
     o.platform.setAttention(count, flash);
+  }
+
+  /** Before the agents hear of it (`VaultAsks.vaultChanged`). */
+  vaultChanged(locked: boolean): void {
+    this.vaultNotices.changed(locked);
+  }
+
+  /** oIDE started, and the Vault knows which agents of the last run still wait for it. */
+  vaultRestored(): void {
+    this.vaultRestoring = false;
+    this.vaultWaitsChanged();
+  }
+
+  /**
+   * Agents began or stopped to wait for the Vault, or oIDE started and some still do: one notice for a locked Vault, one for
+   * each new request. It names no entry, since a notification stays on the desktop and in its history.
+   */
+  private vaultWaitsChanged(): void {
+    if (this.vaultRestoring) return;
+    this.updateAttention();
+    const { locked, requests } = this.vaultNotices.news([...this.vaultWaiting.values()]);
+    if (locked) this.vaultLockedNotice?.(locked);
+    const n = this.o.settings.get().agents.notifications;
+    if (!n.needsPermission) return;
+    const tell = (s: AgentSummary, title: string, body: string) => {
+      this.o.ctx.emit('notify', { level: 'warning', message: `${title}. ${body}`, agentId: s.id, kind: 'needs-permission' });
+      if (!notificationsSnoozed(n)) this.o.platform.notify(title, body, () => showAgentFromNotification(this.o.ctx, s));
+    };
+    if (locked) tell(locked[0]!, 'Vault locked', `${whoWaits(locked)} until you unlock it.`);
+    for (const s of requests) tell(s, `${s.title} waits for the Vault`, 'It asks to use an entry of the Vault.');
   }
 
   private notifyFor(s: AgentSummary, autoBlock = false): void {
@@ -1198,13 +1242,8 @@ export class AgentsService {
       desktop(`${s.title} stopped`, what, focus);
       return;
     }
-    if (s.status === 'needs-permission' && s.vaultWait && !s.vaultWait.noAnswer && !s.pendingPermission) {
-      if (!n.needsPermission) return;
-      const what = s.vaultWait.locked ? 'It waits until you unlock the Vault.' : 'It asks to use an entry of the Vault.';
-      this.o.ctx.emit('notify', { level: 'warning', message: `${s.title} waits for the Vault. ${what}`, agentId: s.id, kind: 'needs-permission' });
-      desktop(`${s.title} waits for the Vault`, what, focus);
-      return;
-    }
+    // `vaultWaitsChanged` tells that.
+    if (s.status === 'needs-permission' && s.vaultWait && !s.vaultWait.noAnswer && !s.pendingPermission) return;
     if (s.status === 'needs-permission' && n.needsPermission) {
       const what = s.pendingPermission?.summary ?? 'a tool call';
       // An AskUserQuestion waits for answers, not a permission.
@@ -1935,6 +1974,8 @@ export class AgentsService {
       }
     }
     const restored = this.supervisor.restore(entries);
+    this.vaultRestoring = true;
+    for (const s of restored) if (s.vaultWait) this.vaultWaiting.set(s.id, s);
     for (const s of restored) this.lastStatus.set(s.id, s.status);
     // Agents restored waiting on you (a question, an interrupted prompt) count on the app icon at once.
     this.updateAttention();

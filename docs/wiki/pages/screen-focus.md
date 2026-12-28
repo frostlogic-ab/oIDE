@@ -119,7 +119,7 @@ cards did.
 - **Groups**, top to bottom: Needs you, Finished, Working, Checking, Queued, each with its count ("Needs you · 3").
   Empty groups are not shown; landed work and reviewers are not listed. `lineGroups` in `lib/line.ts` decides both
   ([screen-wall › The line](screen-wall.md#the-line)). An agent that needs you (`isNeedsYou`: the same agents N goes to)
-  is only under Needs you, whatever its step. A turn that ended, a pause and a stop do not count as needing you anywhere in
+  is only under Needs you, whatever its step, also when its turn is over and it waits for the [Vault](vault.md#telling-the-person). Any other turn that ended, a pause and a stop do not count as needing you anywhere in
   oIDE, so they lead Working.
 - **Rows** are the line's (`LineRow`): 26px, mark and title; the status and what it does now are in the tooltip and the
   status in the accessible name. By touch and in a window under 480px the row says them itself and has a "…" for its menu

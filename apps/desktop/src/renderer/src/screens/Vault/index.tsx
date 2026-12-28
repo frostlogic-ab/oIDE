@@ -10,6 +10,7 @@ import { NeedsHttps, StateText, VaultPage } from './parts';
 import { Unlocked } from './Unlocked';
 import { UnlockForm } from './UnlockForm';
 import { atTime } from './time';
+import { WaitingForVault } from './Waiting';
 
 export default function VaultScreen() {
   const status = useVault((s) => s.status);
@@ -28,7 +29,12 @@ function Body({ status, stateRef }: { status: VaultStatus | null; stateRef: Ref<
   if (status.state === 'off') return <EmptyState icon="lock" className="py-16" title="The vault is not available yet" description="This version of oIDE does not have it switched on." />;
   if (status.refused) return <NeedsHttps className="mt-4" />;
   if (status.state === 'none') return <NoVault stateRef={stateRef} />;
-  return <Locked runningSince={status.runningSince} stateRef={stateRef} />;
+  return (
+    <>
+      <Locked runningSince={status.runningSince} stateRef={stateRef} />
+      <WaitingForVault />
+    </>
+  );
 }
 
 function useStateFocus(state: VaultStatus['state'] | undefined): Ref<HTMLElement> {

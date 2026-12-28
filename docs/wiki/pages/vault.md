@@ -205,12 +205,25 @@ Two tools of [oIDE's MCP server](mcp-server.md); a third, [`vault_fetch`](#web-r
   writes about that is ignored.
 - **A call waits 10 minutes at most** (`VAULT_ANSWER_WAIT_MS`), also for a locked Vault: [No answer yet](#no-answer-yet).
 - **While a call waits** the agent is `needs-permission`, with `vaultWait` in its summary: `since`, `locked`, and `requestId` once there is a request.
-  It is the oldest one when several wait; at most 5 do. The notice says that the agent waits for the Vault, and names no entry.
+  It is the oldest one when several wait; at most 5 do. What the person is told: [Telling the person](#telling-the-person).
 - **While locked** nothing can be looked up, so the call waits for the unlock and asks then. A call that is over before that leaves no request.
 - **For an SSH key** it first checks that `git` and `ssh` could use it (`old_openssh`, `no_ssh_agent`) and reads the server's key where the entry has none
   (`no_host_key`), so nobody is asked in vain. That takes seconds at most; until then there is no request and no `vaultWait`, and a call dropped meanwhile leaves none. After a yes: "git and ssh to that host now just work".
 - **A dropped call** (the CLI gave up, the agent was stopped) stops waiting. Its request stays open. The agent hears the answer as after 10 minutes, unless the person stopped it.
 - After a no: "`<name>` was denied. Do not ask for the same thing again. Carry on without it, or say what is blocked."
+
+### Telling the person
+
+`VaultWaitNotices` (`services/vault/wait-notices.ts`, used by `AgentsService`) says which waits are news. Each is a toast and a desktop notification:
+
+- **One for a locked Vault**, however many agents wait: "Vault locked", "3 agents wait until you unlock it." The next one comes only after it was unlocked and locked again. After a restart it waits
+  for `vaultRestored()`, so all that still wait are in one.
+- **One for each new request**: "*agent* waits for the Vault", "It asks to use an entry of the Vault." The same request again, or its call ending without an answer, is no news.
+- **They never name the entry**: a notification stays on the desktop and in its history.
+- Settings › Agents › Notifications › Needs permission switches both off. Do not disturb keeps them off the desktop; the toast still shows.
+- The orchestrator hears of a locked Vault once, as `vault-locked` ([what it hears](orchestrator.md#what-the-orchestrator-hears-mainservicesorchestrator-heardts)). It may say so and open the screen. It cannot unlock or answer.
+
+Where it shows until then: [the Line](screen-wall.md#what-clears-the-most), [the status bar](desktop-shell.md) and [the Vault screen](screen-vault.md#who-waits).
 
 ### No answer yet
 
@@ -349,6 +362,7 @@ accidents, not against a hostile agent**: [what it does not protect against](#wh
 
 | Command | Input | Answer |
 | --- | --- | --- |
+| `vault.listReasons` | | `{ agent, reason }` of each agent that waits, also while the Vault is locked; nothing from before a restart, and never for which entry |
 | `vault.listRequests` | | the open ones, oldest first: agent, project, card or schedule, who started it, `unattended`, entry, `use`, `outside`, `reason`, and `hostKeys` when the yes also covers a server's keys: show their fingerprints. Then answered ones whose agent [could not be woken](#no-answer-yet) (`untold`); they cannot be answered again |
 | `vault.answerRequest` | `id`, `decision` (`once`, `session`, `denied`, or `always` with `to` and `passphrase`) | `{ request, decision }` |
 | `vault.listAccess` | | `{ access, damaged }`; each access with `usedAt` (its last use, from the log, so also after a restart; missing for uses logged before 2026-12-28) and `open` (how many uses are under way with it; missing for none). What is damaged lets nobody in and can only be revoked |

@@ -273,6 +273,7 @@ const HEARD_WHAT: Record<HeardEvent['kind'], string> = {
   'needs-permission': 'needs the person: it waits for a permission',
   question: 'needs the person: it asks a question',
   'auto-blocked': 'needs the person: Auto mode stopped it',
+  'vault-locked': 'needs the person: it waits until they unlock the Vault, which you cannot do (you may say so and open its screen)',
   verified: 'was Verified: its checks and review passed, ready for review',
   'sent-back': "was sent back to its agent by oIDE's gate to fix",
   'gate-failed': 'did not pass verification: over to the person',

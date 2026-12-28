@@ -734,7 +734,7 @@ export class VaultAccess {
 
   // ---------------------------------------------------------------- lookups
 
-  private requireLook(meta: InvokeMeta): void {
+  requireLook(meta: InvokeMeta): void {
     this.o.vault.requireOn();
     this.o.person.refuseOrchestrator(meta);
   }

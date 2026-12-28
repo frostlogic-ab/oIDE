@@ -5,42 +5,45 @@ import { defaultSettings, openStore } from '@oide/store';
 import { AgentsService, autoBlockedText, quietGateEnd, showAgentFromNotification } from './agents.js';
 import { JOB_END_HOLD_MS } from './job-end-hold.js';
 
+function setup() {
+  const db = openStore(':memory:');
+  const project = { ...db.projects.open('/code/demo', { name: 'demo' }), trusted: true } as Project;
+  const settings = defaultSettings();
+  const toasts: Array<{ message: string; kind?: string }> = [];
+  const desktop: string[] = [];
+  const bodies: string[] = [];
+  const badges: number[] = [];
+  const svc = new AgentsService({
+    ctx: {
+      log: { debug() {}, info() {}, warn() {}, error() {} },
+      emit: (event: string, payload: { message: string; kind?: string }) => (event === 'notify' && toasts.push(payload), true),
+      userDataDir: '/app-data',
+      agentEvents: { push() {} },
+      roots: { add: () => {}, remove: () => {}, list: () => [] },
+      getWindow: () => undefined,
+    } as never,
+    store: db,
+    settings: { get: () => settings, onChange: () => () => {}, forProject: async () => settings } as never,
+    secrets: {} as never,
+    worktrees: {} as never,
+    mcp: {} as never,
+    projects: { get: () => project, require: () => project } as never,
+    cli: {} as never,
+    platform: { notify: (title: string, body: string) => void (desktop.push(title), bodies.push(body)), setAttention: (n: number) => void badges.push(n) } as never,
+  });
+  const go = (...path: AgentStatus[]) => {
+    for (const status of path) {
+      const s = { id: 'a1', projectId: project.id, title: 'Publish', status, workIn: 'worktree-from-main', model: 'sonnet', mode: 'default', lastMessage: 'Publishing.', createdAt: 1, updatedAt: 1 } as AgentSummary;
+      (svc as unknown as { onSummary(s: AgentSummary): void }).onSummary(s);
+    }
+  };
+  const see = (s: Partial<AgentSummary>) => (svc as unknown as { onSummary(s: AgentSummary): void }).onSummary({ projectId: project.id, workIn: 'worktree-from-main', model: 'sonnet', mode: 'default', createdAt: 1, updatedAt: 1, ...s } as AgentSummary);
+  return { go, see, toasts, desktop, bodies, badges, settings, svc };
+}
+
 describe('AgentsService: notices of an agent that waits on a job (ADR 0064)', () => {
   beforeEach(() => void vi.useFakeTimers());
   afterEach(() => void vi.useRealTimers());
-
-  function setup() {
-    const db = openStore(':memory:');
-    const project = { ...db.projects.open('/code/demo', { name: 'demo' }), trusted: true } as Project;
-    const settings = defaultSettings();
-    const toasts: Array<{ message: string; kind?: string }> = [];
-    const desktop: string[] = [];
-    const svc = new AgentsService({
-      ctx: {
-        log: { debug() {}, info() {}, warn() {}, error() {} },
-        emit: (event: string, payload: { message: string; kind?: string }) => (event === 'notify' && toasts.push(payload), true),
-        userDataDir: '/app-data',
-        agentEvents: { push() {} },
-        roots: { add: () => {}, remove: () => {}, list: () => [] },
-        getWindow: () => undefined,
-      } as never,
-      store: db,
-      settings: { get: () => settings, onChange: () => () => {}, forProject: async () => settings } as never,
-      secrets: {} as never,
-      worktrees: {} as never,
-      mcp: {} as never,
-      projects: { get: () => project, require: () => project } as never,
-      cli: {} as never,
-      platform: { notify: (title: string) => void desktop.push(title) } as never,
-    });
-    const go = (...path: AgentStatus[]) => {
-      for (const status of path) {
-        const s = { id: 'a1', projectId: project.id, title: 'Publish', status, workIn: 'worktree-from-main', model: 'sonnet', mode: 'default', lastMessage: 'Publishing.', createdAt: 1, updatedAt: 1 } as AgentSummary;
-        (svc as unknown as { onSummary(s: AgentSummary): void }).onSummary(s);
-      }
-    };
-    return { go, toasts, desktop, svc };
-  }
 
   it('a turn that leaves a command running notifies nothing', () => {
     const t = setup();
@@ -68,16 +71,88 @@ describe('AgentsService: notices of an agent that waits on a job (ADR 0064)', ()
     expect(t.desktop).toEqual(['Publish ended its turn']);
   });
 
-  it.each([
-    [false, 'It asks to use an entry of the Vault.'],
-    [true, 'It waits until you unlock the Vault.'],
-  ])('an agent that waits for the Vault (locked: %s) says so, not "needs permission"', (locked, what) => {
+});
+
+describe('AgentsService: notices of agents that wait for the Vault', () => {
+  const wait = (id: string, vaultWait: AgentSummary['vaultWait'], patch: Partial<AgentSummary> = {}) => ({ id, title: `Agent ${id}`, status: 'needs-permission' as const, vaultWait, ...patch });
+  const locked = (id: string, since = 1) => wait(id, { since, locked: true });
+  const asked = (id: string, requestId: string) => wait(id, { since: 1, locked: false, requestId });
+
+  it('a locked Vault: one notice, however many wait, and one more after it was unlocked and locked again', () => {
     const t = setup();
-    t.go('starting', 'running');
-    const s = { id: 'a1', projectId: 'p1', title: 'Publish', status: 'needs-permission', vaultWait: { since: 1, locked }, workIn: 'worktree-from-main', model: 'sonnet', mode: 'default', createdAt: 1, updatedAt: 1 } as unknown as AgentSummary;
-    (t.svc as unknown as { onSummary(s: AgentSummary): void }).onSummary(s);
-    expect(t.toasts).toEqual([expect.objectContaining({ kind: 'needs-permission', message: `Publish waits for the Vault. ${what}` })]);
-    expect(t.desktop).toEqual(['Publish waits for the Vault']);
+    for (const id of ['a', 'b', 'c']) t.see({ id, title: `Agent ${id}`, status: 'running' });
+    t.see(locked('a'));
+    t.see(locked('b', 2));
+    t.see(locked('c', 3));
+    expect([t.desktop, t.bodies]).toEqual([['Vault locked'], ['Agent a waits until you unlock it.']]);
+    expect(t.toasts).toEqual([expect.objectContaining({ kind: 'needs-permission', message: 'Vault locked. Agent a waits until you unlock it.' })]);
+    t.svc.vaultChanged(false);
+    // The others still say what they waited for: that is old.
+    for (const id of ['a', 'b', 'c']) t.see({ id, title: `Agent ${id}`, status: 'running' });
+    expect(t.desktop).toHaveLength(1);
+    t.svc.vaultChanged(true);
+    t.see(locked('b'));
+    expect(t.desktop).toEqual(['Vault locked', 'Vault locked']);
+  });
+
+  it('one for each new request, also when the status stays, and none twice', () => {
+    const t = setup();
+    t.see({ id: 'a', status: 'running' });
+    t.see(locked('a'));
+    t.svc.vaultChanged(false);
+    t.see(asked('a', 'r1'));
+    t.see(asked('a', 'r1'));
+    // Its call ended without an answer: the request is the same one.
+    t.see(wait('a', { since: 1, locked: false, requestId: 'r1', noAnswer: true }, { status: 'running' }));
+    t.see(asked('b', 'r2'));
+    expect(t.desktop).toEqual(['Vault locked', 'Agent a waits for the Vault', 'Agent b waits for the Vault']);
+    expect(t.bodies.slice(1)).toEqual(['It asks to use an entry of the Vault.', 'It asks to use an entry of the Vault.']);
+  });
+
+  it('never as "needs permission"', () => {
+    const t = setup();
+    t.see({ id: 'a', status: 'running' });
+    t.see(asked('a', 'r1'));
+    expect(t.toasts).toEqual([expect.objectContaining({ message: 'Agent a waits for the Vault. It asks to use an entry of the Vault.' })]);
+  });
+
+  it('Do not disturb keeps them off the desktop, not out of the window; the setting switches both off', () => {
+    const t = setup();
+    t.settings.agents.notifications.snoozedUntil = Date.now() + 60_000;
+    t.see(locked('a'));
+    expect([t.desktop, t.toasts.length]).toEqual([[], 1]);
+    const off = setup();
+    off.settings.agents.notifications.needsPermission = false;
+    off.see(asked('a', 'r1'));
+    expect([off.desktop, off.toasts]).toEqual([[], []]);
+  });
+
+  it('after a restart: one notice for all that still wait, once the Vault has looked at them', () => {
+    const t = setup();
+    (t.svc as unknown as { vaultRestoring: boolean }).vaultRestoring = true;
+    for (const id of ['a', 'b', 'c']) t.see(wait(id, { since: 1, locked: true, noAnswer: true }, { status: 'turn-ended' }));
+    expect(t.desktop).toEqual([]);
+    t.svc.vaultRestored();
+    expect([t.desktop, t.bodies]).toEqual([['Vault locked'], ['3 agents wait until you unlock it.']]);
+  });
+
+  it('an agent whose turn is over counts on the app icon while its request is open', () => {
+    const t = setup();
+    t.see({ id: 'a', status: 'turn-ended' });
+    const before = t.badges.at(-1) ?? 0;
+    const open = wait('a', { since: 1, locked: false, requestId: 'r1', noAnswer: true }, { status: 'turn-ended' });
+    (t.svc as unknown as { supervisor: unknown }).supervisor = { list: () => [open] };
+    t.see(open);
+    expect(t.badges.at(-1)).toBe(before + 1);
+  });
+
+  it('tells the orchestrator of a locked Vault once, with who waits', () => {
+    const t = setup();
+    const heard = vi.fn();
+    t.svc.vaultLockedNotice = heard;
+    t.see(locked('a'));
+    t.see(locked('b'));
+    expect(heard.mock.calls.map(([list]) => (list as AgentSummary[]).map((a) => a.id))).toEqual([['a']]);
   });
 });
 

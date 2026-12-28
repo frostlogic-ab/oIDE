@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { AgentStatus, AgentSummary, AgentVerification, ArchiveReason, lineNodeOf, type LineNode } from '@oide/protocol';
 import { agentStatusMeta } from '@oide/ui';
-import { LINE_MARKS, LINE_STEPS, MARK_PHRASE, lineGroups, lineMarkOf, lineOrder, lineParts, lineStepOf, sortStep, type LineMark, type LineStep } from './line';
+import { LINE_MARKS, LINE_STEPS, MARK_PHRASE, lineGroups, lineMarkOf, lineOrder, lineParts, lineStepOf, placeOf, sortStep, type LineMark, type LineStep } from './line';
 import { formatResetTime } from './format';
 import { statusTime } from './lineStatus';
+import { summaryBlock } from './mergeAgent';
 import { tileStatusLabel } from '../screens/Wall/logic';
-import { isGateFailed, isNeedsYou } from '../stores/agents';
+import { isGateFailed, isNeedsYou, isReview, isRunning } from '../stores/agents';
 
 type GateState = AgentVerification['state'];
 const GATE_STATES = AgentVerification.shape.state.options;
@@ -255,13 +256,14 @@ describe('lineParts', () => {
       ['running', 'running'],
       ['failing', 'failing checks'],
       ['failed', 'failed, need you'],
+      ['vault', 'wait for the vault'],
       ['permission', 'need permission'],
       ['question', 'questions'],
       ['stopped', 'stopped'],
       ['limit', 'plan limit'],
       ['ended', 'turn ended'],
     ]);
-    expect(chips('working', 1).map((c) => c[1])).toEqual(['running', 'failing checks', 'failed, needs you', 'needs permission', 'question', 'stopped', 'plan limit', 'turn ended']);
+    expect(chips('working', 1).map((c) => c[1])).toEqual(['running', 'failing checks', 'failed, needs you', 'waits for the vault', 'needs permission', 'question', 'stopped', 'plan limit', 'turn ended']);
     expect(chips('checking', 2)).toEqual([
       ['unchecked', 'not checked, need you'],
       ['checks', 'in checks'],
@@ -285,7 +287,55 @@ describe('lineParts', () => {
       expect(new Set(marks).size).toBe(marks.length);
       for (const p of places) if (p.step === step) expect(marks).toContain(p.mark);
     }
-    expect(new Set(places.map((p) => p.mark))).toEqual(new Set(LINE_MARKS.filter((m) => !['landed', 'ci', 'conflicts', 'fixing'].includes(m))));
+    expect(new Set(places.map((p) => p.mark))).toEqual(new Set(LINE_MARKS.filter((m) => !['landed', 'ci', 'conflicts', 'fixing', 'vault'].includes(m))));
+  });
+});
+
+describe('an agent that waits for the Vault', () => {
+  const wait = (patch: Partial<AgentSummary['vaultWait'] & object> = {}) => ({ vaultWait: { since: 1, locked: true, ...patch } });
+
+  it('has its own mark in Working while its call waits, and after it ended its turn without an answer', () => {
+    const key = { step: 'working', mark: 'vault', text: 'Waits for the vault' };
+    expect(placeOf(agent({ status: 'needs-permission', ...wait() }))).toEqual(key);
+    for (const status of ['turn-ended', 'has-question'] as const) expect(placeOf(agent({ status, ...wait({ locked: false, requestId: 'r', noAnswer: true }) }))).toEqual(key);
+  });
+
+  it('keeps the mark of what it does, asks or stopped at', () => {
+    const noAnswer = wait({ noAnswer: true, requestId: 'r' });
+    expect(placeOf(agent({ status: 'running', ...noAnswer })).mark).toBe('running');
+    expect(placeOf(agent({ status: 'ready-for-review', ...noAnswer })).mark).toBe('unverified');
+    expect(placeOf(agent({ status: 'needs-permission', pendingPermission: { requestId: 'p', agentId: 'a', toolName: 'Bash', input: {}, summary: 'x', createdAt: 1 }, ...noAnswer })).mark).toBe('permission');
+    expect(placeOf(agent({ status: 'turn-ended', ...wait({ noAnswer: true, notWoken: 'budget' }) })).mark).toBe('ended');
+  });
+
+  it('is first in Working and in Focus’s Needs you, and none of it changes without a Vault', () => {
+    const vault = agent({ id: 'v', createdAt: 9, status: 'turn-ended', ...wait({ noAnswer: true }) });
+    const asks = agent({ id: 'q', createdAt: 1, status: 'has-question' });
+    const ended = agent({ id: 'e', createdAt: 1, status: 'turn-ended' });
+    expect(sortStep('working', [asks, ended, vault]).map((a) => a.id)).toEqual(['v', 'q', 'e']);
+    expect(lineGroups([asks, ended, vault]).map((g) => [g.group, g.agents.map((a) => a.id)])).toEqual([['needs', ['v', 'q']], ['working', ['e']]]);
+  });
+
+  it.each<[string, boolean, Partial<AgentSummary>]>([
+    ['its turn ended, the Vault is locked', true, { status: 'turn-ended', ...wait({ noAnswer: true }) }],
+    ['its turn ended, the request is open', true, { status: 'turn-ended', ...wait({ locked: false, noAnswer: true, requestId: 'r' }) }],
+    ['it submitted, the request is open', true, { status: 'ready-for-review', ...wait({ locked: false, noAnswer: true, requestId: 'r' }) }],
+    ['stopped, the request is open', true, { status: 'stopped', ...wait({ noAnswer: true, requestId: 'r' }) }],
+    ['stopped: an unlock does not wake it', false, { status: 'stopped', ...wait({ noAnswer: true }) }],
+    ['it carries on without it', false, { status: 'running', ...wait({ noAnswer: true, requestId: 'r' }) }],
+    ['oIDE still verifies what it submitted', false, { status: 'ready-for-review', verification: gate('checking'), ...wait({ noAnswer: true, requestId: 'r' }) }],
+    ['the answer is there and waits for the agent', false, { status: 'turn-ended', ...wait({ noAnswer: true, requestId: 'r', notWoken: 'limit' }) }],
+  ])('Needs you: %s (%s)', (_, needs, patch) => {
+    const a = agent(patch);
+    expect(isNeedsYou(a)).toBe(needs);
+    // One of the three at most.
+    expect([isNeedsYou(a), isRunning(a), isReview(a)].filter(Boolean).length).toBeLessThanOrEqual(1);
+  });
+
+  it('an open request does not keep finished work from merging', () => {
+    const a = agent({ status: 'ready-for-review', branch: 'b', workIn: 'worktree-from-main', verification: gate('verified') });
+    const facts = { landing: 'manual', openPr: false } as const;
+    expect(summaryBlock({ ...a, ...wait({ noAnswer: true, requestId: 'r' }) }, facts)).toBe(summaryBlock(a, facts));
   });
 });
 

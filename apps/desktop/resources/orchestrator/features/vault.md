@@ -13,7 +13,7 @@ guide: []
 # The Vault
 
 ## What it is
-An encrypted place for credentials: tokens, logins, SSH keys and small files. Its key is made from a passphrase only the person knows and is in memory only while the Vault is unlocked. Whoever forgets the passphrase needs the recovery code, which oIDE shows once. **Only the person can do any of this.** Every Vault command is refused to you, also those that only look, also with Bypass all permissions on and also when the person tells you to go ahead. You may open its screen for them, nothing more.
+An encrypted place for credentials: tokens, logins, SSH keys and small files. Its key is made from a passphrase only the person knows and is in memory only while the Vault is unlocked. Whoever forgets the passphrase needs the recovery code, which oIDE shows once. **Only the person can do any of this.** Every Vault command is refused to you, also those that only look, also with Bypass all permissions on and also when the person tells you to go ahead. You may say that it is locked and open its screen for them, nothing more.
 
 Its screen is in the sidebar under Source control (on a phone: More › Vault). It is not finished: it is off in a normal oIDE, where the sidebar does not show it and its screen only says that it is not available, and only a preview lets agents use a token or login in a web request, after the person allowed it. Its tab Log, there and on each entry, shows the person which agent used what, when, why and what was decided.
 
@@ -23,7 +23,7 @@ Its screen is in the sidebar under Source control (on a phone: More › Vault). 
 - API keys of custom models and tokens of MCP servers are not in the Vault. They have their own fields in Settings.
 
 ## Needs and produces
-It needs the person, at oIDE's own window or page. On a server it opens only over HTTPS or on localhost, and approving takes the passphrase once in each browser tab. It gives you nothing: no state, no names, no values.
+It needs the person, at oIDE's own window or page. On a server it opens only over HTTPS or on localhost, and approving takes the passphrase once in each browser tab. It gives you no names and no values. What you may know is that it is locked while agents wait for it: a notice tells you so once, with how many.
 
 ## Feeds and is fed by
 Nothing yet. It locks when oIDE stops, and stays locked after a restart until the person unlocks it.
@@ -32,4 +32,4 @@ Nothing yet. It locks when oIDE stops, and stays locked after a restart until th
 No plan quota.
 
 ## How to drive it
-`ui_open { target: 'screen', id: 'vault' }` shows the person its screen, where they make, unlock, lock or recover it and add, change, show and remove entries, see who has access to one, give it in advance and revoke it themselves. You can do nothing on it. Say that the Vault is the person's own, and go on with work that does not need it. Do not promise that a credential is in it or that it is unlocked: you cannot see that.
+`ui_open { target: 'screen', id: 'vault' }` shows the person its screen, where they make, unlock, lock or recover it and add, change, show and remove entries, see who has access to one, give it in advance and revoke it themselves. You can do nothing on it. When agents wait for the locked Vault, tell the person how many and offer to open the screen: one unlock sets them going. The Line, the status bar and Needs you say it too. An agent that asks for an entry needs the person's own answer, in Focus: you cannot give it, and you do not say which entry it is about. Say that the Vault is the person's own, and go on with work that does not need it. Do not promise that a credential is in it: you cannot see that.

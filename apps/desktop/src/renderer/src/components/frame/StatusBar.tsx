@@ -22,6 +22,7 @@ import { OnceTip } from '../OnceTip';
 import { AutopilotStatus } from './AutopilotStatus';
 import { GateBatchStatus } from './GateBatchStatus';
 import { AgentClis } from './CliStatus';
+import { VaultStatus } from './VaultStatus';
 
 /**
  * 26px status bar. The plan meters (Session and Week) show only the utilization the CLI reported in
@@ -34,7 +35,7 @@ import { AgentClis } from './CliStatus';
  * them (CodexUsage.tsx). A minimized Spawn dialog docks here as a tab (SpawnDockTab.tsx).
  *
  * Layout, by priority. Left: one Agent CLIs chip, plus a warn chip for any CLI that needs the person
- * (CliStatus.tsx). Middle: work in flight (Autopilot, Landing) shrinks and truncates, its Pause staying whole;
+ * (CliStatus.tsx), and one for a locked Vault that agents wait for (VaultStatus.tsx). Middle: work in flight (Autopilot, Landing) shrinks and truncates, its Pause staying whole;
  * the sessions count goes first. Right: the meters, Rate limited and the bell never shrink; below 1100px of bar,
  * Tokens today and "N projects open" hide (both stay in the Agent CLIs popover, tokens on the Usage screen).
  */
@@ -102,6 +103,7 @@ export function StatusBar() {
       data-testid="status-bar"
     >
       <AgentClis now={now} extras={{ counts: countsText, projects: projectsText, ...(usage ? { tokensToday: usage.tokensToday } : {}) }} />
+      <VaultStatus />
       <SpawnDockTab />
       {/* The first thing to go: the counts live in the spacer, so they only ever use room nothing else needs. */}
       <div className="flex-1 min-w-0 flex">

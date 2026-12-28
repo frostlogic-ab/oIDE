@@ -103,6 +103,7 @@ const INPUTS: Record<string, unknown> = {
   'vault.reveal': { id: 'x', how: 'show', passphrase: PASS },
   'vault.clearCopied': { text: 'x' },
   'vault.listRequests': undefined,
+  'vault.listReasons': undefined,
   'vault.answerRequest': { id: 'x', decision: 'denied' },
   'vault.listAccess': undefined,
   'vault.giveAccess': { how: 'session', entry: 'x', agent: 'x' },

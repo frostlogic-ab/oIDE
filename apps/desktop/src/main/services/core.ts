@@ -685,6 +685,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   settings.onChange((s) => ctx.emit('settings.changed', s));
   const vaultChanged = (status: VaultStatus) => {
     ctx.emit('vault.changed', status);
+    late.agents?.vaultChanged(status.state === 'locked');
     vaultAsks.vaultChanged();
   };
   // Off until its security review has passed, so that nobody puts a real key in.
@@ -2036,6 +2037,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   });
   heardLate.current = orchestratorHeard;
   agents.supervisor.on('summary', (s) => (s.kind === 'orchestrator' ? orchestratorHeard.orchestratorChanged() : orchestratorHeard.observe(s)));
+  agents.vaultLockedNotice = (waiting) => orchestratorHeard.vaultLocked(waiting);
   agents.supervisor.on('archived', (s) => orchestratorHeard.archived(s));
   agents.supervisor.on('removed', (id) => orchestratorHeard.forget(id));
   // Resume, or another end of the pause: what it held goes out now, or waits for the new end.
@@ -3065,6 +3067,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   await agents.restore();
   // Agents that waited for the Vault when oIDE stopped: it is locked now, and the unlock sees to them.
   vaultAsks.restore(agents.supervisor.list());
+  agents.vaultRestored();
   startup?.mark('agents.restore');
   // Before anything can archive an agent (the window, Autopilot, the reviewer recovery): keys of archives a quit cut short.
   git.dropStaleCleanupKeys();

@@ -6,7 +6,8 @@
 import { ASK_USER_QUESTION_TOOL, plainText, type AgentSummary, type PermissionRequest } from '@oide/protocol';
 import { formatResetTime } from '../../../lib/format';
 import { lineMarkOf, lineOrder, lineStepOf, sortStep } from '../../../lib/line';
-import { isNeedsYou, waitsForChecksAccept } from '../../../stores/agents';
+import { isNeedsYou, waitsForChecksAccept, workNeedsYou } from '../../../stores/agents';
+import { sinceTime } from '../../Vault/time';
 import { allowedFromTile, permissionView } from '../logic';
 
 /** The strip shows this many cards, and says how many more there are. */
@@ -28,7 +29,22 @@ export type AskGroup =
   /** Finished work of one project that can merge from here into `target`, oldest first. */
   | MergeGroup
   /** Finished work that cannot: `why[i]` says why `agents[i]` does not. */
-  | { kind: 'review'; key: string; agents: AgentSummary[]; why: string[] };
+  | { kind: 'review'; key: string; agents: AgentSummary[]; why: string[] }
+  /** The locked Vault: every agent that waits for it, in any project. One unlock is for all of them. */
+  | { kind: 'vault'; key: string; agents: AgentSummary[] }
+  | VaultRequestGroup;
+
+/** Agents without access to the same entry of the Vault, the longest wait first. Answered in Focus: the reason must be read first. */
+export interface VaultRequestGroup {
+  kind: 'vault-request';
+  key: string;
+  agents: AgentSummary[];
+  /** Missing until main has told the names. */
+  entry?: string;
+}
+
+/** What the strip knows of the Vault. Undefined: there is none. */
+export type VaultAsked = { locked: true; agents: readonly AgentSummary[] } | { locked: false; asking: ReadonlyArray<{ agent: AgentSummary; entry?: { id: string; name: string } | undefined }> };
 
 /** Agents the plan limit holds: all whose limit has reset (`canResume`), or those that wait for the same reset. */
 export interface LimitGroup {
@@ -118,15 +134,31 @@ function limitGroups(agents: readonly AgentSummary[], now: number): LimitGroup[]
   return [...groups.values()].sort((x, y) => (at(x) < at(y) ? -1 : 1));
 }
 
+/** A locked Vault nobody waits for: it is said, but there is nothing to clear. */
+export const isQuiet = (group: AskGroup): boolean => group.kind === 'vault' && !group.agents.length;
+
 /** A card that only says how long to wait: it clears nothing, so it never takes the place of one that does. */
-const onlyWaits = (group: AskGroup): number => (group.kind === 'limit' && !group.canResume ? 1 : 0);
+const onlyWaits = (group: AskGroup): number => ((group.kind === 'limit' && !group.canResume) || isQuiet(group) ? 1 : 0);
+
+function vaultGroups(vault: VaultAsked | undefined): AskGroup[] {
+  if (!vault) return [];
+  if (vault.locked) return [{ kind: 'vault', key: 'vault', agents: [...vault.agents] }];
+  const groups = new Map<string, VaultRequestGroup>();
+  for (const { agent, entry } of vault.asking) {
+    const key = `vault-request:${entry?.id ?? ''}`;
+    const group = groups.get(key) ?? { kind: 'vault-request', key, agents: [], ...(entry && { entry: entry.name }) };
+    group.agents.push(agent);
+    groups.set(key, group);
+  }
+  return [...groups.values()];
+}
 
 /**
- * The cards for these agents and this finished work, the largest first. Of the same size: merges,
+ * The cards for these agents and this finished work, the largest first. Of the same size: the Vault, merges,
  * then requests, questions, errors, plan limits that have reset, and what only opens Review. Last, whatever their size,
  * plan limits that have not.
  */
-export function askGroups(agents: readonly AgentSummary[], ready: ReadyWork = { merge: [], review: [] }, now: number = Date.now()): AskGroup[] {
+export function askGroups(agents: readonly AgentSummary[], ready: ReadyWork = { merge: [], review: [] }, now: number = Date.now(), vault?: VaultAsked): AskGroup[] {
   const requests = new Map<string, Extract<AskGroup, { kind: 'permission' }>>();
   const questions: AgentSummary[] = [];
   const stopped: AgentSummary[] = [];
@@ -146,7 +178,7 @@ export function askGroups(agents: readonly AgentSummary[], ready: ReadyWork = { 
       requests.set(key, group);
     }
   }
-  const groups: AskGroup[] = [...ready.merge, ...requests.values()];
+  const groups: AskGroup[] = [...vaultGroups(vault), ...ready.merge, ...requests.values()];
   if (questions.length) groups.push({ kind: 'question', key: 'question', agents: questions });
   if (stopped.length) groups.push({ kind: 'stopped', key: 'stopped', agents: stopped });
   groups.push(...limitGroups(limited, now));
@@ -178,11 +210,16 @@ const WAIT = {
   accept: wait('waits for you to accept the checks', 'wait for you to accept the checks'),
   unchecked: wait('was not checked', 'were not checked'),
   review: wait('waits for your review', 'wait for your review'),
+  vault: wait('waits for the vault', 'wait for the vault'),
 };
 
 /** What an agent that no card can answer waits for. Errors and plan limits have a card unless they cannot be resumed. */
 function waitOf(a: AgentSummary): Wait {
+  // Only the Vault: `isNeedsYou` counts it, whatever its mark.
+  if (isNeedsYou(a) && !workNeedsYou(a)) return WAIT.vault;
   switch (lineMarkOf(a)?.mark) {
+    case 'vault':
+      return WAIT.vault;
     case 'permission':
       return WAIT.permission;
     case 'question':
@@ -216,6 +253,8 @@ export interface AskText {
   title: string;
   /** All of what is allowed, never cut: the command, the file, the address, or the tool's whole input. */
   target?: string;
+  /** The entry of the Vault it is about, after the title. */
+  entry?: string;
   /** What went wrong, on a card for agents that stopped with the same error. */
   error?: string;
   /** What the answer does, and to whom; for Review a line per reason. The last part is always words. */
@@ -231,8 +270,9 @@ export function names(agents: readonly { title: string }[]): string {
   return listed(agents).map((part) => (typeof part === 'string' ? part : part.title)).join('');
 }
 
-function listed<T extends { title: string }>(agents: readonly T[]): Array<T | string> {
-  const shown = agents.slice(0, agents.length > 3 ? 2 : 3);
+/** Of more than `most`, the first two. */
+function listed<T extends { title: string }>(agents: readonly T[], most = 3): Array<T | string> {
+  const shown = agents.slice(0, agents.length > most ? 2 : most);
   const rest = agents.length - shown.length;
   const parts = shown.flatMap((a, i) => (i === 0 ? [a] : [!rest && i === shown.length - 1 ? ' and ' : ', ', a]));
   return rest ? [...parts, ` and ${rest} more`] : parts;
@@ -292,6 +332,15 @@ export function askText(group: AskGroup): AskText {
       if (group.canResume) return { title: `${n} waited for the plan limit`, next: ['It has reset. ', ...carryOn(group.agents)], button: 'Resume' };
       const when = group.resetAt === undefined ? 'When it resets is not known.' : `Resets ${formatResetTime(group.resetAt)}.`;
       return { title: `${n} ${n === 1 ? 'waits' : 'wait'} for the plan limit`, next: [`${when} `, ...listed(group.agents), '.'], button: 'Open' };
+    }
+    case 'vault': {
+      if (!n) return { title: 'Vault locked', next: ['No agent waits for it yet.'], button: 'Unlock…' };
+      return { title: `Vault locked, ${n} ${n === 1 ? 'agent waits' : 'agents wait'}`, next: [...listed(group.agents, 2), ` ${n === 1 ? 'waits' : 'wait'} until you unlock it.`], button: 'Unlock…' };
+    }
+    case 'vault-request': {
+      const since = `Waiting since ${sinceTime(group.agents[0]!.vaultWait!.since)}.`;
+      if (group.entry === undefined) return { title: `${n} ${n === 1 ? 'waits' : 'wait'} for your answer`, next: [...listed(group.agents), ` ${n === 1 ? 'asks' : 'ask'} for an entry of the vault. ${since}`], button: 'Answer' };
+      return { title: `${n} ${n === 1 ? 'wants' : 'want'}`, entry: group.entry, next: [...listed(group.agents), ` ${n === 1 ? 'has' : 'have'} no access to it. ${since}`], button: 'Answer' };
     }
     case 'merge':
       return { title: `${n} ${n === 1 ? 'branch is' : 'branches are'} ready`, next: [`Lands ${n} in ${group.target}.`], button: mergeLabel(n) };

@@ -93,7 +93,7 @@ describe('The line: columns', () => {
       expect(new Set(titles(name)), name).toEqual(new Set(expected.map((a) => a.title)));
       expect(count(name), name).toBe(String(expected.length));
     }
-    expect(titles('Working').slice(0, 5)).toEqual(['Address autocomplete', 'Partition the events table', 'Order summary panel', 'Coupon field', 'Idempotency keys']);
+    expect(titles('Working').slice(0, 6)).toEqual(['Publish the emulator image', 'Address autocomplete', 'Partition the events table', 'Order summary panel', 'Coupon field', 'Idempotency keys']);
   });
 
   it('an agent that moves on changes column and counts, and its row keeps the focus', () => {

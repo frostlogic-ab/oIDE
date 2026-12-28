@@ -26,8 +26,8 @@ const STOPS: ReadonlyArray<[offset: number, className: string]> = [
 
 /** The layers inside Working, drawn in this order: each lies on the one before, so its agents are counted in that one too. */
 const LAYERS: ReadonlyArray<{ marks: readonly LineMark[]; fill?: string; className?: string }> = [
-  { marks: ['failing', 'permission', 'question', 'stopped', 'limit', 'failed'], className: 'fill-river-stuck' },
-  { marks: ['permission', 'question', 'stopped', 'limit', 'failed'], fill: 'url(#river-needs)' },
+  { marks: ['failing', 'vault', 'permission', 'question', 'stopped', 'limit', 'failed'], className: 'fill-river-stuck' },
+  { marks: ['vault', 'permission', 'question', 'stopped', 'limit', 'failed'], fill: 'url(#river-needs)' },
   { marks: ['stopped'], className: 'fill-bad' },
 ];
 
@@ -96,8 +96,8 @@ export function River({ scope, query }: { scope: Scope; query: string }) {
 }
 
 /**
- * The widths of Working at which its chips give way (see `Chip`). The chips of a plan limit, of turns that ended and of failed
- * work are there only while they have agents: the others then get shorter earlier. `failedAnd`: failed, and one of the other two.
+ * The widths of Working at which its chips give way (see `Chip`). The chips of a plan limit, of turns that ended, of failed
+ * work and of the Vault are there only while they have agents: the others then get shorter earlier. `failedAnd`: failed, and one of the first two; `vaultAnd`: the Vault, and one of the other three; `vaultFew`: the Vault, and at most two chips beside it, whichever they are.
  */
 const ROOM = {
   five: { gap: '@max-[190px]:gap-0', chip: '@max-[610px]:px-[7px] @max-[190px]:px-px @max-[190px]:gap-px', label: '@max-[588px]:hidden', short: '@max-[588px]:inline @max-[520px]:hidden', running: '@max-[240px]:hidden', ended: '', failing: '', limit: '' },
@@ -107,11 +107,17 @@ const ROOM = {
   failed: { gap: '@max-[240px]:gap-0', chip: '@max-[762px]:px-[7px] @max-[240px]:px-px @max-[240px]:gap-px', label: '@max-[746px]:hidden', short: '@max-[746px]:inline @max-[616px]:hidden', running: '@max-[290px]:hidden', ended: '', failing: '@max-[180px]:hidden', limit: '' },
   failedAnd: { gap: '@max-[290px]:gap-0', chip: '@max-[885px]:px-[5px] @max-[290px]:px-px @max-[290px]:gap-px', label: '@max-[840px]:hidden', short: '@max-[840px]:inline @max-[684px]:hidden', running: '@max-[340px]:hidden', ended: '@max-[215px]:hidden', failing: '@max-[180px]:hidden', limit: '@max-[180px]:hidden' },
   all: { gap: '@max-[290px]:gap-0', chip: '@max-[990px]:px-[5px] @max-[290px]:px-px @max-[290px]:gap-px', label: '@max-[942px]:hidden', short: '@max-[942px]:inline @max-[762px]:hidden', running: '@max-[390px]:hidden', ended: '@max-[340px]:hidden', failing: '@max-[215px]:hidden', limit: '@max-[180px]:hidden' },
+  vaultFew: { gap: '', chip: '', label: '@max-[446px]:hidden', short: '@max-[446px]:inline @max-[362px]:hidden', running: '', ended: '', failing: '', limit: '' },
+  vault: { gap: '@max-[240px]:gap-0', chip: '@max-[776px]:px-[7px] @max-[240px]:px-px @max-[240px]:gap-px', label: '@max-[760px]:hidden', short: '@max-[760px]:inline @max-[660px]:hidden', running: '@max-[336px]:hidden', ended: '', failing: '@max-[180px]:hidden', limit: '' },
+  vaultAnd: { gap: '@max-[290px]:gap-0', chip: '@max-[930px]:px-[5px] @max-[290px]:px-px @max-[290px]:gap-px', label: '@max-[890px]:hidden', short: '@max-[890px]:inline @max-[735px]:hidden', running: '@max-[364px]:hidden', ended: '@max-[215px]:hidden', failing: '@max-[215px]:hidden', limit: '@max-[180px]:hidden' },
+  vaultMore: { gap: '@max-[340px]:gap-0', chip: '@max-[1150px]:px-[5px] @max-[340px]:px-px @max-[340px]:gap-px', label: '@max-[1110px]:hidden', short: '@max-[1110px]:inline @max-[905px]:hidden', running: '@max-[468px]:hidden', ended: '@max-[416px]:hidden', failing: '@max-[364px]:hidden', limit: '@max-[230px]:hidden' },
 };
 
 function roomFor(live: Record<LineMark, number>): (typeof ROOM)['five'] {
   const limit = live.limit > 0;
   const ended = live.ended > 0;
+  if (live.vault > 0 && lineParts('working').filter((p) => live[p.mark] > 0).length <= 3) return ROOM.vaultFew;
+  if (live.vault > 0) return [ROOM.vault, ROOM.vaultAnd][[limit, ended, live.failed > 0].filter(Boolean).length] ?? ROOM.vaultMore;
   if (live.failed > 0) return limit && ended ? ROOM.all : limit || ended ? ROOM.failedAnd : ROOM.failed;
   return limit && ended ? ROOM.both : limit ? ROOM.limit : ended ? ROOM.ended : ROOM.five;
 }
