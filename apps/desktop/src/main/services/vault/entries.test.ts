@@ -118,6 +118,17 @@ describe('entries', () => {
     expect(await entries.reveal({ id, how: 'show', passphrase: PASS }, desktop)).toEqual(VALUES[0]);
   });
 
+  it('makes a new SSH key for the same entry, and gives only its public half', async () => {
+    const { entries, logged } = await setup();
+    const made = entries.makeSshKey({ name: 'Mine', note: 'N', hosts: ['github.com'] });
+    const next = entries.replaceSshKey(made.id);
+    expect(next).toMatchObject({ id: made.id, name: 'Mine', note: 'N', hosts: ['github.com'], publicKey: expect.stringMatching(/^ssh-ed25519 /) });
+    expect(next.publicKey).not.toBe(made.publicKey);
+    expect(JSON.stringify(next)).not.toContain('PRIVATE');
+    expect(logged().at(-1)).toMatchObject({ action: 'replace', entry: { id: made.id } });
+    expect(codeOf(() => entries.replaceSshKey(entries.add(token()).id))).toBe('wrong_kind');
+  });
+
   it('are out of reach while the Vault is locked', async () => {
     const { entries, vault } = await setup();
     const { id } = entries.add(token());

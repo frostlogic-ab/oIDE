@@ -107,6 +107,11 @@ export class VaultEntries {
     );
   }
 
+  /** A new Ed25519 key for the entry. The private half stays here, as with `makeSshKey`. */
+  replaceSshKey(id: string): VaultEntrySummary {
+    return this.replaceValue({ id, value: { kind: 'ssh-key', privateKey: generateSshKey().privateKeyText } });
+  }
+
   /** All access to it ends: what lasts goes with the entry, the rest through `onRemoved`. The log keeps its rows. */
   remove(id: string): void {
     const name = this.nameOf(id);

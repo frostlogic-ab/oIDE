@@ -3,7 +3,7 @@ import { type TextFieldProps } from '@oide/ui';
 import { openVaultDialog, unlockVault } from '../../stores/vault';
 import { FormProblem } from './parts';
 import { PassphraseField } from './PassphraseField';
-import { useVaultForm } from './form';
+import { noPassphrase, useVaultForm } from './form';
 
 /** The passphrase and the way out for who forgot it: on the locked screen and in the dialog other screens open. */
 export function UnlockForm({
@@ -26,7 +26,7 @@ export function UnlockForm({
   const form = useVaultForm({
     fields: { passphrase: ref },
     secret: 'passphrase',
-    check: () => (passphrase ? undefined : { at: 'passphrase', text: 'Enter the passphrase.' }),
+    check: () => noPassphrase(passphrase),
     send: async () => {
       onBusy?.(true);
       try {

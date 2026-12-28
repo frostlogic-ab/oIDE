@@ -32,4 +32,4 @@ Nothing yet. It locks when oIDE stops, and stays locked after a restart until th
 No plan quota.
 
 ## How to drive it
-`ui_open { target: 'screen', id: 'vault' }` shows the person its screen, where they make, unlock, lock or recover it and add entries themselves. You can do nothing on it. Say that the Vault is the person's own, and go on with work that does not need it. Do not promise that a credential is in it or that it is unlocked: you cannot see that.
+`ui_open { target: 'screen', id: 'vault' }` shows the person its screen, where they make, unlock, lock or recover it and add, change, show and remove entries themselves. You can do nothing on it. Say that the Vault is the person's own, and go on with work that does not need it. Do not promise that a credential is in it or that it is unlocked: you cannot see that.
