@@ -10,6 +10,8 @@ import { registerVaultHandlers } from '../main/handlers/vault.js';
 import { createEmitter } from '../main/ipc/emit.js';
 import { IpcRouter, type InvokeMeta } from '../main/ipc/router.js';
 import type { Services } from '../main/services/index.js';
+import { VaultAccess } from '../main/services/vault/access.js';
+import { VaultEntries } from '../main/services/vault/entries.js';
 import { VaultPerson } from '../main/services/vault/person.js';
 import { VAULT_WAIT, VaultService } from '../main/services/vault/vault.js';
 import { appCsp, createWebServer, frameCsp, isSameOrigin, isSecure, webFrameUrl, webIndexHtml, webOutput, type WebServer } from './http.js';
@@ -494,10 +496,23 @@ describe('web server: the Vault', () => {
     d = openDatabase(':memory:');
     const clock = { now: 1_800_000_000_000 };
     const now = () => clock.now;
-    const vault = new VaultService({ store: new VaultStore(d, { scryptCost: { N: 2 ** 10, r: 8, p: 1 }, now }), enabled: true, changed: () => {}, log: silent, now });
+    const store = new VaultStore(d, { scryptCost: { N: 2 ** 10, r: 8, p: 1 }, now });
+    const vault = new VaultService({ store, enabled: true, changed: () => {}, log: silent, now });
     const person = new VaultPerson({ vault, web: true, now });
     const router = makeRouter();
-    registerVaultHandlers(router, { vault, vaultPerson: person } as unknown as Services);
+    const entries = new VaultEntries({ store, vault, person, changed: () => {} });
+    const access = new VaultAccess({
+      store,
+      vault,
+      person,
+      agent: () => ({ title: 'Agent', live: true, spec: { projectId: 'p1' } }),
+      projectName: () => 'Project',
+      scheduleName: () => undefined,
+      changed: () => {},
+      log: silent,
+      now,
+    });
+    registerVaultHandlers(router, { vault, vaultPerson: person, vaultEntries: entries, vaultAccess: access } as unknown as Services);
     const metas: InvokeMeta[] = [];
     router.override('app.info', async (_input, meta) => {
       metas.push(meta);
@@ -511,7 +526,7 @@ describe('web server: the Vault', () => {
       const r = await send('app.info', null, { ...HTTPS, 'x-oide-tab': tab, ...(proof ? { 'x-oide-vault-proof': proof } : {}) });
       return r.ok ? 'yes' : r.error!.code;
     };
-    return { clock, vault, metas, send, approve };
+    return { clock, vault, entries, access, metas, send, approve };
   }
 
   /** A tab's event stream, and how to end it. */
@@ -553,6 +568,29 @@ describe('web server: the Vault', () => {
     expect(t.metas.at(-1)).toEqual({ senderId: 1, frameUrl: 'oide-web:', secure: true, tab: TAB_A, vaultProof: proof });
     t.clock.now += 12 * 60 * 60_000;
     expect(await t.approve(TAB_A, proof)).toBe('needs_proof');
+  });
+
+  it("an agent's request stays open when the answer comes without the tab's proof", async () => {
+    const t = await vaultServer();
+    await connect(TAB_A);
+    await connect(TAB_B);
+    const { proof } = (await t.send('vault.confirmTab', { passphrase: PASS }, { ...HTTPS, 'x-oide-tab': TAB_A })).value as { proof: string };
+    const entry = t.entries.add({ name: 'Mine', note: '', hosts: ['github.com'], commands: [], value: { kind: 'token', token: 'x' } }).id;
+    const ask = () => t.access.request({ agent: 'agt-1', entry, use: { host: 'github.com' }, reason: 'To push' });
+    const asked = ask();
+    if (asked.state !== 'waiting') throw new Error('It was allowed.');
+    const id = asked.request;
+    const answer = (decision: string, headers: Record<string, string>) => t.send('vault.answerRequest', { id, decision }, { ...HTTPS, ...headers });
+    const noProof: Array<Record<string, string>> = [{}, { 'x-oide-tab': TAB_A }, { 'x-oide-tab': TAB_B, 'x-oide-vault-proof': proof }, { 'x-oide-tab': TAB_A, 'x-oide-vault-proof': `${proof.slice(1)}A` }];
+    for (const headers of noProof) for (const decision of ['once', 'session']) expect(await answer(decision, headers)).toMatchObject({ ok: false, error: { code: 'needs_proof' } });
+    // The proof is not enough for what lasts, and giving in advance is not easier than answering.
+    const full = { ...HTTPS, 'x-oide-tab': TAB_A, 'x-oide-vault-proof': proof };
+    expect(await t.send('vault.answerRequest', { id, decision: 'always', to: { kind: 'agent' }, passphrase: 'wrong' }, full)).toMatchObject({ ok: false, error: { code: 'wrong_passphrase' } });
+    expect(await t.send('vault.giveAccess', { how: 'session', entry, agent: 'agt-1' }, { ...HTTPS, 'x-oide-tab': TAB_A })).toMatchObject({ ok: false, error: { code: 'needs_proof' } });
+    expect(ask()).toEqual(asked);
+    expect(await t.send('vault.listRequests', null, full)).toMatchObject({ ok: true, value: [{ id }] });
+    expect(await answer('once', full)).toMatchObject({ ok: true });
+    expect(ask().state).toBe('allowed');
   });
 
   it('the proof survives a short reconnect and ends when the tab stays away', async () => {

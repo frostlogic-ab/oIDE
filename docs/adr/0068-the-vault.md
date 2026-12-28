@@ -52,6 +52,11 @@ The web server has no login of its own, so a program on it, an agent included, c
   tab is gone or when the Vault locks. The tab id is no proof: the page chooses it.
 - **Always** needs the passphrase each time, also on the desktop, where the other two are one click.
 
+### Access apart from the permission prompts
+The orchestrator, "Allow all" and Bypass can answer permission prompts, and a rule for them is in a project file. So requests for
+an entry are their own (`VaultAccess`), with their own commands, which the orchestrator is refused. What lasts is encrypted in
+`vault_grants`; once and This session are only in memory.
+
 ## Consequences
 - A stolen disk or a copied database gives away that a Vault exists, how many rows it has and about how long each is.
 - A weak passphrase can be guessed offline. The recovery code opens the Vault for anyone who also has the files.
