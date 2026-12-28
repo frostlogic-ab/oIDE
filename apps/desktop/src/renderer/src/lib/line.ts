@@ -1,7 +1,7 @@
 /**
  * The line (wiki screen-wall.md › The line): which of the five steps an agent is in, and its small status mark
  * with a short text. The line, the river, the answer cards and Focus all ask here, so they always agree. Pure: it
- * renders nothing and reads no store (from `stores/agents.ts` it takes only the predicates on a summary).
+ * renders nothing and reads no store (from `stores/` it takes only the predicates on a summary).
  */
 import { isOverBudget, needsPerson, waitsAfterAutoBlock, type AgentStatus, type AgentSummary, type AgentVerification } from '@oide/protocol';
 import { agentStatusMeta } from '@oide/ui';
@@ -9,17 +9,19 @@ import { ciDidNotRun } from '../components/PrLink';
 import { checksMissingLabel, verificationBadge } from '../screens/Review/verification';
 import { tileStatusLabel } from '../screens/Wall/logic';
 import { isNeedsYou, onWall, waitsForChecksAccept } from '../stores/agents';
+import { heldByVault } from '../stores/vaultRequests';
 
 /** The steps, in the order work goes through them (the design's columns, left to right). */
 export const LINE_STEPS = ['queued', 'working', 'checking', 'ready', 'landed'] as const;
 export type LineStep = (typeof LINE_STEPS)[number];
 
-export const LINE_MARKS = ['queued', 'permission', 'question', 'stopped', 'limit', 'failed', 'failing', 'ended', 'running', 'unchecked', 'checks', 'review', 'ci', 'conflicts', 'fixing', 'person', 'unverified', 'ready', 'landed'] as const;
+export const LINE_MARKS = ['queued', 'vault', 'permission', 'question', 'stopped', 'limit', 'failed', 'failing', 'ended', 'running', 'unchecked', 'checks', 'review', 'ci', 'conflicts', 'fixing', 'person', 'unverified', 'ready', 'landed'] as const;
 export type LineMark = (typeof LINE_MARKS)[number];
 
 /** What each mark means, in a few plain words: the Line's legend, and a row's status text where nothing more exact is known. */
 export const MARK_PHRASE: Record<LineMark, string> = {
   queued: 'Queued',
+  vault: 'Waits for the vault',
   permission: 'Needs permission',
   question: 'Has a question',
   stopped: 'Stopped',
@@ -52,6 +54,7 @@ export interface LinePlace {
 /** Every mark belongs to one step, so an agent's step and its mark can never disagree. */
 const STEP_OF: Record<LineMark, LineStep> = {
   queued: 'queued',
+  vault: 'working',
   permission: 'working',
   question: 'working',
   stopped: 'working',
@@ -132,6 +135,7 @@ export function placeOf(a: AgentSummary): LinePlace {
 
   if (isOverBudget(a)) return place('stopped', 'Over its budget');
   if (a.status !== 'has-question' && waitsAfterAutoBlock(a)) return place('question', AUTO_BLOCKED);
+  if (heldByVault(a)) return place('vault');
   const mark = STATUS_MARK[a.status];
   if (mark === 'limit') return place(mark);
   // At work on what the gate sent back.
@@ -206,6 +210,7 @@ const PARTS: Partial<Record<LineStep, readonly LinePart[]>> = {
     { mark: 'running', label: () => 'running', short: () => 'running' },
     { mark: 'failing', label: () => 'failing checks', short: () => 'failing' },
     { mark: 'failed', label: (n) => `failed, ${needYou(n)}`, short: () => 'failed' },
+    { mark: 'vault', label: (n) => (n === 1 ? 'waits for the vault' : 'wait for the vault'), short: () => 'vault' },
     { mark: 'permission', label: (n) => (n === 1 ? 'needs permission' : 'need permission'), short: () => 'permission' },
     { mark: 'question', label: questions, short: questions },
     { mark: 'stopped', label: () => 'stopped', short: () => 'stopped' },
@@ -232,7 +237,7 @@ export function lineParts(step: LineStep): readonly LinePart[] {
 }
 
 /** What waits for the person comes first in its step, and turns that ended before work that goes on; marks that are not here go by age alone. */
-const STEP_ORDER: readonly LineMark[] = ['permission', 'question', 'stopped', 'limit', 'failed', 'unchecked', 'failing', 'ended', 'running'];
+const STEP_ORDER: readonly LineMark[] = ['vault', 'permission', 'question', 'stopped', 'limit', 'failed', 'unchecked', 'failing', 'ended', 'running'];
 /** Focus's Needs you: as in the steps, then submitted work that waits for the person. */
 const NEEDS_ORDER: readonly LineMark[] = [...STEP_ORDER, 'checks'];
 

@@ -414,6 +414,10 @@ export const VaultRequest = z.strictObject({
 });
 export type VaultRequest = z.infer<typeof VaultRequest>;
 
+/** An agent that asked for something, and why, in its own words. From memory only: after a restart oIDE does not have it. */
+export const VaultWaitReason = z.strictObject({ agent: Id, reason: z.string() });
+export type VaultWaitReason = z.infer<typeof VaultWaitReason>;
+
 /** `unattended`: also Autopilot's and scheduled agents, and those they started. */
 const Unattended = z.boolean().default(false);
 

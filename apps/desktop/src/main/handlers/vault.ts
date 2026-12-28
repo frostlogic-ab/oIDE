@@ -43,6 +43,7 @@ export function registerVaultHandlers(router: IpcRouter, { vault, vaultPerson: p
     }),
   );
   router.register('vault.listRequests', secure((_input, meta) => access.listRequests(meta)));
+  router.register('vault.listReasons', secure((_input, meta) => (access.requireLook(meta), asks.reasons())));
   router.register('vault.answerRequest', secure((input, meta) => access.answer(input, meta)));
   router.register('vault.listAccess', secure((_input, meta) => access.list(meta)));
   router.register('vault.giveAccess', secure((input, meta) => access.give(input, meta)));

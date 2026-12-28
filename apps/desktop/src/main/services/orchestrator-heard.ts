@@ -154,6 +154,14 @@ export class OrchestratorHeardService {
     this.push({ kind: 'finished', ...base, ended: s.status as NonNullable<HeardEvent['ended']>, ...(detail?.trim() ? { detail } : {}) });
   }
 
+  /** The Vault is locked and these agents wait for it (`VaultWaitNotices`), the longest wait first. Never what they asked for. */
+  vaultLocked(agents: readonly AgentSummary[]): void {
+    const [s] = agents.filter((a) => !this.d.ignored(a.id));
+    if (!s) return;
+    const more = agents.length - 1;
+    this.push({ kind: 'vault-locked', agent: { agentId: s.id, title: s.title.trim() || 'Untitled agent' }, ...this.project(s.projectId), ...(more ? { detail: `${more} more ${more === 1 ? 'agent waits' : 'agents wait'} for it too` } : {}) });
+  }
+
   /** The verification gate ended on an agent (`notifyReady`): Verified, over to a person, or stepped aside. */
   gateEnded(agentId: string, end: HeardGateEnd, s: AgentSummary | undefined): void {
     const held = this.heldByGate.delete(agentId);

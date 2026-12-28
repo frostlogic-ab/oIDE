@@ -47,7 +47,7 @@ import { ProjectScript } from './scripts.js';
 // The Vault (ADR 0068). Its own line, so the lists above merge cleanly.
 import { VaultConfirmTabInput, VaultCreated, VaultCreateInput, VaultRecoverInput, VaultRecoveryCodeReplaced, VaultReplaceRecoveryCodeInput, VaultStatus, VaultTabConfirmed, VaultUnlocked, VaultUnlockInput } from './vault.js';
 // Its entries.
-import { VaultAccessChanged, VaultAccessInfo, VaultAccessList, VaultAccessRevoked, VaultAnswerRequestInput, VaultGiveAccessInput, VaultLastUse, VaultRequest, VaultRequestAnswered, VaultRevokeAccessInput } from './vault.js';
+import { VaultAccessChanged, VaultAccessInfo, VaultAccessList, VaultAccessRevoked, VaultAnswerRequestInput, VaultGiveAccessInput, VaultLastUse, VaultRequest, VaultRequestAnswered, VaultRevokeAccessInput, VaultWaitReason } from './vault.js';
 import { VaultLogChanged, VaultLogCheck, VaultLogQuery, VaultLogRead } from './vault.js';
 import { VaultAddEntryInput, VaultClearCopiedInput, VaultClipboardCleared, VaultEditEntryInput, VaultEntryChanged, VaultEntryIdInput, VaultEntryList, VaultEntrySummary, VaultMakeSshKeyInput, VaultReplaceValueInput, VaultRevealInput, VaultValue } from './vault.js';
 import {
@@ -1909,6 +1909,8 @@ export const Commands = {
   // Who may use an entry, while the Vault is unlocked. Apart from the permission prompts: nothing that answers those answers these.
   /** The open requests of agents, oldest first. */
   'vault.listRequests': cmd(Void, z.array(VaultRequest)),
+  /** Why the agents that wait for the Vault asked, also while it is locked. It names no entry, but a reason is the agent's own text. */
+  'vault.listReasons': cmd(Void, z.array(VaultWaitReason)),
   /** Allow an open request once, for this session or always, or deny it. Always needs the passphrase; on a server, once and session need the tab's proof. */
   'vault.answerRequest': cmd(VaultAnswerRequestInput, VaultRequestAnswered),
   /** Who has access to which entry, oldest first. */

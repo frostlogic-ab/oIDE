@@ -1718,6 +1718,21 @@ export function waitsAfterAutoBlock(a: Pick<AgentSummary, 'status' | 'autoBlocke
 export const VaultWait = z.object({ since: z.number(), locked: z.boolean(), requestId: Id.optional(), noAnswer: z.literal(true).optional(), notWoken: VaultNotWoken.optional() });
 export type VaultWait = z.infer<typeof VaultWait>;
 
+/**
+ * An unlock or an answer moves this agent on: what "3 agents wait" counts everywhere, and what `VaultUnlocked.agents` adds up
+ * to. Not one whose answer is there already, nor one that oIDE may not wake and that has no request to answer.
+ */
+export function waitsOnVault({ vaultWait, status, budget }: Pick<AgentSummary, 'vaultWait' | 'status' | 'budget'>): boolean {
+  if (!vaultWait || vaultWait.notWoken) return false;
+  return vaultWait.requestId !== undefined || !(status === 'stopped' || status === 'rate-limited' || budgetHeld({ budget }));
+}
+
+/** Statuses in which an agent does nothing until someone comes. */
+const AT_REST: ReadonlySet<AgentStatus> = new Set<AgentStatus>(['has-question', 'turn-ended', 'ready-for-review', 'done', 'stopped']);
+
+/** Its turn is over, and the Vault still owes it an unlock or an answer: it needs the person (Needs you, the app icon badge). */
+export const restsOnVault = (a: Pick<AgentSummary, 'vaultWait' | 'status' | 'budget'>): boolean => waitsOnVault(a) && AT_REST.has(a.status);
+
 export const AgentSummary = z.object({
   id: Id,
   projectId: Id,
@@ -2125,15 +2140,16 @@ export type ChecksNoticeMessage = z.infer<typeof ChecksNoticeMessage>;
 
 /**
  * What the orchestrator hears (ADR 0059, wiki orchestrator.md › What the orchestrator hears): an agent ended its turn
- * (`finished`, with how) or failed; Needs you (`needs-permission`, `question` from AskUserQuestion, `auto-blocked`:
+ * (`finished`, with how) or failed; the Vault is locked and agents wait for it (`vault-locked`, once until it is unlocked:
+ * `agent` is the one that waits longest); Needs you (`needs-permission`, `question` from AskUserQuestion, `auto-blocked`:
  * Auto mode stopped it); the gate's verdicts (`verified`, `sent-back` to the builder, `gate-failed` over to a person,
  * `needs-person`); `merged`; `main-ci-failing` (a workflow on main turned red).
  */
-export const HeardEventKind = z.enum(['finished', 'failed', 'needs-permission', 'question', 'auto-blocked', 'verified', 'sent-back', 'gate-failed', 'needs-person', 'merged', 'main-ci-failing']);
+export const HeardEventKind = z.enum(['finished', 'failed', 'needs-permission', 'question', 'auto-blocked', 'vault-locked', 'verified', 'sent-back', 'gate-failed', 'needs-person', 'merged', 'main-ci-failing']);
 export type HeardEventKind = z.infer<typeof HeardEventKind>;
 
 /** The Needs you kinds: they go to the orchestrator at once, never batched behind the others. */
-export const HEARD_NEEDS_YOU: ReadonlySet<HeardEventKind> = new Set(['needs-permission', 'question', 'auto-blocked']);
+export const HEARD_NEEDS_YOU: ReadonlySet<HeardEventKind> = new Set(['needs-permission', 'question', 'auto-blocked', 'vault-locked']);
 
 /** Bounds of an event notice: events per notice (the newest are kept), the length of one event's detail, and the boards its Autopilot state names. */
 export const HEARD_NOTICE_LIMITS = { events: 20, detail: 300, boards: 10, handover: 6_000 } as const;

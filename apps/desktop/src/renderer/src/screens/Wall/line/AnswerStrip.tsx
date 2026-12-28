@@ -1,20 +1,23 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type MouseEvent, type RefObject } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import type { AgentSummary, Scope } from '@oide/protocol';
+import { waitsOnVault, type AgentSummary, type Scope } from '@oide/protocol';
 import { Button, cn, type ButtonProps, type ButtonVariant } from '@oide/ui';
 import { lineMarkOf, sortStep } from '../../../lib/line';
 import { mergeFromLine, useLineMerges } from '../../../lib/mergeAgent';
+import { openAgent } from '../../../lib/openAgent';
 import { trackLineAnswered, trackLineRestShown } from '../../../lib/telemetry';
 import { useLandsItself, useOwnLandingLoader } from '../../../lib/useLandsItself';
 import { useAgents } from '../../../stores/agents';
 import { projectName, useProjects } from '../../../stores/projects';
 import { navigate } from '../../../stores/router';
 import { toast } from '../../../stores/ui';
+import { openVaultDialog, useVault } from '../../../stores/vault';
+import { requestOf, useVaultRequests, vaultWaiters } from '../../../stores/vaultRequests';
 import { allowAll, denyAll, resumeAgent, useNow } from '../actions';
 import { focusTile } from '../components/AgentTile';
 import { inWallView, queryWords } from '../logic';
 import { rowLight, useWall } from '../wallState';
-import { answeredToast, askGroups, askText, canResume, MAX_CARDS, names, waitingAgents, waitText, type AskGroup, type MergeGroup } from './asks';
+import { answeredToast, askGroups, askText, canResume, isQuiet, MAX_CARDS, names, waitingAgents, waitText, type AskGroup, type MergeGroup, type VaultAsked } from './asks';
 import { MergeReadyDialog } from './MergeReadyDialog';
 import { useReadyWork, useTellRows } from './useReadyWork';
 
@@ -39,7 +42,8 @@ export function AnswerStrip({ scope, query }: { scope: Scope; query: string }) {
   useTellRows(ready.review);
   // A plan limit resets without an event: the clock turns its card into one with Resume. It never resumes by itself.
   const now = useNow();
-  const groups = useMemo(() => askGroups(waiting, ready, now), [waiting, ready, now]);
+  const vault = useVaultAsked(inView);
+  const groups = useMemo(() => askGroups(waiting, ready, now, vault), [waiting, ready, now, vault]);
   const [all, setAll] = useState(false);
   const shown = all ? groups : groups.slice(0, MAX_CARDS);
   const listId = useId();
@@ -82,12 +86,12 @@ export function AnswerStrip({ scope, query }: { scope: Scope; query: string }) {
             <Card
               key={group.key}
               group={group}
-              project={titles.filter((t) => t === titles[i]).length > 1 ? projectName(projects, group.agents[0]!.projectId) : undefined}
+              project={group.agents[0] && titles.filter((t) => t === titles[i]).length > 1 ? projectName(projects, group.agents[0].projectId) : undefined}
               settled={settled}
               onMerge={setConfirm}
             />
           ))}
-          {groups.length === 0 && others !== undefined && (
+          {groups.every(isQuiet) && others !== undefined && (
             <li className="flex-1 flex flex-wrap items-center content-center gap-x-3 gap-y-2 min-h-[104px] px-3.5 border-l border-line text-[13px] text-ink-3 @max-[705px]/wall:min-h-0 @max-[705px]/wall:px-0 @max-[705px]/wall:border-l-0">
               {ready.checking ? 'Checking what can merge…' : emptyText(others, words.length > 0)}
               {!ready.checking && others.length > 0 && (
@@ -136,12 +140,33 @@ export function AnswerStrip({ scope, query }: { scope: Scope; query: string }) {
   );
 }
 
+/**
+ * A locked Vault is one card with every agent that waits, on screen or not: the unlock is for all of them, and the status bar
+ * says the same number. A request is about one agent, so it follows the scope and the search.
+ */
+function useVaultAsked(inView: (s: ReturnType<typeof useAgents.getState>) => ReadonlyArray<AgentSummary | undefined>): VaultAsked | undefined {
+  const state = useVault((s) => s.status?.state);
+  const agents = useAgents(
+    useShallow((s) => {
+      if (state === 'locked') return vaultWaiters(s.byId);
+      if (state !== 'unlocked') return [];
+      const seen = new Set(inView(s).flatMap((a) => (a && a.vaultWait?.requestId && waitsOnVault(a) && lineMarkOf(a) ? [a.id] : [])));
+      return seen.size ? vaultWaiters(s.byId).filter((a) => seen.has(a.id)) : [];
+    }),
+  );
+  const { data } = useVaultRequests(state === 'unlocked' && agents.length > 0);
+  return useMemo(() => {
+    if (state === 'locked') return { locked: true, agents };
+    return state === 'unlocked' ? { locked: false, asking: agents.map((agent) => ({ agent, entry: requestOf(data, agent)?.request.entry })) } : undefined;
+  }, [state, agents, data]);
+}
+
 const WAITS: ReadonlySet<string> = new Set(['permission', 'question', 'stopped', 'limit']);
 
 const cardTitle = (group: AskGroup): string => {
   if (group.kind === 'merge') return 'merge';
   // Of any project, and told apart by their reset times.
-  if (group.kind === 'limit') return group.key;
+  if (group.kind === 'limit' || group.kind === 'vault' || group.kind === 'vault-request') return group.key;
   const { title, target } = askText(group);
   return `${title.replace(/^\d+ wants?/, '')} ${target ?? ''}`;
 };
@@ -180,11 +205,11 @@ interface CardProps {
   onMerge(group: MergeGroup): void;
 }
 
-const BUTTON: Record<AskGroup['kind'], ButtonVariant> = { permission: 'warn', question: 'warn', stopped: 'secondary', limit: 'secondary', merge: 'review', review: 'review-outline' };
+const BUTTON: Record<AskGroup['kind'], ButtonVariant> = { permission: 'warn', question: 'warn', stopped: 'secondary', limit: 'secondary', merge: 'review', review: 'review-outline', vault: 'warn', 'vault-request': 'warn' };
 
 /** One answer. Hovering or focusing the card lights up its agents. */
 function Card({ group, project, settled, onMerge }: CardProps) {
-  const { title, target, error, next, button, deny, about } = askText(group);
+  const { title, target, entry, error, next, button, deny, about } = askText(group);
   const last = next.at(-1) as string;
   const nextParts = project ? [...next.slice(0, -1), `${last.replace(/\.$/, '')} ${group.kind === 'merge' ? 'of' : 'in'} ${project}.`] : next;
   const titleId = useId();
@@ -196,7 +221,7 @@ function Card({ group, project, settled, onMerge }: CardProps) {
   const titleRef = useRef<HTMLHeadingElement>(null);
   const cutOff = useCutOff(titleRef, target);
   const light = useCardLight(group.agents);
-  const lit = useWall((s) => group.agents.some((a) => rowLight(s, a.id, lineMarkOf(a)!.mark) === 'lit'));
+  const lit = useWall((s) => group.agents.some((a) => rowLight(s, a.id, lineMarkOf(a)?.mark ?? 'vault') === 'lit'));
 
   useFocusStaysInStrip(ref);
 
@@ -207,6 +232,8 @@ function Card({ group, project, settled, onMerge }: CardProps) {
     if (group.kind === 'merge') return onMerge(group);
     if (group.kind === 'permission') return onAnswer(group, 'allow');
     trackLineAnswered(group.kind, group.agents.length);
+    if (group.kind === 'vault') return openVaultDialog('unlock');
+    if (group.kind === 'vault-request') return navigate('focus', { agentId: group.agents[0]!.id });
     if (group.kind === 'review') return navigate('review', { agentId: group.agents[0]!.id });
     if (group.kind === 'question' || (group.kind === 'limit' && !group.canResume)) return navigate('focus', { agentId: group.agents[0]!.id });
     setBusy(true);
@@ -255,6 +282,7 @@ function Card({ group, project, settled, onMerge }: CardProps) {
     >
       <h3 ref={titleRef} id={titleId} className={cn('m-0 overflow-y-auto text-[13px] leading-[17px] font-semibold', whole ? 'max-h-[30vh]' : 'max-h-[85px]')}>
         {title}
+        {entry && <span className="text-warn [overflow-wrap:anywhere]"> {entry}</span>}
         {target && (
           <>
             {' '}
@@ -281,7 +309,7 @@ function Card({ group, project, settled, onMerge }: CardProps) {
               title={`Open ${part.title} in Focus`}
               className="inline-block max-w-full truncate align-bottom p-0 border-0 bg-transparent text-link cursor-pointer hover:text-link-hover hover:underline"
               onClick={(e) => {
-                if (e.detail === 0 || settled()) navigate('focus', { agentId: part.id });
+                if (e.detail === 0 || settled()) openAgent(part.id);
               }}
             >
               {part.title}
@@ -290,7 +318,7 @@ function Card({ group, project, settled, onMerge }: CardProps) {
         )}
       </p>
       <div className="mt-auto flex flex-wrap gap-1.5">
-        <Button variant={BUTTON[group.kind]} aria-label={nameOf(button)} aria-describedby={titleId} aria-disabled={busy || undefined} className={cn(busy && 'opacity-50')} onClick={(e) => void onClick(e)}>
+        <Button variant={isQuiet(group) ? 'secondary' : BUTTON[group.kind]} icon={group.kind === 'vault' ? 'lock' : undefined} aria-label={nameOf(button)} aria-describedby={titleId} aria-disabled={busy || undefined} className={cn(busy && 'opacity-50')} onClick={(e) => void onClick(e)}>
           {merging ? 'Merging…' : button}
         </Button>
         {group.kind === 'permission' && deny && (

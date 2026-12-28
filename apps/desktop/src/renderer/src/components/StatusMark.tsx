@@ -4,6 +4,7 @@ import type { LineMark } from '../lib/line';
 
 /** A filled or outlined 16px circle with an icon in it: the marks that ask for a look. The others are a 10px dot. */
 const ICONS: Partial<Record<LineMark, { icon?: IconName; size: number; className: string }>> = {
+  vault: { icon: 'key', size: 11, className: 'border-warn bg-warn text-on-accent' },
   permission: { icon: 'terminal', size: 11, className: 'border-warn bg-warn text-on-accent' },
   question: { icon: 'comment', size: 11, className: 'border-warn bg-warn text-on-accent' },
   stopped: { icon: 'close', size: 11, className: 'border-bad bg-bad text-on-accent' },

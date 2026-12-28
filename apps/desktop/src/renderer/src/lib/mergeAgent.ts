@@ -9,7 +9,7 @@ import { runSync } from '../screens/SourceControl/actions';
 import { useGit } from '../screens/SourceControl/gitStore';
 import { reasonsText } from '../screens/Wall/line/asks';
 import { worksInProjectFolder } from '../screens/Wall/logic';
-import { isNeedsYou, useAgents } from '../stores/agents';
+import { workNeedsYou, useAgents } from '../stores/agents';
 import { fileList } from '../stores/mergePrediction';
 import { useSettings } from '../stores/settings';
 import { toast, type ToastLevel } from '../stores/ui';
@@ -104,7 +104,7 @@ export const BLOCKED: Readonly<Record<LineMergeBlock, string>> = {
 /** The part of `lineMergeBlock` that needs no git: what the summary and the settings say. */
 export function summaryBlock(agent: AgentSummary, { landing, openPr }: LineMergeFacts): LineMergeBlock | undefined {
   if (needsPerson(agent)) return 'guarded-files';
-  if (agent.verification?.state === 'needs-person' || isNeedsYou(agent)) return 'needs-person';
+  if (agent.verification?.state === 'needs-person' || workNeedsYou(agent)) return 'needs-person';
   if (lineStepOf(agent) !== 'ready' || agent.verification?.state !== 'verified') return 'not-verified';
   if (worksInProjectFolder(agent) || !agent.branch) return 'project-folder';
   if (agent.pushedTo) return 'pushed-elsewhere';

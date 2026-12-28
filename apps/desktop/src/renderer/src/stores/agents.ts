@@ -1,6 +1,6 @@
 import { useEffect, useMemo } from 'react';
 import { create } from 'zustand';
-import { NEEDS_YOU, isArtifactConversation, isOverBudget, needsPerson, waitsAfterAutoBlock, type AgentEvent, type AgentSummary, type Scope } from '@oide/protocol';
+import { NEEDS_YOU, isArtifactConversation, isOverBudget, needsPerson, restsOnVault, waitsAfterAutoBlock, type AgentEvent, type AgentSummary, type Scope } from '@oide/protocol';
 import { invokeOr, ipcErrorMessage, oide } from '../lib/bridge';
 
 /**
@@ -284,12 +284,20 @@ export function needsAPerson(a: AgentSummary): boolean {
  * Waits on the user: the statuses in `NEEDS_YOU`, a failed verification gate (ADR 0036), work ready
  * for review that touches paths that always need a person (ADR 0035): it can never be merged without
  * someone reading it, unattended work paused over its budget per card (ADR 0039), and a turn Auto mode stopped
- * (`waitsAfterAutoBlock`: it ended on an action Auto mode blocked, until the person writes). Needs you, Running and Review never overlap: an agent counts under one of them at
+ * (`waitsAfterAutoBlock`: it ended on an action Auto mode blocked, until the person writes), and one that ended its turn
+ * while the Vault still owes it an answer (`restsOnVault`). Needs you, Running and Review never overlap: an agent counts under one of them at
  * most (or none, e.g. paused or stopped).
  */
 export function isNeedsYou(a: AgentSummary): boolean {
+  return workNeedsYou(a) || vaultNeedsYou(a);
+}
+
+/** `isNeedsYou` without the Vault: an open request says nothing about work that was submitted, so it never keeps it from merging. */
+export function workNeedsYou(a: AgentSummary): boolean {
   return NEEDS_YOU.has(a.status) || isGateFailed(a) || waitsForChecksAccept(a) || needsAPerson(a) || isOverBudget(a) || waitsAfterAutoBlock(a);
 }
+
+const vaultNeedsYou = (a: AgentSummary): boolean => restsOnVault(a) && !isVerifying(a);
 
 export function isRunning(a: AgentSummary): boolean {
   return a.status === 'running' || a.status === 'starting' || (isVerifying(a) && !waitsForChecksAccept(a));
@@ -297,7 +305,7 @@ export function isRunning(a: AgentSummary): boolean {
 
 /** Ready for the user's review: submitted, and the verification gate (if any) is not verifying or failed. */
 export function isReview(a: AgentSummary): boolean {
-  return a.status === 'ready-for-review' && !isVerifying(a) && !isGateFailed(a) && !needsAPerson(a) && !waitsForChecksAccept(a) && !waitsAfterAutoBlock(a);
+  return a.status === 'ready-for-review' && !isVerifying(a) && !isGateFailed(a) && !needsAPerson(a) && !waitsForChecksAccept(a) && !waitsAfterAutoBlock(a) && !vaultNeedsYou(a);
 }
 
 /** The line alarm a failed gate holds this agent for, if any (its agents count once under Needs you). */

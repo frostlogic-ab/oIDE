@@ -7,6 +7,7 @@ import type { LineMark } from './line';
 /** The colour of a status where it is written out (the design's tones; `StatusMark` draws the same ones). */
 export const MARK_COLOR: Record<LineMark, string> = {
   queued: 'var(--color-ink-3)',
+  vault: 'var(--color-warn)',
   permission: 'var(--color-warn)',
   question: 'var(--color-warn)',
   stopped: 'var(--color-bad)',

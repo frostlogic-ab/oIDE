@@ -1,11 +1,13 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Button, Checkbox, Dialog, TextField } from '@oide/ui';
+import { useVaultLocked } from '../../components/frame/VaultStatus';
 import { closeVaultDialog, createVault, recoverVault, replaceRecoveryCode, useVault } from '../../stores/vault';
 import { copyText } from '../Focus/actions';
 import { FormProblem, NEEDS_HTTPS, NEEDS_HTTPS_WHY } from './parts';
 import { alertText, PassphraseField } from './PassphraseField';
 import { FormDialog } from './FormDialog';
 import { UnlockForm } from './UnlockForm';
+import { atTime } from './time';
 import { newPassphraseProblem, noPassphrase, useVaultForm } from './form';
 
 const FORM = 'flex flex-col gap-3.5';
@@ -43,9 +45,13 @@ export function VaultDialogs() {
 function UnlockDialog() {
   const id = useId();
   const [busy, setBusy] = useState(false);
+  const waiting = useVaultLocked();
+  const runningSince = useVault((s) => s.status?.runningSince);
+  const byHand = useVault((s) => s.lockedByHand);
+  const why = [...(runningSince !== undefined && !byHand ? [`oIDE restarted ${atTime(runningSince)}.`] : []), ...(waiting ? [`${waiting === 1 ? '1 agent waits' : `${waiting} agents wait`} for the vault.`] : [])].join(' ');
   return (
-    <FormDialog onClose={closeVaultDialog} title="Unlock the vault" submit="Unlock" formId={id} busy={busy}>
-      <UnlockForm id={id} className={FORM} onBusy={setBusy} />
+    <FormDialog onClose={closeVaultDialog} title="Unlock the vault" {...(why && { description: why })} submit="Unlock" formId={id} busy={busy} width={440}>
+      <UnlockForm id={id} className={FORM} onBusy={setBusy} hint="It then stays open until oIDE restarts again." />
     </FormDialog>
   );
 }

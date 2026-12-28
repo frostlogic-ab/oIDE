@@ -14,6 +14,8 @@ import { codexPct } from './CodexUsage';
 import { GATE_BATCH_ABOUT, useGateBatchLine } from './GateBatchStatus';
 import { PhoneSheet } from './PhoneSheet';
 import { useLandingLine, useStatusData } from './StatusBar';
+import { useVaultLocked } from './VaultStatus';
+import { openVaultDialog } from '../../stores/vault';
 
 const NO_RETRY = 'Agents wait, they do not retry in a loop.';
 
@@ -26,7 +28,9 @@ export function useStatusNeeds(): string[] {
   const clis = useCliEntries(now);
   const autopilot = useAutopilotLine();
   const landing = useLandingLine();
+  const vault = useVaultLocked();
   return [
+    ...(vault ? [`Vault locked · ${vault} waiting`] : []),
     ...clis.filter((c) => c.needsYou).map((c) => `${c.name}: ${c.state.split(' · ')[0]!.toLowerCase()}`),
     ...(perAccount ? accountUsage.filter((a) => a.accountId !== DEFAULT_ACCOUNT && a.signedIn === 'no').map((a) => `${a.label}: signed out`) : []),
     ...((perAccount ? accountUsage.some((a) => (a.rateLimitedUntil ?? 0) > now) : limited) ? ['Rate limited'] : []),
@@ -45,6 +49,7 @@ export function StatusSheet({ onClose }: { onClose: () => void }) {
   const autopilot = useAutopilotLine();
   const landing = useLandingLine();
   const checks = useGateBatchLine();
+  const vault = useVaultLocked();
   const codexWindows = codexInfo?.found && codexInfo.signedIn !== 'no' ? liveCodexWindows(codexInfo.usage, now) : [];
   const act = (fn: () => void) => () => {
     onClose();
@@ -54,6 +59,18 @@ export function StatusSheet({ onClose }: { onClose: () => void }) {
 
   return (
     <PhoneSheet title="Status" onClose={onClose}>
+      {vault !== undefined && (
+        <Part
+          title="Vault"
+          action={
+            <Button variant={vault ? 'warn' : 'secondary'} icon="lock" onClick={act(() => openVaultDialog('unlock'))}>
+              Unlock…
+            </Button>
+          }
+        >
+          <p className={cn('m-0', vault > 0 && 'text-warn')}>{vault ? `Vault locked · ${vault} waiting` : 'Locked. No agent waits for it yet.'}</p>
+        </Part>
+      )}
       <Part title="Agent CLIs" flush>
         <CliRows entries={clis} act={act} />
       </Part>

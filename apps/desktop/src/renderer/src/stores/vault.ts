@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import type { CommandInput, CommandName, CommandOutput, VaultStatus, VaultUnlocked } from '@oide/protocol';
 import { invokeOr, oide } from '../lib/bridge';
 import { onWebResumed } from '../lib/web/bridge';
+import { toast } from './ui';
 
 /** What is open over the window (screens/Vault/VaultDialogs.tsx, one host for the whole app). */
 export type VaultDialogId = 'create' | 'unlock' | 'recover' | 'replace';
@@ -64,12 +65,24 @@ async function change<K extends CommandName>(command: K, input: CommandInput<K>,
 
 const statusAlone = ({ agents: _agents, ...status }: VaultUnlocked): VaultStatus => status;
 
+/** "Vault unlocked. 2 agents carry on. 1 needs your answer." */
+export function unlockedText({ carryOn, needAnswer }: VaultUnlocked['agents']): string {
+  const agents = (n: number) => (n === 1 ? '1 agent' : `${n} agents`);
+  return [
+    'Vault unlocked.',
+    ...(carryOn ? [`${agents(carryOn)} ${carryOn === 1 ? 'carries' : 'carry'} on.`] : []),
+    ...(needAnswer ? [`${carryOn ? needAnswer : agents(needAnswer)} ${needAnswer === 1 ? 'needs' : 'need'} your answer.`] : []),
+  ].join(' ');
+}
+
+const sayUnlocked = ({ agents }: VaultUnlocked): void => void toast(unlockedText(agents), 'success');
+
 /** Resolves to the recovery code, which is given this one time: the caller shows it and keeps it nowhere else. */
 export const createVault = async (passphrase: string): Promise<string> => (await change('vault.create', { passphrase }, (o) => o.status)).recoveryCode;
-export const unlockVault = async (passphrase: string): Promise<void> => void (await change('vault.unlock', { passphrase }, statusAlone));
+export const unlockVault = async (passphrase: string): Promise<void> => sayUnlocked(await change('vault.unlock', { passphrase }, statusAlone));
 export const lockVault = async (): Promise<void> => void (await change('vault.lock', undefined, (o) => o));
 /** Opens it with the code and sets a new passphrase. */
-export const recoverVault = async (code: string, passphrase: string): Promise<void> => void (await change('vault.recover', { code, passphrase }, statusAlone));
+export const recoverVault = async (code: string, passphrase: string): Promise<void> => sayUnlocked(await change('vault.recover', { code, passphrase }, statusAlone));
 /** Resolves to the new code, also given once. */
 export const replaceRecoveryCode = async (passphrase: string): Promise<string> => (await oide.invoke('vault.replaceRecoveryCode', { passphrase })).recoveryCode;
 

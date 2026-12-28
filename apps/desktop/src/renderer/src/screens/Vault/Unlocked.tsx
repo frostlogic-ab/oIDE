@@ -16,6 +16,7 @@ import { sinceTime, usedText } from './time';
 import { EntryLog, WholeLog } from './VaultLog';
 import { accessText, useEntries, type VaultEntries } from './useEntries';
 import { useShown } from './useShown';
+import { WaitingForYou } from './Waiting';
 
 type Panel = { show: 'add' } | { show: 'entry'; id: string; done?: JustDone } | { show: 'edit'; id: string };
 
@@ -143,6 +144,7 @@ export function Unlocked({ since, stateRef }: { since: number; stateRef: Ref<HTM
               Lock now
             </Button>
           </div>
+          <WaitingForYou leave={leave} />
           <section ref={listRef} aria-labelledby="vault-entries" className="mt-[22px]">
             <div className="flex items-center">
               <SectionLabel as="h2" id="vault-entries" className="flex-1">
