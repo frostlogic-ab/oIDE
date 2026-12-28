@@ -159,6 +159,35 @@ What to know:
   the address › Permissions.
 - The shortcut works while the page has the focus: not from another app, and not with the focus inside a preview.
 
+## Open the Vault over HTTPS
+
+The Vault, oIDE's encrypted place for credentials, is not finished and is off in a normal oIDE. On a server it will open only over
+HTTPS or on localhost, because your passphrase travels from your browser. On plain HTTP it refuses everything and says why. An SSH
+tunnel to `http://localhost:8080`, as above, works as it is.
+
+**If another proxy ends HTTPS in front of the `web` service, pass the protocol on.** The nginx in `web` is then reached over plain
+HTTP, and that is what it tells oIDE. In `docker/nginx/default.conf.template`, change
+
+```nginx
+proxy_set_header X-Forwarded-Proto $scheme;
+```
+
+to
+
+```nginx
+proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;
+```
+
+and run `docker compose up -d --build`. Then:
+
+- **Your proxy must set the header itself** and replace what the browser sent. Caddy does, with the `Caddyfile` above. In an nginx of
+  your own, add `proxy_set_header X-Forwarded-Proto $scheme;` to the block that listens on 443. With two proxies in front, the header must say `https` for each.
+- **Keep `OIDE_WEB_BIND=127.0.0.1`**, so that nobody gets past that proxy to the plain HTTP port.
+- **Without Docker**, your proxy sends the header straight to oIDE. Without the header, oIDE takes the page for plain HTTP.
+
+On a server you will also enter the passphrase once in each browser tab before you can approve there. It counts for 12 hours,
+until you close or reload the tab, or until the Vault is locked.
+
 ## Use a cloud voice
 
 The orchestrator can also talk through OpenAI Realtime or Gemini Live, on your own API key. In **Settings > Orchestrator >
