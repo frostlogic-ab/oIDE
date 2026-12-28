@@ -3,7 +3,7 @@ import type { VaultEntryKind, VaultEntrySummary } from '@oide/protocol';
 import { Button } from '@oide/ui';
 import { oide } from '../../lib/bridge';
 import { asPerson } from '../../stores/vault';
-import { FormProblem, KINDS } from './parts';
+import { FormProblem, KINDS, PanelActions } from './parts';
 import { Choice, PlaceFields, ValueFields, WordsFields } from './fields';
 import { hasValue, listOf, NO_PLACES, NO_VALUE, placesProblem, problemFrom, valueOf, valueProblem, wordsProblem, type FormState, type PlacesDraft, type ValueDraft, type WordsDraft } from './draft';
 import { useVaultForm, type Problem } from './form';
@@ -73,14 +73,14 @@ export function EntryForm({ onState, onCancel, onAdded }: { onState: (state: For
         <PlaceFields {...part} kind={kind} hostsRef={hostsRef} commandsRef={commandsRef} />
         <FormProblem text={form.errorAt('form')} />
       </div>
-      <div className="shrink-0 flex flex-wrap justify-end gap-2 px-4 py-3 border-t border-line">
+      <PanelActions>
         <Button size={32} disabled={busy} onClick={onCancel}>
           Cancel
         </Button>
         <Button ref={submitRef} size={32} variant="primary" type="submit" loading={busy}>
           Add entry
         </Button>
-      </div>
+      </PanelActions>
     </form>
   );
 }

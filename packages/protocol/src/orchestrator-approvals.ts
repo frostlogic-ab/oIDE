@@ -313,6 +313,7 @@ export const CONFIRM_COMMANDS: Readonly<Record<string, ConfirmRule>> = {
   'files.copy': { label: 'Copy or move a file in a project', describe: (i) => `${i.move === true ? 'Move' : 'Copy'} ${String(i.from ?? '')}${typeof i.toDir === 'string' && isProtectedPath(`${i.toDir}/x`) ? ' into a protected folder' : ''}` },
   'files.writeImage': { label: 'Write an image in a project', describe: (i) => (i.overwrite === true ? `Replace the image ${String(i.path ?? '')}` : fileLine(i.path)) },
   'push.remove': { label: 'Stop notifications to a device' },
+  'push.setVaultAlerts': { label: 'Turn Vault alerts to a device on or off' },
   // Running code: a script, the checks, a language server's installer, an extension's command or deploy action.
   'terminal.runScript': { label: 'Run a script in a terminal' },
   'checks.run': { label: "Run a project's checks", ...agent((n) => `Run the checks on ${n}`) },

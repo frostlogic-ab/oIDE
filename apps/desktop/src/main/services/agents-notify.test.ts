@@ -3,6 +3,7 @@ import type { BrowserWindow } from 'electron';
 import type { AgentStatus, AgentSummary, Project } from '@oide/protocol';
 import { defaultSettings, openStore } from '@oide/store';
 import { AgentsService, autoBlockedText, quietGateEnd, showAgentFromNotification } from './agents.js';
+import type { VaultPush } from './vault/push.js';
 import { JOB_END_HOLD_MS } from './job-end-hold.js';
 
 function setup() {
@@ -144,6 +145,20 @@ describe('AgentsService: notices of agents that wait for the Vault', () => {
     (t.svc as unknown as { supervisor: unknown }).supervisor = { list: () => [open] };
     t.see(open);
     expect(t.badges.at(-1)).toBe(before + 1);
+  });
+
+  it('alerts on a phone hear of every wait and its end, also when the agent is removed or notices are off', () => {
+    const t = setup();
+    t.settings.agents.notifications.needsPermission = false;
+    const [start, changed, waits] = [vi.fn(), vi.fn(), vi.fn()];
+    t.svc.followVaultWaits({ start, changed, waits } as unknown as VaultPush, true);
+    expect(start).toHaveBeenCalledWith(true, []);
+    t.see(locked('a'));
+    t.svc.vaultChanged(false);
+    t.see(asked('a', 'r1'));
+    (t.svc.supervisor as unknown as { fire(name: 'removed', id: string): void }).fire('removed', 'a');
+    expect(changed.mock.calls).toEqual([[false]]);
+    expect(waits.mock.calls.map(([list]) => (list as AgentSummary[]).map((a) => a.id))).toEqual([['a'], ['a'], []]);
   });
 
   it('tells the orchestrator of a locked Vault once, with who waits', () => {

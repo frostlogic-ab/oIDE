@@ -12,7 +12,7 @@ import { launchWebApp, type LaunchedWebApp } from './web-app';
 /**
  * Spawn and Save as schedule on a phone (wiki screen-spawn.md#on-a-phone), by tapping only: every option for each CLI,
  * the draft that survives Minimize and the browser's Back, a schedule made and changed, and agents started, also with the
- * keyboard open. The built web server in a real browser, on the fake Claude CLI and the agy and Codex replayers.
+ * keyboard open, and the new agent's row in view after it. The built web server in a real browser, on the fake Claude CLI and the agy and Codex replayers.
  */
 
 const PHONE = { width: 390, height: 844 };
@@ -295,5 +295,43 @@ test('Spawn agent starts the agent by a tap, also with the keyboard open', async
     expect((await agents()).filter((a) => a.title.startsWith(`Try size ${n}`))).toHaveLength(1);
   }
   await resize(PHONE);
+  expect(ctx.consoleErrors).toEqual([]);
+});
+
+test('the new agent is in view after Spawn agent, among 14 others', async () => {
+  await invoke('settings.update', { patch: { agents: { maxRunning: 20 } } });
+  const projectId = ((await invoke('projects.list', undefined)) as Array<{ id: string }>)[0]!.id;
+  const spec = { projectId, mode: 'auto', strategy: { kind: 'single', lead: { model: 'sonnet' } } };
+  while ((await agents()).length < 14) await invoke('agents.spawn', { ...spec, title: `Agent ${(await agents()).length + 1}`, goal: 'Work on it [fake-scenario:slow]' });
+  await goToScreen(page, 'Agents');
+  const line = page.getByRole('main');
+  const row = (title: string) => line.locator('button[data-agent-id]', { hasText: title });
+  await expect(row('Agent 14')).toHaveAttribute('data-status', 'running');
+
+  /** Starts it with the Line behind Spawn at its top or its end, where a person left it. */
+  const start = async (title: string, from: 'top' | 'end') => {
+    await openSpawn();
+    await goal().fill(`${title} [fake-scenario:slow]`);
+    await line.evaluate((el, end) => el.scrollTo(0, end ? el.scrollHeight : 0), from === 'end');
+    await spawnAgent().tap();
+    await expect(spawn()).toHaveCount(0);
+  };
+
+  // It starts at once: its row leaves Queued for the end of Working, below the window.
+  await start('Started from the top', 'top');
+  const started = row('Started from the top');
+  await expect(started).toHaveAttribute('data-status', 'running');
+  await expect(started).toBeInViewport({ ratio: 0.95 });
+  await expect(started).toHaveAttribute('data-highlighted', 'true');
+  await phoneShot(page, AREA, 'started');
+
+  // It waits in the queue: its row is above the window.
+  await invoke('settings.update', { patch: { agents: { maxRunning: 1 } } });
+  await start('Waits in the queue', 'end');
+  const queued = row('Waits in the queue');
+  await expect(queued).toHaveAttribute('data-status', 'queued');
+  await expect(queued).toBeInViewport({ ratio: 0.95 });
+  await expect(queued).toHaveAttribute('data-highlighted', 'true');
+  await phoneShot(page, AREA, 'started-queued');
   expect(ctx.consoleErrors).toEqual([]);
 });

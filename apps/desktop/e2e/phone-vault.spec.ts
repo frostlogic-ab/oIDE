@@ -227,6 +227,63 @@ test('the other forms fit too', async () => {
   expect(ctx.consoleErrors).toEqual([]);
 });
 
+const toastLift = () => page.evaluate(() => document.documentElement.style.getPropertyValue('--toast-lift'));
+/** At both sizes the toast that stands there lies on no button of `sheet`. Fields and choices (`radio`) are not looked at: they scroll away from under it. */
+const expectToastOffButtons = async (sheet: Locator, name: string) => {
+  for (const size of [{ width: 360, height: 800 }, { width: 390, height: 844 }]) {
+    await page.setViewportSize(size);
+    await toastsIn(page);
+    const covered = async () => {
+      const toast = (await page.getByTestId('toasts').getByRole('status').boundingBox())!;
+      const under: string[] = [];
+      for (const button of await sheet.getByRole('button').all()) {
+        const b = await button.boundingBox();
+        if (b && b.x < toast.x + toast.width && toast.x < b.x + b.width && b.y < toast.y + toast.height && toast.y < b.y + b.height) under.push(await button.innerText());
+      }
+      return under;
+    };
+    await expect.poll(covered, { message: `buttons under the toast at ${size.width}px` }).toEqual([]);
+    await phoneShot(page, AREA, name);
+  }
+};
+
+test('a toast stands above the buttons of an entry and of both forms, not on them', async () => {
+  await main().getByRole('button', { name: /^GitHub deploy key/ }).tap();
+  const entry = dialog('GitHub deploy key');
+  await entry.getByRole('button', { name: 'Copy', exact: true }).tap();
+  const toast = page.getByTestId('toasts').getByRole('status').filter({ hasText: 'Public key copied' });
+  // A pointer on it keeps it there for the whole test.
+  await toast.dispatchEvent('mouseover');
+  await expectToastOffButtons(entry, '48-toast-on-an-entry');
+  await entry.getByRole('button', { name: 'Edit' }).tap();
+  const edit = dialog('Edit GitHub deploy key');
+  await expectToastOffButtons(edit, '49-toast-on-edit');
+  await edit.getByRole('button', { name: 'Cancel' }).tap();
+  await entry.getByRole('tab', { name: 'Access' }).tap();
+  await entry.getByRole('button', { name: 'Give access' }).tap();
+  await expectToastOffButtons(entry, '50-toast-on-give-access');
+  await entry.getByRole('button', { name: 'Close' }).tap();
+  await expect(entry).toBeHidden();
+  expect(await toastLift()).toBe('');
+
+  await main().getByRole('button', { name: 'Add entry' }).tap();
+  const add = dialog('Add an entry');
+  await expectToastOffButtons(add, '51-toast-on-add-an-entry');
+  // In a wide window the toast keeps its place at the lower left.
+  const phone = page.viewportSize()!;
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(page.getByTestId('vault-panel').getByRole('button', { name: 'Add entry' })).toBeVisible();
+  await expect.poll(toastLift).toBe('');
+  await page.setViewportSize(phone);
+  await expect.poll(toastLift).toMatch(/^\d+px$/);
+  await add.getByRole('button', { name: 'Cancel' }).tap();
+  await expect(add).toBeHidden();
+  expect(await toastLift()).toBe('');
+  await toast.getByRole('button', { name: /^Dismiss/ }).tap();
+  await expect(toast).toBeHidden();
+  expect(ctx.consoleErrors).toEqual([]);
+});
+
 /** Gives a wrong passphrase first, then the right one with the button `send`. */
 const givePassphrase = async (scope: Locator, send: string) => {
   const field = scope.getByLabel('Passphrase', { exact: true });

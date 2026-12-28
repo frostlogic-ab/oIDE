@@ -261,7 +261,8 @@ test.describe('by touch', () => {
       await page.setViewportSize(size);
       await dialog.getByRole('button', { name: 'Close' }).tap();
 
-      await page.getByRole('button', { name: 'Research…' }).tap();
+      await page.getByRole('main').getByRole('button', { name: 'More actions', exact: true }).tap();
+      await page.getByRole('menuitem', { name: 'Research…' }).tap();
       const form = page.getByRole('dialog', { name: /Research/ });
       await expect(form).toBeVisible();
       await expectInReach(form);

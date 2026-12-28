@@ -577,6 +577,12 @@ CREATE TABLE vault_requests (
 `,
   },
   {
+    version: 23,
+    name: 'vault alerts of a push device',
+    // Whether the device is told that the Vault is locked and that an agent asks for access: on unless a person turns it off.
+    up: `ALTER TABLE push_devices ADD COLUMN vault_alerts INTEGER NOT NULL DEFAULT 1;`,
+  },
+  {
     version: 24,
     name: 'vault system entries',
     // What oIDE keeps in the Vault for itself, such as the keys of custom models (ADR 0068). Not in `vault_entries`, so

@@ -1,6 +1,10 @@
-import { PUSH_NAME_MAX, PUSH_OPEN_HASH, PUSH_SCREENS, PushScreen, type PushDevice } from '@oide/protocol';
-import { oide } from '../bridge';
+import { create } from 'zustand';
+import { PUSH_NAME_MAX, PUSH_OPEN_HASH, PUSH_SCREENS, PushScreen, waitsOnVault, type AgentSummary, type PushDevice, type PushTag } from '@oide/protocol';
+import { conversationArtifact, useAgents } from '../../stores/agents';
+import { openVaultDialog, readVaultStatus, useVault } from '../../stores/vault';
+import { ipcErrorCode, oide } from '../bridge';
 import { openUiRequest } from '../uiOpen';
+import { onWebResumed } from './bridge';
 
 /**
  * Notifications of the web server on this device (web mode only, ADR 0069): what the browser needs before it allows them,
@@ -76,9 +80,106 @@ export async function turnOffPush(): Promise<void> {
   await registration?.unregister();
 }
 
-function openPushScreen(name: unknown): void {
+/** A tap whose page can no longer ask the server anything: the screen it was for, until the person reloads (components/PushReload.tsx). */
+export const usePushReload = create<{ screen: PushScreen | null }>()(() => ({ screen: null }));
+
+/** Waits between tries while the server does not answer; the last one repeats. */
+const RETRY_MS = [500, 1_000, 2_000, 5_000];
+/** Only the newest tap counts. */
+let taps = 0;
+
+/**
+ * What main says now, never what this page still knows: a page that slept in the background has an old state, and a phone
+ * that just woke up often no network yet, so this waits for an answer. `gone`: the server restarted since this page was
+ * loaded, or a proxy wants the password again, and only a reload helps. Undefined: there was a newer tap.
+ */
+async function ask<T>(read: () => Promise<T>, tap: number): Promise<{ answer: T } | 'gone' | undefined> {
+  for (let i = 0; tap === taps; i++) {
+    try {
+      const answer = await read();
+      return tap === taps ? { answer } : undefined;
+    } catch (err) {
+      if (ipcErrorCode(err) === 'forbidden') return tap === taps ? 'gone' : undefined;
+      await new Promise((r) => setTimeout(r, RETRY_MS[Math.min(i, RETRY_MS.length - 1)]));
+    }
+  }
+  return undefined;
+}
+
+const isAsking = (a: AgentSummary): boolean => waitsOnVault(a) && a.vaultWait?.requestId !== undefined;
+
+/** The page is not reloaded by itself, as text in it would be lost: the person is asked, and whichever way they reload, it leads to the screen. */
+function offerReload(screen: PushScreen): void {
+  history.replaceState(history.state, '', `${location.pathname}${location.search}${PUSH_OPEN_HASH}${screen}`);
+  usePushReload.setState({ screen });
+}
+
+async function openPushScreen(name: unknown): Promise<void> {
   const screen = PushScreen.safeParse(name);
-  if (screen.success) openUiRequest(PUSH_SCREENS[screen.data]);
+  if (!screen.success) return;
+  const tap = ++taps;
+  const request = PUSH_SCREENS[screen.data];
+  if (request.to === 'vault-unlock') {
+    const status = await ask(readVaultStatus, tap);
+    if (!status) return;
+    if (status === 'gone') return offerReload(screen.data);
+    if (status.answer.state === 'locked') return openVaultDialog('unlock');
+  } else if (request.to === 'vault-request') {
+    const agents = await ask(() => oide.invoke('agents.list', undefined), tap);
+    if (!agents) return;
+    if (agents === 'gone') return offerReload(screen.data);
+    // The one that asked last is what the newest notification is about.
+    const agent = agents.answer.filter((a) => !a.archived && isAsking(a)).sort((x, y) => y.vaultWait!.since - x.vaultWait!.since)[0];
+    if (agent) {
+      // This page may not have heard of it, or of its request.
+      useAgents.getState().applySummary(agent);
+      const artifactId = conversationArtifact(agent);
+      return openUiRequest({ to: 'agent', agentId: agent.id, ...(artifactId ? { artifactId } : {}) });
+    }
+  } else return openUiRequest(request);
+  // Unlocked or answered meanwhile.
+  openUiRequest({ to: 'screen', screen: 'vault' });
+}
+
+/**
+ * Takes alerts about the Vault off this device once what they say is over. The server does that too, but not on an iPhone,
+ * where only an open oIDE can.
+ */
+export function connectPushAlerts(): () => void {
+  let last = '';
+  const tidy = () => {
+    const { status } = useVault.getState();
+    const { loaded, byId } = useAgents.getState();
+    const over: PushTag[] = [];
+    if (status && status.state !== 'locked') over.push('vault-locked');
+    if (loaded && !Object.values(byId).some(isAsking)) over.push('vault-request');
+    if (over.join() === last) return;
+    last = over.join();
+    void closeAlerts(over).catch(() => undefined);
+  };
+  const offs = [
+    useVault.subscribe(tidy),
+    useAgents.subscribe((s, prev) => {
+      if (s.byId !== prev.byId || s.loaded !== prev.loaded) tidy();
+    }),
+    // What came while the page slept may be over by now. Without an answer from main nothing is: what this page knows is old.
+    onWebResumed(() => {
+      void Promise.all([readVaultStatus(), oide.invoke('agents.list', undefined).then(() => useAgents.getState().load())]).then(
+        () => {
+          last = '';
+          tidy();
+        },
+        () => undefined,
+      );
+    }),
+  ];
+  return () => offs.forEach((off) => off());
+}
+
+async function closeAlerts(tags: PushTag[]): Promise<void> {
+  if (!tags.length || !('serviceWorker' in navigator)) return;
+  const registration = await navigator.serviceWorker.getRegistration();
+  for (const n of (await registration?.getNotifications()) ?? []) if ((tags as string[]).includes(n.tag)) n.close();
 }
 
 /** A tap on a notification: the worker tells an open page which screen, or opens a new one at `/#open=<screen>`. */
@@ -87,12 +188,12 @@ export function connectPushOpens(): () => void {
     const name = location.hash.slice(PUSH_OPEN_HASH.length);
     // Out of the address, so a reload stays where the person went since.
     history.replaceState(history.state, '', location.pathname + location.search);
-    openPushScreen(name);
+    void openPushScreen(name);
   }
   const worker = navigator.serviceWorker as ServiceWorkerContainer | undefined;
   const onMessage = (e: MessageEvent) => {
     const message = e.data as { type?: unknown; open?: unknown } | null;
-    if (message?.type === 'oide-open') openPushScreen(message.open);
+    if (message?.type === 'oide-open') void openPushScreen(message.open);
   };
   worker?.addEventListener('message', onMessage);
   // Messages wait until a page that uses `addEventListener` says it is ready, or has loaded.

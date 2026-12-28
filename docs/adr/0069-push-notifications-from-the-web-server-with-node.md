@@ -37,3 +37,11 @@ server that calls it can be pointed at its own network.
 - An agent on the server can read the key pair, as every secret in `SecretStore` ([ADR 0068](0068-the-vault.md)), and with the
   addresses in `oide.db` it could send a notification of its own. So a notification is a hint to look, never proof of anything.
 - Push services are told a contact for the sender: the address of oIDE's public repository, nothing of the person's.
+
+## Amendment (2026-12-28): alerts about the Vault
+The first feature that sends something ([vault.md › On your phone](../wiki/pages/vault.md#on-your-phone)), which ends point 8. What changes:
+
+- **Point 5**: a number of agents may be filled in, and nothing else. `send` takes a kind and that number. Which agent a tap leads to is not in the message; the window looks it up.
+- **Point 7**: the worker also takes a notification away when the server says that it is over. Apple's push service gets no such message, since Safari ends the
+  subscription of a site whose messages show nothing.
+- Each device has a switch for these alerts, on by default.

@@ -27,6 +27,10 @@ export function registerWebHandlers(router: IpcRouter, o: { broker: WebDialogBro
     o.push.remove(id);
     return { ok: true as const };
   });
+  router.register('push.setVaultAlerts', ({ id, on }) => {
+    o.push.setVaultAlerts(id, on);
+    return { ok: true as const };
+  });
   router.register('push.test', ({ id }) => o.push.test(id));
   router.register('shell.openExternal', ({ url }) => {
     if (!isAllowedExternalUrl(url)) throw new IpcError('Only allow-listed https links can be opened', 'forbidden');

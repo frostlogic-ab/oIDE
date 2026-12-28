@@ -201,6 +201,7 @@ this holds for each of them. All of it is by touch only: with a mouse there is n
 A phone gets them from the server ([web mode › Notifications](web-mode.md#notifications)), turned on in Settings › Notifications on the
 phone itself. It needs HTTPS. An iPhone or iPad also needs oIDE on its home screen: Safari has no push in a tab. There oIDE runs in a
 window of its own (`display: standalone` in the manifest), without the browser's bars and with a sign-in of its own.
+What it is told, and when an alert goes away again: [the Vault › On your phone](vault.md#on-your-phone).
 
 ## Testing at phone size
 
@@ -291,14 +292,14 @@ of the orchestrator are below the window, and Merge in Review is cut off. This i
 | --- | --- | --- | --- | --- |
 | Agents (`wall`) | `agents-line`, `agents-tiles`, `agents-archived`, `agents-queued`, `agents-projects`, `agents-project-menu`, `agents-row-menu`, `agents-whole-request`, `agents-accept-checks`, `agents-merge-card`, `agents-merge-ready`, `agents/project-delete`, `line/answers`, `line/checks-held` | Works | A few texts say something else than what is there (c_8yzj4u5m9i) | low |
 | Focus (`focus`) | `focus`, `focus-running`, `focus-queued`, `focus-permission`, `focus-question`, `focus-plan`, `focus-failed`, `focus-stopped`, `focus-limited`, `focus-list`, `focus-inspector-*`, `focus-more`, `focus-mode-menu`, `focus-message-menu`, `focus-rename`, `focus-compact`, `focus-checks`, `focus-find`, `focus-subagents`, `focus-subagent`, `focus-background`, `focus-background-command`, `vault-approve/*` (an agent's Vault request) | Works | Nothing | |
-| Spawn an agent (`spawn`) | `spawn`, `spawn-context`, `spawn-advanced-*`, `spawn-draft`, `spawn-discard` | Works | After Spawn the new agent is not in view (c_ynnwb9nzon) | low |
+| Spawn an agent (`spawn`) | `spawn`, `spawn-context`, `spawn-advanced-*`, `spawn-draft`, `spawn-discard` | Good | Nothing | |
 | Source control (`source-control`) | `source-control`, `-branch`, `-commit`, `-diverged`, `-revert`, `-remove-worktree`, `-row-menu` | Good | Nothing | |
-| Vault (`vault`) | `vault`, `vault-create`, `vault-code`, `vault-open`, `vault-add-entry`, `vault-entry`, `vault-locked`, `vault-recovery`, `vault/21-edit` to `vault/32-a-damaged-log`, who has access `vault/40-nobody-has-access` to `vault/47-who-has-access` | Works | A message covers the buttons of an entry until it goes (c_q4m60tk3wi) | low |
+| Vault (`vault`) | `vault`, `vault-create`, `vault-code`, `vault-open`, `vault-add-entry`, `vault-entry`, `vault-locked`, `vault-recovery`, `vault/21-edit` to `vault/32-a-damaged-log`, who has access `vault/40-nobody-has-access` to `vault/47-who-has-access`, a message over the panel `vault/48-toast-on-an-entry` to `vault/51-toast-on-add-an-entry` | Works | Nothing | |
 | Autopilot (`autopilot`) | `autopilot`, `-dispatch`, `-checks`, `-changes`, `-runs` | Good | Nothing | |
 | Review (`review`) | `review`, `review-diff`, `review-file-menu`, `review-comment`, `review-summary`, `review-merge` | Works | "0 files changed" over an empty screen does not say why (c_8yzj4u5m9i) | low |
-| Files (`files`) | `files`, `files-editor`, `files-markdown`, `files-menu`, `files-row-menu`, `files-tab-menu`, `files-new-file`, `files-delete`, `files-unsaved`, `files-activity`, `files-search`, `files-terminal`, `files-editor/image`, `files-editor/diff` | Works | Project names are cut to a few letters; search leaves no room for results with the keyboard open (c_vlc0twcpus) | medium |
-| Artifacts (`artifacts`), the grid | `artifacts`, `-new`, `-import`, `-research`, `-select`, `-details`, `-item-menu`, `-folder-menu`, `-new-folder`, `-move-folder`, `-move-repository`, `-delete` | Works | Six rows of controls before the first artifact (c_2w4hx57q4v) | low |
-| Artifacts, a doc, design or whiteboard | `doc`, `doc-outline`, `doc-more`, `doc-comment`, `doc-code`, `doc-history`, `doc-compare`, `doc-agent`, `design`, `design-files`, `design-commenting`, `design-canvas`, `design-more`, `design-frame-menu`, `design-variants`, `whiteboard` | Works | Four rows of controls above it (c_2w4hx57q4v) | low |
+| Files (`files`) | `files`, `files-editor`, `files-markdown`, `files-menu`, `files-row-menu`, `files-tab-menu`, `files-new-file`, `files-delete`, `files-unsaved`, `files-activity`, `files-search`, `files-terminal`, `files-editor/image`, `files-editor/diff` | Good | Nothing | |
+| Artifacts (`artifacts`), the grid | `artifacts`, `-more`, `-filter`, `-new`, `-import`, `-research`, `-select`, `-details`, `-item-menu`, `-folder-menu`, `-new-folder`, `-move-folder`, `-move-repository`, `-delete` | Good | Nothing | |
+| Artifacts, a doc, design or whiteboard | `doc`, `doc-outline`, `doc-more`, `doc-comment`, `doc-code`, `doc-history`, `doc-compare`, `doc-agent`, `design`, `design-files`, `design-commenting`, `design-canvas`, `design-more`, `design-frame-menu`, `design-variants`, `whiteboard` | Good | Nothing | |
 | Artifacts, a board | `board`, `board-search`, `board-card`, `board-card-edit`, `board-card-menu`, `board-card-delete`, `board-column-menu`, `board-more`, `board-plan`, `board-settings`, `board-settings-columns`, `board-sources`, `board-readiness` | Good | Nothing | |
 | Marketplace (`marketplace`) | `marketplace`, `-details`, `-consent`, `-custom-*`, `marketplace/05-details-installed`, `marketplace/07-consent-update` | Good | Nothing | |
 | Settings (`settings`) | `settings`, one `settings-<section>` for each of the 17 sections, `settings/schedule-edit`, `settings/leftover-delete`, `settings/recorder`, `settings/section-models-add-a-model`, an open project `settings-project` to `-p6` | Works | Checkbox labels in Agents may be too small for a finger (c_vvbujs1hni) | low |
@@ -331,7 +332,7 @@ Everything in `renderer/src/components` that opens, or stands over a screen.
 | `frame/CommandBar` | `command-bar` | Repeats some group names (c_8yzj4u5m9i) | low |
 | `frame/PhoneNav`, More | `more`, `more-extension` | Nothing | |
 | `frame/StatusSheet`, in place of `AccountsUsage`, `AutopilotStatus`, `CliStatus`, `CodexUsage`, `GateBatchStatus`, `NotificationsMenu` and `PlanUsage` | `status`, `frame/status-end`. Their popovers have none: they belong to the status bar, which a phone does not have | Nothing | |
-| `frame/Toasts`, `BottomLines` | `task-merge-4`, `frame/toast`, `frame/banner-and-toast` | Over the buttons of a Vault entry (c_q4m60tk3wi) | low |
+| `frame/Toasts`, `BottomLines` | `task-merge-4`, `frame/toast`, `frame/banner-and-toast` | Nothing | |
 | `frame/SpawnDockTab` | `spawn-draft` | Nothing | |
 | `frame/UpdateButton` | None: only the desktop app updates itself | | |
 | `orchestrator/OrchestratorPanel` | `orchestrator`, `orchestrator-off`, `orchestrator-question`, `orchestrator/permission`, `orchestrator/chat-all` | Can show "[Request interrupted by user]" as your words (c_rtke09zq32) | low |

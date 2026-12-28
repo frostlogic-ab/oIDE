@@ -32,7 +32,8 @@ export interface LaunchedWebApp {
   /** A second tab in the same window, on this address (default: `url`). The caller closes it. */
   openTab(url?: string): Promise<Page>;
   /** Closes the tab, stops the server, starts it again on the same profile (another port) and opens a new tab. */
-  restart(): Promise<void>;
+  /** `keepTab`: the page stays open and the server gets the same address, as after a reboot; the page is then one the server no longer knows. */
+  restart(o?: { keepTab?: boolean }): Promise<void>;
   /** Closes the browser, stops the server and deletes the profile. */
   close(): Promise<void>;
 }
@@ -94,11 +95,12 @@ export async function launchWebApp(
       userData,
       consoleErrors,
       openTab: (url) => openPage(url ?? launched.url, launched.page),
-      restart: async () => {
+      restart: async ({ keepTab = false } = {}) => {
         // The tab first: one left open logs its lost event stream as an error.
-        await launched.page.close();
+        if (!keepTab) await launched.page.close();
         await server!.stop();
-        server = await startServer(env, hosts);
+        server = await startServer(env, hosts, keepTab ? Number(new URL(launched.url).port) : undefined);
+        if (keepTab) return;
         launched.url = server.url;
         launched.page = await openPage(server.url);
       },
@@ -140,9 +142,9 @@ interface WebServer {
   stop(): Promise<void>;
 }
 
-/** Starts the server on a free port and waits for its health check. */
-async function startServer(env: Record<string, string>, hosts: string[]): Promise<WebServer> {
-  const port = await freePort();
+/** Starts the server on a free port (or `samePort`) and waits for its health check. */
+async function startServer(env: Record<string, string>, hosts: string[], samePort?: number): Promise<WebServer> {
+  const port = samePort ?? (await freePort());
   const allowed = hosts.length ? { OIDE_WEB_ALLOWED_HOSTS: ['127.0.0.1', ...hosts].map((h) => `${h}:${port}`).join(',') } : {};
   const child = spawn(process.execPath, [serverEntry], { cwd: appDir, env: { ...env, OIDE_WEB_PORT: String(port), ...allowed }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
   let output = '';
