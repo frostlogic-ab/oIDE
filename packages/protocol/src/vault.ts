@@ -136,7 +136,20 @@ export function holdsClaudeSignIn(text: string): boolean {
   return CLAUDE_TOKEN.test(bare) || (TOKEN_FIELD.test(bare) && CLAUDE_FIELD.test(bare));
 }
 
-/** An entry without its value; an SSH key's public half is not secret. */
+/**
+ * A server's SSH host key that a person's yes covers. `host` as the entry or the request names it, `key` its base64.
+ * `known`: it was in the person's `known_hosts`; otherwise oIDE fetched it from the server.
+ */
+export const VaultHostKey = z.strictObject({
+  host: z.string().min(1).max(VAULT_ENTRY_LIMITS.place),
+  type: z.string().min(1).max(100),
+  key: z.string().min(1).max(8192),
+  fingerprint: z.string().min(1).max(100),
+  known: z.boolean(),
+});
+export type VaultHostKey = z.infer<typeof VaultHostKey>;
+
+/** An entry without its value; an SSH key's public half is not secret. `hostKeys`: an SSH key signs for these servers only. */
 export const VaultEntrySummary = z.strictObject({
   id: Id,
   kind: VaultEntryKind,
@@ -147,6 +160,7 @@ export const VaultEntrySummary = z.strictObject({
   createdAt: z.number(),
   updatedAt: z.number(),
   publicKey: z.string().optional(),
+  hostKeys: z.array(VaultHostKey).optional(),
 });
 export type VaultEntrySummary = z.infer<typeof VaultEntrySummary>;
 /** `damaged`: the ids of entries that cannot be read, which can only be removed. */
@@ -224,8 +238,8 @@ export type VaultUseStopped = z.infer<typeof VaultUseStopped>;
 export const VaultFetchFailed = z.enum(['not-sent', 'connection', 'certificate']);
 export type VaultFetchFailed = z.infer<typeof VaultFetchFailed>;
 
-/** `code`: an HTTP status or an exit code. */
-export const VaultLogResult = z.strictObject({ ok: z.boolean(), code: z.number().int().optional(), stopped: z.enum([...VaultUseStopped.options, ...VaultFetchFailed.options]).optional() });
+/** `code`: an HTTP status or an exit code. `signed`: an SSH login was signed; how it went on is not known. */
+export const VaultLogResult = z.strictObject({ ok: z.boolean(), code: z.number().int().optional(), signed: z.literal(true).optional(), stopped: z.enum([...VaultUseStopped.options, ...VaultFetchFailed.options]).optional() });
 export type VaultLogResult = z.infer<typeof VaultLogResult>;
 
 /** What the person does with the Vault itself, and with one of its entries. */
@@ -274,6 +288,8 @@ export const VaultLogEvent = z.union([
   z.strictObject({ kind: z.literal('person'), action: VaultLogEntryAction.extract(['edit']), entry: VaultLogEntryRef, changed: z.array(VaultLogEditPart).min(1) }),
   /** oIDE started again, which leaves the Vault locked. */
   z.strictObject({ kind: z.literal('oide'), action: z.literal('restarted') }),
+  /** An SSH key's entry now trusts these host keys of this host: read when it was saved, or after a yes to a request that showed them. */
+  z.strictObject({ kind: z.literal('oide'), action: z.literal('host-keys-saved'), entry: VaultLogEntryRef, host: z.string().min(1).max(VAULT_LOG_LIMITS.host), fingerprints: z.array(z.string().max(100)).min(1) }),
 ]);
 export type VaultLogEvent = z.infer<typeof VaultLogEvent>;
 
@@ -385,6 +401,8 @@ export const VaultRequest = z.strictObject({
   outside: z.boolean(),
   /** The agent's own words. */
   reason: z.string(),
+  /** For an SSH key: the keys of the server at `use.host`. A yes is for these only. */
+  hostKeys: z.array(VaultHostKey).optional(),
   /** Answered already, and nothing is left to answer: it is listed only until oIDE can tell the agent. */
   untold: z.strictObject({ decision: z.enum(['once', 'session', 'always', 'denied']), why: VaultNotWoken }).optional(),
 });
@@ -435,6 +453,8 @@ export const VaultAccessInfo = z.strictObject({
   how: z.enum(['once', 'session', 'always']),
   holder: VaultAccessHolder,
   use: VaultUse.optional(),
+  /** With `once` for an SSH key at a host that is not one of the entry's: the server's keys. */
+  hostKeys: z.array(VaultHostKey).optional(),
 });
 export type VaultAccessInfo = z.infer<typeof VaultAccessInfo>;
 /** `damaged`: the ids of access that cannot be read. It lets nobody in and can only be revoked. */
