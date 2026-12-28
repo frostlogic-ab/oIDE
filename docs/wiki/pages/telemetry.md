@@ -420,12 +420,13 @@ The [orchestrator](orchestrator.md) ([ADR 0059](../../adr/0059-an-orchestrator-a
 
 ### Vault (`events/vault.ts`)
 
-[The Vault](vault.md) ([ADR 0068](../../adr/0068-the-vault.md)). Never a passphrase, a code, an entry, a name or how often a try was wrong.
+[The Vault](vault.md) ([ADR 0068](../../adr/0068-the-vault.md)). Never a passphrase, a code, an entry's name, note, host, command or value, or how often a try was wrong.
 
 | Event | From | Properties | Product question |
 | --- | --- | --- | --- |
 | `vault_created` | main | none | Do people make a Vault? One per Vault made. |
 | `vault_unlocked` | main | `how` [passphrase, code] (`code`: the recovery code, with a new passphrase) | Do people who have a Vault go on using it, and how often do they need the recovery code because the passphrase is forgotten? One each time a locked Vault opens; not for the one just made, nor for a passphrase checked while it is open. |
+| `vault_entry_added` | main | `kind` [token, login, ssh-key, file], `made` (true: oIDE made the SSH key) | What do people keep in the Vault, and do they let oIDE make an SSH key or paste their own? One per entry added. |
 
 ### Which version each user runs
 

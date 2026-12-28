@@ -105,12 +105,21 @@ export class VaultService {
     });
   }
 
+  /** Only checks it, and counts a wrong one like every other try. Fails while the Vault is locked. */
+  checkPassphrase(passphrase: string): Promise<void> {
+    return this.inTurn(() =>
+      this.attempt(async () => {
+        if (!(await this.o.store.checkPassphrase(passphrase))) throw new VaultError('wrong_passphrase', 'That is not the passphrase.');
+      }),
+    );
+  }
+
   /** At quit. The next start logs that oIDE restarted. */
   dispose(): void {
     this.close();
   }
 
-  private requireOn(): void {
+  requireOn(): void {
     if (!this.o.enabled) throw new IpcError('The Vault is not available in this version of oIDE yet.', 'unavailable');
   }
 

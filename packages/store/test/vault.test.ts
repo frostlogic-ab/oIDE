@@ -328,6 +328,47 @@ describe('what is on disk', () => {
     }
   });
 
+  it.each([['small', 'x'], ['64 KB', 'x'.repeat(VAULT_VALUE_MAX_BYTES)]])('overwrites a %s entry that is removed, and what an edit replaces', async (_size, value) => {
+    const file = join(tempDir(), 'oide.db');
+    const d = database(file);
+    const vault = vaultOn(d);
+    await vault.create(PASS);
+    const keep = vault.addEntry(token());
+    const { id } = vault.addEntry(token({ secret: { value } }));
+    // Not the whole blob: a long one is split over pages. Its first and last bytes are enough to find it.
+    const pieces = () => [blobOf(d, id).subarray(1, 60), blobOf(d, id).subarray(-60)];
+    const onDisk = (piece: Buffer) => readFileSync(file).includes(piece) || readFileSync(`${file}-wal`).includes(piece);
+    const first = pieces();
+    expect(first.map(onDisk)).toEqual([true, true]);
+
+    vault.change(() => vault.updateEntry(id, { secret: { value: 'short' } }));
+    expect(first.map(onDisk)).toEqual([false, false]);
+    const second = pieces();
+    expect(second.map(onDisk)).toEqual([true, true]);
+    vault.change(() => vault.removeEntry(id));
+    expect(second.map(onDisk)).toEqual([false, false]);
+    expect(readFileSync(file).includes(id)).toBe(false);
+
+    expect(vault.listEntries().entries.map((e) => e.id)).toEqual([keep.id]);
+    // As before for everything else in the database.
+    expect(Object.values(d.db.prepare('PRAGMA secure_delete').get()!)).toEqual([0]);
+    expect(Object.values(d.db.prepare('PRAGMA busy_timeout').get()!)).toEqual([5000]);
+  });
+
+  it('a change that fails leaves the entry and the log as they were', async () => {
+    const { vault } = await made();
+    const { id } = vault.addEntry(token());
+    expect(() =>
+      vault.change(() => {
+        vault.removeEntry(id);
+        vault.log.append({ kind: 'person', action: 'remove', entry: { id, name: 'x' } });
+        throw new Error('no');
+      }),
+    ).toThrow('no');
+    expect(vault.readEntry(id).name).toBe('Stripe test key');
+    expect(vault.log.list().rows).toEqual([]);
+  });
+
   it('keeps only an id or a number and a blob in each row besides the header', () => {
     const d = database();
     const columns = (t: string) => (d.db.prepare(`PRAGMA table_info(${t})`).all() as Array<{ name: string; type: string }>).map((c) => `${c.name} ${c.type}`);

@@ -45,6 +45,8 @@ import { VoiceModelDownloadInput, VoiceSetupDismissInput, VoiceSetupEvent, Voice
 import { ProjectScript } from './scripts.js';
 // The Vault (ADR 0068). Its own line, so the lists above merge cleanly.
 import { VaultCreated, VaultCreateInput, VaultRecoverInput, VaultRecoveryCodeReplaced, VaultReplaceRecoveryCodeInput, VaultStatus, VaultUnlockInput } from './vault.js';
+// Its entries.
+import { VaultAddEntryInput, VaultEditEntryInput, VaultEntryChanged, VaultEntryIdInput, VaultEntryList, VaultEntrySummary, VaultMakeSshKeyInput, VaultReplaceValueInput, VaultRevealInput, VaultValue } from './vault.js';
 import {
   LspAt,
   LspCompletionItem,
@@ -1864,6 +1866,23 @@ export const Commands = {
   'vault.recover': cmd(VaultRecoverInput, VaultStatus),
   /** A new recovery code, given this one time; the old one stops working. Needs the Vault unlocked and its passphrase. */
   'vault.replaceRecoveryCode': cmd(VaultReplaceRecoveryCodeInput, VaultRecoveryCodeReplaced),
+  // The Vault's entries, while it is unlocked. No answer holds a value but the one to `vault.reveal`.
+  /** Every entry, by name, and the ids of those that cannot be read. */
+  'vault.listEntries': cmd(Void, VaultEntryList),
+  /** One entry, without its value. */
+  'vault.readEntry': cmd(VaultEntryIdInput, VaultEntrySummary),
+  /** A new entry with at least one host or command. Nobody has access to it yet. */
+  'vault.addEntry': cmd(VaultAddEntryInput, VaultEntrySummary),
+  /** Make an SSH key in main and keep it as a new entry. The answer holds its public half only. */
+  'vault.makeSshKey': cmd(VaultMakeSshKeyInput, VaultEntrySummary),
+  /** Change the name, the note, or where it may be used. A new host or command needs the passphrase (`needs_passphrase`). */
+  'vault.editEntry': cmd(VaultEditEntryInput, VaultEntrySummary),
+  /** Another value for the same entry; who has access keeps it. */
+  'vault.replaceValue': cmd(VaultReplaceValueInput, VaultEntrySummary),
+  /** Remove it for good, and with it all access. Its rows in the log stay. */
+  'vault.removeEntry': cmd(VaultEntryIdInput, Ok),
+  /** The value, to show or to copy. Needs the passphrase each time, and is logged. */
+  'vault.reveal': cmd(VaultRevealInput, VaultValue),
 } as const;
 
 export type CommandName = keyof typeof Commands;
@@ -1975,6 +1994,8 @@ export const Events = {
   'voiceSetup.event': VoiceSetupEvent,
   /** The Vault was made, unlocked or locked, or wrong tries made it wait. To every window and tab; never a secret. */
   'vault.changed': VaultStatus,
+  /** An entry of the Vault was added, edited, replaced or removed. To every window and tab; only its id. */
+  'vault.entryChanged': VaultEntryChanged,
 } as const;
 
 export type EventName = keyof typeof Events;
