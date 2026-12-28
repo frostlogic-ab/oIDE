@@ -1721,7 +1721,7 @@ function DetailContent({ detail, projectName, agentTitle, agentStatus, onOpen, o
             );
           })}
         </ul>
-        <OnceTip id="artifacts.history" anchorRef={historyRef} when={versions.length > 1} placement="left" closeOnAnchorClick={false} title="Nothing is lost">
+        <OnceTip id="artifacts.history" byTouch="Every save, yours or an agent's, is a new version. Tap one to view it, then compare it with the latest or restore it." anchorRef={historyRef} when={versions.length > 1} placement="left" closeOnAnchorClick={false} title="Nothing is lost">
           Every save, yours or an agent's, is a new version. Click one to view it, then compare it with the latest or
           restore it.
         </OnceTip>

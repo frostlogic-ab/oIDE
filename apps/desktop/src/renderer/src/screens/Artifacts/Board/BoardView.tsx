@@ -621,7 +621,7 @@ function CardTile({ board, card, column, selected, dragging, draggable, touch, p
   return (
     <>
       {/* The first card on screen teaches the rest: open it to hand it to an agent. */}
-      <OnceTip id="board.start-agent" anchorRef={tileRef} when={!selected && !dragging} placement="right" title="Hand a card to an agent">
+      <OnceTip id="board.start-agent" byTouch="Open a card and tap Start an agent: the agent gets the card as its task and keeps it up to date on the board. The ··· menu of a card moves it to another column." anchorRef={tileRef} when={!selected && !dragging} placement="right" title="Hand a card to an agent">
         Open a card and click Start an agent: the agent gets the card as its task and keeps it up to date on the board.
         Drag cards between columns yourself any time.
       </OnceTip>

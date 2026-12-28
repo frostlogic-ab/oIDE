@@ -369,7 +369,7 @@ function WorktreeRow({
         )}
         <Menu label={`More actions for ${name}`} trigger={<span aria-hidden="true">···</span>} items={items} align="end" portal triggerClassName="touch:justify-center" />
       </div>
-      <OnceTip id="source-control.worktrees" anchorRef={actionsRef} when={!!w.agentId && !w.orphaned} placement="left" title="One worktree per agent">
+      <OnceTip id="source-control.worktrees" byTouch="Each row is an agent's own branch in its own folder. Review shows what it changed; ··· copies its branch or path, opens the folder, or removes the worktree once you no longer need it." anchorRef={actionsRef} when={!!w.agentId && !w.orphaned} placement="left" title="One worktree per agent">
         Each row is an agent's own branch in its own folder. Review shows what it changed; right-click or ··· to copy its
         branch or path, open the folder, or remove the worktree once you no longer need it.
       </OnceTip>

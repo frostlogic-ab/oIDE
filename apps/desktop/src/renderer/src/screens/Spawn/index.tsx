@@ -642,7 +642,7 @@ export default function SpawnScreen() {
             A new worktree gives the agent its own branch and copy of the files, so agents never edit the same files and
             your checkout stays as it is until you merge. Project folder directly edits your checkout: one agent at a time.
           </OnceTip>
-          <OnceTip id="spawn.minimize" anchorRef={minimizeRef} inDialog placement="bottom" delayMs={SPAWN_TIP_DELAY_MS.minimize} title="Need to look something up?">
+          <OnceTip id="spawn.minimize" byTouch="Minimize parks this draft at the bottom of the screen, so you can check the code or another agent and come back to it." anchorRef={minimizeRef} inDialog placement="bottom" delayMs={SPAWN_TIP_DELAY_MS.minimize} title="Need to look something up?">
             Minimize parks this draft in the status bar, so you can check the code or another agent and come back to it.
           </OnceTip>
 

@@ -18,6 +18,7 @@ import { Button, Dialog, Select, TextArea } from '@oide/ui';
 import { AttachFileButton, AttachmentTray, useAttachments } from '../../../components/Attachments';
 import { ModelPickers } from '../../../components/ModelPickers';
 import { invokeOr, ipcErrorMessage, modEnterLabel, oide } from '../../../lib/bridge';
+import { useTouch } from '../../../lib/phone';
 import { useAgents } from '../../../stores/agents';
 import { useProjects } from '../../../stores/projects';
 import { useRouter } from '../../../stores/router';
@@ -74,6 +75,7 @@ export function showResearch(meta: ArtifactMeta, agent: AgentSummary): void {
 }
 
 export function ResearchDialog({ source, projectId: givenProject, folderId, from, onClose, onStarted = showResearch }: ResearchDialogProps) {
+  const touch = useTouch();
   const projects = useProjects((s) => s.list);
   const [picked, setPicked] = useState('');
   const projectId = givenProject ?? (picked || undefined);
@@ -135,7 +137,7 @@ export function ResearchDialog({ source, projectId: givenProject, folderId, from
       title="Research with an agent"
       width={560}
       position="top"
-      initialFocus={questionRef}
+      initialFocus={touch ? undefined : questionRef}
       footer={
         <>
           <Button size={32} variant="ghost" onClick={onClose}>
@@ -167,7 +169,7 @@ export function ResearchDialog({ source, projectId: givenProject, folderId, from
             value={question}
             maxLength={RESEARCH_LIMITS.question}
             placeholder={atts.dragging ? 'Drop to attach' : 'Should we add single sign-on? Our customers ask for Okta; we use email sign-in today.'}
-            hint={`${QUESTION_HINT} ${modEnterLabel()} starts.`}
+            hint={touch ? QUESTION_HINT : `${QUESTION_HINT} ${modEnterLabel()} starts.`}
             onChange={(e) => setQuestion(e.target.value)}
             onPaste={atts.onPaste}
             onKeyDown={(e) => {
@@ -205,7 +207,7 @@ export function ResearchDialog({ source, projectId: givenProject, folderId, from
         <fieldset className="m-0 p-0 border-0 flex flex-col gap-2">
           <legend className="text-[12px] font-semibold text-ink-2 mb-2">Depth</legend>
           {DEPTHS.map((d) => (
-            <label key={d.value} className="flex items-start gap-2 text-[13px] cursor-pointer">
+            <label key={d.value} className="flex items-start gap-2 text-[13px] cursor-pointer touch:min-h-11">
               <input type="radio" name={depthName} value={d.value} checked={depth === d.value} disabled={busy} onChange={() => setDepth(d.value)} className="accent-accent mt-[3px]" />
               <span className="flex flex-col gap-0.5">
                 <span>{d.label}</span>
