@@ -20,7 +20,7 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent } from 'react';
 import { ARTIFACT_FOLDER_LIMITS, type AgentSummary, type ArtifactFolder, type ArtifactFolders, type ArtifactMeta, type ArtifactUse, type ArtifactVersion, type CommandOutput } from '@oide/protocol';
-import { Badge, Button, EmptyState, Icon, IconButton, LinkButton, Spinner, StatusDot, agentStatusMeta, cn, isContextMenuKey, useContextMenu, type ContextMenuEntry } from '@oide/ui';
+import { Badge, Button, EmptyState, Icon, IconButton, LinkButton, Menu, Spinner, StatusDot, agentStatusMeta, cn, isContextMenuKey, useContextMenu, type ContextMenuEntry } from '@oide/ui';
 import { HeaderSlot } from '../../components/frame/HeaderSlot';
 import { invokeOr, ipcErrorMessage, isNotImplemented, oide } from '../../lib/bridge';
 import { artifactAgentMarks, useAgents, type ArtifactAgentMark } from '../../stores/agents';
@@ -261,6 +261,8 @@ export default function ArtifactsScreen() {
     pick(clear);
   }, [pick]);
   useBackStep(selecting, endSelecting);
+  /** On a phone: the project and the order are shown, under the search field. */
+  const [filtering, setFiltering] = useState(false);
   /** The artifact whose details are open as a sheet (a phone only; elsewhere they are beside the grid). */
   const [detailsFor, setDetailsFor] = useState<string | null>(null);
   /** The folder whose name is in inline rename (New folder). */
@@ -1010,14 +1012,94 @@ export default function ArtifactsScreen() {
     <label className="flex items-center gap-1.5 h-7 phone:w-full touch:h-11 box-border px-2.5 rounded-md border border-line-3 bg-card text-ink-3 focus-within:border-accent">
       <Icon name="search" size={14} />
       <span className="sr-only">Search artifacts</span>
-      <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search artifacts" className="w-[180px] phone:w-full touch:h-11 touch:-my-px min-w-0 bg-transparent border-0 outline-none text-ink text-[12.5px] placeholder:text-ink-3" />
+      <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={phone ? 'Search' : 'Search artifacts'} className="w-[180px] phone:w-full touch:h-11 touch:-my-px min-w-0 bg-transparent border-0 outline-none text-ink text-[12.5px] placeholder:text-ink-3" />
     </label>
   );
 
   const newButton = (
-    <Button size={32} variant="primary" className="rounded-md px-3.5 phone:grow" onClick={() => setDialog('new')}>
-      + New artifact
+    <Button size={32} variant="primary" className="rounded-md px-3.5 phone:px-3 phone:shrink-0" onClick={() => setDialog('new')}>
+      + New {phone ? <span className="sr-only">artifact</span> : 'artifact'}
     </Button>
+  );
+
+  // Beside the kinds; on a phone behind the Filter button.
+  const filters = (
+    <>
+      <label htmlFor="aproj" className="phone:sr-only text-[12px] text-ink-3">
+        Project
+      </label>
+      <select
+        id="aproj"
+        value={scope}
+        onChange={(e) => void setScope(e.target.value)}
+        className="h-[30px] touch:h-11 phone:grow phone:basis-0 phone:min-w-0 px-2 rounded-md border border-line-3 bg-card text-ink text-[12.5px] outline-none focus:border-accent"
+      >
+        <option value="all">All projects</option>
+        {projects.map((p) => (
+          <option key={p.id} value={p.id}>
+            {p.name}
+          </option>
+        ))}
+      </select>
+      <label htmlFor="asort" className="phone:sr-only text-[12px] text-ink-3">
+        Sort
+      </label>
+      <select
+        id="asort"
+        value={sort}
+        onChange={(e) => isArtifactSort(e.target.value) && useArtifactsView.getState().setSort(e.target.value)}
+        className="h-[30px] touch:h-11 phone:grow phone:basis-0 phone:min-w-0 px-2 rounded-md border border-line-3 bg-card text-ink text-[12.5px] outline-none focus:border-accent"
+      >
+        {ARTIFACT_SORTS.map((o) => (
+          <option key={o.id} value={o.id}>
+            {o.label}
+          </option>
+        ))}
+      </select>
+    </>
+  );
+  const research = () => openResearch({ source: 'artifacts', projectId: scope === 'all' ? undefined : scope, folderId: searching ? undefined : folderId });
+  const toggleSelecting = () => {
+    pick(clear);
+    setSelecting(!selecting);
+  };
+  const canSelect = selecting || order.length > 0;
+  /** A phone's row over the kinds: search, Filter, New and "…". It keeps what a wide window has in its toolbar. */
+  const phoneRow = (
+    <>
+      <div className="w-full flex items-center gap-2">
+        <div className="flex-1 min-w-0">{search}</div>
+        <IconButton
+          icon="filter"
+          size={32}
+          variant="outline"
+          iconSize={18}
+          // Closed, it still says that artifacts of other projects are left out.
+          aria-label={scope === 'all' ? 'Filter' : `Filter, on: ${projectName(scope)}`}
+          aria-expanded={filtering}
+          aria-controls="artifact-filters"
+          className={cn(filtering && 'bg-selected!', scope !== 'all' && 'border-accent! text-accent!')}
+          onClick={() => setFiltering(!filtering)}
+        />
+        {newButton}
+        <Menu
+          label="More actions"
+          align="end"
+          trigger={<Icon name="more" size={18} />}
+          triggerClassName="rounded-md px-0 justify-center text-ink-2"
+          items={[
+            { id: 'new-folder', label: 'New folder', icon: 'folder-plus', onSelect: () => void newFolder() },
+            { id: 'research', label: 'Research…', icon: 'research', onSelect: research },
+            ...(canSelect ? [{ id: 'select', label: selecting ? 'Stop selecting' : 'Select', icon: 'check' as const, onSelect: toggleSelecting }] : []),
+          ]}
+        />
+      </div>
+      {filtering && (
+        <div id="artifact-filters" role="group" aria-label="Filter" className="w-full flex items-center gap-2">
+          {filters}
+        </div>
+      )}
+    </>
   );
 
   return (
@@ -1039,61 +1121,26 @@ export default function ArtifactsScreen() {
         <div className="flex items-center gap-3 phone:gap-2 flex-wrap">
           {/* A phone's top bar already says Artifacts. */}
           <h1 className="m-0 phone:sr-only text-[18px] font-semibold">Artifacts</h1>
-          {handheld && (selecting || order.length > 0) && (
-            <Button size={32} icon="check" className={cn('rounded-md phone:grow', selecting && 'bg-selected')} aria-pressed={selecting} onClick={() => {
-                pick(clear);
-                setSelecting(!selecting);
-              }}>
+          {touch && !phone && canSelect && (
+            <Button size={32} icon="check" className={cn('rounded-md', selecting && 'bg-selected')} aria-pressed={selecting} onClick={toggleSelecting}>
               Select
             </Button>
           )}
-          {phone && newButton}
-          {phone && search}
+          {phone && phoneRow}
           <KindTabs value={kind} counts={tabCounts} onChange={setKind} />
-          <div className="flex-1 phone:hidden" />
-          <label htmlFor="aproj" className="phone:sr-only text-[12px] text-ink-3">
-            Project
-          </label>
-          <select
-            id="aproj"
-            value={scope}
-            onChange={(e) => void setScope(e.target.value)}
-            className="h-[30px] touch:h-11 phone:grow phone:basis-[40%] phone:min-w-0 px-2 rounded-md border border-line-3 bg-card text-ink text-[12.5px] outline-none focus:border-accent"
-          >
-            <option value="all">All projects</option>
-            {projects.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </select>
-          <label htmlFor="asort" className="phone:sr-only text-[12px] text-ink-3">
-            Sort
-          </label>
-          <select
-            id="asort"
-            value={sort}
-            onChange={(e) => isArtifactSort(e.target.value) && useArtifactsView.getState().setSort(e.target.value)}
-            className="h-[30px] touch:h-11 phone:grow phone:basis-[40%] phone:min-w-0 px-2 rounded-md border border-line-3 bg-card text-ink text-[12.5px] outline-none focus:border-accent"
-          >
-            {ARTIFACT_SORTS.map((o) => (
-              <option key={o.id} value={o.id}>
-                {o.label}
-              </option>
-            ))}
-          </select>
-          <Button size={32} icon="folder-plus" className="rounded-md px-3 phone:px-2 phone:grow" onClick={() => void newFolder()}>
-            New folder
-          </Button>
-          <Button
-            size={32}
-            icon="research"
-            className="rounded-md px-3 phone:px-2 phone:grow"
-            onClick={() => openResearch({ source: 'artifacts', projectId: scope === 'all' ? undefined : scope, folderId: searching ? undefined : folderId })}
-          >
-            Research…
-          </Button>
-          {!phone && newButton}
+          {!phone && (
+            <>
+              <div className="flex-1" />
+              {filters}
+              <Button size={32} icon="folder-plus" className="rounded-md px-3" onClick={() => void newFolder()}>
+                New folder
+              </Button>
+              <Button size={32} icon="research" className="rounded-md px-3" onClick={research}>
+                Research…
+              </Button>
+              {newButton}
+            </>
+          )}
         </div>
         {(folderId || searching || folders.length > 0) && (
           <FolderBreadcrumb path={path} searching={searching} onGo={goToFolder} dropFor={(id) => drag.target(`crumb:${id ?? ''}`, id, true)} menuFor={(f) => folderMenu.bind(f)} />

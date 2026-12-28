@@ -163,7 +163,7 @@ colours come from `agentStatusMeta(status)` / `subagentStatusMeta(status)` (`lab
 
 | Component | Canvas source | Notes |
 | --- | --- | --- |
-| `Icon` | every `.ico` SVG | `name` from `ICON_NAMES`: agents, artifacts, file, source-control, marketplace, settings, search, chevron-left/right, terminal, pause, info, alert-circle, exclamation (the "!" alone, for a filled circle), warning, arrow-up, check, plus, close, projects, folder, subagents; extras in the same style: chevron-down/up, stop, play, refresh, external-link, more, copy, trash, link, branch, whiteboard (two shapes joined by a line), key, lock, person, asterisk (the [Vault](screen-vault.md)). `size` default 18; `title` makes it announced |
+| `Icon` | every `.ico` SVG | `name` from `ICON_NAMES`: agents, artifacts, file, source-control, marketplace, settings, search, chevron-left/right, terminal, pause, info, alert-circle, exclamation (the "!" alone, for a filled circle), warning, arrow-up, check, plus, close, projects, folder, subagents; extras in the same style: chevron-down/up, stop, play, refresh, external-link, filter (lines that get shorter), more, copy, trash, link, branch, whiteboard (two shapes joined by a line), key, lock, person, asterisk (the [Vault](screen-vault.md)). `size` default 18; `title` makes it announced |
 | `Button`, `LinkButton` | Spawn agent, Open, Allow once, Review diff, Stop | variants `primary`/`accent`, `secondary`/`outline`, `ghost`, `warn`, `warn-outline`, `danger`, `review`, `review-outline`; sizes 28 / 32 / 36; `icon`, `kbd` (e.g. "Y"), `loading` (`Button` only) |
 | `IconButton` | Open project (+), dialog close | `aria-label` required; sizes 28 / 32 / 40 |
 | `StatusDot` | 6–8px dots | from `status`, `subagentStatus` or `color` |
