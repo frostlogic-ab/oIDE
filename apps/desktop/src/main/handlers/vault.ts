@@ -28,6 +28,8 @@ export function registerVaultHandlers(router: IpcRouter, { vault, vaultPerson: p
   router.register('vault.create', secure(({ passphrase }) => vault.create(passphrase)));
   router.register('vault.unlock', secure(async ({ passphrase }) => asks.unlocked(await vault.unlock(passphrase))));
   router.register('vault.lock', secure(() => vault.lock()));
+  // Anywhere without a passphrase: it is for a Vault nobody can open (ADR 0068, amendment 2026-12-28).
+  router.register('vault.remove', secure((_input, meta) => (person.refuseOrchestrator(meta), vault.remove())));
   router.register('vault.recover', secure(async ({ code, passphrase }) => asks.unlocked(await vault.recover(code, passphrase))));
   router.register('vault.replaceRecoveryCode', secure(({ passphrase }) => vault.replaceRecoveryCode(passphrase)));
   router.register('vault.confirmTab', secure(({ passphrase }, meta) => person.confirmTab(meta, passphrase)));

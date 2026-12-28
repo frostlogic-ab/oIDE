@@ -1,4 +1,5 @@
-import type { VaultCreated, VaultLogVaultAction, VaultRecoveryCodeReplaced, VaultStatus } from '@oide/protocol';
+import { basename } from 'node:path';
+import type { VaultCreated, VaultLogVaultAction, VaultRecoveryCodeReplaced, VaultRemoved, VaultStatus } from '@oide/protocol';
 import { VaultError, type VaultStore } from '@oide/store';
 import { IpcError, type Logger } from '../../ipc/router.js';
 
@@ -91,6 +92,21 @@ export class VaultService {
         throw e;
       }
       return this.tell();
+    });
+  }
+
+  /**
+   * For a Vault nobody can open: takes a locked one away for good, with no passphrase, after a copy of the database. The
+   * wait after wrong tries goes with it. The Vault's own log goes too, so oIDE's log says it.
+   */
+  remove(): Promise<VaultRemoved> {
+    return this.inTurn(async () => {
+      const copy = basename(this.o.store.removeAll());
+      this.wrongTries = 0;
+      this.retryAt = 0;
+      this.close();
+      this.o.log.warn('[vault] the Vault was removed; a copy of the database is in the backups folder', copy);
+      return { status: this.tell(), copy };
     });
   }
 

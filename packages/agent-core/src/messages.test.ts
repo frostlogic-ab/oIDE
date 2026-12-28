@@ -446,6 +446,7 @@ describe('oideNoticeText: what became of a request to the Vault', () => {
     [{ notice: 'vault-allowed', name, how: 'once', use: { host: 'api.example.com', method: 'POST', url: 'https://api.example.com/v1?a=1' } }, 'You can use npm publish token now, once, for POST https://api.example.com/v1?a=1. Carry on where you stopped.', 'oIDE told the agent that it can use npm publish token now'],
     [{ notice: 'vault-denied', name }, 'npm publish token was denied. Do not ask for the same thing again. Carry on without it, or say what is blocked.', 'oIDE told the agent that npm publish token was denied'],
     [{ notice: 'vault-gone', name }, 'Nobody can answer this request any more: npm publish token was removed from the Vault. Carry on without it, or say what is blocked.', 'oIDE told the agent that npm publish token was removed from the Vault'],
+    [{ notice: 'vault-gone' }, 'Nobody can answer this any more: the Vault was removed, with everything in it. Carry on without it, or say what is blocked.', 'oIDE told the agent that the Vault was removed'],
     [{ notice: 'vault-unlocked' }, 'The Vault is unlocked. Ask again for what you need and carry on.', 'oIDE told the agent that the Vault is unlocked'],
     [
       { notice: 'vault-no-answer', name },

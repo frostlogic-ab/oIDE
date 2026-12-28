@@ -35,10 +35,11 @@ accepted by the person on 2026-12-28, in their own comment (`m_enriqnw2yn`) on t
 | L4 | Low | Values that were used stay in oIDE's memory as strings after a lock (measured, see point 2), and could be in a core dump or a crash's minidump | The spec accepts: "An unlocked vault, against someone with admin rights or control of your account: they can read memory or record the passphrase." |
 | L5 | Low | Entry names, notes and hosts an agent was told are in its transcript, in plain text in `oide.db` and in the CLI's own files. The spec says a thief "sees only that a vault exists and its rough size" | Open. No value is there. Do not write anything secret in a name or note |
 | L6 | Low | On a server a program can, without the passphrase, read names, notes, hosts, requests, who has access and the log; it can deny, revoke and lock | Open. It can stop work, not start it |
-| L7 | Low | On a server a program can make the Vault before the person does. No entry goes in (F1), but the person cannot use it, and no command removes it | Open: a card is proposed |
+| L7 | Low | On a server a program can make the Vault before the person does. No entry goes in (F1), but the person cannot use it | Fixed after the review, on 2026-12-28: the person [removes it](vault.md#removing-it) on its locked screen and makes their own. Test: point 3 |
 | L8 | Low | A program that keeps guessing keeps the wait going, up to 5 minutes at a time, and the person waits too | Open. One count for all callers is what stops the guessing |
 | L9 | Low | An entry for `localhost:3000` trusts whatever program listens there, over plain HTTP | Open. The entry has to name that host and port |
 | L10 | Low | A server's SSH key is read from `known_hosts` when the entry is saved, and an agent can write there before | Open. A login is signed for one session with that server only, so it cannot be used at the real one. A key that was not known is shown on the request |
+| L11 | Low | On a server a program can lock the Vault and remove it without the passphrase (`vault.remove`, added after the review). It gets no value, and a copy of the database is made first, which the person's passphrase still opens | **The person's choice** on 2026-12-28: one behaviour on the desktop and on a server. A program there could already delete the rows in `oide.db`. Test: point 3 |
 
 ## What was tried
 
@@ -68,7 +69,7 @@ Every `vault.*` command was sent over HTTP with the token, a made-up tab id and 
 | --- | --- |
 | Refused | `create` (when there is one), `unlock`, `recover`, `replaceRecoveryCode`, `confirmTab`, `reveal`, `addEntry`, `makeSshKey`, `editEntry`, `replaceValue`, `replaceSshKey`, `removeEntry`, `giveAccess`, `answerRequest` with any yes |
 | Allowed, only reads and holds no value (L6) | `status`, `listEntries`, `readEntry`, `listRequests`, `listReasons`, `listAccess`, `listUses`, `readLog`, `checkLog` |
-| Allowed, only takes away (L6) | `lock`, `revokeAccess`, `answerRequest` with a no, `clearCopied` (does nothing on a server) |
+| Allowed, only takes away (L6, L11) | `lock`, `remove` (a locked one), `revokeAccess`, `answerRequest` with a no, `clearCopied` (does nothing on a server) |
 
 Another tab's proof, a proof sent again after a lock, and a call sent again without its proof are refused. The page has its proof only in memory.
 

@@ -71,6 +71,8 @@ async function invoke(command: string, input: unknown): Promise<unknown> {
       return { ...tell(unlocked()), agents };
     case 'vault.lock':
       return tell(locked());
+    case 'vault.remove':
+      return { status: tell({ state: 'none', runningSince }), copy: 'oide.db.removed-vault-1.bak' };
     case 'vault.recover':
       if (i.code !== code) throw fail('wrong_code', 'That is not the recovery code.');
       passphrase = i.passphrase;
@@ -268,6 +270,39 @@ describe('locked', () => {
     expect(sent.at(-1)).toEqual(['vault.recover', { code: CODES[0], passphrase: NEXT }]);
     expect(await screen.findByText('Unlocked since 08:31')).toBeTruthy();
     expectNoSecretKept();
+  });
+});
+
+describe('a vault nobody can open', () => {
+  it('is removed once the word is typed, says where the copy is, and leaves room for a new one', async () => {
+    await show(locked());
+    press('Remove this vault…');
+    const d = await dialog('Remove this vault?');
+    expect(d.textContent).toContain('All its entries, who has access and the log are deleted.');
+    expect(d.textContent).toContain('opens only with its passphrase or recovery code');
+    press('Remove vault', d);
+    await expectError(() => field('Type remove to confirm'), 'Type remove to go on.');
+    expect(sent).toEqual([]);
+    type('Type remove to confirm', ' Remove ', d);
+    press('Remove vault', d);
+    await gone('Remove this vault?');
+    expect(sent).toEqual([['vault.remove', { confirm: 'remove' }]]);
+    expect(useUi.getState().toasts.at(-1)?.message).toContain('oide.db.removed-vault-1.bak');
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByText('No vault yet')));
+    expect(screen.getByRole('button', { name: 'Create vault…' })).toBeTruthy();
+  });
+
+  it('says why it could not be removed, and is not offered for an open one', async () => {
+    await show(locked());
+    press('Remove this vault…');
+    const d = await dialog('Remove this vault?');
+    refused = { code: 'internal', message: 'The copy could not be written.' };
+    type('Type remove to confirm', 'remove', d);
+    press('Remove vault', d);
+    expect((await within(d).findByText('The copy could not be written.')).getAttribute('role')).toBe('alert');
+    tell(unlocked());
+    await gone('Remove this vault?');
+    expect(screen.queryByRole('button', { name: 'Remove this vault…' })).toBeNull();
   });
 });
 

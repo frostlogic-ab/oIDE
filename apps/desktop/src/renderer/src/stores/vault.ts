@@ -1,11 +1,12 @@
 import { create } from 'zustand';
+import { VAULT_REMOVE_WORD } from '@oide/protocol';
 import type { CommandInput, CommandName, CommandOutput, VaultStatus, VaultUnlocked } from '@oide/protocol';
 import { ipcErrorCode, isNotImplemented, oide } from '../lib/bridge';
 import { isWebMode, onWebResumed } from '../lib/web/bridge';
 import { toast, useUi, type ToastLevel } from './ui';
 
 /** What is open over the window (screens/Vault/VaultDialogs.tsx, one host for the whole app). */
-export type VaultDialogId = 'create' | 'unlock' | 'recover' | 'replace';
+export type VaultDialogId = 'create' | 'unlock' | 'recover' | 'replace' | 'remove';
 
 /**
  * The Vault as this window sees it (ADR 0068, wiki screen-vault.md): main's status and which dialog is open. A passphrase
@@ -135,6 +136,11 @@ export const unlockVault = async (passphrase: string): Promise<void> => {
   await confirmTab(passphrase);
 };
 export const lockVault = async (): Promise<void> => void (await change('vault.lock', undefined, (o) => o));
+/** For one nobody can open. Main copies the database first; the message says where that copy is. */
+export const removeVault = async (): Promise<void> => {
+  const { copy } = await change('vault.remove', { confirm: VAULT_REMOVE_WORD }, (o) => o.status);
+  toast(`Vault removed. A copy of the database from before is in oIDE’s backups folder: ${copy}`, 'success');
+};
 /** Opens it with the code and sets a new passphrase. */
 export const recoverVault = async (code: string, passphrase: string): Promise<void> => {
   sayUnlocked(await change('vault.recover', { code, passphrase }, statusAlone));

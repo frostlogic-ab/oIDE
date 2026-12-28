@@ -210,7 +210,7 @@ export function oideNoticeText(msg: OideNoticeMessage, tool: OideToolName = clau
   if (msg.notice === 'resume') return `${OIDE_NOTICE_HEADER} Your plan limit stopped you in the middle of your work. The user resumed you: carry on with your task where you left off.`;
   if (msg.notice === 'vault-allowed') return `${OIDE_NOTICE_HEADER} ${vaultAllowedText(msg)}`;
   if (msg.notice === 'vault-denied') return `${OIDE_NOTICE_HEADER} ${VAULT_WORDS.denied(vaultName(msg.name))}`;
-  if (msg.notice === 'vault-gone') return `${OIDE_NOTICE_HEADER} ${VAULT_WORDS.gone(vaultName(msg.name))}`;
+  if (msg.notice === 'vault-gone') return `${OIDE_NOTICE_HEADER} ${msg.name === undefined ? VAULT_WORDS.removed : VAULT_WORDS.gone(vaultName(msg.name))}`;
   if (msg.notice === 'vault-unlocked') return `${OIDE_NOTICE_HEADER} ${VAULT_WORDS.unlocked}`;
   if (msg.notice === 'vault-no-answer') return `${OIDE_NOTICE_HEADER} ${msg.name === undefined ? VAULT_WORDS.locked : VAULT_WORDS.noAnswer(vaultName(msg.name))}`;
   return msg.notice === 'landed' ? landedNoticeText(msg) : overlapNoticeText(msg, tool);
@@ -347,7 +347,7 @@ export function oideNoticeSummary(msg: OideNoticeMessage): string {
   if (msg.notice === 'waiting') return "oIDE told the orchestrator that the person's next request is waiting";
   if (msg.notice === 'vault-allowed') return `oIDE told the agent that it can use ${vaultName(msg.name)} now`;
   if (msg.notice === 'vault-denied') return `oIDE told the agent that ${vaultName(msg.name)} was denied`;
-  if (msg.notice === 'vault-gone') return `oIDE told the agent that ${vaultName(msg.name)} was removed from the Vault`;
+  if (msg.notice === 'vault-gone') return msg.name === undefined ? 'oIDE told the agent that the Vault was removed' : `oIDE told the agent that ${vaultName(msg.name)} was removed from the Vault`;
   if (msg.notice === 'vault-unlocked') return 'oIDE told the agent that the Vault is unlocked';
   if (msg.notice === 'vault-no-answer') return msg.name === undefined ? 'The Vault is still locked: oIDE told the agent to go on without it' : `No answer yet for ${vaultName(msg.name)}: oIDE told the agent to go on without it`;
   if (msg.notice === 'resume') return 'Resumed after its plan limit: oIDE told the agent to carry on';

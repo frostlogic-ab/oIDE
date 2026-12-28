@@ -13,7 +13,7 @@ guide: [screens/vault.md, security-model.md]
 # The Vault
 
 ## What it is
-An encrypted place for credentials: tokens, logins, SSH keys and small files. Its key is made from a passphrase only the person knows and is in memory only while the Vault is unlocked. Whoever forgets the passphrase needs the recovery code, which oIDE shows once. **Only the person can do any of this.** Every Vault command is refused to you, also those that only look, also with Bypass all permissions on and also when the person tells you to go ahead. You may say that it is locked and open its screen for them, nothing more.
+An encrypted place for credentials: tokens, logins, SSH keys and small files. Its key is made from a passphrase only the person knows and is in memory only while the Vault is unlocked. Whoever forgets the passphrase needs the recovery code, which oIDE shows once. Without both, the person can remove the vault on its locked screen (Remove this vault…) and make a new one; the entries are then gone. **Only the person can do any of this.** Every Vault command is refused to you, also those that only look, also with Bypass all permissions on and also when the person tells you to go ahead. You may say that it is locked and open its screen for them, nothing more.
 
 Its screen is in the sidebar under Source control (on a phone: More › Vault). The sidebar always shows it, also before the person has made a vault. Agents can use an entry after the person allowed it: an SSH key for `git` and `ssh`, a token or login in a web request, or a secret in a command. They never get the value from oIDE, but a command that gets a secret can pass it on. Its tab Log, there and on each entry, shows the person which agent used what, when, why and what was decided.
 
