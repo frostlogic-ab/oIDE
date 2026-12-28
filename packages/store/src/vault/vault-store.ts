@@ -1,9 +1,10 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
+import type { VaultEntrySummary } from '@oide/protocol';
 import type { z } from 'zod';
 import type { Database } from '../db.js';
 import { newId, type Row } from '../util.js';
 import { KEY_BYTES, keyFromCode, keyFromPassphrase, newRecoveryCode, readRecoveryCode, SCRYPT_COST, seal, unseal, type ScryptCost } from './crypto.js';
-import { StoredVaultEntry, summaryOf, VaultEntryContent, type VaultEntry, type VaultEntryInput, type VaultEntryPatch, type VaultEntrySummary } from './entries.js';
+import { StoredVaultEntry, summaryOf, VaultEntryContent, type VaultEntry, type VaultEntryInput, type VaultEntryPatch } from './entries.js';
 import { VaultError } from './errors.js';
 import { passphraseSlot, recoverySlot, VaultHeader } from './header.js';
 import { VaultLog } from './log.js';
@@ -193,6 +194,33 @@ export class VaultStore {
   removeEntry(id: string): boolean {
     this.requireKey();
     return this.d.db.prepare('DELETE FROM vault_entries WHERE id = ?').run(id).changes > 0;
+  }
+
+  /**
+   * Runs changes of entries together with the log rows about them: all or none. SQLite then overwrites what they replace
+   * or remove, where it would only mark the place as free, and the write-ahead log is emptied, which still held it.
+   */
+  change<T>(work: () => T): T {
+    const { db } = this.d;
+    const pragma = (name: string) => Number(Object.values(db.prepare(`PRAGMA ${name}`).get() as Row)[0]);
+    const [secureDelete, busyTimeout] = [pragma('secure_delete'), pragma('busy_timeout')];
+    db.exec('PRAGMA secure_delete = ON');
+    let result: T;
+    try {
+      result = this.d.transaction(work);
+    } finally {
+      db.exec(`PRAGMA secure_delete = ${secureDelete}`);
+    }
+    try {
+      // Without waiting for another program that reads the database: the next checkpoint does the rest.
+      db.exec('PRAGMA busy_timeout = 0');
+      db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+    } catch {
+      // Inside a transaction of the caller, for one. The change itself is saved.
+    } finally {
+      db.exec(`PRAGMA busy_timeout = ${busyTimeout}`);
+    }
+    return result;
   }
 
   private inTurn<T>(work: () => Promise<T>): Promise<T> {

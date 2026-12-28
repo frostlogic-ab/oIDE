@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { inspect } from 'node:util';
 import { afterEach, describe, expect, it } from 'vitest';
-import { Commands, Events, VAULT_PASSPHRASE_LIMITS, type VaultCreated, type VaultStatus } from '@oide/protocol';
+import { Commands, Events, VAULT_ENTRY_LIMITS, VAULT_PASSPHRASE_LIMITS, type VaultCreated, type VaultEntrySummary, type VaultStatus, type VaultValue } from '@oide/protocol';
 import { openDatabase, VaultStore, type Database } from '@oide/store';
 import { IpcRouter, type InvokeMeta } from '../ipc/router.js';
 import { CrashReports } from '../reliability/crash-reports.js';
@@ -11,6 +11,8 @@ import { LogManager } from '../reliability/logger.js';
 import { Redactor } from '../reliability/redact.js';
 import type { Services } from '../services/index.js';
 import { VaultPerson } from '../services/vault/person.js';
+import { VaultEntries } from '../services/vault/entries.js';
+import { generateSshKey } from '../services/vault/ssh/keys.js';
 import { VaultService } from '../services/vault/vault.js';
 import { registerVaultHandlers } from './vault.js';
 
@@ -44,13 +46,17 @@ function setup(opts: { enabled?: boolean; web?: boolean } = {}) {
   databases.push(d);
   const told: VaultStatus[] = [];
   const failures: unknown[] = [];
+  /** Which entries the windows were told to read again. */
+  const entryEvents: unknown[] = [];
   /** oIDE starts, again when called a second time. */
   const start = () => {
     const store = new VaultStore(d, { scryptCost: { N: 2 ** 10, r: 8, p: 1 } });
     const vault = new VaultService({ store, enabled: opts.enabled ?? true, changed: (s) => void told.push(Events['vault.changed'].parse(s)), log: logs.main });
     const router = new IpcRouter({ log: logs.main, observeFailure: (_c, f) => void failures.push(f) });
-    registerVaultHandlers(router, { vault, vaultPerson: new VaultPerson({ vault, web: opts.web ?? false }) } as unknown as Services);
-    return { vault, run: (command: string, input?: unknown, meta = desktop) => router.dispatch({ command, input }, meta) };
+    const vaultPerson = new VaultPerson({ vault, web: opts.web ?? false });
+    const vaultEntries = new VaultEntries({ store, vault, person: vaultPerson, changed: (id) => void entryEvents.push(Events['vault.entryChanged'].parse({ id })) });
+    registerVaultHandlers(router, { vault, vaultPerson, vaultEntries } as unknown as Services);
+    return { vault, store, run: (command: string, input?: unknown, meta = desktop) => router.dispatch({ command, input }, meta) };
   };
   const files = () => {
     logs.flush();
@@ -59,8 +65,30 @@ function setup(opts: { enabled?: boolean; web?: boolean } = {}) {
       .filter((f) => statSync(f).isFile())
       .map((f) => readFileSync(f, 'utf8'));
   };
-  return { d, told, failures, logs, crashes, redactor, files, start, ...start() };
+  return { d, told, entryEvents, failures, logs, crashes, redactor, files, start, ...start() };
 }
+
+/** An input the schema takes, for every command but the status, so a new one cannot be forgotten. */
+const INPUTS: Record<string, unknown> = {
+  'vault.create': { passphrase: PASS },
+  'vault.unlock': { passphrase: PASS },
+  'vault.lock': undefined,
+  'vault.recover': { code: 'x', passphrase: PASS },
+  'vault.replaceRecoveryCode': { passphrase: PASS },
+  'vault.confirmTab': { passphrase: PASS },
+  'vault.listEntries': undefined,
+  'vault.readEntry': { id: 'x' },
+  'vault.addEntry': { name: 'x', hosts: ['a.example'], value: { kind: 'token', token: 'x' } },
+  'vault.makeSshKey': { name: 'x', hosts: ['a.example'] },
+  'vault.editEntry': { id: 'x', name: 'y' },
+  'vault.replaceValue': { id: 'x', value: { kind: 'token', token: 'x' } },
+  'vault.removeEntry': { id: 'x' },
+  'vault.reveal': { id: 'x', how: 'show', passphrase: PASS },
+};
+
+it('every vault.* command has an input here', () => {
+  expect(Object.keys(INPUTS).sort()).toEqual(Object.keys(Commands).filter((c) => c.startsWith('vault.') && c !== 'vault.status').sort());
+});
 
 const ok = async <T>(answer: Promise<{ ok: boolean }>): Promise<T> => {
   const r = (await answer) as { ok: true; value: T };
@@ -114,14 +142,7 @@ describe('the vault.* commands', () => {
   it('are refused while the Vault is off, except the status, which says so', async () => {
     const t = setup({ enabled: false });
     expect(await ok(t.run('vault.status'))).toMatchObject({ state: 'off' });
-    const inputs: Record<string, unknown> = {
-      'vault.create': { passphrase: PASS },
-      'vault.unlock': { passphrase: PASS },
-      'vault.lock': undefined,
-      'vault.recover': { code: 'x', passphrase: PASS },
-      'vault.replaceRecoveryCode': { passphrase: PASS },
-    };
-    for (const [command, input] of Object.entries(inputs)) expect(await t.run(command, input), command).toMatchObject({ ok: false, error: { code: 'unavailable' } });
+    for (const [command, input] of Object.entries(INPUTS)) expect(await t.run(command, input), command).toMatchObject({ ok: false, error: { code: 'unavailable' } });
     expect(t.d.db.prepare('SELECT count(*) AS n FROM vault_header').get()).toEqual({ n: 0 });
   });
 });
@@ -135,9 +156,7 @@ describe('on a server', () => {
     await ok(t.run('vault.create', { passphrase: PASS }, tab));
     expect(await ok(t.run('vault.status', undefined, tab))).not.toHaveProperty('refused');
     expect(await ok(t.run('vault.status', undefined, plain))).toMatchObject({ state: 'unlocked', refused: 'insecure' });
-    // All of them, so a new one cannot be forgotten.
-    for (const command of Object.keys(Commands).filter((c) => c.startsWith('vault.') && c !== 'vault.status')) {
-      const input = command === 'vault.lock' ? undefined : { passphrase: PASS, code: 'x' };
+    for (const [command, input] of Object.entries(INPUTS)) {
       expect(await t.run(command, input, plain), command).toMatchObject({ ok: false, error: { code: 'insecure' } });
     }
     expect(t.vault.status().state).toBe('unlocked');
@@ -151,6 +170,111 @@ describe('on a server', () => {
     expect(proof).toMatch(/^[\w-]{43}$/);
     expect(await t.run('vault.confirmTab', { passphrase: WRONG }, tab)).toMatchObject({ ok: false, error: { code: 'wrong_passphrase' } });
     for (const text of [...t.files(), JSON.stringify(t.told)]) for (const secret of ['MARKER', proof]) expect(text).not.toContain(secret);
+  });
+});
+
+const pasted = generateSshKey();
+/** One of each kind, with a value nothing else holds. */
+const VALUES: VaultValue[] = [
+  { kind: 'token', token: 'MARKER-token' },
+  { kind: 'login', username: 'MARKER-user', password: 'MARKER-password' },
+  { kind: 'ssh-key', privateKey: pasted.privateKeyText },
+  { kind: 'file', content: '{"private":"MARKER-file"}\n' },
+];
+const placesOf = (kind: string) => (kind === 'file' ? { commands: ['gcloud storage cp'] } : { hosts: ['a.example'] });
+
+describe('the commands for entries', () => {
+  it.each(VALUES)('add, read, edit, replace, reveal and remove a $kind', async (value) => {
+    const t = setup();
+    await ok(t.run('vault.create', { passphrase: PASS }));
+    const added = await ok<VaultEntrySummary>(t.run('vault.addEntry', { name: ' Mine ', ...placesOf(value.kind), value }));
+    expect(added).toMatchObject({ kind: value.kind, name: 'Mine', note: '', hosts: [], commands: [], ...placesOf(value.kind) });
+    const { id } = added;
+    expect(await ok(t.run('vault.listEntries'))).toEqual({ entries: [added], damaged: [] });
+    expect(await ok(t.run('vault.readEntry', { id }))).toEqual(added);
+    expect(await ok(t.run('vault.editEntry', { id, note: 'For tests' }))).toMatchObject({ name: 'Mine', note: 'For tests' });
+    expect(await ok(t.run('vault.reveal', { id, how: 'show', passphrase: PASS }))).toEqual(value);
+    expect(await ok(t.run('vault.replaceValue', { id, value }))).toMatchObject({ id, note: 'For tests' });
+    expect(await ok(t.run('vault.removeEntry', { id }))).toEqual({ ok: true });
+    expect(await t.run('vault.readEntry', { id })).toMatchObject({ ok: false, error: { code: 'not_found' } });
+    expect(t.entryEvents).toEqual([{ id }, { id }, { id }, { id }]);
+  });
+
+  it('refuse more than 64 KB, and an entry without a host or command', async () => {
+    const t = setup();
+    await ok(t.run('vault.create', { passphrase: PASS }));
+    const file = (content: string) => ({ name: 'Big', commands: ['x'], value: { kind: 'file', content } });
+    const most = 'é'.repeat(VAULT_ENTRY_LIMITS.valueBytes / 2);
+    await ok(t.run('vault.addEntry', file(most)));
+    expect(await t.run('vault.addEntry', file(`${most}x`))).toMatchObject({ ok: false, error: { code: 'invalid_input', message: expect.stringContaining('At most 64 KB.') } });
+    for (const value of VALUES) expect(await t.run('vault.addEntry', { name: 'x', value }), value.kind).toMatchObject({ ok: false, error: { code: 'no_place' } });
+    expect(await t.run('vault.makeSshKey', { name: 'x', hosts: [] })).toMatchObject({ ok: false, error: { code: 'no_place' } });
+  });
+});
+
+describe('the value of an entry', () => {
+  it('is in no answer but the one to reveal, and in no event, log or error, also when a command fails', async () => {
+    const t = setup();
+    const answers: unknown[] = [];
+    const run = async (command: string, input: unknown, works: boolean) => {
+      const r = await t.run(command, input);
+      expect(r.ok, `${command} ${JSON.stringify(r)}`).toBe(works);
+      answers.push(r);
+      if (!r.ok) t.crashes.record('unhandled-rejection', { error: new Error(r.error.message), reason: r.error.message });
+      return r.ok ? (r.value as VaultEntrySummary) : undefined;
+    };
+    await ok(t.run('vault.create', { passphrase: PASS }));
+    const ids: string[] = [];
+    const secrets = ['MARKER'];
+    /** Any line of a private key is one: its first is the same in every key. */
+    const keyLines = (text: string) => text.split('\n').slice(2, -2);
+    secrets.push(...keyLines(pasted.privateKeyText));
+
+    for (const value of VALUES) {
+      const { id } = (await run('vault.addEntry', { name: 'Mine', ...placesOf(value.kind), value }, true))!;
+      ids.push(id);
+      await run('vault.replaceValue', { id, value }, true);
+      // Of another kind, and one the schema does not take.
+      await run('vault.replaceValue', { id, value: VALUES[(VALUES.indexOf(value) + 1) % VALUES.length] }, false);
+      await run('vault.replaceValue', { id, value: { ...value, kind: 'MARKER' } }, false);
+      await run('vault.addEntry', { name: 'Mine', value }, false);
+      await run('vault.addEntry', { name: 'Mine', ...placesOf(value.kind), value: Object.values(value) }, false);
+      await run('vault.editEntry', { id, name: 'Renamed' }, true);
+    }
+    const made = (await run('vault.makeSshKey', { name: 'Made', hosts: ['github.com'] }, true))!;
+    ids.push(made.id);
+    // A value pasted in the wrong field.
+    await run('vault.editEntry', { id: ids[0], hosts: ['MARKER/token'] }, false);
+    await run('vault.editEntry', { id: ids[0], commands: ['MARKER;'] }, false);
+    await run('vault.addEntry', { name: 'x', hosts: ['a.example'], value: { kind: 'ssh-key', privateKey: '-----BEGIN PRIVATE KEY-----\nMARKER\n-----END PRIVATE KEY-----' } }, false);
+    await run('vault.addEntry', { name: 'x', hosts: ['a.example'], value: { kind: 'token', token: `sk-ant-${'oat01'}-MARKER` } }, false);
+    await run('vault.addEntry', { name: 'x', commands: ['x'], value: { kind: 'file', content: 'MARKER'.repeat(20_000) } }, false);
+    await run('vault.reveal', { id: ids[0], how: 'show', passphrase: WRONG }, false);
+    await run('vault.reveal', { id: ids[0], how: 'MARKER', passphrase: PASS }, false);
+    await run('vault.listEntries', undefined, true);
+
+    for (const [i, id] of ids.entries()) {
+      for (const how of ['show', 'copy']) {
+        const value = await ok<VaultValue>(t.run('vault.reveal', { id, how, passphrase: PASS }));
+        if (i < VALUES.length) expect(value).toEqual(VALUES[i]);
+        else secrets.push(...keyLines((value as Extract<VaultValue, { kind: 'ssh-key' }>).privateKey));
+      }
+      await run('vault.readEntry', { id }, true);
+    }
+    const log = t.store.log.list({ limit: 200 });
+    for (const id of ids) await run('vault.removeEntry', { id }, true);
+    // An error of the database.
+    t.d.db.exec('DROP TABLE vault_entries');
+    await run('vault.addEntry', { name: 'x', hosts: ['a.example'], value: VALUES[0] }, false);
+    await run('vault.replaceValue', { id: ids[0], value: VALUES[0] }, false);
+
+    const files = t.files();
+    expect(files.join('\n')).toMatch(/\[ipc\] vault\.addEntry → ERR_SQLITE_ERROR/);
+    // Two lines of the pasted key and of the made one at the least.
+    expect(secrets.length).toBeGreaterThan(4);
+    for (const text of [...files, ...[answers, t.told, t.entryEvents, t.failures, log].map((x) => JSON.stringify(x))]) {
+      for (const secret of secrets) expect(text).not.toContain(secret);
+    }
   });
 });
 

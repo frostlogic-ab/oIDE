@@ -42,7 +42,7 @@ export type OideInvokeInput = z.infer<typeof OideInvokeInput>;
 /** Most commands one `oide_commands` call lists in full (with schemas); it says how many more matched. */
 export const OIDE_COMMANDS_LIMIT = 40;
 
-const VAULT_REASON = "The Vault is the person's alone: you cannot see its state, open it, lock it or change it, whatever they allow you. Never ask for its passphrase or recovery code.";
+const VAULT_REASON = "The Vault is the person's alone: you cannot see its state or its entries, open it, lock it or change it, whatever they allow you. Never ask for its passphrase, its recovery code or a value in it.";
 
 /**
  * Commands the orchestrator is refused, each with the sentence it is told. Only commands that exist to show the
@@ -78,6 +78,14 @@ export const ORCHESTRATOR_LEFT_OUT: Readonly<Record<string, string>> = {
   'vault.recover': VAULT_REASON,
   'vault.replaceRecoveryCode': VAULT_REASON,
   'vault.confirmTab': VAULT_REASON,
+  'vault.listEntries': VAULT_REASON,
+  'vault.readEntry': VAULT_REASON,
+  'vault.addEntry': VAULT_REASON,
+  'vault.makeSshKey': VAULT_REASON,
+  'vault.editEntry': VAULT_REASON,
+  'vault.replaceValue': VAULT_REASON,
+  'vault.removeEntry': VAULT_REASON,
+  'vault.reveal': VAULT_REASON,
 };
 
 /**
