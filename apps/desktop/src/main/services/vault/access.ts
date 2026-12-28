@@ -32,7 +32,6 @@ import { VaultError, vaultEntrySummary, type VaultOpenRequest, type VaultStore }
 import { IpcError, type InvokeMeta, type Logger } from '../../ipc/router.js';
 import type { VaultPerson } from './person.js';
 import { allowsUse, logTarget, readUse } from './places.js';
-import type { VaultService } from './vault.js';
 
 /** What oIDE knows of an agent, from the agent's own spec: never from what the agent says. */
 export interface VaultAgent {
@@ -44,7 +43,6 @@ export interface VaultAgent {
 
 export interface VaultAccessOptions {
   store: VaultStore;
-  vault: Pick<VaultService, 'requireOn'>;
   person: Pick<VaultPerson, 'requirePerson' | 'refuseOrchestrator'>;
   agent: (id: string) => VaultAgent | undefined;
   /** Undefined once the project is removed: what was given to it or its agents then lets nobody in. */
@@ -206,7 +204,6 @@ export class VaultAccess {
 
   /** What is asked, checked, with the access and the open request there are for exactly that. */
   private read(ask: VaultAsk): Asked {
-    this.o.vault.requireOn();
     const parsed = VaultAsk.safeParse(ask);
     if (!parsed.success) throw new IpcError(`Name the entry, one host or command, and why you need it in at most ${VAULT_ACCESS_LIMITS.reason} characters.`, 'invalid_input');
     const { agent: agentId, reason } = parsed.data;
@@ -246,7 +243,6 @@ export class VaultAccess {
    * is, and never opens a request: the agent asks with `vault_ask`. `done` logs whether it was signed.
    */
   useSshKey({ agent: agentId, entry: id, hostKey }: { agent: string; entry: string; hostKey: string }): VaultSshUse {
-    this.o.vault.requireOn();
     const agent = this.liveAgent(agentId);
     const entry = this.entry(id);
     const hostOf = (keys: VaultHostKey[] = []) => keys.find((k) => k.key === hostKey)?.host;
@@ -368,7 +364,6 @@ export class VaultAccess {
 
   async answer(input: VaultAnswerRequestInput, meta: InvokeMeta): Promise<VaultRequestAnswered> {
     const { decision } = input;
-    this.o.vault.requireOn();
     if (decision === 'denied') this.o.person.refuseOrchestrator(meta);
     else if (input.decision === 'always') await this.o.person.requirePerson(meta, 'always', input.passphrase);
     else await this.o.person.requirePerson(meta, 'approve');
@@ -463,7 +458,6 @@ export class VaultAccess {
   }
 
   async give(input: VaultGiveAccessInput, meta: InvokeMeta): Promise<VaultAccessInfo> {
-    this.o.vault.requireOn();
     if (input.how === 'always') await this.o.person.requirePerson(meta, 'always', input.passphrase);
     else await this.o.person.requirePerson(meta, 'approve');
     const { id } = this.entry(input.entry);
@@ -742,7 +736,6 @@ export class VaultAccess {
   // ---------------------------------------------------------------- lookups
 
   requireLook(meta: InvokeMeta): void {
-    this.o.vault.requireOn();
     this.o.person.refuseOrchestrator(meta);
   }
 

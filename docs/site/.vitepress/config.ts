@@ -68,6 +68,7 @@ export default defineConfig({
             { text: 'Focus', link: '/guide/screens/focus' },
             { text: 'Spawn', link: '/guide/screens/spawn' },
             { text: 'Source control', link: '/guide/screens/source-control' },
+            { text: 'Vault', link: '/guide/screens/vault' },
             { text: 'Review', link: '/guide/screens/review' },
             { text: 'Files', link: '/guide/screens/files' },
             { text: 'Artifacts', link: '/guide/screens/artifacts' },

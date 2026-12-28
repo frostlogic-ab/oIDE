@@ -69,7 +69,6 @@ export const RAIL_TOP: RailItem[] = [
   { id: 'artifacts', label: 'Artifacts', icon: 'artifacts', screen: 'artifacts' },
   { id: 'files', label: 'Files', icon: 'file', screen: 'files' },
   { id: 'source-control', label: 'Source control', icon: 'source-control', screen: 'source-control' },
-  // Left out while the Vault is off (`useRailTop` in components/frame/Rail.tsx).
   { id: 'vault', label: 'Vault', icon: 'key', screen: 'vault' },
   { id: 'autopilot', label: 'Autopilot', icon: 'autopilot', screen: 'autopilot' },
 ];

@@ -3,7 +3,7 @@ import { Button, Dialog } from '@oide/ui';
 
 /**
  * `busy`: the dialog stays until main has answered, since the answer may hold a recovery code that is given only once.
- * Its fields take no `autoFocus`: `Dialog` focuses the first one, and can then give the focus back to what had it before.
+ * Its fields need no `autoFocus`: `Dialog` focuses the first one.
  */
 export function FormDialog({
   title,

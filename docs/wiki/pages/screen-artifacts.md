@@ -1606,6 +1606,8 @@ An artifact and its Agent panel do not fit beside each other in 390px, so a phon
 - **Files** and a doc's **Outline** are sheets (`components/Sheet.tsx`); picking something closes them.
 - **History** has a Version select instead of the list beside it. **Compare** has From and To on a row of their own; code starts
   Inline (`startingCodeLayout`), designs on Overlay, and a layout picked there is not remembered for wide windows.
+- **The source editor** has 16px text by touch (`textSize` in `monaco/setup.ts`), or an iPhone zooms the page; its other options are
+  those of a wide window, and a doc's lines wrap everywhere.
 - **Agent**: a conversation's × always shows by touch, Enter makes a new line, and the message box with the ask above it stays at the
   lower edge, above the keyboard (`usePhoneDock`, as in Focus). The box for a new conversation does the same.
 - A board has the switch too. Its header, status rows and cards: [kanban-boards](kanban-boards.md#on-a-phone).

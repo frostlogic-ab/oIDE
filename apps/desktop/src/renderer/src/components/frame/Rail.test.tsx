@@ -18,13 +18,11 @@ const agent = (id: string, status: AgentSummary['status'], extra: Partial<AgentS
   AgentSummary.parse({ id, projectId: 'oide', title: `Agent ${id}`, status, mode: 'default', model: 'sonnet', createdAt: now, updatedAt: now, ...extra });
 const set = (list: AgentSummary[]) => useAgents.setState({ byId: Object.fromEntries(list.map((a) => [a.id, a])), order: list.map((a) => a.id), loaded: true });
 
-const vault = (state: 'off' | 'locked') => useVault.setState({ status: { state, runningSince: now } });
-
 beforeEach(() => {
   installFallbackBridge({ invoke: (async () => ({})) as unknown as OideBridge['invoke'], on: () => () => {}, platform: 'win32' });
   useRouter.setState({ route: { screen: 'wall', params: {} }, back: [], forward: [] });
   useArtifactFeedback.setState({ panelOpen: true });
-  vault('locked');
+  useVault.setState({ status: null });
 });
 afterEach(() => {
   cleanup();
@@ -79,13 +77,10 @@ describe('Rail: the Vault', () => {
     expect(within(nav()).getByRole('button', { name: 'Vault' }).getAttribute('aria-current')).toBe('page');
   });
 
-  it('is not there while it is off, nor before main has answered', () => {
-    vault('off');
+  it('is there before main has answered, and when there is no vault yet', () => {
     render(<Rail active="agents" />);
-    expect(names()).not.toContain('Vault');
-    act(() => useVault.setState({ status: null }));
-    expect(names()).not.toContain('Vault');
-    act(() => vault('locked'));
+    expect(names()).toContain('Vault');
+    act(() => useVault.setState({ status: { state: 'none', runningSince: now } }));
     expect(names()).toContain('Vault');
   });
 });
@@ -159,16 +154,13 @@ describe('PhoneNav: the rail of a phone', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
-  it('the Vault is the first row in More and not on the bar; while it is off it is in neither', () => {
+  it('the Vault is the first row in More and not on the bar', () => {
     render(<PhoneNav active="agents" />);
     const rows = () => within(openMore()).getAllByRole('button').map((b) => b.textContent).filter(Boolean);
     expect(tabs()).not.toContain('Vault');
     expect(rows()[0]).toBe('Vault');
     fireEvent.click(screen.getByRole('button', { name: 'Vault' }));
     expect(useRouter.getState().route).toEqual({ screen: 'vault', params: {} });
-    act(() => vault('off'));
-    expect(tabs()).toEqual(['Agents', 'Artifacts', 'Source control', 'Autopilot', 'More']);
-    expect(rows()[0]).toBe('Files');
   });
 
   it('a screen that is in More marks More on the bar and its own row in the sheet', () => {
