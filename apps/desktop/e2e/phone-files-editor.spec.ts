@@ -45,6 +45,7 @@ test.beforeAll(async () => {
   mkdirSync(repo);
   writeFileSync(file('cart.ts'), CART);
   writeFileSync(file('README.md'), README);
+  writeFileSync(file('logo.svg'), '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100"><rect width="200" height="100" fill="#7FC8A9"/></svg>\n');
   writeFileSync(file('tax.ts'), 'export const tax = 0.2;\nexport const country = "SE";\n');
   execFileSync('git', ['init', '-q', '-b', 'main', repo]);
   const git = gitIn(repo);
@@ -271,6 +272,16 @@ test('Markdown shows its page or its source', async () => {
   await shots('markdown-edit');
   await button('Preview').tap();
   await expect(preview).toBeVisible();
+});
+
+test('an SVG shows its image or its source, and the image keeps half of the screen over its tools', async () => {
+  await open('logo.svg');
+  await main().getByRole('button', { name: 'Edit image' }).tap();
+  expect(await height(page.getByTestId('image-stage'))).toBeGreaterThanOrEqual(PHONE.height / 2);
+  await shots('svg-tools');
+  await button('Edit').tap();
+  await expect(page.getByTestId('image-view')).toHaveCount(0);
+  await expect(lines()).toContainText('viewBox');
 });
 
 test('an image is zoomed with two fingers, cropped, resized and saved', async () => {

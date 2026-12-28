@@ -396,7 +396,7 @@ export function ImageView({
       className={`flex phone:flex-col min-h-0 min-w-0 bg-ground ${className ?? 'flex-1'}`}
       data-testid="image-view"
     >
-      <div className="flex-1 phone:basis-[calc(var(--app-height)*0.5+44px)] min-w-0 min-h-0 flex flex-col">
+      <div className="flex-1 phone:basis-[calc(var(--app-height)*0.5+48px)] min-w-0 min-h-0 flex flex-col">
         <div
           role="toolbar"
           aria-label="Image"
