@@ -9,12 +9,13 @@ and the Security and Settings screen pages once written.
 ## Database
 
 - `openDatabase(file, { migrations?, backupDir?, keepBackups=3 })` → `Database { db, file, version,
-  backupPath?, transaction(fn), close() }`. `node:sqlite` `DatabaseSync`, `PRAGMA foreign_keys=ON`,
+  backupPath?, backup(tag), transaction(fn), close() }`. `node:sqlite` `DatabaseSync`, `PRAGMA foreign_keys=ON`,
   `busy_timeout=5000`, WAL + `synchronous=NORMAL` on disk. `':memory:'` for tests.
 - Migrations: numbered, in `src/migrations.ts`, append-only, each in its own transaction, recorded
   in `schema_migrations`. Before any pending migration runs on an existing database, a consistent
   copy is taken with `VACUUM INTO <file>.v<old>.<ts>.bak` (last 3 kept). A database newer than the
-  build is refused. `transaction()` nests with savepoints.
+  build is refused. `backup(tag)` takes such a copy at any time, as `<file>.<tag>-<ts>.bak`, which is never pruned
+  ([removing the Vault](vault.md#removing-it)). `transaction()` nests with savepoints.
 - `openStore(file)` / `createStore(database)` → `Store { database, projects, agents, subagents,
   events, usage, review, ui, extensions, customServers, settings, vault, close() }` (`close` also locks the Vault). Main opens
   `<userData>/oide.db` once at startup.

@@ -99,3 +99,28 @@ test('a second tab asks again, and Deny needs no passphrase there', async () => 
   // An answer without the proof is an error of the command, which the browser may log; nothing else is.
   expect(ctx.consoleErrors.filter((e) => !e.includes('/_oide/invoke'))).toEqual([]);
 });
+
+test('a vault nobody can open is removed on its locked screen, with no passphrase, and a new one can be made', async () => {
+  const { page } = ctx;
+  await invoke('vault.lock');
+  await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Vault', exact: true }).click();
+  const remove = page.getByRole('main').getByRole('button', { name: 'Remove this vault…' });
+  await expect(remove).toBeVisible();
+  await phoneShot(page, 'vault-remove', '1-locked');
+  await remove.click();
+  const dialog = page.getByRole('dialog', { name: 'Remove this vault?' });
+  await expect(dialog.getByLabel('Type remove to confirm')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(dialog.getByRole('alert')).toContainText('Type remove to go on.');
+  await page.keyboard.type('remove');
+  await phoneShot(page, 'vault-remove', '2-dialog');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(dialog.getByRole('button', { name: 'Remove vault' })).toBeInViewport();
+  await phoneShot(page, 'vault-remove', '3-dialog-on-a-phone');
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.keyboard.press('Enter');
+  await expect(page.getByText('No vault yet')).toBeVisible();
+  await expect(page.getByTestId('toasts')).toContainText('removed-vault');
+  await expect(page.getByRole('button', { name: 'Create vault…' })).toBeVisible();
+  await makeEntries(invoke, { server: true });
+});

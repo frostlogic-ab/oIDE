@@ -13,11 +13,17 @@ commands do, the wait after wrong tries and the errors: [vault](vault.md#command
 | Status | On the screen |
 | --- | --- |
 | `none` | "No vault yet" and Create vault… |
-| `locked` | since when oIDE runs, the passphrase with Unlock, and "Forgot it? Use the recovery code"; below it [who waits](#who-waits) |
+| `locked` | since when oIDE runs, the passphrase with Unlock, and "Forgot it? Use the recovery code"; below it [who waits](#who-waits) and [Remove this vault…](#removing-the-vault) |
 | `unlocked` | the tab Entries: since when, Lock now, [the open requests](#who-waits), [the entries](#the-entries), and Recovery › Replace code…; the tab Log: [every row](#the-log) |
 | `refused: 'insecure'` | only "The vault needs HTTPS", whatever the state ([web mode](web-mode.md#https-or-localhost-for-the-vault)) |
 
 "oIDE restarted at …" is left out when this window saw the Vault being locked: then a restart is not the reason.
+
+## Removing the vault
+
+**Remove this vault…**, last on the locked screen, is for a vault nobody can open. The dialog (`RemoveVaultDialog` in `VaultDialogs.tsx`) says what is deleted and that a copy of the database is kept,
+and takes the typed word `remove`. Then the screen shows "No vault yet", and a toast names the copy. It is not in the unlock dialog, and closes when the vault is unlocked or removed
+elsewhere. What it does: [vault](vault.md#removing-it).
 
 ## Who waits
 
@@ -198,7 +204,7 @@ the form are full-width sheets. Toasts stand above the row of buttons at the low
 
 ## Telemetry
 
-The page view `/vault`, `vault_log_checked` when a log is opened, and `vault_created` and `vault_unlocked` from main ([telemetry](telemetry.md)). `vault_entry_added`, also from main,
+The page view `/vault`, `vault_log_checked` when a log is opened, and `vault_created`, `vault_unlocked` and `vault_removed` from main ([telemetry](telemetry.md)). `vault_entry_added`, also from main,
 says which kinds go in and whether oIDE made the key, and `vault_entry_managed` what is done with them later. `vault_access_given` and `vault_access_revoked` say whether people give access in advance and take it back. They answer whether people make a Vault, fill it and go on using it, so the
 screen has no event of its own.
 

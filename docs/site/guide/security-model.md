@@ -120,7 +120,8 @@ A stolen laptop, or a copy of oIDE's database.
 - **Unlocked**: whoever has admin rights or controls your account can read oIDE's memory or record the passphrase as you type it. Values that were used
   can stay in memory after a lock too. The Vault stays unlocked until oIDE stops or you choose **Lock now**.
 - **On a server**, a program without the passphrase cannot approve a request, change an entry or see a value. While the Vault is unlocked it can read names,
-  notes and the log. It can also deny, revoke and lock, which stops work but starts none.
+  notes and the log. It can also deny, revoke, lock and remove the Vault, which stops work but starts none. Before a Vault is removed, oIDE saves a copy of its
+  database, in which your passphrase still opens it.
 
 ### An agent that misbehaves
 
