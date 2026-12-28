@@ -107,9 +107,20 @@ test('turned on, the device is in the list; a test, a reload, a tap on a notific
 
   // A push the browser hands to the real worker shows a notification.
   const cdp = await page.context().newCDPSession(page);
+  // Chromium drops a notification that `getNotifications` finds not on screen yet: ask only once the worker has shown it.
+  const worker = page.context().serviceWorkers()[0]!;
+  await worker.evaluate(() => {
+    const { registration } = self as unknown as { registration: ServiceWorkerRegistration };
+    const show = registration.showNotification.bind(registration);
+    registration.showNotification = async (...args) => {
+      await show(...args);
+      Object.assign(self, { shown: true });
+    };
+  });
   const registration = new Promise<string>((found) => cdp.on('ServiceWorker.workerRegistrationUpdated', (e) => e.registrations[0] && found(e.registrations[0].registrationId)));
   await cdp.send('ServiceWorker.enable');
   await cdp.send('ServiceWorker.deliverPushMessage', { origin: new URL(ctx.url).origin, registrationId: await registration, data: JSON.stringify({ kind: 'test', title: 'oIDE', body: 'Hello phone', open: 'notifications' }) });
+  await expect.poll(() => worker.evaluate(() => (self as unknown as { shown?: boolean }).shown)).toBe(true);
   await expect.poll(() => page.evaluate(async () => (await (await navigator.serviceWorker.ready).getNotifications()).map((n) => [n.title, n.body, n.data as unknown]))).toEqual([['oIDE', 'Hello phone', { open: 'notifications' }]]);
 
   // A tap with no page open leads here, and leaves nothing in the address.

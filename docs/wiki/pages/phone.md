@@ -53,7 +53,8 @@ below, which has the whole screen area.
   heights callers set (`!h-6`), so no caller has to do anything. Your own `<button>` needs the class too.
 - **Where 44px does not fit**, keep the look and enlarge the hit area:
   `touch:relative touch:after:absolute touch:after:-inset-3` on a 20px button (`InfoTip`, a `Chip`'s ×). Hit areas of
-  neighbours must not overlap, and a box that clips cuts them.
+  neighbours must not overlap (the orchestrator's button keeps 3px more from the microphone button for this), and a box that
+  clips cuts them.
 - **`touch:min-w-11` in a flex row needs `touch:shrink-0`.** It replaces the automatic minimum, so a label is squeezed
   instead of the row scrolling.
 - **16px text in every field**, or an iPhone zooms the page when the field gets the focus. One rule in `tokens.css` does
