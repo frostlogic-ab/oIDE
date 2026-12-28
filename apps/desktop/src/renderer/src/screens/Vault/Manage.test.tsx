@@ -51,6 +51,7 @@ async function invoke(command: string, input: unknown): Promise<unknown> {
   if (command === 'vault.listEntries') return { entries, damaged: [] };
   if (command === 'vault.listAccess') return { access, damaged: [] };
   if (command === 'vault.listUses') return [];
+  if (command === 'vault.listSystem') return { entries: [], damaged: [], movable: [] };
   // As the router does: what the schema does not take never reaches the Vault.
   Commands[command as 'vault.editEntry'].input.parse(input);
   sent.push([command, input]);

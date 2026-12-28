@@ -250,6 +250,12 @@ interface AgentRecord {
   waking?: boolean;
   /** Background commands a Stop waits on (ADR 0054): resolved once the command is no longer running. */
   commandWaits?: Map<string, Array<(c: BackgroundCommandInfo) => void>>;
+  /** What its `vault_ask` calls wait for, as main said it (`setVaultWait`). */
+  askWait?: AgentSummary['vaultWait'];
+  /** Since when it waits in the queue for the Vault, which has its model's key. The summary's `vaultWait` is made of both. */
+  keyWaitSince?: number;
+  /** It waited for that key, so its next launch does not start without one. */
+  needsKey?: boolean;
   /**
    * Codex / agy: lines for the agent's next text message saying the person stopped a background command (ADR
    * 0054); those CLIs do not tell the agent themselves. In memory only.
@@ -491,8 +497,8 @@ export class Supervisor {
         mode: s.mode,
         model,
         ...(s.provider ? { provider: s.provider } : {}),
-        // An artifact agent takes no running slot: it never waits in the queue (ADR 0017 §1).
-        status: takesRunningSlot(s) ? 'queued' : 'starting',
+        // An artifact agent takes no running slot: it never waits in the queue for one (ADR 0017 §1).
+        status: takesRunningSlot(s) || this.keyIsLocked(s) ? 'queued' : 'starting',
         // An ACP agent's session id is agy's own, known only once its session started (init). Until then the
         // summary has none, so a restart before that starts it afresh, with its goal, instead of resuming.
         ...(providerOf(s) === 'claude' ? { sessionId: randomUUID() } : {}),
@@ -523,11 +529,18 @@ export class Supervisor {
     return out;
   }
 
+  /** From now on it is resumed, also when it waits in the queue over a restart. */
+  private markStarted(rec: AgentRecord): void {
+    rec.started = true;
+    rec.reducer.summary.started = true;
+  }
+
   private newId(): string {
     return this.deps.newId ? this.deps.newId() : `agt-${randomUUID()}`;
   }
 
   private newRecord(spec: AgentSpec, summary: AgentSummary, seq: number, started: boolean): AgentRecord {
+    if (started) summary.started = true;
     return {
       id: summary.id,
       spec,
@@ -580,6 +593,13 @@ export class Supervisor {
           }
           if (rec.reducer.summary.status !== 'queued') {
             this.queue.splice(i, 1);
+            continue;
+          }
+          // Without the key it cannot start: it holds no slot, and those behind it go first. One whose process is alive has it.
+          const noKey = !rec.handle?.alive && this.keyIsLocked(rec.spec);
+          this.setKeyWait(rec, noKey);
+          if (noKey) {
+            i++;
             continue;
           }
           if (takesRunningSlot(rec.spec) && this.runningCount() >= max) {
@@ -648,6 +668,7 @@ export class Supervisor {
     try {
       // Removed or archived while it waited for this turn: nothing starts.
       if (rec.leaving) return;
+      if (!rec.renewal && this.queueForKey(rec, resume)) return;
       // A restart that waited (`restartWhenIdle`) is this launch: it reads Settings now.
       if (rec.restartMode !== undefined) {
         this.takeMode(rec, rec.restartMode);
@@ -757,7 +778,20 @@ export class Supervisor {
       const sshAgent = mayUseVault(rec.spec)
         ? await this.deps.settings.sshAgent?.(rec.spec, rec.id, rec.worktree.path).catch((e: unknown) => void this.deps.log?.('no SSH agent for this agent', (e as { code?: unknown }).code))
         : undefined;
-      const customModelSecret = customModel?.hasKey ? await this.deps.secrets?.customModelKey(customModel.id) : undefined;
+      // The Vault was locked since, perhaps while the setup ran.
+      if (this.keyIsLocked(rec.spec)) {
+        if (rec.renewal) throw new LaunchError("Its model's key is in the Vault, which is locked.");
+        if (this.launchAbandoned(rec, token)) await this.dropAbandonedRegistration(rec);
+        else this.queueForKey(rec, resume);
+        return;
+      }
+      const customModelSecret = customModel?.hasKey ? await this.deps.secrets?.customModelKey(customModel.id, { id: rec.id, name: rec.reducer.summary.title }) : undefined;
+      // Deleted while it waited, or gone with the whole Vault. Without this its requests would go out with no key, or another sign-in.
+      if (rec.needsKey && !customModelSecret) {
+        rec.needsKey = false;
+        throw new LaunchError('Its model has no key any more. Enter the key in Settings > Models, then resume this agent.');
+      }
+      rec.needsKey = false;
       // Asked at every launch (a resume too): the contract says what the gate runs now. A failure says nothing.
       const agentCwd = rec.worktree.path;
       // The prompt says the list as it is now: a note about an earlier change is not needed any more.
@@ -870,7 +904,7 @@ export class Supervisor {
       delete rec.reducer.summary.interrupted;
       const wasStarted = rec.started;
       // Antigravity and Codex agents count as started once their CLI reported the session (init, in ingest).
-      if (!rpc) rec.started = true;
+      if (!rpc) this.markStarted(rec);
       rec.consuming = this.consume(rec, handle);
       if (rec.renewal) {
         // `renewSession` waits until the session is up, then hands over what is held.
@@ -962,7 +996,7 @@ export class Supervisor {
     const res = rec.reducer.apply(e);
     if (e.type === 'init' && e.sessionId) {
       rec.sessionId = e.sessionId;
-      rec.started = true;
+      this.markStarted(rec);
       delete rec.firstAttachments;
       rec.renewal?.settle(true);
     }
@@ -1385,8 +1419,9 @@ export class Supervisor {
 
   /**
    * An artifact agent takes no running slot (ADR 0017 §1): start it (or hand its idle process its messages) now,
-   * without the queue. False for any other agent, and for one whose cancelled launch is still unwinding: that
-   * one waits in the queue until the launch ends, as pump() does, never two launches at once.
+   * without the queue. False for any other agent, for one whose cancelled launch is still unwinding (that one waits
+   * in the queue until the launch ends, as pump() does, never two launches at once), and for one whose model's key is in
+   * the locked Vault.
    */
   private startUnqueued(rec: AgentRecord, resume: boolean): boolean {
     if (takesRunningSlot(rec.spec) || rec.launching || this.closed) return false;
@@ -1397,9 +1432,35 @@ export class Supervisor {
       else this.emitDraft(rec, { type: 'status', status: idleStatusOf(rec), detail: 'resume' });
       return true;
     }
+    if (this.keyIsLocked(rec.spec)) return false;
     rec.launching = true;
     void this.launch(rec, resume);
     return true;
+  }
+
+  private keyIsLocked({ customModel }: Pick<AgentSpec, 'customModel'>): boolean {
+    return customModel !== undefined && this.deps.secrets?.keyIsLocked?.(customModel.id) === true;
+  }
+
+  /** A launch that cannot have its model's key yet goes (back) to the queue. False: there is nothing to wait for. */
+  private queueForKey(rec: AgentRecord, resume: boolean): boolean {
+    if (!this.keyIsLocked(rec.spec)) return false;
+    this.emitDraft(rec, { type: 'status', status: 'queued', ...(resume ? { detail: 'resume' } : {}) });
+    if (!this.queue.some((q) => q.id === rec.id)) this.queue.push({ id: rec.id, resume });
+    this.setKeyWait(rec, true);
+    return true;
+  }
+
+  private setKeyWait(rec: AgentRecord, waits: boolean): void {
+    if (waits) rec.needsKey = true;
+    if (waits === (rec.keyWaitSince !== undefined)) return;
+    rec.keyWaitSince = waits ? Date.now() : undefined;
+    this.showVaultWait(rec);
+  }
+
+  /** The Vault was unlocked or locked, or the key of a custom model was saved, moved or deleted: queued agents may start now. */
+  modelKeysChanged(): void {
+    void this.pump();
   }
 
   private flushHeld(rec: AgentRecord): void {
@@ -1786,11 +1847,18 @@ export class Supervisor {
     this.publishSummary(rec);
   }
 
-  /** What the agent waits for in the Vault (`AgentSummary.vaultWait`); undefined: nothing any more. */
+  /** What the agent asked the Vault for and waits for (`AgentSummary.vaultWait`); undefined: nothing any more. */
   setVaultWait(agentId: string, wait: AgentSummary['vaultWait']): void {
     const rec = this.agents.get(agentId);
     if (!rec) return;
+    rec.askWait = wait;
+    this.showVaultWait(rec);
+  }
+
+  private showVaultWait(rec: AgentRecord): void {
+    const { askWait, keyWaitSince: since } = rec;
     const prevStatus = rec.reducer.summary.status;
+    const wait = since === undefined ? askWait : { since, ...askWait, locked: true, modelKey: true as const };
     if (!rec.reducer.setVaultWait(wait, Date.now())) return;
     this.publishSummary(rec);
     this.afterStatus(rec, prevStatus);
@@ -2194,27 +2262,36 @@ export class Supervisor {
 
   private dropFromQueue(agentId: string): void {
     for (let i = this.queue.length - 1; i >= 0; i--) if (this.queue[i]!.id === agentId) this.queue.splice(i, 1);
+    const rec = this.agents.get(agentId);
+    if (rec) {
+      this.setKeyWait(rec, false);
+      rec.needsKey = false;
+    }
   }
 
   // ------------------------------------------------------------------ restart
 
   /**
    * Register agents persisted before an app restart. Live statuses become `stopped` (their process is
-   * gone; Resume respawns with `--resume <sessionId>`); queued agents go back into the queue.
+   * gone; Resume respawns with `--resume <sessionId>`); queued agents go back into the queue, and one that had worked
+   * before goes on with its session.
    */
   restore(entries: RestoreEntry[]): AgentSummary[] {
     const now = Date.now();
     for (const { spec, summary, lastSeq, interruption } of entries) {
       if (this.agents.has(summary.id) || summary.archived) continue;
       const wasQueued = summary.status === 'queued';
-      const started = !wasQueued && Boolean(summary.sessionId);
+      const started = Boolean(summary.sessionId) && (!wasQueued || summary.started === true);
       const s: AgentSummary = { ...summary };
       delete s.pendingPermission;
       // Its call ended with the last run, and every start finds the Vault locked. Main says when it need not wait any more.
-      if (s.vaultWait) {
-        const { since, requestId } = s.vaultWait;
-        s.vaultWait = { since, locked: true, ...(requestId ? { requestId } : {}), noAnswer: true };
-      }
+      const { vaultWait } = s;
+      const askWait = vaultWait && !(vaultWait.modelKey && !vaultWait.noAnswer) ? { since: vaultWait.since, locked: true, ...(vaultWait.requestId ? { requestId: vaultWait.requestId } : {}), noAnswer: true as const } : undefined;
+      // The queue looks again whether its model's key is there.
+      const keyWaitSince = wasQueued && vaultWait?.modelKey ? vaultWait.since : undefined;
+      if (keyWaitSince !== undefined) s.vaultWait = { since: keyWaitSince, ...askWait, locked: true, modelKey: true };
+      else if (askWait) s.vaultWait = askWait;
+      else delete s.vaultWait;
       // It was working when oIDE went away (a live status, or the caller knows it was): "Interrupted"
       // on the Wall until it runs again. A clean quit already saved these as stopped.
       if (ACTIVE.has(s.status) || interruption) s.interrupted = { at: now, reason: interruption ?? 'restart' };
@@ -2224,8 +2301,10 @@ export class Supervisor {
       const parsed = specFromSaved(spec, s);
       s.workIn = parsed.workIn;
       const rec = this.newRecord(parsed, s, (lastSeq ?? -1) + 1, started);
+      if (askWait) rec.askWait = askWait;
+      if (keyWaitSince !== undefined) Object.assign(rec, { keyWaitSince, needsKey: true });
       this.agents.set(rec.id, rec);
-      if (wasQueued) this.queue.push({ id: rec.id, resume: false });
+      if (wasQueued) this.queue.push({ id: rec.id, resume: started });
     }
     void this.pump();
     return this.list();

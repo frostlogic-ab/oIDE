@@ -266,7 +266,7 @@ artifact Agent panel: the [Wall](screen-wall.md#tile) and Allow all never answer
 - **Always…** asks for whom (this agent, or all agents in the project), has a tick for Autopilot and scheduled agents that starts empty, says what it covers, and
   takes the passphrase each time.
 - **On a server** the first Allow in a tab opens **Confirm that it is you**, which repeats what is allowed. Main decides that (`needs_proof`); the tab then allows for 12 hours. Deny needs no passphrase.
-- **Locked**: the card names nothing and offers Unlock. `stores/vaultRequests.ts` drops every request and entry name when the Vault locks.
+- **Locked**: the card names nothing and offers Unlock. For an agent that is queued because [the key of its model](vault.md#where-a-models-key-is-securitymodel-keysts) is in the Vault it says that, and the goal above it is headed "Waiting for the vault". `stores/vaultRequests.ts` drops every request and entry name when the Vault locks.
 - **After ten minutes** the agent goes on or ends its turn. The request stays, and the card says what an answer then does ("The agent has ended its turn and uses no running slot. If you allow this, oIDE tells it to carry on.").
 
 A passphrase is only in the state of its dialog, never in a store, a route or a toast. Telemetry: main sends `vault_request_decided`; the card sends nothing.

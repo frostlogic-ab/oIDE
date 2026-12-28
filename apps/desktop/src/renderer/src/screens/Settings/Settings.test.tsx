@@ -7,6 +7,7 @@ import { installFallbackBridge } from '../../lib/bridge';
 import { builtInPresets, builtInTechniques, seedLibrarySettings } from '../../lib/mock/library';
 import { useRouter, type ScreenParams } from '../../stores/router';
 import { useSettings } from '../../stores/settings';
+import { useVault } from '../../stores/vault';
 import { useProjects } from '../../stores/projects';
 import { useCli } from '../../stores/cli';
 import { useCodex } from '../../stores/codex';
@@ -23,6 +24,7 @@ function deepMerge(base: unknown, patch: unknown): unknown {
 }
 
 let current: Settings;
+let keyPlaces: { place: 'keychain' | 'vault'; inVault: string[] } = { place: 'keychain', inVault: [] };
 const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> => {
   switch (command) {
     case 'settings.update':
@@ -49,6 +51,8 @@ const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> =
       useSettings.getState().apply(current);
       return saved;
     }
+    case 'settings.modelKeys':
+      return keyPlaces;
     case 'settings.humanPaths': {
       const { projectId } = input as { projectId?: string };
       const project = useProjects.getState().list.find((p) => p.id === projectId);
@@ -400,6 +404,43 @@ describe('Settings screen', () => {
     expect(screen.queryByLabelText(/API key or token/)).toBeNull(); // form closed
     expect(document.body.innerHTML).not.toContain('sk-secret-123');
     expect(screen.getByText('•••• from keychain')).toBeTruthy();
+  });
+
+  describe('once the model keys are in the vault', () => {
+    const moved = CustomModel.parse({ id: 'gw', name: 'gateway', provider: 'compatible-api', baseUrl: 'https://gw.example.com', model: 'my-model', hasKey: true });
+    const show = async (state: 'locked' | 'unlocked') => {
+      keyPlaces = { place: 'vault', inVault: ['gw'] };
+      current = { ...current, models: { ...current.models, custom: [moved] } };
+      useSettings.getState().apply(current);
+      useVault.setState({ status: state === 'locked' ? { state, runningSince: 1 } : { state, unlockedSince: 1, runningSince: 1 } });
+      open('models');
+      await screen.findByText('•••• from the vault');
+    };
+    afterEach(() => {
+      keyPlaces = { place: 'keychain', inVault: [] };
+      useVault.setState({ status: null, dialog: null });
+    });
+
+    it('a locked vault: the model still has its key, and the form says to unlock first', async () => {
+      await show('locked');
+      expect(screen.getByText('Key stored in the locked vault')).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: '+ Add model' }));
+      const key = screen.getByLabelText(/API key or token/) as HTMLInputElement;
+      expect(key.disabled).toBe(true);
+      expect(document.getElementById(key.getAttribute('aria-describedby')!)!.textContent).toBe('Model keys are kept in the vault, which is locked. Unlock it to save a key.');
+      fireEvent.click(screen.getByRole('button', { name: 'Unlock the vault' }));
+      expect(useVault.getState().dialog).toBe('unlock');
+      act(() => useVault.setState({ status: { state: 'unlocked', unlockedSince: 1, runningSince: 1 } }));
+      expect(key.disabled).toBe(false);
+      expect(screen.queryByRole('button', { name: 'Unlock the vault' })).toBeNull();
+    });
+
+    it('an unlocked one: the form says where the key goes and what that means', async () => {
+      await show('unlocked');
+      expect(screen.getByText('Key stored')).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: '+ Add model' }));
+      expect(screen.getByText(/^Saved to the vault and never shown again\. After a restart of oIDE, agents on this model wait/)).toBeTruthy();
+    });
   });
 
   it('shows validation errors instead of saving an incomplete model', async () => {

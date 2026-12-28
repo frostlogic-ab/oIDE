@@ -367,7 +367,7 @@ describe('an agent that may not be woken', () => {
       ctx: { log: { debug() {}, info() {}, warn() {}, error() {} }, emit: () => true, userDataDir: '/app-data', agentEvents: { push() {} }, roots: { add: () => {}, remove: () => {}, list: () => [] }, getWindow: () => undefined } as never,
       store: db,
       settings: { get: () => settings, onChange: () => () => {}, forProject: async () => settings } as never,
-      secrets: {} as never,
+      modelKeys: {} as never,
       worktrees: {} as never,
       mcp: {} as never,
       projects: { get: () => project, require: () => project } as never,

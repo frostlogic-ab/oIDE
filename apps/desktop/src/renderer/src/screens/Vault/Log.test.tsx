@@ -57,6 +57,7 @@ async function invoke(command: string, input: unknown): Promise<unknown> {
   if (command === 'vault.listEntries') return { entries: [KEY], damaged: ['e-damaged'] };
   if (command === 'vault.listAccess') return { access, damaged: [] };
   if (command === 'vault.listUses') return [];
+  if (command === 'vault.listSystem') return { entries: [], damaged: [], movable: [] };
   if (command === 'vault.readLog') return readLog(input);
   if (command === 'vault.checkLog') return { problems };
   sent.push([command, input]);

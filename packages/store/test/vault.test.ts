@@ -157,7 +157,7 @@ describe('opening and closing the Vault', () => {
 });
 
 describe('removing a Vault nobody can open', () => {
-  const TABLES = ['vault_header', 'vault_entries', 'vault_grants', 'vault_requests', 'vault_log'];
+  const TABLES = ['vault_header', 'vault_entries', 'vault_grants', 'vault_requests', 'vault_system', 'vault_log'];
   const rows = (d: Database) => TABLES.map((t) => Number((d.db.prepare(`SELECT count(*) AS n FROM ${t}`).get() as { n: number }).n));
 
   it('takes everything away after a copy that still opens, and a new one can be made', async () => {
@@ -168,13 +168,16 @@ describe('removing a Vault nobody can open', () => {
     const { id } = vault.addEntry(token());
     vault.addGrant({ entry: id, holder: { kind: 'agent', id: 'a', name: 'A', projectId: 'p' } });
     vault.addRequest({ id: 'r', at: 1, agent: 'a', project: 'p', entry: id, name: 'Stripe test key', use: { host: 'api.stripe.com' }, reason: 'x' });
+    vault.putSystem('model:m1', { name: 'Gateway', values: { key: 'made-up' } });
+    vault.setMoved('model-keys');
     vault.lock();
     // A row that waits for the next unlock belongs to this Vault, not to the next one.
     vault.log.append({ kind: 'oide', action: 'restarted' });
     expect(rows(d).every((n) => n > 0)).toBe(true);
     const copy = vault.removeAll();
-    expect(rows(d)).toEqual([0, 0, 0, 0, 0]);
+    expect(rows(d)).toEqual([0, 0, 0, 0, 0, 0]);
     expect(vault.state()).toBe('none');
+    expect([vault.hasSystem('model:m1'), vault.hasMoved('model-keys')]).toEqual([false, false]);
 
     expect(dirname(copy)).toBe(dirname(file));
     // Not one of the `.v…` backups, of which only the newest are kept.
@@ -552,6 +555,7 @@ describe('what is on disk', () => {
     expect(columns('vault_entries')).toEqual(['id TEXT', 'data BLOB']);
     expect(columns('vault_grants')).toEqual(['id TEXT', 'data BLOB']);
     expect(columns('vault_requests')).toEqual(['id TEXT', 'data BLOB']);
+    expect(columns('vault_system')).toEqual(['id TEXT', 'data BLOB']);
     expect(columns('vault_log')).toEqual(['seq INTEGER', 'data BLOB']);
   });
 

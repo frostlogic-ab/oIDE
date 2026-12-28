@@ -15,7 +15,7 @@ vault its status is `none`, and agents have the environment and the tools they h
 
 Agents run as the same OS user as oIDE. On a server they can read `oide.db` and the key file next to it, so anything
 [`SecretStore`](storage.md#secrets-secretsts) encrypts is open to them. The Vault's key is made from a passphrase and is
-never on disk unwrapped. The two share no code and no key.
+never on disk unwrapped. The two share no code and no key. What oIDE itself needs can be moved from one to the other: [System entries](#system-entries).
 
 ## How it is encrypted
 
@@ -25,8 +25,8 @@ never on disk unwrapped. The two share no code and no key.
 - Each blob is bound to its table and row id. A changed blob, or one moved to another row, is refused as `damaged`.
 - Besides the header, a row is an id or a number and one blob. Not even an entry's kind or time is readable.
 
-Tables (migration 20): `vault_header`, `vault_entries`, `vault_grants`, `vault_log`; and `vault_requests` (migration 22). `vault_grants`
-holds access that lasts, `vault_requests` the requests nobody has answered yet.
+Tables (migration 20): `vault_header`, `vault_entries`, `vault_grants`, `vault_log`; `vault_requests` (migration 22) and `vault_system` (migration 24). `vault_grants`
+holds access that lasts, `vault_requests` the requests nobody has answered yet, `vault_system` [what oIDE keeps for itself](#system-entries). Only there the row id is not random.
 
 ## `VaultStore` (`packages/store/src/vault/`, `store.vault`)
 
@@ -44,6 +44,7 @@ holds access that lasts, `vault_requests` the requests nobody has answered yet.
 | `addEntry(input)`, `updateEntry(id, patch)`, `removeEntry(id)` | the kind cannot change; a new `secret` replaces the old one whole |
 | `listGrants()`, `addGrant({ entry, holder })`, `removeGrant(id)` | access that lasts ([Access](#access)); `removeEntry` also removes its entry's |
 | `listRequests()`, `addRequest(request)`, `removeRequest(id)` | `{ requests, damaged }`, open requests kept [over a restart](#no-answer-yet). `removeRequest` also works while locked |
+| `hasSystem(id)`, `listSystem()`, `readSystem(id)`, `useSystem(id, agent?)`, `putSystem(id, { name, values })`, `removeSystem(id)`, `hasMoved(kind)`, `setMoved(kind)` | [system entries](#system-entries). Each change and use writes its own row in the log. `hasSystem`, `hasMoved` and `removeSystem` also work while locked |
 | `change(work)` | runs such calls and `log.append` together, all or none. What they replace or remove is overwritten in the database file (`secure_delete`), and the write-ahead log is emptied; while another program reads the database, that waits for a later checkpoint |
 
 - **Kinds**: `token` (`value`), `login` (`username`, `password`), `ssh-key` (`privateKey`, optional `publicKey`), `file`
@@ -89,7 +90,7 @@ has at least one host or command and what those look like, and refusing Claude s
   started, written by the next unlock. Wrong tries are not logged. An unlock that cannot be logged leaves the Vault locked;
   a new recovery code is answered even if its row fails, since it is given only once.
 - **The orchestrator** is refused all of them, and its feature file `vault.md` says so.
-- **Telemetry**: `vault_created`, `vault_unlocked`, `vault_removed`, `vault_entry_added`, `vault_entry_managed`, `vault_request_decided`, `vault_access_given`, `vault_access_revoked`, `vault_ask_waited`, `vault_agent_told`, `vault_fetch_ended`, `vault_command_run` and `vault_ssh_login` ([telemetry](telemetry.md)).
+- **Telemetry**: `vault_created`, `vault_unlocked`, `vault_removed`, `vault_entry_added`, `vault_entry_managed`, `vault_system_moved`, `vault_request_decided`, `vault_access_given`, `vault_access_revoked`, `vault_ask_waited`, `vault_agent_told`, `vault_fetch_ended`, `vault_command_run` and `vault_ssh_login` ([telemetry](telemetry.md)).
 
 More on what is protected: [security](security.md#the-vault). What was attacked, and what is left: [the security review](vault-security-review.md).
 
@@ -102,6 +103,7 @@ on the desktop and on a server ([ADR 0068](../../adr/0068-the-vault.md), amendme
   deletes these copies. The Vault in one opens with its own passphrase or code; to look in it, start oIDE on a data folder where that file is `oide.db`.
 - **Then `VaultStore.removeAll`** empties every table named `vault_*`, overwriting the rows, and forgets log rows that waited for an unlock. A new Vault can be made at once.
 - **Agents**: `VaultAsks` ends each call that waits with an error that says so, and an agent whose call was over gets one `vault-gone` message. `VaultAccess` forgets requests and access.
+  One that waited for [its model's key](#where-a-models-key-is-securitymodel-keysts) stops with an error.
 - **The trace**: the Vault's log goes with it, so oIDE's own log has a line with the name of the copy.
 - **What it does not prove**: on a server any program can lock the Vault and send this too: [the review](vault-security-review.md#known-limits), L11.
 - A Vault whose header row is gone has the status `none`, so this does not reach it: `vault.create` then answers `damaged`.
@@ -123,7 +125,7 @@ on the desktop and on a server ([ADR 0068](../../adr/0068-the-vault.md), amendme
   every `vault.*` command over plain HTTP.
 - **The proof**: 32 random bytes, answered to `vault.confirmTab`. Main keeps it in memory per tab id and compares it in constant
   time. The page has it only in the memory of its web bridge (`lib/web/bridge.ts`), which sends it with that tab's later
-  `vault.*` commands (`x-oide-vault-proof`, `InvokeMeta.vaultProof`), so no command has a field for it.
+  `vault.*` commands and `settings.saveCustomModel` (`x-oide-vault-proof`, `InvokeMeta.vaultProof`), so no command has a field for it.
 - **Changing an entry** (`addEntry`, `makeSshKey`, `editEntry`, `replaceValue`, `replaceSshKey`, `removeEntry`) needs `approve`: `change(…)` in
   `handlers/vault.ts`. Otherwise a program could rename an entry before the person reads a request for it, put its own key in one, or make
   the Vault itself and wait for real keys. An edit with the passphrase needs no proof. While the Vault is not open the answer is why (`locked`).
@@ -188,6 +190,52 @@ headers, body and where the credential goes, such as the user name (`refuseSignI
 (`sk-ant-` with `oat`, `ort` or `sid`), also with a line break inside; and the sign-in as JSON, by a token field next to one
 only Claude's has, even when the tokens in it look different. API keys (`sk-ant-api…`, `sk-ant-admin…`) can go in. It finds a
 mistake, not someone who hides the text, for example as base64.
+
+## System entries
+
+What oIDE needs itself, such as the keys of custom models. In `SecretStore` an agent on a server can read them; here they need the passphrase. **Nothing is moved before the
+person says so**, on [the Vault's screen](screen-vault.md#used-by-oide). Without a vault, or without that yes, everything is as before. So far the only kind is `model-keys`.
+
+- **Apart from the person's entries**: a table of their own (`vault_system`) and calls of their own. `VaultAccess`, `VaultAsks` and the tools know only `vault_entries`, so no agent sees one in `vault_list`,
+  can ask for it or be given access. The orchestrator is refused these commands too.
+- **The row id says what it is for** (`model:<id of the custom model>`). So oIDE knows while the Vault is locked that a model has a key, and that its agents must wait. The model's name, the key and what it is bound to are in the blob.
+- **An older copy that is put back** does not count, also after a restart: each write has a new `rev`, in the blob and in the log, and the two must agree. Else the entry is `damaged`.
+
+### The move (`services/vault/move.ts`)
+
+`moveIntoVault(store, secrets, source)`: write into the Vault, read back and compare, delete from `SecretStore`, and note that this kind has moved (the row `moved:model-keys`).
+Both are tables of `oide.db`, so it is **one transaction**: whenever oIDE stops, every key is still where it was, or every key is in the Vault. A key that cannot be read or does not
+come back the same stops it, and nothing is moved.
+
+- **From then on new keys go to the Vault**, and what is still or again in `SecretStore` is not used. The screen offers to move it.
+- **An entry the Vault has already** stays, and only the copy outside goes. A damaged one is written again.
+- **Old copies**: the deleted rows are overwritten in the database, but database backups made before may still hold them, and on a server their key file is beside them. The offer says so. A new key from the provider is the only cure.
+- **Another kind** (the tokens of MCP servers come next) is a `VaultSystemSource`: what it owns, what is still outside, and how to remove one. Add it to `VaultSystemKind` and to `VaultSystem` in `core.ts`.
+
+### Where a model's key is (`security/model-keys.ts`)
+
+`ModelKeys` is the only code that knows; `test/model-keys-one-place.test.ts` fails when another file reads one. It saves, reads and deletes in the right place, and gives a key out only
+for [what it was entered for](security.md#secrets-and-mcp), wherever it is.
+
+- **While the Vault is locked** a model with a moved key still counts as having one (`hasKey`). Its key can be removed, but not read, replaced or tested, and a new one cannot be saved (`locked`).
+- **Removed while locked**: the row is replaced by a note, `removed:model:<id>` with the time, not encrypted. The next unlock, also after a restart, writes the removal into the log and deletes the note. Without it the log
+  would still know the key, which would then count as damaged.
+- **When [the whole Vault is removed](#removing-it)** the keys in it go too: `hasKey` turns false, and new keys go to `SecretStore` again. The dialog says so.
+- **On a server**, `settings.saveCustomModel` with a key that goes to the Vault needs HTTPS and [the tab's proof](#is-it-the-person), as adding an entry does.
+- **An agent whose model key is in the locked Vault waits in the queue**: `queued` with `vaultWait: { locked, modelKey }`. It takes no slot, and agents behind it start. It counts as waiting for the locked Vault
+  wherever that is counted (Needs you, the status bar, alerts), and starts after the unlock when a slot is free. Agents on the normal Claude Code sign-in need nothing from the Vault. When the key is deleted meanwhile, the agent stops with an error that says to enter it again, and does not start without one. How: [supervisor](agent-supervisor.md#lifecycle-and-queue).
+- **A running agent keeps its key** in its environment when the Vault is locked. It needs the Vault again only when its process starts anew.
+
+| Command | Input | Answer |
+| --- | --- | --- |
+| `vault.listSystem` | | `{ entries, damaged, movable }`: what is here, what cannot be read, and what could be moved, by name. Never a value |
+| `vault.moveIn` | `kind` | `{ moved }`, how many. Needs the tab's proof on a server |
+| `vault.removeSystem` | `id` | the key is gone, the log stays. Needs the tab's proof on a server |
+| `settings.modelKeys` | | `{ place, inVault }`: where the next key goes, and the ids of the models whose key is in the Vault. Works while it is locked |
+
+**Event** `vault.systemChanged`: `{}`, after any of this changed.
+
+Tests: `security/model-keys.test.ts`, `services/vault/move.test.ts` (stopped at each step), `test/integration/vault-model-keys.test.ts` (agents that wait and start), `test/security/vault.test.ts` part 11.
 
 ## Access
 
@@ -442,6 +490,7 @@ Schemas: `packages/protocol/src/vault.ts`. A row is `{ seq, at, event }`, and th
 | --- | --- |
 | `access` | an agent's request, a decision or a use: agent, project, `work` (card or schedule), `startedBy`, entry, `reason` (the agent's own words), `target` (host, with method and path for a web request, or command and `secretIn`), `ask` (the rows of one request, its decision and the use that followed have the same), `access` (what let the agent in, or was given or revoked: id, when it was given, to whom), `decision` (`once`, `session`, `always`, `denied`, `no-answer`, `revoked`), `stillOpen` (with `no-answer`: it can still be answered), `decidedBy` (`person` or an earlier `grant`), `result` (`ok`, and an HTTP status or exit code or why it was `stopped`, and `signed` for an SSH login), `unattended` (with `always` for a project) |
 | `person` | `create`, `unlock`, `lock`, `recovery-code-used`, `recovery-code-replaced`; with an entry `add`, `edit` (and `changed`, which parts), `replace`, `remove`, `show`, `copy` |
+| `system` | about [what oIDE keeps for itself](#system-entries): `moved` (with the kind), `added`, `replaced` (with `rev`), `removed`, and `used` with the agent that started with it, or without one for the person's own connection test |
 | `oide` | `restarted`, which leaves the Vault locked; `host-keys-saved` with the entry, the host and the fingerprints |
 
 | Call | What it does |
@@ -453,7 +502,7 @@ Schemas: `packages/protocol/src/vault.ts`. A row is `{ seq, at, event }`, and th
 | `onAdded` | a function to run after rows were written: `core.ts` sends `vault.logChanged` |
 | `check()` | the places where something is wrong, each `{ from, to }`: the good rows before and after it, or the time of a cut-off newest row. Empty when nothing is |
 
-- **The callers write to it**, today `VaultService`, `VaultEntries` and `VaultAccess`. `VaultStore` logs nothing itself: it does not know who asked, or why.
+- **The callers write to it**, today `VaultService`, `VaultEntries` and `VaultAccess`. `VaultStore` logs only system entries itself: of the others it does not know who asked, or why.
 - **No value.** No field is for one, and a field the row does not have is refused. Hosts and commands go in as the agent gave
   them, before any secret is filled in; the caller must keep to that, since a text cannot be checked for it.
 - **Names are copies.** Removing an entry keeps its rows, with the name it had at the time.
@@ -462,7 +511,7 @@ Schemas: `packages/protocol/src/vault.ts`. A row is `{ seq, at, event }`, and th
   the number, hash and time of the newest one, encrypted, so a cut-off end shows. Logging goes on after damage, and the
   break stays visible.
 - **While locked**, `append` keeps rows in memory, and the next unlock writes them with their own time. **They are lost if
-  oIDE stops before that unlock.** An unlock that cannot write them fails, and the Vault stays locked.
+  oIDE stops before that unlock**, except the removal of [a system entry](#where-a-models-key-is-securitymodel-keysts), which leaves a note in the database. An unlock that cannot write them fails, and the Vault stays locked.
 
 The person reads it on [the Vault's screen](screen-vault.md#the-log), with the Vault open and without the passphrase:
 
@@ -497,7 +546,8 @@ Revoke, archive and lock also end the `ssh` that logged in with the key. It need
 - An older copy of the whole Vault put back, or entries deleted. After a restart also an older copy of an entry that was only changed, and
   access that was revoked, or an entry that was removed, when the log was deleted too. For the log, see above.
 - Old database backups: they open with the passphrase and code of their time, and may hold entries removed since. Revoke a
-  removed credential at its provider too.
+  removed credential at its provider too. Backups from before [the move](#the-move-servicesvaultmovets) hold model keys as `SecretStore` kept them.
+- A model key in a running agent: it is in that process's environment, which other programs of the same user can read.
 
 Tests: `packages/store/test/vault-log.test.ts` for the log, and `packages/store/test/vault.test.ts`, which also searches the raw bytes of the database, its WAL file and a
 `VACUUM INTO` copy for texts, passphrases, codes and the key. For the commands: `services/vault/vault.test.ts`,

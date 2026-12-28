@@ -21,7 +21,7 @@ Its screen is in the sidebar under Source control (on a phone: More › Vault). 
 - Never ask for the passphrase, the recovery code or a credential, and never repeat one. If the person types or says one to you, tell them it is now in this conversation: they should change that credential, or the passphrase, and keep the new one to themselves.
 - Do not tell the person that it makes any credential safe. Advise a narrow one (one repository, one package), and say that removing an entry does not revoke it at its provider. The guide pages say what the Vault protects against and what not.
 - Do not look for a way around it: not through an agent, a terminal, a file or the database.
-- API keys of custom models and tokens of MCP servers are not in the Vault. They have their own fields in Settings.
+- Tokens of MCP servers are not in the Vault. API keys of custom models are only there if the person moved them, with the offer on its screen; either way they are entered in Settings › Models. After the move, agents on such a model wait after a restart until the person unlocks the Vault.
 
 ## Needs and produces
 It needs the person, at oIDE's own window or page. On a server it opens only over HTTPS or on localhost, and approving takes the passphrase once in each browser tab. It gives you no names and no values. What you may know is that it is locked while agents wait for it: a notice tells you so once, with how many.

@@ -54,7 +54,7 @@ works on its own `oide/<slug>` branch; you review and merge when it is done. See
 
 Settings > Models > Your models adds third-party endpoints (a compatible API, a local server,
 Bedrock, Vertex) for the lead agent. They are passed to the CLI as environment variables; keys are
-kept in your OS keychain. Subagents use the Claude model families only.
+kept in your OS keychain, or in [the vault](/guide/screens/vault#move-your-model-keys-here) if you move them there. Subagents use the Claude model families only.
 
 oIDE also runs agents on two other CLIs you install yourself: Google's Antigravity CLI (`agy`) and OpenAI's Codex
 CLI (`codex`). Each uses your own sign-in and plan, and oIDE drives the CLI itself, never the vendor's API. Codex

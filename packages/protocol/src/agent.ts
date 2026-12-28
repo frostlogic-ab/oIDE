@@ -279,7 +279,7 @@ export const MessageAttachment = z.discriminatedUnion('kind', [ImageAttachment, 
 export type MessageAttachment = z.infer<typeof MessageAttachment>;
 export const MessageAttachments = z.array(MessageAttachment).max(ATTACHMENT_LIMITS.count, `At most ${ATTACHMENT_LIMITS.count} attachments per message`);
 
-/** A custom model endpoint ("Your models"). The secret lives in the keychain, referenced by id. */
+/** A custom model endpoint ("Your models"). The secret lives in the keychain or the Vault, referenced by id. */
 export const CustomModelRef = z.object({ id: Id });
 export type CustomModelRef = z.infer<typeof CustomModelRef>;
 
@@ -1714,8 +1714,9 @@ export function waitsAfterAutoBlock(a: Pick<AgentSummary, 'status' | 'autoBlocke
  * answer. Missing while nothing can be asked yet, because the Vault was locked when the agent called.
  * `noAnswer`: its `vault_ask` call is over without an answer. The agent goes on or has ended its turn, so this says nothing
  * about its status, and oIDE messages it later. `notWoken`: there is an answer, and why oIDE could not tell it yet.
+ * `modelKey`: it is queued and cannot start before the unlock, because the key of its custom model is in the Vault.
  */
-export const VaultWait = z.object({ since: z.number(), locked: z.boolean(), requestId: Id.optional(), noAnswer: z.literal(true).optional(), notWoken: VaultNotWoken.optional() });
+export const VaultWait = z.object({ since: z.number(), locked: z.boolean(), requestId: Id.optional(), noAnswer: z.literal(true).optional(), notWoken: VaultNotWoken.optional(), modelKey: z.literal(true).optional() });
 export type VaultWait = z.infer<typeof VaultWait>;
 
 /**
@@ -1730,8 +1731,11 @@ export function waitsOnVault({ vaultWait, status, budget }: Pick<AgentSummary, '
 /** Statuses in which an agent does nothing until someone comes. */
 const AT_REST: ReadonlySet<AgentStatus> = new Set<AgentStatus>(['has-question', 'turn-ended', 'ready-for-review', 'done', 'stopped']);
 
-/** Its turn is over, and the Vault still owes it an unlock or an answer: it needs the person (Needs you, the app icon badge). */
-export const restsOnVault = (a: Pick<AgentSummary, 'vaultWait' | 'status' | 'budget'>): boolean => waitsOnVault(a) && AT_REST.has(a.status);
+/**
+ * Its turn is over, and the Vault still owes it an unlock or an answer, or it cannot start before an unlock: it needs the
+ * person (Needs you, the app icon badge).
+ */
+export const restsOnVault = (a: Pick<AgentSummary, 'vaultWait' | 'status' | 'budget'>): boolean => waitsOnVault(a) && (AT_REST.has(a.status) || a.vaultWait?.modelKey === true);
 
 export const AgentSummary = z.object({
   id: Id,
@@ -1748,6 +1752,11 @@ export const AgentSummary = z.object({
    * nothing of it, so it is started with `--session-id` again, never `--resume`. Cleared by its first turn's init.
    */
   freshSession: z.literal(true).optional(),
+  /**
+   * Its CLI has run with this session. `queued` alone does not say so, and a Claude Code agent has its `sessionId` from the
+   * start: without this, one that waits in the queue over a restart would begin again with its goal.
+   */
+  started: z.literal(true).optional(),
   branch: z.string().optional(),
   worktreePath: z.string().optional(),
   baseRef: z.string().optional(),

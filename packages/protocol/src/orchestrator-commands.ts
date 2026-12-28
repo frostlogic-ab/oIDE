@@ -98,6 +98,9 @@ export const ORCHESTRATOR_LEFT_OUT: Readonly<Record<string, string>> = {
   'vault.listUses': VAULT_REASON,
   'vault.readLog': VAULT_REASON,
   'vault.checkLog': VAULT_REASON,
+  'vault.listSystem': VAULT_REASON,
+  'vault.moveIn': VAULT_REASON,
+  'vault.removeSystem': VAULT_REASON,
 };
 
 /**

@@ -23,6 +23,17 @@ export function EntryLog({ entryId, data }: { entryId: string; data: VaultEntrie
   );
 }
 
+/** Of one system entry, under its row. */
+export function SystemLog({ id, data }: { id: string; data: VaultEntries }) {
+  const list = useRef<HTMLDivElement>(null);
+  const log = useLog({ entryId: id }, useKeepPlace(list));
+  return (
+    <div ref={list} className="flex flex-col gap-4">
+      <Rows log={log} items={useItems(log)} data={data} headings="h3" />
+    </div>
+  );
+}
+
 /** The tab Log of the Vault: every entry, and what the person did. */
 export function WholeLog({ data }: { data: VaultEntries }) {
   const list = useRef<HTMLDivElement>(null);

@@ -26,7 +26,7 @@ export interface LogRowProps {
 export function LogRow({ item, open, onToggle, withEntry, removed, access, exists }: LogRowProps) {
   const details = useId();
   const toggle = useRef<HTMLButtonElement>(null);
-  const entry = withEntry && item.entry && <EntryName entry={item.entry} removed={removed(item.entry.id)} />;
+  const entry = withEntry && item.entry && <EntryName entry={item.entry} removed={!(item.kind === 'own' && item.system) && removed(item.entry.id)} />;
   const row = 'w-full box-border flex items-start gap-2.5 px-3 py-2.5 border-0 text-left';
   const inside = (
     <>

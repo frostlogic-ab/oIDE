@@ -51,7 +51,7 @@ export interface LaunchContext {
   /** Path of the generated `<app-data>/agents/<id>/mcp.json` (written by the MCP server). */
   mcpConfigPath?: string;
   customModel?: CustomModel;
-  /** The custom model's key from oIDE's keychain store. Never Claude credentials. */
+  /** The custom model's key from oIDE's keychain store or the Vault. Never Claude credentials. */
   customModelSecret?: string;
   /**
    * CLAUDE_CONFIG_DIR of the agent's Claude Code account (ADR 0021), made by main from the account
@@ -310,7 +310,7 @@ export function disallowedModelEnvKeys(env: Record<string, unknown> | undefined)
     .map(([k]) => k);
 }
 
-/** Env for a custom model ("Your models"). The key comes from oIDE's keychain store. */
+/** Env for a custom model ("Your models"). The key comes from oIDE's keychain store or the Vault. */
 export function customModelEnv(model: CustomModel, secret?: string, warnings?: string[]): Record<string, string> {
   const env: Record<string, string> = {};
   const refused = disallowedModelEnvKeys(model.extraEnv);

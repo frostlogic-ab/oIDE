@@ -36,6 +36,14 @@ describe('vault observers', () => {
     ]);
   });
 
+  it('reports that the model keys were moved and about how many, and nothing of them', () => {
+    const { o, events } = make();
+    o.command('vault.moveIn', { kind: 'model-keys' }, { moved: 3 });
+    o.command('vault.listSystem', undefined, { entries: [{ id: 'model:MARKER', kind: 'model-keys', name: 'MARKER', at: 1 }], damaged: [], movable: [] });
+    o.command('vault.removeSystem', { id: 'model:MARKER' }, null);
+    expect(events).toEqual([{ name: 'vault_system_moved', props: { what: 'model-keys', moved: '2-5' } }]);
+  });
+
   it('reports how a request was answered: the kind of entry, the decision and whether someone was watching the agent', () => {
     const { o, events } = make();
     const MARK = { id: 'MARKER', name: 'MARKER' };

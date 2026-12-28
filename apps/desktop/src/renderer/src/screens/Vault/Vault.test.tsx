@@ -33,6 +33,8 @@ let sent: Array<[string, unknown]>;
 let agents: VaultUnlocked['agents'] = { carryOn: 0, needAnswer: 0 };
 let requests: VaultRequest[] = [];
 let reasons: VaultWaitReason[] = [];
+/** The models whose key is in the Vault. */
+let keysInVault: string[] = [];
 /** Holds the next answer back until it is called. */
 let hold: Promise<void> | undefined;
 const listeners = new Set<(s: VaultStatus) => void>();
@@ -47,11 +49,13 @@ const tell = (next: VaultStatus) => {
 };
 
 async function invoke(command: string, input: unknown): Promise<unknown> {
+  if (command === 'settings.modelKeys') return { place: keysInVault.length ? 'vault' : 'keychain', inVault: keysInVault };
   if (!command.startsWith('vault.')) return {};
   if (command === 'vault.status') return status;
   // The entries of the unlocked screen: Entries.test.tsx.
   if (command === 'vault.listEntries' || command === 'vault.listAccess') return { entries: [], access: [], damaged: [] };
   if (command === 'vault.listUses') return [];
+  if (command === 'vault.listSystem') return { entries: [], damaged: [], movable: [] };
   if (command === 'vault.listRequests') return requests;
   if (command === 'vault.listReasons') return reasons;
   sent.push([command, input]);
@@ -99,6 +103,7 @@ beforeEach(() => {
   agents = { carryOn: 0, needAnswer: 0 };
   requests = [];
   reasons = [];
+  keysInVault = [];
   seed();
   useProjects.setState({ list: projects });
   listeners.clear();
@@ -290,6 +295,17 @@ describe('a vault nobody can open', () => {
     expect(useUi.getState().toasts.at(-1)?.message).toContain('oide.db.removed-vault-1.bak');
     await waitFor(() => expect(document.activeElement).toBe(screen.getByText('No vault yet')));
     expect(screen.getByRole('button', { name: 'Create vault…' })).toBeTruthy();
+  });
+
+  it('says that the keys of the models go too, when they are in it', async () => {
+    await show(locked());
+    press('Remove this vault…');
+    expect((await dialog('Remove this vault?')).textContent).not.toContain('API keys');
+    press('Cancel');
+    await gone('Remove this vault?');
+    keysInVault = ['m1'];
+    press('Remove this vault…');
+    expect(await within(await dialog('Remove this vault?')).findByText(/API keys of your models are in this vault too/)).toBeTruthy();
   });
 
   it('says why it could not be removed, and is not offered for an open one', async () => {

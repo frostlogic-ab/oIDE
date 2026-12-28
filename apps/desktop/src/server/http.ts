@@ -19,7 +19,7 @@ import { WEB_APP_FILES, WEB_APP_HEAD } from './web-app.js';
  *
  *   GET  /                          the React app (out/renderer) with a per-run session token
  *   POST /_oide/invoke              one `window.oide.invoke` call → IpcRouter.dispatch (same Zod contract), from the tab in `x-oide-tab`
- *                                   (`vault.*`: with that tab's proof in `x-oide-vault-proof`)
+ *                                   (`vault.*` and `settings.saveCustomModel`: with that tab's proof in `x-oide-vault-proof`)
  *   GET  /_oide/events?token=…&tab=…   Server-Sent Events: every main → renderer event, for the tab with that id
  *   POST /_oide/tab                 the tab in the `x-oide-tab` header got focus or the person's input
  *   GET  /_frame/<key>/artifact/<id>/…   what `oide-artifact://<id>/…` serves in the desktop app

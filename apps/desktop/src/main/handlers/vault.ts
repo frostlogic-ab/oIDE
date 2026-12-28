@@ -6,7 +6,7 @@ import type { Services } from '../services/index.js';
  * The `vault.*` commands (ADR 0068, wiki vault.md). The router never logs an input or an answer, and the errors of the
  * Vault hold no passphrase, code or value. The orchestrator is refused all of them (`ORCHESTRATOR_LEFT_OUT`).
  */
-export function registerVaultHandlers(router: IpcRouter, { vault, vaultPerson: person, vaultEntries: entries, vaultClipboard: clipboard, vaultAccess: access, vaultAsks: asks }: Services): void {
+export function registerVaultHandlers(router: IpcRouter, { vault, vaultPerson: person, vaultEntries: entries, vaultClipboard: clipboard, vaultAccess: access, vaultAsks: asks, vaultSystem: system }: Services): void {
   /** Every command but the status: refused for a page that came over plain HTTP, before anything is looked at. */
   const secure =
     <I, O>(run: (input: I, meta: InvokeMeta) => O) =>
@@ -60,4 +60,13 @@ export function registerVaultHandlers(router: IpcRouter, { vault, vaultPerson: p
   router.register('vault.listUses', secure((_input, meta) => access.lastUses(meta)));
   router.register('vault.readLog', secure((query, meta) => access.readLog(query, meta)));
   router.register('vault.checkLog', secure((_input, meta) => access.checkLog(meta)));
+  router.register('vault.listSystem', secure((_input, meta) => (access.requireLook(meta), system.list())));
+  router.register('vault.moveIn', change(({ kind }) => system.moveIn(kind)));
+  router.register(
+    'vault.removeSystem',
+    change(({ id }) => {
+      system.remove(id);
+      return { ok: true as const };
+    }),
+  );
 }

@@ -3,18 +3,20 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { inspect } from 'node:util';
 import { afterEach, describe, expect, it } from 'vitest';
-import { Commands, Events, VAULT_ENTRY_LIMITS, VAULT_PASSPHRASE_LIMITS, type VaultCreated, type VaultEntrySummary, type VaultLogRead, type VaultStatus, type VaultValue } from '@oide/protocol';
-import { openDatabase, VaultStore, type Database } from '@oide/store';
+import { Commands, Events, VAULT_ENTRY_LIMITS, VAULT_PASSPHRASE_LIMITS, type CustomModel, type VaultCreated, type VaultEntrySummary, type VaultLogRead, type VaultStatus, type VaultValue } from '@oide/protocol';
+import { openDatabase, SqliteSecretStore, VaultStore, type Database } from '@oide/store';
 import { IpcRouter, ORCHESTRATOR_SENDER, type InvokeMeta } from '../ipc/router.js';
 import { CrashReports } from '../reliability/crash-reports.js';
 import { LogManager } from '../reliability/logger.js';
 import { Redactor } from '../reliability/redact.js';
+import { ModelKeys } from '../security/model-keys.js';
 import type { Services } from '../services/index.js';
 import { VaultPerson } from '../services/vault/person.js';
 import { VaultAccess } from '../services/vault/access.js';
 import { VaultClipboard } from '../services/vault/clipboard.js';
 import { VaultAsks } from '../services/vault/ask.js';
 import { VaultEntries } from '../services/vault/entries.js';
+import { VaultSystem } from '../services/vault/move.js';
 import { generateSshKey } from '../services/vault/ssh/keys.js';
 import { VaultService } from '../services/vault/vault.js';
 import { registerVaultHandlers } from './vault.js';
@@ -70,8 +72,11 @@ function setup(opts: { web?: boolean } = {}) {
       log: logs.main,
     });
     const vaultAsks: VaultAsks = new VaultAsks({ store, vault, access: vaultAccess, agent: () => undefined, setWait: () => {}, wake: () => undefined, log: logs.main });
-    registerVaultHandlers(router, { vault, vaultPerson, vaultEntries, vaultClipboard, vaultAccess, vaultAsks } as unknown as Services);
-    return { vault, vaultAccess, store, run: (command: string, input?: unknown, meta = desktop) => router.dispatch({ command, input }, meta) };
+    const secrets = new SqliteSecretStore(d, { encrypt: (s) => Buffer.from(s, 'utf8').reverse(), decrypt: (b) => Buffer.from(b).reverse().toString('utf8') });
+    const modelKeys = new ModelKeys({ secrets, vault: store, models: () => [MODEL] });
+    const vaultSystem = new VaultSystem({ store, secrets, sources: [modelKeys], changed: () => {} });
+    registerVaultHandlers(router, { vault, vaultPerson, vaultEntries, vaultClipboard, vaultAccess, vaultAsks, vaultSystem } as unknown as Services);
+    return { modelKeys, secrets, vault, vaultAccess, store, run: (command: string, input?: unknown, meta = desktop) => router.dispatch({ command, input }, meta) };
   };
   const files = () => {
     logs.flush();
@@ -111,7 +116,12 @@ const INPUTS: Record<string, unknown> = {
   'vault.listUses': undefined,
   'vault.readLog': {},
   'vault.checkLog': undefined,
+  'vault.listSystem': undefined,
+  'vault.moveIn': { kind: 'model-keys' },
+  'vault.removeSystem': { id: 'model:m1' },
 };
+const MODEL: CustomModel = { id: 'm1', name: 'Work gateway', provider: 'compatible-api', baseUrl: 'https://llm.example.invalid/v1', model: 'm', hasKey: true, extraEnv: {} };
+
 
 it('every vault.* command has an input here', () => {
   expect(Object.keys(INPUTS).sort()).toEqual(Object.keys(Commands).filter((c) => c.startsWith('vault.') && c !== 'vault.status').sort());
@@ -469,5 +479,31 @@ describe('changing entries on a server', () => {
     const t = setup();
     await ok(t.run('vault.create', { passphrase: PASS }));
     await ok(t.run('vault.addEntry', { name: 'x', hosts: ['a.example'], value: { kind: 'token', token: 'x' } }));
+  });
+});
+
+describe('what oIDE keeps for itself', () => {
+  it('moves the model keys after a yes, lists them without a value, and removes one', async () => {
+    const t = setup();
+    await t.run('vault.create', { passphrase: PASS });
+    t.modelKeys.save(MODEL, 'key-of-the-gateway');
+    expect(await t.run('vault.listSystem')).toEqual({ ok: true, value: { entries: [], damaged: [], movable: [{ kind: 'model-keys', names: ['Work gateway'] }] } });
+    expect(await t.run('vault.moveIn', { kind: 'model-keys' })).toEqual({ ok: true, value: { moved: 1 } });
+    const list = await t.run('vault.listSystem');
+    expect(list).toMatchObject({ ok: true, value: { entries: [{ id: 'model:m1', kind: 'model-keys', name: 'Work gateway' }], movable: [] } });
+    expect(JSON.stringify(list)).not.toContain('key-of-the-gateway');
+    expect(await t.run('vault.readLog', { entryId: 'model:m1' })).toMatchObject({ ok: true, value: { rows: [{ event: { kind: 'system', action: 'added' } }] } });
+    expect(await t.run('vault.removeSystem', { id: 'model:m1' })).toEqual({ ok: true, value: { ok: true } });
+    expect(t.modelKeys.has(MODEL)).toBe(false);
+    expect(await t.run('vault.removeSystem', { id: 'model:m1' })).toMatchObject({ ok: false, error: { code: 'not_found' } });
+  });
+
+  it('moves nothing while the vault is locked', async () => {
+    const t = setup();
+    await t.run('vault.create', { passphrase: PASS });
+    t.modelKeys.save(MODEL, 'key-of-the-gateway');
+    await t.run('vault.lock');
+    expect(await t.run('vault.moveIn', { kind: 'model-keys' })).toMatchObject({ ok: false, error: { code: 'locked' } });
+    expect(t.modelKeys.use(MODEL)).toBe('key-of-the-gateway');
   });
 });

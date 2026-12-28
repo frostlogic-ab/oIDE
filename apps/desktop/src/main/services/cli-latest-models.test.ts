@@ -27,7 +27,7 @@ function setup(db: Store = openStore(':memory:'), version = '2.1.354') {
     } as never,
     store: db,
     settings: settingsService,
-    secrets: {} as never,
+    modelKeys: {} as never,
     worktrees: {} as never,
     mcp: {} as never,
     projects: { get: () => project, require: () => project } as never,

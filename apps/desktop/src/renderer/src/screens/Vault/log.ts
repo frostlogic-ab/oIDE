@@ -1,4 +1,4 @@
-import type { VaultLogAccess, VaultLogDecision, VaultLogEditPart, VaultLogEntryRef, VaultLogEvent, VaultLogProblem, VaultLogResult, VaultLogRow, VaultLogStarter, VaultLogTarget, VaultLogWork, VaultSecretIn } from '@oide/protocol';
+import type { VaultLogAccess, VaultLogDecision, VaultLogEditPart, VaultLogEntryRef, VaultLogEvent, VaultLogProblem, VaultLogResult, VaultLogRow, VaultLogStarter, VaultLogTarget, VaultLogWork, VaultSecretIn, VaultSystemKind } from '@oide/protocol';
 import type { BadgeTone } from '@oide/ui';
 import { clockTime, dayHeading, whenText } from './time';
 
@@ -49,6 +49,8 @@ export interface LogAccess extends Item {
 export interface LogOwn extends Item {
   kind: 'own';
   text: string;
+  /** About what oIDE keeps in the Vault for itself: `entry` is none of the person's. */
+  system?: true;
 }
 
 export type LogItem = LogAsk | LogAccess | LogOwn;
@@ -59,7 +61,7 @@ export function toItems(rows: readonly VaultLogRow[]): LogItem[] {
   const asks = new Map<string, LogAsk>();
   for (const { seq, at, event: e } of rows) {
     const key = String(seq);
-    if (e.kind !== 'access') items.push({ kind: 'own', key, at, text: ownText(e), ...('entry' in e ? { entry: e.entry } : {}) });
+    if (e.kind !== 'access') items.push({ kind: 'own', key, at, text: ownText(e), ...('entry' in e ? { entry: e.entry } : {}), ...(e.kind === 'system' ? { system: true as const } : {}) });
     else if (e.ask === undefined && e.reason === undefined && e.decision && e.decidedBy === 'person') {
       const { agent, project, entry, decision, unattended } = e;
       items.push({ kind: 'access', key, at, agent, project, entry, decision, unattended });
@@ -135,6 +137,11 @@ const EDITS: Record<VaultLogEditPart, string> = {
 
 export const inWords = (parts: readonly string[]): string => (parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}` : (parts[0] ?? ''));
 
+/** What oIDE keeps in the Vault for itself, in words. */
+export const SYSTEM_KINDS: Record<VaultSystemKind, { one: string; many: string }> = {
+  'model-keys': { one: 'Model key', many: 'the model keys' },
+};
+
 function ownText(e: Exclude<VaultLogEvent, AccessEvent>): string {
   switch (e.action) {
     case 'create':
@@ -163,6 +170,16 @@ function ownText(e: Exclude<VaultLogEvent, AccessEvent>): string {
       return 'Locked, because oIDE restarted';
     case 'host-keys-saved':
       return `oIDE saved the host key of ${e.host}`;
+    case 'moved':
+      return `You moved ${SYSTEM_KINDS[e.what].many} into the vault`;
+    case 'added':
+      return 'A key that oIDE uses was saved';
+    case 'replaced':
+      return 'A key that oIDE uses was replaced';
+    case 'removed':
+      return 'A key that oIDE uses was removed';
+    case 'used':
+      return e.agent ? `oIDE started ${e.agent.name} with it` : 'You tested the connection with it';
   }
 }
 

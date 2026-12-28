@@ -116,6 +116,20 @@ also shows what you did: unlocking, adding, showing, giving access. Filter it by
 
 Each time you open it, oIDE checks that no row was changed or is missing, and says so. The log cannot show that someone put back an older copy of all of it.
 
+## Move your model keys here
+
+oIDE keeps the API keys of [your own models](/guide/screens/settings) outside the vault, where it can read them by itself. On a server your agents can then read them too. Once you have
+such a key, the unlocked vault offers **Move your model keys here** and names the models. Nothing moves until you choose **Move**.
+
+After that:
+
+- **After a restart, agents on these models wait** until you unlock the vault. They take no slot meanwhile. Agents on your normal Claude Code sign-in start as before.
+- **New keys go into the vault too.** To save one in **Settings > Models**, unlock the vault first.
+- The keys are listed under **Used by oIDE**, each with its own log. Agents do not see them there and cannot ask for them. An agent that runs on such a model has the key while it runs.
+- **Old backups of oIDE's database may still hold the old copy.** To be safe, make a new key at the provider after the move, save it, and revoke the old one.
+
+If something goes wrong during the move, all keys stay where they were. **Remove…** deletes a key; its log stays. A key cannot be moved back out: remove it, or replace it with a new one.
+
 ## Unlock after a restart
 
 The vault locks whenever oIDE stops: when you quit, after an update, after a reboot. Open **Vault**, enter the passphrase and choose
@@ -129,6 +143,7 @@ The vault locks whenever oIDE stops: when you quit, after an update, after a reb
 
 For when you lost both the passphrase and the recovery code, or when oIDE shows a vault you did not make. On the locked screen, choose
 **Remove this vault…**, type `remove` and choose **Remove vault**. All entries, who has access and the log are deleted, and you can create a new vault.
+The keys of your models go too if you moved them into the vault: enter them again in **Settings › Models**.
 
 oIDE first saves a copy of its database in the folder `backups` of its data; the message names the file. The vault in that copy still opens with its own
 passphrase or recovery code, so delete the file if you do not want to keep it. The credentials themselves still work: revoke them where they came from.
