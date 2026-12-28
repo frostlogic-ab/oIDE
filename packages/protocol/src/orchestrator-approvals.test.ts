@@ -14,7 +14,7 @@ import {
   PromptAnswerInput,
   promptConfirmLabel,
   PROMPT_OUTCOME_LINES,
-  PromptAnswerOutcome, cardsConfirmLabel, CONFIRM_LABEL_MAX } from './orchestrator-approvals.js';
+  PromptAnswerOutcome, cardsConfirmLabel, cardsConfirmSpoken, CONFIRM_LABEL_MAX } from './orchestrator-approvals.js';
 
 describe('cancel words', () => {
   it('match "cancel", "stop", "wait" and "no" as words of their own, in any case and punctuation', () => {
@@ -267,5 +267,22 @@ describe('cardsConfirmLabel (cards_approve)', () => {
     const label = cardsConfirmLabel(titles, 20);
     expect(label.length).toBeLessThanOrEqual(CONFIRM_LABEL_MAX);
     for (const t of titles) expect(label).toContain(`"${t[0]}-`);
+  });
+});
+
+describe('cardsConfirmSpoken (cards_approve)', () => {
+  it('says one card by its whole title, however long', () => {
+    const title = `Encrypt ${'the vault '.repeat(19)}`.trim();
+    expect(cardsConfirmSpoken(['Fix  login\n'])).toBe('Approve "Fix login" for work');
+    expect(cardsConfirmSpoken([title])).toBe(`Approve "${title}" for work`);
+  });
+
+  it('says several cards by their count, with no title or piece of one', () => {
+    for (const n of [2, 20]) expect(cardsConfirmSpoken(Array.from({ length: n }, (_, i) => `Encrypt the vault ${i} ${'x'.repeat(180)}`))).toBe(`Approve ${n} cards for work`);
+  });
+
+  it('still says when triage sent cards back', () => {
+    expect(cardsConfirmSpoken(['A'], 1)).toBe('Approve "A" for work as it is, triage sent it back');
+    expect(cardsConfirmSpoken(['A', 'B', 'C'], 2)).toBe('Approve 3 cards for work, 2 sent back by triage');
   });
 });
