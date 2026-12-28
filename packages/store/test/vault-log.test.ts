@@ -118,6 +118,26 @@ describe('writing and reading the log', () => {
     expect(vault.log.list({ agentId: 'agt-1', limit: 2, before: page.next })).toMatchObject({ rows: [{ seq: 1 }] });
   });
 
+  it('knows the last use of each entry, also of one added later and after a lock', async () => {
+    const { vault, at } = await made();
+    const entry2 = { id: 'ent-2', name: 'Deploy key' };
+    expect([...vault.log.lastUses()]).toEqual([]);
+    at(100, access());
+    at(200, access({ entry: entry2 }));
+    // Asked, allowed and shown, but not used.
+    at(300, access({ entry: { id: 'ent-3', name: 'Never used' }, result: undefined }));
+    at(400, { kind: 'person', action: 'show', entry: entry2 });
+    const first = { id: 'agt-1', name: 'Fix the webhook' };
+    expect([...vault.log.lastUses()]).toEqual([['ent-1', { at: 100, agent: first }], ['ent-2', { at: 200, agent: first }]]);
+    at(500, access({ agent: { id: 'agt-2', name: 'Deploy' }, result: { ok: false, code: 401 } }));
+    const now = [['ent-1', { at: 500, agent: { id: 'agt-2', name: 'Deploy' } }], ['ent-2', { at: 200, agent: first }]];
+    expect([...vault.log.lastUses()]).toEqual(now);
+    vault.lock();
+    expect(errorOf(() => vault.log.lastUses()).code).toBe('locked');
+    await vault.unlock(PASS);
+    expect([...vault.log.lastUses()]).toEqual(now);
+  });
+
   it('keeps the rows of a removed entry, with the name it had at the time', async () => {
     const { vault, at } = await made();
     const { id, name } = vault.addEntry({ kind: 'token', name: 'Old name', secret: { value: 'v' } });

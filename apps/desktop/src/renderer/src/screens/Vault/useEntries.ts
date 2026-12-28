@@ -1,0 +1,67 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { VaultAccessInfo, VaultEntrySummary, VaultLastUse } from '@oide/protocol';
+import { ipcErrorCode, ipcErrorMessage, oide } from '../../lib/bridge';
+import { onWebResumed } from '../../lib/web/bridge';
+
+export interface VaultEntries {
+  /** By name, without their values. Null until main has answered. */
+  entries: VaultEntrySummary[] | null;
+  /** How many cannot be read. */
+  damaged: number;
+  access: VaultAccessInfo[];
+  uses: ReadonlyMap<string, VaultLastUse>;
+  error?: string;
+  reload(): void;
+  /** Shows an entry that was just added at once: the list from main may come later. */
+  put(entry: VaultEntrySummary): void;
+}
+
+type Loaded = Pick<VaultEntries, 'entries' | 'damaged' | 'access' | 'uses' | 'error'>;
+const NOTHING: Loaded = { entries: null, damaged: 0, access: [], uses: new Map() };
+
+/**
+ * The entries, who has access to them and when they were last used, read again after each change. They are in no store: the
+ * names are secret while the Vault is locked, and they go with the unlocked screen.
+ */
+export function useEntries(): VaultEntries {
+  const [loaded, setLoaded] = useState(NOTHING);
+  /** Only the newest answer counts. */
+  const asked = useRef(0);
+
+  const reload = useCallback(() => {
+    const mine = ++asked.current;
+    Promise.all([oide.invoke('vault.listEntries', undefined), oide.invoke('vault.listAccess', undefined), oide.invoke('vault.listUses', undefined)]).then(
+      ([{ entries, damaged }, { access }, uses]) => {
+        if (mine === asked.current) setLoaded({ entries, damaged: damaged.length, access, uses: new Map(uses.map((u) => [u.entry, u])) });
+      },
+      (err: unknown) => {
+        // Locked meanwhile: the screen changes on its own.
+        if (mine === asked.current && ipcErrorCode(err) !== 'locked') setLoaded((l) => ({ ...l, error: ipcErrorMessage(err) }));
+      },
+    );
+  }, []);
+
+  useEffect(() => {
+    reload();
+    const offs = [oide.on('vault.entryChanged', reload), oide.on('vault.accessChanged', reload), onWebResumed(reload)];
+    return () => offs.forEach((off) => off());
+  }, [reload]);
+
+  const put = useCallback((entry: VaultEntrySummary) => {
+    setLoaded((l) => ({ ...l, entries: [...(l.entries ?? []).filter((e) => e.id !== entry.id), entry].sort((a, b) => a.name.localeCompare(b.name) || a.createdAt - b.createdAt) }));
+  }, []);
+
+  return { ...loaded, reload, put };
+}
+
+/** "oide and 1 agent", "2 projects" or "No access given". */
+export function accessText(access: readonly VaultAccessInfo[]): string {
+  const holders = new Map(access.map(({ holder }) => [`${holder.kind} ${holder.id}`, holder]));
+  const projects = [...holders.values()].filter((h) => h.kind === 'project');
+  const agents = holders.size - projects.length;
+  const parts = [
+    projects.length > 1 ? `${projects.length} projects` : projects[0]?.name,
+    agents ? `${agents} ${agents === 1 ? 'agent' : 'agents'}` : undefined,
+  ].filter(Boolean);
+  return parts.join(' and ') || 'No access given';
+}

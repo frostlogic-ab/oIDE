@@ -1,16 +1,17 @@
-import type {
-  VaultAddEntryInput,
-  VaultEditEntryInput,
-  VaultEntryKind,
-  VaultEntryList,
-  VaultEntrySummary,
-  VaultLogEditPart,
-  VaultLogEntryRef,
-  VaultLogEvent,
-  VaultMakeSshKeyInput,
-  VaultReplaceValueInput,
-  VaultRevealInput,
-  VaultValue,
+import {
+  holdsClaudeSignIn,
+  type VaultAddEntryInput,
+  type VaultEditEntryInput,
+  type VaultEntryKind,
+  type VaultEntryList,
+  type VaultEntrySummary,
+  type VaultLogEditPart,
+  type VaultLogEntryRef,
+  type VaultLogEvent,
+  type VaultMakeSshKeyInput,
+  type VaultReplaceValueInput,
+  type VaultRevealInput,
+  type VaultValue,
 } from '@oide/protocol';
 import { VaultError, vaultEntrySummary, type VaultEntry, type VaultEntryInput, type VaultStore } from '@oide/store';
 import { IpcError, type InvokeMeta } from '../../ipc/router.js';
@@ -206,18 +207,9 @@ function toValue(entry: VaultEntry): VaultValue {
   }
 }
 
-/** The tokens of a Claude sign-in (access, refresh, web session). An API key has `api` or `admin` in that place. */
-const CLAUDE_TOKEN = /sk-ant-(?:oat|ort|sid)\d/i;
-/** The sign-in as JSON, by its fields, also when its tokens look different one day: a token, and what only Claude's has. */
-const TOKEN_FIELD = /\b(?:access|refresh)Token\\?["']?:/;
-const CLAUDE_FIELD = /\buser:inference\b|\b(?:subscriptionType|rateLimitTier)\\?["']?:/;
-
-/** Hard rule 3 (CLAUDE.md): oIDE never stores a Claude sign-in, in no field, also when a paste broke its lines. */
+/** Hard rule 3 (CLAUDE.md): oIDE never stores a Claude sign-in, in no field. */
 function refuseClaudeSignIn(...texts: string[]): void {
-  for (const text of texts) {
-    const bare = text.replace(/[\s\p{Cf}]/gu, '');
-    if (CLAUDE_TOKEN.test(bare) || (TOKEN_FIELD.test(bare) && CLAUDE_FIELD.test(bare))) {
-      throw new IpcError('This is a Claude sign-in, which oIDE never stores: sign in with the Claude Code CLI itself. An API key from the Anthropic Console can go in.', 'claude_sign_in');
-    }
+  if (texts.some(holdsClaudeSignIn)) {
+    throw new IpcError('This is a Claude sign-in, which oIDE never stores: sign in with the Claude Code CLI itself. An API key from the Anthropic Console can go in.', 'claude_sign_in');
   }
 }

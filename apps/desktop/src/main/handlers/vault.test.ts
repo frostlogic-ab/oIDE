@@ -101,6 +101,7 @@ const INPUTS: Record<string, unknown> = {
   'vault.listAccess': undefined,
   'vault.giveAccess': { how: 'session', entry: 'x', agent: 'x' },
   'vault.revokeAccess': { id: 'x' },
+  'vault.listUses': undefined,
 };
 
 it('every vault.* command has an input here', () => {
