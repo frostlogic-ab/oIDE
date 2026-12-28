@@ -17,8 +17,8 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import type { AgentSummary, Scope } from '@oide/protocol';
-import { Button, EmptyState, FilterChip, Icon, Menu, SegmentedControl, TextField, cn } from '@oide/ui';
-import { lineOrder } from '../../lib/line';
+import { Button, EmptyState, FilterChip, Icon, Menu, SegmentedControl, TextField, cn, isTouch } from '@oide/ui';
+import { lineOrder, lineStepOf } from '../../lib/line';
 import { trackWallSearch } from '../../lib/telemetry';
 import { MAIN_MIN_CLASS } from '../../lib/panels';
 import { usePhone } from '../../lib/phone';
@@ -127,6 +127,28 @@ export default function WallScreen() {
 
   useEffect(() => {
     if (firstHighlighted) requestAnimationFrame(() => focusTile(firstHighlighted));
+  }, [firstHighlighted]);
+
+  // A new agent soon leaves Queued, and its row is then a new one further down the page. By touch the page goes there too,
+  // until the person touches it.
+  useEffect(() => {
+    if (!firstHighlighted || !isTouch()) return;
+    const stepIn = (s: ReturnType<typeof useAgents.getState>) => {
+      const a = s.byId[firstHighlighted];
+      return a && lineStepOf(a);
+    };
+    let step = stepIn(useAgents.getState());
+    const stop = useAgents.subscribe((s) => {
+      const next = stepIn(s);
+      if (next === step) return;
+      step = next;
+      requestAnimationFrame(() => focusTile(firstHighlighted));
+    });
+    window.addEventListener('pointerdown', stop, { capture: true, once: true });
+    return () => {
+      stop();
+      window.removeEventListener('pointerdown', stop, { capture: true });
+    };
   }, [firstHighlighted]);
 
   // The "Archived (N)" count for this scope.

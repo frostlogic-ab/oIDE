@@ -498,6 +498,7 @@ known is not shown: a read that fails takes only its own numbers away.
 - `useNow()` is one shared 30 s clock for every "Running · 14m".
 - UI-only state (filter, focused tile, highlighted tiles, compact target) lives in `wallState.ts`
   (`useWall`). Spawn calls `highlightTiles(ids)`: the new tiles get an accent ring for 6 s and focus.
+  By touch the page also follows the first one when it moves to another step in those 6 s ([the Line on a phone](#the-line-on-a-phone)).
 - Actions (`actions.ts`) toast errors; permission answers always quote the pending `requestId`.
 
 ## Empty states
@@ -584,6 +585,9 @@ true by touch, where nothing hovers, and in a window under 480px. With a mouse f
   each with its mark and full words. The row scrolls sideways and fades out at the right edge, so it shows that it goes on.
 - **Answer cards** are 84% of the row wide under 480px, so the edge of the next one shows; a card alone has the whole row.
 - **An alarm's** button stands under its text (`phone:flex-wrap` in `LineAlarms.tsx`).
+- **A new agent stays in view** by touch. Spawn scrolls to its row in Queued; a moment later it starts and has a new row at the end of
+  Working, often below the window, so the page scrolls to that one too (`Wall/index.tsx`). It stops when the person touches the page, or
+  after the 6 s of the highlight. One that waits in the queue is shown there. With several attempts it is the first one.
 - **A tablet with the wide line** (a box from 705px) has narrow columns: its rows are 44px high with the title in two lines, without
   status text and "…"; the menu opens by a long press, and the river is 84px high to leave the columns room for the chips' row.
 
