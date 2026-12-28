@@ -39,6 +39,7 @@ import {
   TELEMETRY_SCREENS,
   type AgentProvider,
   type ArtifactKind,
+  type AutopilotHoldReason,
   type ContextMenuSurface,
   type DesignCheckRule,
   type LineNode,
@@ -373,6 +374,12 @@ export function trackAutopilotRunOpened(outcome: 'merged' | 'discarded' | 'archi
 export function trackReadinessAction(station: 'project' | 'board' | 'cards' | 'checks' | 'gate' | 'human-paths' | 'landing' | 'merge' | 'main-ci' | 'accounts' | 'limits'): void {
   if (!usageOn()) return;
   send({ type: 'event', name: 'autopilot_readiness_action', props: { station } });
+}
+
+/** The action beside a board's Autopilot line was used: which hold it answers only. */
+export function trackHoldAction(reason: AutopilotHoldReason): void {
+  if (!usageOn()) return;
+  send({ type: 'event', name: 'autopilot_hold_action', props: { reason } });
 }
 
 /** A setting changed from the Autopilot screen's inspector: the part and the setting's name, never its value. */
