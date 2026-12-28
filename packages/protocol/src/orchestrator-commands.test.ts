@@ -156,7 +156,7 @@ describe('ORCHESTRATOR_LEFT_OUT', () => {
   it('leaves out every vault.* command: a new one must be added to ORCHESTRATOR_LEFT_OUT', () => {
     const vault = names.filter((n) => n.startsWith('vault.'));
     expect(vault).toEqual(expect.arrayContaining(['vault.status', 'vault.create', 'vault.unlock', 'vault.lock', 'vault.recover', 'vault.replaceRecoveryCode', 'vault.confirmTab']));
-    expect(vault).toEqual(expect.arrayContaining(['listEntries', 'readEntry', 'addEntry', 'makeSshKey', 'editEntry', 'replaceValue', 'removeEntry', 'reveal'].map((c) => `vault.${c}`)));
+    expect(vault).toEqual(expect.arrayContaining(['listEntries', 'readEntry', 'addEntry', 'makeSshKey', 'editEntry', 'replaceValue', 'removeEntry', 'reveal', 'listRequests', 'answerRequest', 'listAccess', 'giveAccess', 'revokeAccess'].map((c) => `vault.${c}`)));
     expect(vault.filter((n) => !Object.hasOwn(ORCHESTRATOR_LEFT_OUT, n)), 'Add these to ORCHESTRATOR_LEFT_OUT').toEqual([]);
     // In drive mode too, where some left-out commands run.
     for (const n of vault) expect(orchestratorLeftOut(n, {}, true), n).toMatch(/person's alone/);

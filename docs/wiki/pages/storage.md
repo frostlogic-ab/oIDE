@@ -45,7 +45,7 @@ and the Security and Settings screen pages once written.
 | `custom_servers` | `CustomServer` JSON saved to "My settings" | `CustomServersRepo` (same API) |
 | `secrets` | key, ciphertext BLOB | `SqliteSecretStore` |
 | `push_devices` | browsers that get notifications from the web server (migration 21, [web mode › Notifications](web-mode.md#notifications)): name, the address at the browser's push service (unique), the device's public key and secret for encryption, turned on, last success. The address and keys never leave main | `PushDevicesRepo` (`store.pushDevices`): `list`, `get`, `byEndpoint`, `put`, `succeeded`, `remove`, `clear` |
-| `vault_header`, `vault_entries`, `vault_grants`, `vault_log` | the Vault (migration 20, [vault](vault.md)): one readable header row (JSON: key parameters, salts, the wrapped vault key); every other row is a random id or a sequence number and one encrypted BLOB. Row 0 of `vault_log` keeps the number and hash of its newest row. Nothing uses `vault_grants` yet | `VaultStore` (`store.vault`) |
+| `vault_header`, `vault_entries`, `vault_grants`, `vault_log` | the Vault (migration 20, [vault](vault.md)): one readable header row (JSON: key parameters, salts, the wrapped vault key); every other row is a random id or a sequence number and one encrypted BLOB. Row 0 of `vault_log` keeps the number and hash of its newest row. `vault_grants` holds access given for always | `VaultStore` (`store.vault`) |
 
 ### Events
 
