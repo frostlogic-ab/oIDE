@@ -675,13 +675,24 @@ test('Artifacts: the grid, its menus and dialogs', async () => {
   await button('Actions for the folder Clients').tap();
   await look('artifacts-folder-menu');
   await tapBeside(menu());
-  await button('New folder').tap();
+  const more = async (item: string) => {
+    await button('More actions', main()).tap();
+    if (item) await menuItem(item).tap();
+    await settle(400);
+  };
+  await more('');
+  await look('artifacts-more');
+  await tapBeside(menu());
+  await button('Filter', main()).tap();
+  await look('artifacts-filter');
+  await button('Filter', main()).tap();
+  await more('New folder');
   await look('artifacts-new-folder', { sizes: WITH_KEYBOARD });
   await tapBeside(page.getByRole('textbox', { name: 'Folder name' }));
-  await button('Research…').tap();
+  await more('Research…');
   await look('artifacts-research', { sizes: WITH_KEYBOARD });
   await button('Cancel', dialog()).tap();
-  await button('Select').tap();
+  await more('Select');
   await page.getByRole('tabpanel', { name: 'Artifacts' }).getByText(DESIGN).first().tap();
   await look('artifacts-select');
   await ask(button(/^Delete/, main()).last(), 'artifacts-delete-selected');

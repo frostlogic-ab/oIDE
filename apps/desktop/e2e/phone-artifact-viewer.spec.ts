@@ -97,6 +97,27 @@ async function atBothSizes(title: string, name: string, content: Locator): Promi
   }
 }
 
+/** The rows of controls over `content`, from the top of the open artifact: the names of what stands in each. */
+async function rowsOver(title: string, content: Locator): Promise<string[][]> {
+  const top = (await content.boundingBox())!.y;
+  return view(title).evaluate((el, edge) => {
+    const rows: Array<{ bottom: number; names: string[] }> = [];
+    const seen = [...el.querySelectorAll('h2, button, select, input, a')]
+      .filter((c) => c.checkVisibility({ visibilityProperty: true, opacityProperty: true }))
+      .map((c) => ({ r: c.getBoundingClientRect(), name: c.getAttribute('aria-label') ?? c.textContent ?? '' }))
+      .filter(({ r }) => r.width > 1 && r.height > 1 && r.bottom <= edge + 1)
+      .sort((a, b) => a.r.top - b.r.top);
+    for (const { r, name } of seen) {
+      const last = rows.at(-1);
+      if (last && r.top < last.bottom - 1) {
+        last.names.push(name);
+        last.bottom = Math.max(last.bottom, r.bottom);
+      } else rows.push({ bottom: r.bottom, names: [name] });
+    }
+    return rows.map((row) => row.names);
+  }, top);
+}
+
 /** Lies wholly inside the window, and nothing lies on its middle. */
 async function expectTappable(control: Locator): Promise<void> {
   await expect(control).toBeInViewport({ ratio: 0.99 });
@@ -156,6 +177,18 @@ test('a doc opens at the full width; its outline is a sheet, and tables and code
   await expect(agentPanel()).toBeHidden();
   await expect(save()).toHaveCount(0);
   await atBothSizes('Release notes', 'doc', preview);
+  // At most three rows over the text: the title, the switches, the tools. With all of the views in the second.
+  const rows = await rowsOver('Release notes', preview);
+  expect(rows.length, JSON.stringify(rows)).toBeLessThanOrEqual(3);
+  expect(rows[1]).toEqual(['Doc', 'Agent', 'Preview', 'Code', 'History', 'Compare']);
+  const header = (await page.getByTestId('artifact-header').boundingBox())!;
+  expect((await preview.boundingBox())!.y - header.y, 'height of the rows').toBeLessThanOrEqual(170);
+  for (const name of ['Preview', 'Code', 'History', 'Compare']) await expectFingerSize(mode(name));
+  // A low window keeps a third of its height for the text.
+  await page.setViewportSize(KEYBOARD);
+  await expect.poll(async () => (await preview.boundingBox())!.height).toBeGreaterThanOrEqual(KEYBOARD.height / 3);
+  await phoneShot(page, AREA, 'doc');
+  await page.setViewportSize(PHONE);
   expect(await preview.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
   for (const wide of ['.oide-md-table-scroll', 'pre']) expect(await preview.locator(wide).evaluate((el) => el.scrollWidth - el.clientWidth), wide).toBeGreaterThan(0);
 
