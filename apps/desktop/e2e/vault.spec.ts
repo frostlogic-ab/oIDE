@@ -444,10 +444,10 @@ test('a project gets access in advance: its agent uses the entry without asking;
   await page().keyboard.press('Enter');
   await expect(entry.getByText('Nobody has access')).toBeFocused();
   await expect(page().getByText(`All agents in oide can no longer use ${NPM}. 1 use under way was stopped.`)).toBeVisible();
+  await expectSaid(page(), watcher, 'the user took the access back');
   await settleToasts(page(), 'can no longer use');
   await shot('33-revoked');
   await expect(row(NPM)).toContainText('No access given');
-  await expectSaid(page(), watcher, 'the user took the access back');
 
   await expectAsksAndDeny(page(), await runWithToken(page(), projectId, 'Publish version 1.14.3', 'publish'));
 });
@@ -465,7 +465,7 @@ test('shows an agent and a project that have access, and gives one agent access 
   await page().keyboard.press('Enter');
   await expect(panel(NPM).getByRole('radio', { name: /^A project/ })).toBeFocused();
   await page().keyboard.press('ArrowLeft');
-  await expect(panel(NPM).getByRole('radio', { name: 'This session' })).toBeChecked();
+  await expect(panel(NPM).getByRole('radio', { name: 'This session', exact: true })).toBeChecked();
   await expect(panel(NPM).getByLabel('Passphrase')).toHaveCount(0);
   await settleToasts(page());
   await shot('35-give-one-agent-access');

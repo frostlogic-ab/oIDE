@@ -86,7 +86,10 @@ export async function expectAsksAndDeny(page: Page, agentId: string): Promise<vo
 export async function settleToasts(page: Page, keep?: string): Promise<void> {
   const all = page.getByRole('button', { name: /^Dismiss: / });
   const others = keep === undefined ? all : all.and(page.locator(`:not([aria-label*=${JSON.stringify(keep)}])`));
-  for (let i = 0; i < 10 && (await others.count()); i++) await others.first().click();
-  await expect(others).toHaveCount(0);
+  // Another can still come in, such as that an agent's turn ended.
+  await expect(async () => {
+    if (await others.count()) await others.first().click({ timeout: 1000 });
+    await expect(others).toHaveCount(0, { timeout: 500 });
+  }).toPass({ timeout: 15_000 });
   await page.getByTestId('toasts').evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)));
 }
