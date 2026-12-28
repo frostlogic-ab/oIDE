@@ -256,3 +256,17 @@ describe('the line that says a message turned the orchestrator on', () => {
     expect(line()).toBeNull();
   });
 });
+
+describe('voice setup on a touch device', () => {
+  it('ready says to tap the microphone, and names no key', () => {
+    render(<VoiceSetupLine status={missing({ offer: false, ready: true })} on offer={false} touch shortcut="Ctrl Space" onSetUp={() => {}} onNotNow={() => {}} onCancel={() => {}} onDismiss={() => {}} />);
+    const text = screen.getByRole('status', { name: 'Voice setup' }).textContent!;
+    expect(text).toContain('Voice is ready. Tap the microphone to talk.');
+    expect(text).not.toMatch(/Hold|Ctrl/);
+  });
+
+  it('the offer lets its buttons go under the text on a phone', () => {
+    render(<VoiceSetupLine status={missing()} on offer touch shortcut="Ctrl Space" onSetUp={() => {}} onNotNow={() => {}} onCancel={() => {}} onDismiss={() => {}} />);
+    expect(screen.getByRole('group', { name: 'Set up voice' }).className).toContain('phone:flex-wrap');
+  });
+});

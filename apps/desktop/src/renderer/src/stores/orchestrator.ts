@@ -7,6 +7,7 @@
  * only ways to it.
  */
 import { create } from 'zustand';
+import { PHONE_QUERY, isPhone } from '@oide/ui';
 import type { AgentSummary, OrchestratorDriveState, OrchestratorEvent, OrchestratorPlans, OrchestratorPresentation, OrchestratorStatus } from '@oide/protocol';
 import { pulseHighlight } from '../lib/drive';
 import { ipcErrorMessage, oide } from '../lib/bridge';
@@ -19,7 +20,7 @@ import { toast } from './ui';
 /** What the button shows, from the most to the least urgent (see `orchestratorLook`). */
 export type OrchestratorLook = 'off' | 'idle' | 'listening' | 'thinking' | 'speaking' | 'driving' | 'paused' | 'confirm' | 'error';
 
-/** Closed, open under the button, or pinned as a right sidebar over every screen. */
+/** Closed, open under the button (on a phone a sheet over the screen), or pinned as a right sidebar over every screen (never on a phone). */
 export type OrchestratorPanelMode = 'closed' | 'open' | 'pinned';
 
 /** States in which a turn is under way: Stop interrupts it. */
@@ -118,7 +119,7 @@ interface OrchestratorState {
 
 export const useOrchestrator = create<OrchestratorState>()((set, get) => ({
   status: null,
-  panel: readPinned() ? 'pinned' : 'closed',
+  panel: readPinned() && !isPhone() ? 'pinned' : 'closed',
   voice: null,
   level: 0,
   confirms: [],
@@ -167,6 +168,9 @@ export const useOrchestrator = create<OrchestratorState>()((set, get) => ({
         set({ plans: e.plans });
         return;
       case 'drive':
+        // On a phone the panel covers what is about to be shown. Not while a next message is being written in it (one that is
+        // still on its way to main is not: the drive can start before the send is answered).
+        if (e.state === 'driving' && get().drive !== 'driving' && isPhone() && (get().sendingDraft || !get().draft.trim())) set({ panel: 'closed' });
         set({ drive: e.state, ...(e.state === 'driving' ? { drove: true } : {}) });
         return;
       case 'turned-on':
@@ -334,6 +338,22 @@ export function orchestratorAgentId(status: OrchestratorStatus | null, byId: Rec
   return newest?.id;
 }
 
+/**
+ * No sidebar on a phone: a window that gets that narrow closes the pinned panel, and shows it again once it is wide. The
+ * pin itself stays saved.
+ */
+function followWidth(): () => void {
+  if (typeof globalThis.matchMedia !== 'function') return () => undefined;
+  const narrow = globalThis.matchMedia(PHONE_QUERY);
+  const follow = () => {
+    if (!narrow.matches) {
+      if (readPinned()) useOrchestrator.setState({ panel: 'pinned' });
+    } else if (useOrchestrator.getState().panel === 'pinned') useOrchestrator.setState({ panel: 'closed' });
+  };
+  narrow.addEventListener('change', follow);
+  return () => narrow.removeEventListener('change', follow);
+}
+
 /** How long after its last second a countdown whose end was missed is taken away. */
 const MISSED_END_GRACE_MS = 1_000;
 
@@ -370,6 +390,7 @@ export function connectOrchestrator(): () => void {
       }
     }),
     () => timers.forEach(clearTimeout),
+    followWidth(),
   ];
   void useOrchestrator.getState().refresh();
   void useOrchestrator.getState().loadPlans();

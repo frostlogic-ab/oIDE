@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { Button } from '@oide/ui';
 import { formatModelSize } from '@oide/protocol';
 import { oide } from '../../lib/bridge';
+import { useTouch } from '../../lib/phone';
 import { connectVoiceOut, sharedBrowserAudioOut, useVoiceOut, voiceOut, webAudioOut, type VoiceOutView } from '../../lib/voice/voiceOut';
 import { isWebMode, onWebConnectionChange } from '../../lib/web/bridge';
 import { useRealtimeVoice } from '../../lib/voice/realtimeVoice';
@@ -17,7 +18,7 @@ import { useVoiceSetup } from '../../lib/voice/voiceSetup';
 
 function SpeakerIcon({ className = '' }: { className?: string }) {
   return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className={className}>
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className={`shrink-0 ${className}`}>
       <path d="M4 9v6h4l5 4V5L8 9H4z" />
       <path d="M16.5 8.5a5 5 0 0 1 0 7" />
       <path d="M19 6a8.5 8.5 0 0 1 0 12" />
@@ -28,6 +29,9 @@ function SpeakerIcon({ className = '' }: { className?: string }) {
 const SHELL = 'fixed left-1/2 -translate-x-1/2 z-50 flex items-center gap-3 max-w-[min(640px,calc(100vw-32px))] rounded-[10px] border bg-card px-3 py-1.5 shadow-lg text-[13px] text-ink phone:relative phone:left-0 phone:bottom-0 phone:translate-x-0 phone:shrink-0 phone:pointer-events-auto';
 /** Above voice in's pill, which sits at 38px: an offer can show while the person talks. On a phone BottomLines.tsx stacks them. */
 const OFFER = `${SHELL} bottom-[84px]`;
+/** Lines beside two buttons: on a phone the buttons go under them. */
+const LONG = 'min-w-0 phone:grow phone:basis-[calc(100%-26px)]';
+const BUTTONS = 'flex shrink-0 items-center gap-1.5 phone:ml-auto';
 
 export interface VoiceOutPillProps {
   view: VoiceOutView;
@@ -40,18 +44,20 @@ export interface VoiceOutPillProps {
   onDismissBlocked(): void;
   /** Web mode: the voice runs on the server, and the browser may block its sound. */
   web?: boolean;
+  /** A touch device: no line names a key. */
+  touch?: boolean;
   /** Voice setup runs: its own line (panel, Settings) shows the progress, so this pill does not repeat it. */
   setup?: boolean;
 }
 
-export function VoiceOutPill({ view, onStop, onDownload, onCancelDownload, onDismiss, onDismissError, onShowReply, onDismissBlocked, web = false, setup = false }: VoiceOutPillProps) {
+export function VoiceOutPill({ view, onStop, onDownload, onCancelDownload, onDismiss, onDismissError, onShowReply, onDismissBlocked, web = false, touch = false, setup = false }: VoiceOutPillProps) {
   const { model } = view;
   if (model?.download && !setup) {
     const pct = model.download.total ? Math.floor((model.download.received / model.download.total) * 100) : 0;
     return (
       <div role="status" aria-label="Voice model download" data-orchestrator-ui="" className={`${OFFER} border-line-2`}>
         <SpeakerIcon className="text-ink-3" />
-        <span className="min-w-0 truncate">
+        <span className="min-w-0 truncate phone:whitespace-normal">
           Downloading the {model.label} ({formatModelSize(model.bytes)}): {pct}%
         </span>
         <div className="h-1 w-24 shrink-0 overflow-hidden rounded-full bg-line-3" aria-hidden="true">
@@ -65,14 +71,14 @@ export function VoiceOutPill({ view, onStop, onDownload, onCancelDownload, onDis
   }
   if (view.needsModel && model && !model.installed) {
     return (
-      <div role="dialog" aria-label="Download the voice model" data-orchestrator-ui="" className={`${OFFER} border-line-2`}>
+      <div role="dialog" aria-label="Download the voice model" data-orchestrator-ui="" className={`${OFFER} phone:flex-wrap border-line-2`}>
         <SpeakerIcon className="text-ink-3" />
-        <span className="min-w-0">
+        <span className={LONG}>
           To speak its replies, the orchestrator needs the {model.label} ({formatModelSize(model.bytes)}, downloaded once from Hugging Face).{' '}
           {web ? 'It is stored and runs on the server, which sends the audio to your browser.' : 'It speaks on this computer; nothing is sent.'}
           {model.error ? <span className="block text-bad">{model.error}</span> : null}
         </span>
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className={BUTTONS}>
           <Button variant="secondary" onClick={onDismiss}>
             Not now
           </Button>
@@ -87,7 +93,7 @@ export function VoiceOutPill({ view, onStop, onDownload, onCancelDownload, onDis
     return (
       <div role="alert" data-orchestrator-ui="" className={`${OFFER} border-bad-line`}>
         <SpeakerIcon className="text-bad" />
-        <span className="min-w-0 truncate" title={view.error}>
+        <span className="min-w-0 truncate phone:whitespace-normal" title={view.error}>
           {view.error}
         </span>
         <Button variant="secondary" onClick={onDismissError}>
@@ -98,10 +104,10 @@ export function VoiceOutPill({ view, onStop, onDownload, onCancelDownload, onDis
   }
   if (view.blocked) {
     return (
-      <div role="alert" aria-label="Sound is blocked" data-orchestrator-ui="" className={`${OFFER} border-warn-line`}>
-        <SpeakerIcon className="shrink-0 text-warn" />
-        <span className="min-w-0">Your browser blocked the orchestrator&rsquo;s voice. Click or press a key on this page to turn sound on for its next reply.</span>
-        <div className="flex shrink-0 items-center gap-1.5">
+      <div role="alert" aria-label="Sound is blocked" data-orchestrator-ui="" className={`${OFFER} phone:flex-wrap border-warn-line`}>
+        <SpeakerIcon className="text-warn" />
+        <span className={LONG}>Your browser blocked the orchestrator&rsquo;s voice. {touch ? 'Tap this page' : 'Click or press a key on this page'} to turn sound on for its next reply.</span>
+        <div className={BUTTONS}>
           <Button variant="secondary" onClick={onDismissBlocked}>
             Dismiss
           </Button>
@@ -117,7 +123,7 @@ export function VoiceOutPill({ view, onStop, onDownload, onCancelDownload, onDis
       <div role="status" aria-label="The orchestrator is speaking" data-orchestrator-ui="" className={`${SHELL} bottom-[38px] border-accent py-1`}>
         <SpeakerIcon className="text-accent motion-safe:animate-pulse" />
         <span className="text-ink-2">Speaking</span>
-        <span className="shrink-0 text-[11.5px] text-ink-4">Esc twice stops</span>
+        {!touch && <span className="shrink-0 text-[11.5px] text-ink-4">Esc twice stops</span>}
         <Button variant="secondary" onClick={onStop}>
           Stop
         </Button>
@@ -131,6 +137,7 @@ export function VoiceOutPill({ view, onStop, onDownload, onCancelDownload, onDis
 export function VoiceOutHost() {
   const view = useVoiceOut();
   const setup = useVoiceSetup((s) => !!s.status?.download);
+  const touch = useTouch();
 
   useEffect(() => {
     const browser = isWebMode() ? sharedBrowserAudioOut() : undefined;
@@ -168,6 +175,7 @@ export function VoiceOutHost() {
       view={view}
       setup={setup}
       web={isWebMode()}
+      touch={touch}
       onStop={() => {
         voiceOut?.silence();
         void oide.invoke('voiceOut.stop', undefined).catch(() => undefined);

@@ -400,7 +400,7 @@ export default function WallScreen() {
       {!line && <ArtifactsAside />}
       <CompactDialog />
       <WholeRequestDialog />
-      <OnceTip id="wall.keyboard" anchorRef={viewRef} when={!archived && counts.all >= 2} placement="bottom" width={300} title="Triage from the keyboard">
+      <OnceTip id="wall.keyboard" byTouch={null} anchorRef={viewRef} when={!archived && counts.all >= 2} placement="bottom" width={300} title="Triage from the keyboard">
         {keys.next} / {keys.prev} move between agents, {keys.needs} jumps to the next one that needs you, {keys.allow} / {keys.deny}{' '}
         allow or deny its request, Enter opens it. Press {keys.help} for every shortcut.
       </OnceTip>

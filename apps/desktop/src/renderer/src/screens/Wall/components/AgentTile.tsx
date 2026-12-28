@@ -179,7 +179,7 @@ function TileView({ agent, projectName, focused, highlighted }: TileViewProps) {
             />
           </span>
           {/* Only once it matters: the agent's context is filling up. */}
-          <OnceTip id="wall.context" anchorRef={ringRef} when={used >= warnAt} placement="bottom" title="Its memory is filling up">
+          <OnceTip id="wall.context" byTouch="This ring shows how full the agent's context window is. Near the top, earlier details start to get lost. Tap it to /compact now: the CLI summarizes the session so far and frees room." anchorRef={ringRef} when={used >= warnAt} placement="bottom" title="Its memory is filling up">
             This ring shows how full the agent's context window is. Near the top, earlier details start to get lost. Click
             it to /compact now: the CLI summarizes the session so far and frees room.
           </OnceTip>
@@ -331,7 +331,7 @@ function GateTips({ agent, anchorRef }: { agent: AgentSummary; anchorRef: RefObj
       <OnceTip id="wall.verified" anchorRef={anchorRef} when={state === 'verified'} placement="bottom" title={GATE_TIPS.verified.title}>
         {GATE_TIPS.verified.body}
       </OnceTip>
-      <OnceTip id="wall.gate-failed" anchorRef={anchorRef} when={isGateFailed(agent) && state === 'failed'} placement="bottom" title={GATE_TIPS.failed.title}>
+      <OnceTip id="wall.gate-failed" byTouch={GATE_TIPS.failed.body} anchorRef={anchorRef} when={isGateFailed(agent) && state === 'failed'} placement="bottom" title={GATE_TIPS.failed.title}>
         {GATE_TIPS.failed.body} Press {needsKey} to jump to the next one.
       </OnceTip>
       <OnceTip id="wall.needs-person" anchorRef={anchorRef} when={state === 'needs-person'} placement="bottom" title={GATE_TIPS['needs-person'].title}>
@@ -387,7 +387,7 @@ function SubagentChips({ agent, now, menu }: { agent: AgentSummary; now: number;
           })}
         </div>
       </div>
-      <OnceTip id="wall.subagents" anchorRef={chipsRef} placement="bottom" title="Its helpers">
+      <OnceTip id="wall.subagents" byTouch="The agent handed parts of its work to subagents. Each chip is one; its letter is the model it runs (O Opus, S Sonnet, H Haiku) and its dot shows how it is doing. Tap one to follow it in its own view; press and hold it to stop it." anchorRef={chipsRef} placement="bottom" title="Its helpers">
         The agent handed parts of its work to subagents. Each chip is one; its letter is the model it runs (O Opus, S
         Sonnet, H Haiku) and its dot shows how it is doing. Click one to follow it in its own view; right-click it to stop it.
       </OnceTip>

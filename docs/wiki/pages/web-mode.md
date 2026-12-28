@@ -170,6 +170,21 @@ the server turns it into text. How it works, and what happens on a bad connectio
   tab the person asked in, and only input there takes the window from it; closing that tab ends the drive. Anyone who passes the
   proxy can use it, including its Bypass all permissions.
 
+## Dialogs on a phone
+
+`components/WebDialogs.tsx` under 700px ([phone](phone.md)) and by touch. In a wide window with a mouse nothing differs.
+
+- **The folder and file picker** is the only way to open a project from a phone. It fills the visible window, so the rows and
+  Select this folder stay where they are from folder to folder, with the keyboard open too; only the list scrolls. Rows are 44px
+  and long names wrap. The path field shows a part of a long path: the whole one stands under it. Each folder starts at the top of
+  its list (on the desktop too).
+- **A question** (trust, accept checks, every `confirmNative`) scrolls as one text. While its end was not on screen yet, the
+  button that says yes is disabled and **Read on** scrolls one window further; Cancel always works. A question that fits is
+  answered at once. An `IntersectionObserver` on the end of the text decides (`useUnread`). This is there so the person sees what they accept;
+  main checks nothing of it.
+
+Tests: `components/WebDialogs.test.tsx`, and `e2e/phone-dialogs.spec.ts` for the layout.
+
 ## End-to-end tests
 
 `launchWebApp()` (`apps/desktop/e2e/web-app.ts`) is the web counterpart of `launchApp`

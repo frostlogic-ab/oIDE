@@ -41,7 +41,7 @@ Related: [orchestrator](orchestrator.md), [voice-in](voice-in.md), [video-voices
 | Model | `main/voice/tts-model.ts` | `TtsModelStore`: downloads `KOKORO_MODEL` into `<userData>/voice/tts/kokoro-v1/`, each file checked by SHA-256 and size (`fetchPinnedFile`, shared with voice in's models). |
 | Player | `renderer/src/lib/voice/voiceOut.ts` | `VoiceOutController`: plays each sentence back to back (Web Audio), `stop` silences at once, Esc twice, the earcon, `voiceOut.played` per line. |
 | Level | `renderer/src/lib/voice/speechLevel.ts` | `SpeechLevel`: the loudness (RMS, 0..1) of each 50 ms slice of the scheduled audio, by the audio clock; played slices are dropped. `SpeechLevelReporter`: its timer, shared with the [cloud voice](realtime-voice.md)'s player: the level about every 50 ms while something plays, then 0. Level 1 is an RMS of 0.125, because Kokoro's loud syllables measure 0.09 to 0.12. |
-| Pill | `renderer/src/components/orchestrator/VoiceOutPill.tsx` | `VoiceOutHost` (mounted once in `App.tsx`): "Speaking · Esc twice stops · Stop", the model download offer and progress, a voice error. It also sets the top bar button's speaking look and the level [its circle](orchestrator.md#the-top-bar-button) moves with. |
+| Pill | `renderer/src/components/orchestrator/VoiceOutPill.tsx` | `VoiceOutHost` (mounted once in `App.tsx`): "Speaking · Esc twice stops · Stop" (on touch without the key), the model download offer and progress, a voice error. It also sets the top bar button's speaking look and the level [its circle](orchestrator.md#the-top-bar-button) moves with. |
 
 Main sends `voiceOut.event` to the window the person used last (`emitActive`), so one window plays. Web mode: the next section.
 
@@ -65,7 +65,7 @@ mode, so voice reads the settings as `voiceMode: 'local'` there. Listening: [voi
   again if the browser suspended it. `output()` is `ready`, `starting` (for at most `OUTPUT_WAIT_MS`, 1.5 s: audio waits) or
   `blocked`. A blocked line is dropped, the rest of it too, and `voiceOut.played` goes out at its end, so it never counts as
   speaking and nothing old plays later. The pill says "Your browser blocked the orchestrator's voice. Click or press a key on
-  this page to turn sound on for its next reply.", with **Read the reply** (opens the panel) and Dismiss; it goes away
+  this page to turn sound on for its next reply." (on touch "Tap this page …"), with **Read the reply** (opens the panel) and Dismiss; it goes away
   when sound is on. An output suspended in the middle of a line is handled the same way.
 - **Esc twice** works in the tab that plays, and in any tab while the turn runs. The bell, the panel's Stop and the pill's
   Stop reach every tab.
