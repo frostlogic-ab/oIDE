@@ -2,10 +2,11 @@
  * Files (docs/wiki/raw/design/Files.dc.html): with All projects, one lazy tree per project, each
  * with its own branch / agent-worktree menu; one Monaco editor (lazy, at most one live); a banner
  * when an agent is changing the open file; file history with agent attribution; Mentioned in.
+ * On a phone one part shows at a time: the tree or the search, or the editor, with the activity panel as a sheet.
  * Wiki: screen-files.md.
  */
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Button, EmptyState, Icon, Spinner, useContextMenu } from '@oide/ui';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Button, EmptyState, Icon, IconButton, Spinner, useContextMenu } from '@oide/ui';
 import { NEEDS_YOU, type AgentSummary, type ArtifactMeta, type CommitInfo, type ContentMatch, type LspDiagnostic, type Project } from '@oide/protocol';
 import { HeaderSlot } from '../../components/frame/HeaderSlot';
 import { invokeOr, ipcErrorMessage, oide } from '../../lib/bridge';
@@ -35,7 +36,9 @@ import { SearchPanel, type SearchCheckout } from './SearchPanel';
 import { useSearch } from './searchStore';
 import { TreePanel, type Marker, type ProjectTreeInfo } from './TreePanel';
 import { ResizableAside } from '../../components/ResizableAside';
-import { PANELS } from '../../lib/panels';
+import { MAIN_MIN_CLASS, PANELS } from '../../lib/panels';
+import { usePhone, useTouch } from '../../lib/phone';
+import { useBackStep } from '../../lib/backStep';
 import { useTerminals } from '../../stores/terminals';
 import { FILES_TERMINALS, TerminalDock, toggleFilesTerminal } from './TerminalDock';
 import { tabLabels } from './tabLabels';
@@ -173,7 +176,36 @@ export default function FilesScreen() {
     return { cwd: root, context: `${project.name}${w ? `·${shortBranch(w.branch)}` : ''}` };
   }, [files.tabs, files.active, files.checkout, allProjects, projects, git]);
   const terminalOpen = useTerminals((st) => st.groups[FILES_TERMINALS]?.open ?? false);
-  const toggleTerminal = () => toggleFilesTerminal(termHome?.cwd, termHome?.context);
+  const shownTerminal = useTerminals((st) => (st.groups[FILES_TERMINALS]?.open ? st.groups[FILES_TERMINALS].active : undefined));
+
+  // On a phone: the tree or the search ("browse"), or the editor with the terminal under it. An opened file or terminal shows
+  // the editor, asking for the search shows the search, whichever part of the app did it.
+  const phone = usePhone();
+  const handheld = useTouch() || phone;
+  const searchAsked = useSearch((st) => st.focusNonce);
+  const [part, setPart] = useState<'browse' | 'editor'>('browse');
+  const [activityOpen, setActivityOpen] = useState(false);
+  const browse = () => {
+    setPart('browse');
+    setActivityOpen(false);
+  };
+  const [seen, setSeen] = useState({ opened: files.opened, searchAsked, shownTerminal });
+  if (seen.opened !== files.opened || seen.searchAsked !== searchAsked || seen.shownTerminal !== shownTerminal) {
+    setSeen({ opened: files.opened, searchAsked, shownTerminal });
+    if (seen.opened !== files.opened || (shownTerminal && seen.shownTerminal !== shownTerminal)) setPart('editor');
+    else if (seen.searchAsked !== searchAsked) browse();
+  }
+  // With the last tab and the terminal closed there is nothing to show but the tree.
+  const browsing = part === 'browse' || (!files.tabs.length && !terminalOpen);
+  useBackStep(phone && searchOpen, () => setSearchOpen(false));
+  useBackStep(phone && !browsing, browse);
+
+  const terminalShown = terminalOpen && !(phone && browsing);
+  const toggleTerminal = () => {
+    // Behind the tree of a phone: show it, do not close it.
+    if (terminalOpen && !terminalShown) setPart('editor');
+    else toggleFilesTerminal(termHome?.cwd, termHome?.context);
+  };
   const searchKey = keymap.label('files.search');
   const terminalKey = keymap.label('files.terminal');
   const checkouts: SearchCheckout[] = useMemo(
@@ -201,6 +233,18 @@ export default function FilesScreen() {
     },
     [allProjects, agents, git, files, setReveal],
   );
+
+  // The active tab in view: only the tab strip's own box scrolls (`scrollIntoView` could move the page too).
+  const tabStrip = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const box = tabStrip.current;
+    const tab = box?.querySelector('[aria-selected="true"]')?.parentElement;
+    if (!handheld || !box || !tab) return;
+    const b = box.getBoundingClientRect();
+    const t = tab.getBoundingClientRect();
+    if (t.left < b.left || t.width > b.width) box.scrollLeft -= b.left - t.left;
+    else if (t.right > b.right) box.scrollLeft += t.right - b.right;
+  }, [handheld, files.active, files.tabs]);
 
   const active = files.tabs.find((t) => t.id === files.active);
   const activeProject = allProjects.find((p) => p.id === active?.projectId);
@@ -417,19 +461,30 @@ export default function FilesScreen() {
         <Button variant="secondary" size={28} icon="search" className="phone:hidden" aria-pressed={searchOpen} aria-keyshortcuts="Control+Shift+F Meta+Shift+F" onClick={() => showSearch({ toggle: true })} kbd={searchKey || undefined}>
           Search
         </Button>
-        <Button variant="secondary" size={28} icon="terminal" aria-pressed={terminalOpen} aria-keyshortcuts="Control+`" disabled={!termHome && !terminalOpen} title={!termHome && !terminalOpen ? 'Add or open a project to start a terminal in it' : undefined} onClick={toggleTerminal} aria-label="Terminal" className="phone:[&>kbd]:hidden phone:min-w-10" kbd={terminalKey || undefined}>
+        <Button variant="secondary" size={28} icon="terminal" aria-pressed={terminalShown} aria-keyshortcuts="Control+`" disabled={!termHome && !terminalOpen} title={!termHome && !terminalOpen ? 'Add or open a project to start a terminal in it' : undefined} onClick={toggleTerminal} aria-label="Terminal" className="phone:[&>kbd]:hidden phone:min-w-10" kbd={terminalKey || undefined}>
           <span className="phone:hidden">Terminal</span>
         </Button>
       </HeaderSlot>
-      {searchOpen ? (
-        <SearchPanel checkouts={checkouts} currentProjectId={active?.projectId} onOpen={openMatch} onClose={() => setSearchOpen(false)} />
-      ) : (
-        <TreePanel trees={trees} scoped={scope !== 'all'} onSearch={() => showSearch()} searchHint={searchKey} />
-      )}
+      {searchOpen && <SearchPanel checkouts={checkouts} currentProjectId={active?.projectId} onOpen={openMatch} onClose={() => setSearchOpen(false)} shown={browsing} />}
+      {/* A phone keeps the tree behind the search, with a name that is being typed in it. */}
+      {(!searchOpen || phone) && <TreePanel trees={trees} scoped={scope !== 'all'} onSearch={() => showSearch()} searchHint={searchKey} shown={browsing && !searchOpen} />}
 
-      <main className="flex-1 min-w-[360px] min-h-0 flex flex-col">
+      {/* Hidden behind the tree of a phone, not removed: the editor keeps its place. Parts of Monaco (the minimap) stay visible
+          inside a hidden box, so it is see-through and `inert` too. */}
+      <main className={`flex-1 ${MAIN_MIN_CLASS} min-h-0 flex flex-col`} inert={phone && browsing} style={phone && browsing ? { visibility: 'hidden', opacity: 0 } : undefined}>
         <div className="flex items-stretch bg-chrome border-b border-line min-h-9">
-          <div role="tablist" aria-label="Open files" className="flex min-w-0 overflow-x-auto">
+          {phone && (
+            <button
+              type="button"
+              aria-label={searchOpen ? 'Back to the search results' : 'Back to the file tree'}
+              onClick={browse}
+              className="shrink-0 min-w-11 min-h-11 inline-flex items-center gap-0.5 pl-1.5 pr-2.5 border-0 border-r border-line bg-transparent text-ink-2 text-[13px] cursor-pointer"
+            >
+              <Icon name="chevron-left" size={18} />
+              {searchOpen ? 'Search' : 'Files'}
+            </button>
+          )}
+          <div ref={tabStrip} role="tablist" aria-label="Open files" className={`flex min-w-0 overflow-x-auto ${phone ? 'flex-1 [scrollbar-width:none]' : ''}`}>
             {files.tabs.map((t) => {
               const selected = t.id === files.active;
               const { name: base, hint } = labels.get(t.id) ?? { name: t.path.split('/').pop() ?? t.path };
@@ -461,11 +516,11 @@ export default function FilesScreen() {
                     // A preview tab (italic) is kept open by a double click, like VS Code.
                     onDoubleClick={() => files.pinTab(t.id)}
                     onKeyDown={tabMenu.bind(t).onKeyDown}
-                    className={`h-[34px] pl-3.5 pr-1.5 border-0 bg-transparent font-mono text-[12px] whitespace-nowrap cursor-pointer ${selected ? 'text-ink' : 'text-ink-3 hover:text-ink-2'}`}
+                    className={`h-[34px] touch:h-11 phone:flex phone:items-center phone:max-w-40 phone:pl-3 pl-3.5 pr-1.5 border-0 bg-transparent font-mono text-[12px] whitespace-nowrap cursor-pointer ${selected ? 'text-ink' : 'text-ink-3 hover:text-ink-2'}`}
                   >
-                    <span className={t.preview ? 'italic' : undefined}>{base}</span>
+                    <span className={t.preview ? 'italic phone:truncate' : 'phone:truncate'}>{base}</span>
                     {t.preview && <span className="sr-only">, preview</span>}
-                    {hint && <span className="ml-1.5 font-sans text-[11px] text-ink-3">{hint}</span>}
+                    {hint && <span className="ml-1.5 phone:truncate font-sans text-[11px] text-ink-3">{hint}</span>}
                     {dirty[t.id] && (
                       <span className="ml-1.5 text-warn" aria-label="unsaved changes">
                         ●
@@ -476,7 +531,7 @@ export default function FilesScreen() {
                     type="button"
                     aria-label={`Close ${base}`}
                     onClick={() => closeTab(t)}
-                    className={`w-5 h-5 mr-2 rounded-xs border-0 bg-transparent text-ink-3 text-[13px] leading-none cursor-pointer hover:bg-raised hover:text-ink ${selected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 focus:opacity-100'}`}
+                    className={`w-5 h-5 mr-2 touch:w-11 touch:h-11 touch:mr-0 touch:text-[18px] rounded-xs border-0 bg-transparent text-ink-3 text-[13px] leading-none cursor-pointer hover:bg-raised hover:text-ink ${selected ? 'opacity-100' : 'opacity-0 touch:opacity-100 group-hover:opacity-100 focus:opacity-100'}`}
                   >
                     ×
                   </button>
@@ -484,6 +539,33 @@ export default function FilesScreen() {
               );
             })}
           </div>
+          {handheld && active && (
+            <IconButton
+              icon="more"
+              iconSize={20}
+              aria-label="Tab actions"
+              aria-haspopup="menu"
+              aria-expanded={tabMenu.open}
+              className="self-center text-ink-2!"
+              onClick={(e) => tabMenu.openFrom(e.currentTarget, active)}
+            />
+          )}
+          {phone && (
+            <button
+              type="button"
+              aria-label={`File activity${problems?.list.length ? `, ${problems.list.length} ${problems.list.length === 1 ? 'problem' : 'problems'}` : ''}`}
+              aria-haspopup="dialog"
+              onClick={() => setActivityOpen(true)}
+              className="ml-auto shrink-0 min-w-11 min-h-11 px-2 inline-flex items-center justify-center gap-1 border-0 border-l border-line bg-transparent text-ink-2 cursor-pointer"
+            >
+              <Icon name="history" size={16} />
+              {problems && problems.list.length > 0 && (
+                <span aria-hidden="true" className={`font-mono text-[11px] font-semibold ${worstSeverity(problems.list) === 'error' ? 'text-bad' : 'text-warn'}`}>
+                  {problems.list.length > 99 ? '99+' : problems.list.length}
+                </span>
+              )}
+            </button>
+          )}
           {tabMenu.target && tabMenu.menu(tabMenuItems(tabMenu.target), `Actions for ${tabMenu.target.path.split('/').pop()}`)}
         </div>
 
@@ -622,11 +704,20 @@ export default function FilesScreen() {
         <TerminalDock newCwd={termHome?.cwd} newContext={termHome?.context} />
       </main>
 
-      <ResizableAside panel={PANELS.filesActivity} aria-label="File activity" className="flex flex-col gap-3 p-4 bg-panel border-l border-line box-border overflow-auto">
+      <ResizableAside
+        panel={PANELS.filesActivity}
+        aria-label="File activity"
+        sheet={{ open: activityOpen && !browsing, onClose: () => setActivityOpen(false), title: 'File activity' }}
+        className="flex flex-col gap-3 p-4 bg-panel border-l border-line box-border overflow-auto"
+      >
         {active && problems && problems.list.length > 0 && (
           <ProblemsList
             list={problems.list}
-            onOpen={(d) => setReveal({ tabId: active.id, line: d.range.start.line + 1, column: d.range.start.character, nonce: Date.now() + Math.random(), focus: true })}
+            onOpen={(d) => {
+              // On a phone the focus would open the keyboard over the line.
+              setReveal({ tabId: active.id, line: d.range.start.line + 1, column: d.range.start.character, nonce: Date.now() + Math.random(), focus: !phone });
+              setActivityOpen(false);
+            }}
             onFix={active.external ? undefined : (list, all) => fixProblems(active.root, active.path, list, all ? 'all' : 'row')}
           />
         )}
@@ -645,7 +736,7 @@ export default function FilesScreen() {
                 <li key={a.id} className="flex flex-col gap-0.5">
                   <a
                     href={`#focus/${a.id}`}
-                    className="text-ink-2 no-underline hover:text-ink"
+                    className="text-ink-2 no-underline hover:text-ink touch:min-h-11 touch:inline-flex touch:items-center"
                     onClick={(e) => {
                       e.preventDefault();
                       navigate('focus', { agentId: a.id });
@@ -683,7 +774,7 @@ export default function FilesScreen() {
                   <li key={m.id}>
                     <a
                       href={`#artifacts/${m.id}`}
-                      className="text-[12.5px] text-ink-2 no-underline hover:text-ink"
+                      className="text-[12.5px] text-ink-2 no-underline hover:text-ink touch:min-h-11 touch:inline-flex touch:items-center"
                       onClick={(e) => {
                         e.preventDefault();
                         navigate('artifacts', { artifactId: m.id });
@@ -744,13 +835,13 @@ function Banner({
         )}
       </span>
       {canSwitch && (
-        <button type="button" onClick={onSwitch} className={`h-7 px-2.5 rounded-sm border bg-transparent text-[12px] cursor-pointer hover:bg-raised ${tone.border} ${tone.text}`}>
+        <button type="button" onClick={onSwitch} className={`h-7 touch:h-11 px-2.5 rounded-sm border bg-transparent text-[12px] cursor-pointer hover:bg-raised ${tone.border} ${tone.text}`}>
           {viewingAgentCopy ? 'See main version' : "See agent's version"}
         </button>
       )}
       <a
         href={`#focus/${agent.id}`}
-        className={`text-[12px] underline underline-offset-2 ${tone.link}`}
+        className={`text-[12px] underline underline-offset-2 touch:min-h-11 touch:inline-flex touch:items-center ${tone.link}`}
         onClick={(e) => {
           e.preventDefault();
           navigate('focus', { agentId: agent.id });
@@ -786,7 +877,7 @@ function ProblemsList({ list, onOpen, onFix }: { list: LspDiagnostic[]; onOpen(d
             type="button"
             onClick={() => onFix(list, true)}
             title={list.length > 1 ? `Start an agent to fix all ${list.length} problems of this file. You can edit its goal first.` : 'Start an agent to fix this problem. You can edit its goal first.'}
-            className="inline-flex items-center gap-1 h-6 px-1.5 -mr-1.5 rounded-sm border-0 bg-transparent text-[11.5px] text-link cursor-pointer hover:bg-raised hover:text-ink"
+            className="inline-flex items-center gap-1 h-6 touch:h-11 px-1.5 -mr-1.5 rounded-sm border-0 bg-transparent text-[11.5px] text-link cursor-pointer hover:bg-raised hover:text-ink"
           >
             <Icon name="agents" size={13} />
             {list.length > 1 ? 'Fix all with an agent' : 'Fix with an agent'}
@@ -802,7 +893,7 @@ function ProblemsList({ list, onOpen, onFix }: { list: LspDiagnostic[]; onOpen(d
                 type="button"
                 onClick={() => onOpen(d)}
                 title={`${sev.label}: ${d.message}${d.source ? ` (${d.source}${d.code ? ` ${d.code}` : ''})` : ''}`}
-                className={`w-full flex items-start gap-1.5 px-1.5 py-1 rounded-sm border-0 bg-transparent text-left text-[12px] text-ink-2 cursor-pointer hover:bg-raised hover:text-ink ${onFix ? 'pr-8' : ''}`}
+                className={`w-full flex items-start touch:items-center gap-1.5 px-1.5 py-1 touch:min-h-11 rounded-sm border-0 bg-transparent text-left text-[12px] text-ink-2 cursor-pointer hover:bg-raised hover:text-ink ${onFix ? 'pr-8 touch:pr-12' : ''}`}
               >
                 <span aria-hidden="true" className="mt-[2px] shrink-0" style={{ color: sev.color }}>
                   <Icon name={sev.icon} size={12} />
@@ -817,7 +908,7 @@ function ProblemsList({ list, onOpen, onFix }: { list: LspDiagnostic[]; onOpen(d
                   onClick={() => onFix([d], false)}
                   aria-label={`Fix with an agent: ${sev.label.toLowerCase()} on line ${d.range.start.line + 1}`}
                   title="Fix this problem with an agent"
-                  className="absolute right-0.5 top-0.5 w-6 h-6 inline-flex items-center justify-center rounded-sm border-0 bg-raised text-ink-3 cursor-pointer opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-ink"
+                  className="absolute right-0.5 top-0.5 w-6 h-6 touch:right-0 touch:top-0 touch:w-11 touch:h-11 touch:opacity-100 touch:bg-transparent inline-flex items-center justify-center rounded-sm border-0 bg-raised text-ink-3 cursor-pointer opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-ink"
                 >
                   <Icon name="agents" size={13} />
                 </button>
