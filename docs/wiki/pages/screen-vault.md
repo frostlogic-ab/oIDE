@@ -68,7 +68,9 @@ Below the details: Remove…, Replace value… and Edit. Beside the value: Show�
 | **Copy** | the same; of a login it copies the password | each time |
 | **Remove** | who loses access, that the log is kept, that old backups may still hold the encrypted value, and where to end the credential | no |
 
-- **Edit sends only what changed**, so a list that another window changed meanwhile is not put back. Main has the last word on the
+- **Edit sends only what the person changed.** When another window changes the entry meanwhile, the open form follows (`follow` in
+  `EditForm.tsx`): a field nobody touched here takes the new text, typed text stays, and hosts or commands added or removed here are
+  added to or removed from the new list. So the form shows what Save will store. Main has the last word on the
   passphrase ([rules](vault.md#entries)). With changes it asks before it closes, like the form for a new entry.
 - **An SSH key** is replaced with one oIDE makes (`vault.replaceSshKey`), whose public half then shows on the entry, or with a pasted one.
 - **Where to end a credential** (`endItToo` in `parts.tsx`): on GitHub or at npm when all its places are there, at its one host, else "at

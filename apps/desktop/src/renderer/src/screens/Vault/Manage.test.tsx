@@ -415,6 +415,59 @@ describe('Edit', () => {
     await waitFor(() => expect(document.activeElement).toBe(field('Only these addresses', panel())));
   });
 
+  describe('while another window changes the entry', () => {
+    /** What another window saved, and this one has read. `seen`: a field that shows it. */
+    const elsewhere = async (change: Partial<VaultEntrySummary>, seen: () => boolean) => {
+      entries = entries.map((e) => (e.id === DEPLOY.id ? { ...e, ...change, updatedAt: 9 } : e));
+      emit('vault.entryChanged', { id: DEPLOY.id });
+      await waitFor(() => expect(seen()).toBe(true));
+    };
+    const hosts = () => within(panel()).getAllByRole('listitem').map((c) => c.textContent);
+    const save = async (input: unknown) => {
+      send(panel());
+      await within(panel()).findByText('Saved.');
+      expect(sent).toEqual([['vault.editEntry', input]]);
+    };
+
+    it('a host added there stays when only the note is changed here', async () => {
+      await edit(DEPLOY);
+      await elsewhere({ hosts: ['github.com', 'ssh.github.com'] }, () => hosts().includes('ssh.github.com'));
+      expect(asksPassphrase()).toBe(false);
+      type('Note for agents', 'Only docs.', panel());
+      await save({ id: 'e-key', note: 'Only docs.' });
+      expect(entries.find((e) => e.id === 'e-key')!.hosts).toEqual(['github.com', 'ssh.github.com']);
+    });
+
+    it('a host removed there is not put back, nor called one that was added here', async () => {
+      entries = [{ ...DEPLOY, hosts: ['github.com', 'ssh.github.com'] }];
+      await edit(DEPLOY);
+      type('Name', 'Mine', panel());
+      await elsewhere({ hosts: ['github.com'] }, () => hosts().length === 1);
+      expect(asksPassphrase()).toBe(false);
+      await save({ id: 'e-key', name: 'Mine' });
+    });
+
+    it('a name and a note saved there are not put back, but what is typed here stays', async () => {
+      await edit(DEPLOY);
+      type('Note for agents', 'Mine.', panel());
+      await elsewhere({ name: 'Renamed', note: 'Theirs.' }, () => field('Name', panel()).value === 'Renamed');
+      expect(field('Note for agents', panel()).value).toBe('Mine.');
+      await save({ id: 'e-key', note: 'Mine.' });
+    });
+
+    it('what is added and removed here is done to the list as it is there now', async () => {
+      entries = [{ ...DEPLOY, hosts: ['github.com', 'old.example'] }];
+      await edit(DEPLOY);
+      press('Remove old.example');
+      chip('Only these addresses', 'mine.example');
+      await elsewhere({ hosts: ['github.com', 'old.example', 'theirs.example'] }, () => hosts().includes('theirs.example'));
+      expect(hosts()).toEqual(['github.com', 'theirs.example', 'mine.example']);
+      expect(within(panel()).getByText(/^Nobody has access yet\./).textContent).toContain('for mine.example too.');
+      type('Passphrase', PASS, panel());
+      await save({ id: 'e-key', hosts: ['github.com', 'theirs.example', 'mine.example'], passphrase: PASS });
+    });
+  });
+
   it('Cancel goes back to the entry; with changes it asks first', async () => {
     await edit(DEPLOY);
     expect(document.activeElement).toBe(field('Name', panel()));

@@ -17,6 +17,19 @@ function addedTo(old: readonly string[], list: readonly string[], at: UsedAt): s
   const there = new Set(old.map(key));
   return list.filter((p) => !there.has(key(p)));
 }
+/**
+ * The draft after the entry was changed in another window, from `was` to `now`. What the person did not touch follows it;
+ * their own text stays, and what they added to a list or took out of it is done to the new one.
+ */
+function follow(d: Draft, was: VaultEntrySummary, now: VaultEntrySummary): Draft {
+  const text = (at: 'name' | 'note') => (d[at] === was[at] ? now[at] : d[at]);
+  const list = (at: UsedAt) => {
+    const kept = now[at].filter((p) => d[at].includes(p) || !was[at].includes(p));
+    const own = addedTo(was[at], d[at], at);
+    return [...kept, ...addedTo(now[at], own, at)];
+  };
+  return { ...d, name: text('name'), note: text('note'), hosts: list('hosts'), commands: list('commands') };
+}
 const sameList = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((p) => b.includes(p));
 
 /**
@@ -25,6 +38,12 @@ const sameList = (a: readonly string[], b: readonly string[]) => a.length === b.
  */
 export function EditForm({ entry, access, onState, onCancel, onSaved }: { entry: VaultEntrySummary; access: readonly VaultAccessInfo[]; onState: (state: FormState) => void; onCancel: () => void; onSaved: (entry: VaultEntrySummary) => void }) {
   const [draft, setDraft] = useState<Draft>(() => ({ ...NO_PLACES, name: entry.name, note: entry.note, hosts: entry.hosts, commands: entry.commands, usedAt: entry.hosts.length ? 'hosts' : 'commands' }));
+  /** The entry the draft belongs to: `entry` is read again while the form is open. */
+  const [base, setBase] = useState(entry);
+  if (base !== entry) {
+    setBase(entry);
+    setDraft((d) => follow(d, base, entry));
+  }
   const [passphrase, setPassphrase] = useState('');
   const formRef = useRef<HTMLFormElement>(null);
   const nameRef = useRef<HTMLInputElement>(null);
@@ -39,7 +58,7 @@ export function EditForm({ entry, access, onState, onCancel, onSaved }: { entry:
   const added = { hosts: addedTo(entry.hosts, draft.hosts, 'hosts'), commands: addedTo(entry.commands, draft.commands, 'commands') };
   const more = [...added.hosts, ...added.commands];
 
-  /** Only what is not as it was: a list that is the same may have changed in another window. */
+  /** Only what the person changed: the draft has followed the entry (`follow`), so the rest is the same. */
   const changes = (): Omit<VaultEditEntryInput, 'id' | 'passphrase'> => {
     const [name, note] = [draft.name.trim(), draft.note.trim()];
     const lists = placesOf(kind).map((at) => [at, listOf(kind, draft, at)] as const).filter(([at, list]) => !sameList(list, entry[at]));
