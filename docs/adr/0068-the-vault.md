@@ -82,3 +82,21 @@ An SSH key may sign only for a server whose host key belongs to one of the entry
 - **A row of an entry or of access that is put back** no longer counts while oIDE runs, and revoked access and removed entries also not after a restart, as the log
   names them. The consequence above about an older copy holds for the whole Vault, and after a restart for an entry that was only changed.
 Findings and what is left: [the review](../wiki/pages/vault-security-review.md).
+
+## Amendment (2026-12-28): what oIDE keeps in the Vault for itself
+The later step for model keys. MCP tokens follow the same way.
+
+- **Only with the person's yes**, since agents on such a model then wait after each restart. Agents on the normal Claude Code sign-in do not.
+- **A table of its own**, `vault_system`, and not a kind of entry: what agents can reach never looks there. The key's row id is `model:<id>` and not random, as oIDE must know while the Vault is locked which agents have to wait.
+- **One transaction** for the whole move, as both stores are in one database. So there is no state between, and nothing to repair after a crash.
+- **After the move `SecretStore` is not read for model keys any more**, not even as a fallback: else a program could plant one there.
+- **Each write has a `rev`** in the blob and in the log, so an older copy of a key does not count.
+
+## Amendment (2026-12-28): a Vault nobody can open can be removed
+A program on a server can make the Vault before the person does, and a person can lose both the passphrase and the recovery code. Neither
+leaves a proof of who asks. A terminal command that works only while oIDE is stopped was proposed for servers; the person chose **one behaviour
+everywhere**: a button on the locked screen, with a typed word.
+
+- **Only a locked Vault**, and first a copy of the whole database, so what was removed still opens with its passphrase or code. Without the copy nothing is removed.
+- **On a server this is no proof**: a program there can lock the Vault and remove it. It learns nothing by that, and it could already delete the rows in the
+  database, which left no copy.

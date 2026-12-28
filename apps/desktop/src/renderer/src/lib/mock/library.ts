@@ -2015,6 +2015,7 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
       ctx.setSettings({ ...s, models: { ...s.models, custom: prev ? s.models.custom.map((m) => (m.id === model.id ? saved : m)) : [...s.models.custom, saved] } });
       return saved;
     },
+    'settings.modelKeys': () => ({ place: 'keychain' as const, inVault: [] }),
     'settings.deleteCustomModel': ({ id }) => {
       const s = ctx.getSettings();
       ctx.setSettings({ ...s, models: { ...s.models, custom: s.models.custom.filter((m) => m.id !== id) } });

@@ -45,10 +45,11 @@ import { VoiceOutEvent, VoiceOutPlayedInput, VoiceOutStatus } from './voice-out.
 import { VoiceModelDownloadInput, VoiceSetupDismissInput, VoiceSetupEvent, VoiceSetupStatus } from './voice-setup.js';
 import { ProjectScript } from './scripts.js';
 // The Vault (ADR 0068). Its own line, so the lists above merge cleanly.
+import { VaultRemoved, VaultRemoveInput } from './vault.js';
 import { VaultConfirmTabInput, VaultCreated, VaultCreateInput, VaultRecoverInput, VaultRecoveryCodeReplaced, VaultReplaceRecoveryCodeInput, VaultStatus, VaultTabConfirmed, VaultUnlocked, VaultUnlockInput } from './vault.js';
 // Its entries.
 import { VaultAccessChanged, VaultAccessInfo, VaultAccessList, VaultAccessRevoked, VaultAnswerRequestInput, VaultGiveAccessInput, VaultLastUse, VaultRequest, VaultRequestAnswered, VaultRevokeAccessInput, VaultWaitReason } from './vault.js';
-import { VaultLogChanged, VaultLogCheck, VaultLogQuery, VaultLogRead } from './vault.js';
+import { VaultLogChanged, VaultLogCheck, VaultLogQuery, VaultLogRead, VaultMoved, VaultMoveInput, VaultSystemChanged, VaultSystemIdInput, VaultSystemList } from './vault.js';
 import { VaultAddEntryInput, VaultClearCopiedInput, VaultClipboardCleared, VaultEditEntryInput, VaultEntryChanged, VaultEntryIdInput, VaultEntryList, VaultEntrySummary, VaultMakeSshKeyInput, VaultReplaceValueInput, VaultRevealInput, VaultValue } from './vault.js';
 import {
   LspAt,
@@ -874,8 +875,10 @@ export const Commands = {
   'settings.saveTechnique': cmd(z.object({ technique: Technique, projectId: Id.optional() }), Technique),
   /** Deletes a technique (the user's, or with `projectId` the project's). */
   'settings.deleteTechnique': cmd(z.object({ id: Id, projectId: Id.optional() }), Ok),
-  /** Saves a custom model (an OpenAI-compatible endpoint); its API key goes to the keychain. */
+  /** Saves a custom model (an OpenAI-compatible endpoint); its API key goes to the keychain, or to the Vault once the model keys are there. */
   'settings.saveCustomModel': cmd(z.object({ model: CustomModel, apiKey: z.string().optional() }), CustomModel),
+  /** Where the keys of custom models are: `place` for the next one that is entered, `inVault` the models whose key is in the Vault. */
+  'settings.modelKeys': cmd(Void, z.object({ place: z.enum(['keychain', 'vault']), inVault: z.array(Id) })),
   /** Removes a custom model and its key. */
   'settings.deleteCustomModel': cmd(z.object({ id: Id }), Ok),
   /** Tests a custom model with one short request. */
@@ -1878,6 +1881,8 @@ export const Commands = {
   'vault.unlock': cmd(VaultUnlockInput, VaultUnlocked),
   /** Lock it now, for everyone. An unlock still under way fails. */
   'vault.lock': cmd(Void, VaultStatus),
+  /** Remove a locked Vault nobody can open, with all it holds, after a copy of the database. No passphrase; `unlocked` while it is open. */
+  'vault.remove': cmd(VaultRemoveInput, VaultRemoved),
   /** Unlock with the recovery code and set a new passphrase; the old passphrase stops working, the code stays valid. */
   'vault.recover': cmd(VaultRecoverInput, VaultUnlocked),
   /** A new recovery code, given this one time; the old one stops working. Needs the Vault unlocked and its passphrase. */
@@ -1927,6 +1932,13 @@ export const Commands = {
   'vault.readLog': cmd(VaultLogQuery, VaultLogRead),
   /** Reads the whole log and says where rows were changed or are missing. */
   'vault.checkLog': cmd(Void, VaultLogCheck),
+  // What oIDE keeps in the Vault for itself: only its names, never a value. No agent sees these entries.
+  /** Every system entry by name, the ids of those that cannot be read, and what oIDE still keeps outside the Vault. */
+  'vault.listSystem': cmd(Void, VaultSystemList),
+  /** Move every secret of this kind into the Vault, all or none. New ones are then saved there too. */
+  'vault.moveIn': cmd(VaultMoveInput, VaultMoved),
+  /** Remove a system entry for good: what it was for has no key then. */
+  'vault.removeSystem': cmd(VaultSystemIdInput, Ok),
 } as const;
 
 export type CommandName = keyof typeof Commands;
@@ -2036,7 +2048,7 @@ export const Events = {
   'voiceOut.event': VoiceOutEvent,
   /** Voice setup: both models' state and the setup's combined progress. To every window. */
   'voiceSetup.event': VoiceSetupEvent,
-  /** The Vault was made, unlocked or locked, or wrong tries made it wait. To every window and tab; never a secret. */
+  /** The Vault was made, unlocked, locked or removed, or wrong tries made it wait. To every window and tab; never a secret. */
   'vault.changed': VaultStatus,
   /** An entry of the Vault was added, edited, replaced or removed. To every window and tab; only its id. */
   'vault.entryChanged': VaultEntryChanged,
@@ -2044,6 +2056,8 @@ export const Events = {
   'vault.accessChanged': VaultAccessChanged,
   /** The audit log has a new row. To every window and tab. */
   'vault.logChanged': VaultLogChanged,
+  /** What oIDE keeps in the Vault for itself changed. To every window and tab; it says nothing of it. */
+  'vault.systemChanged': VaultSystemChanged,
 } as const;
 
 export type EventName = keyof typeof Events;

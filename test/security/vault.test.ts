@@ -15,6 +15,7 @@ import { IpcRouter, ORCHESTRATOR_SENDER, type InvokeMeta } from '../../apps/desk
 import { backupDatabaseFiles } from '../../apps/desktop/src/main/reliability/db-recovery.js';
 import { LogManager } from '../../apps/desktop/src/main/reliability/logger.js';
 import { Redactor } from '../../apps/desktop/src/main/reliability/redact.js';
+import { ModelKeys } from '../../apps/desktop/src/main/security/model-keys.js';
 import type { Services } from '../../apps/desktop/src/main/services/index.js';
 import { VaultAccess, type VaultAgent } from '../../apps/desktop/src/main/services/vault/access.js';
 import { VaultAsks } from '../../apps/desktop/src/main/services/vault/ask.js';
@@ -22,6 +23,7 @@ import { VaultClipboard } from '../../apps/desktop/src/main/services/vault/clipb
 import { VaultEntries } from '../../apps/desktop/src/main/services/vault/entries.js';
 import { VaultFetches } from '../../apps/desktop/src/main/services/vault/fetch.js';
 import { VaultPerson } from '../../apps/desktop/src/main/services/vault/person.js';
+import { VaultSystem } from '../../apps/desktop/src/main/services/vault/move.js';
 import { allowsCommand, allowsHost } from '../../apps/desktop/src/main/services/vault/places.js';
 import { VaultRuns } from '../../apps/desktop/src/main/services/vault/run.js';
 import { startSshAgent } from '../../apps/desktop/src/main/services/vault/ssh/agent.js';
@@ -30,8 +32,8 @@ import { string, uint32 } from '../../apps/desktop/src/main/services/vault/ssh/w
 import { VAULT_WAIT, VaultService } from '../../apps/desktop/src/main/services/vault/vault.js';
 import { createWebServer } from '../../apps/desktop/src/server/http.js';
 import { OideMcpServer, VaultFetchInput, type VaultFetchOutcome } from '../../packages/mcp-server/src/index.js';
-import { Commands, holdsClaudeSignIn, orchestratorLeftOut, type VaultUse } from '../../packages/protocol/src/index.js';
-import { openDatabase, VaultStore } from '../../packages/store/src/index.js';
+import { Commands, holdsClaudeSignIn, orchestratorLeftOut, type CustomModel, type VaultUse } from '../../packages/protocol/src/index.js';
+import { openDatabase, SqliteSecretStore, VaultStore } from '../../packages/store/src/index.js';
 import { newRecoveryCode, SCRYPT_COST } from '../../packages/store/src/vault/crypto.js';
 import { cleanup, makeRepo, startHarness, waitFor, type Harness } from '../integration/harness.js';
 
@@ -42,6 +44,7 @@ import { cleanup, makeRepo, startHarness, waitFor, type Harness } from '../integ
 
 const PASS = 'MARKER-passphrase of the person';
 const TOKEN = 'test-token-0123456789';
+const MODEL: CustomModel = { id: 'm1', name: 'MARKER-model', provider: 'compatible-api', baseUrl: 'https://llm.example.invalid/v1', model: 'm', hasKey: true, extraEnv: {} };
 /** Built from parts, so nothing here looks like a real token. */
 const SIGN_IN = ['sk', 'ant', 'oat01', 'MADEUP0000'].join('-');
 /** The person's own window; `secure` counts only on a server. */
@@ -107,8 +110,11 @@ async function vaultOn({ web = true, create = true }: { web?: boolean; create?: 
     cleanups.push(() => fetches.dispose());
     const router = new IpcRouter({ log: logs.main });
     const clipboard = new VaultClipboard({ clipboard: undefined, log: logs.main });
-    registerVaultHandlers(router, { vault, vaultPerson: person, vaultEntries: entries, vaultClipboard: clipboard, vaultAccess: access, vaultAsks: asks } as unknown as Services);
-    return { db, close, store, vault, person, entries, access, asks, fetches, router };
+    const secrets = new SqliteSecretStore(db, { encrypt: (s) => Buffer.from(s, 'utf8').reverse(), decrypt: (b) => Buffer.from(b).reverse().toString('utf8') });
+    const modelKeys = new ModelKeys({ secrets, vault: store, models: () => [MODEL] });
+    const system = new VaultSystem({ store, secrets, sources: [modelKeys], changed: () => void events.push('system') });
+    registerVaultHandlers(router, { vault, vaultPerson: person, vaultEntries: entries, vaultClipboard: clipboard, vaultAccess: access, vaultAsks: asks, vaultSystem: system } as unknown as Services);
+    return { secrets, modelKeys, system, db, close, store, vault, person, entries, access, asks, fetches, router };
   };
   const t = start();
   const server = createWebServer({
@@ -181,6 +187,12 @@ const codeOf = async (p: Promise<unknown> | (() => unknown)): Promise<string> =>
 };
 const rowsOf = (d: DatabaseSync, table: string) => d.prepare(`SELECT id, data FROM ${table}`).all() as Array<{ id: string; data: Uint8Array }>;
 
+const steal = (t: Setup, table: string) => t.intruder((d) => rowsOf(d, table));
+const putBack = (t: Setup, table: string, rows: Array<{ id: string; data: Uint8Array }>) =>
+  t.intruder((d) => {
+    for (const r of rows) d.prepare(`INSERT OR REPLACE INTO ${table} (id, data) VALUES (?, ?)`).run(r.id, r.data);
+  });
+
 describe('1. encryption', () => {
   it('each blob has a nonce of its own, also for the same content', async () => {
     const t = await vaultOn();
@@ -251,12 +263,6 @@ describe('1. encryption', () => {
 });
 
 describe('1. what another program writes to the database', () => {
-  const steal = (t: Setup, table: string) => t.intruder((d) => rowsOf(d, table));
-  const putBack = (t: Setup, table: string, rows: Array<{ id: string; data: Uint8Array }>) =>
-    t.intruder((d) => {
-      for (const r of rows) d.prepare(`INSERT OR REPLACE INTO ${table} (id, data) VALUES (?, ?)`).run(r.id, r.data);
-    });
-
   it('access put back after a revoke does not count, nor after a restart', async () => {
     const t = await vaultOn();
     const { id } = await always(t);
@@ -356,8 +362,13 @@ const NO_PROOF: Record<string, Array<{ input?: (t: Setup, request: string) => un
   'vault.listUses': [{ is: 'reads' }],
   'vault.readLog': [{ input: () => ({}), is: 'reads' }],
   'vault.checkLog': [{ is: 'reads' }],
+  'vault.listSystem': [{ is: 'reads' }],
+  'vault.moveIn': [{ input: () => ({ kind: 'model-keys' }), is: 'needs_proof' }],
+  'vault.removeSystem': [{ input: () => ({ id: 'model:m1' }), is: 'needs_proof' }],
   'vault.lock': [{ is: 'ends' }],
   'vault.revokeAccess': [{ input: (t) => ({ id: t.access.list(desktop).access[0]!.id }), is: 'ends' }],
+  // While it is open. A locked one goes: the test "a known limit" below.
+  'vault.remove': [{ input: () => ({ confirm: 'remove' }), is: 'unlocked' }],
   'vault.clearCopied': [{ input: () => ({ text: 'x' }), is: 'ends' }],
   'vault.answerRequest': [
     { input: (_t, id) => ({ id, decision: 'denied' }), is: 'ends' },
@@ -430,6 +441,26 @@ describe('3. an agent that sends commands as if it were the page', () => {
     expect(await add()).toMatchObject({ error: { code: 'needs_proof' } });
     // The person's own tab cannot give a proof either: it is not their passphrase.
     expect(await t.send('vault.confirmTab', { passphrase: PASS }, { 'x-oide-tab': 'tab-person00' })).toMatchObject({ error: { code: 'wrong_passphrase' } });
+    // The person takes it away and makes their own.
+    await t.send('vault.lock');
+    expect(await t.send('vault.remove', { confirm: 'remove' })).toMatchObject({ ok: true });
+    expect(await t.send('vault.create', { passphrase: PASS })).toMatchObject({ ok: true });
+    expect(await t.send('vault.confirmTab', { passphrase: PASS }, { 'x-oide-tab': 'tab-person00' })).toMatchObject({ ok: true });
+  });
+
+  it('a known limit: a program can lock and remove the Vault, but it gets no value, and the copy still opens for the person', async () => {
+    const t = await vaultOn();
+    await t.send('vault.lock');
+    const r = await t.send('vault.remove', { confirm: 'remove' });
+    expect(r).toMatchObject({ ok: true, value: { status: { state: 'none' } } });
+    expect(JSON.stringify(r)).not.toContain('MARKER');
+    const db = openDatabase(join(t.dir, (r.value as { copy: string }).copy));
+    cleanups.push(() => db.close());
+    const old = new VaultStore(db);
+    await old.unlock(PASS);
+    expect(old.readEntry(t.entry).secret).toEqual({ value: 'MARKER-value' });
+    // Nothing of it stays in the live database.
+    expect(textOf(t.dir).filter((x) => !x.f.endsWith('.bak')).some((x) => x.text.includes('MARKER'))).toBe(false);
   });
 });
 
@@ -791,5 +822,104 @@ describe('10. a Claude sign-in goes in nowhere', () => {
     }
     t.vault.lock();
     expect(await codeOf(t.asks.ask({ agentId: 'a' }, { entry: 'x', use: { host: 'a.example' }, reason: SIGN_IN }))).toBe('claude_sign_in');
+  });
+});
+
+describe('11. what oIDE keeps for itself', () => {
+  const SYSTEM = 'model:m1';
+  async function withModelKey(opts?: Parameters<typeof vaultOn>[0]) {
+    const t = await vaultOn(opts);
+    t.modelKeys.save(MODEL, 'MARKER-model-key');
+    t.system.moveIn('model-keys');
+    return t;
+  }
+
+  it('no agent sees such an entry or can ask for it, by its id or its name, open or locked', async () => {
+    const t = await withModelKey();
+    const listed = t.asks.list();
+    expect(listed).toMatchObject({ locked: false, entries: [{ id: t.entry }] });
+    expect(JSON.stringify(listed)).not.toMatch(/model/i);
+    const runs = new VaultRuns({ store: t.store, vault: t.vault, access: t.access, asks: t.asks, cwd: () => t.dir, dir: join(t.dir, 'vault-run'), log: t.logs.main });
+    cleanups.push(() => runs.dispose());
+    const [a, reason] = [{ agentId: 'a' }, 'MARKER-reason'];
+    for (const entry of [SYSTEM, MODEL.name, 'moved:model-keys']) {
+      expect(await codeOf(t.asks.ask(a, { entry, use: { host: 'llm.example.invalid' }, reason })), entry).toBe('not_found');
+      expect(await codeOf(t.fetches.fetch(a, VaultFetchInput.parse({ entry, url: 'https://llm.example.invalid/', reason }))), entry).toBe('not_found');
+      expect(await codeOf(runs.run(a, { entry, program: 'node', args: [], secretIn: { way: 'stdin' }, reason })), entry).toBe('not_found');
+      expect(await codeOf(() => t.access.request({ agent: 'a', entry, use: { host: 'llm.example.invalid' }, reason })), entry).toBe('not_found');
+    }
+    t.vault.lock();
+    const waits = codeOf(t.asks.ask(a, { entry: SYSTEM, use: { host: 'llm.example.invalid' }, reason }));
+    await t.vault.unlock(PASS);
+    expect(await waits).toBe('not_found');
+    expect(t.access.listRequests(desktop)).toEqual([]);
+  });
+
+  it('nobody can give access to one, and none of the commands for entries knows it', async () => {
+    const t = await withModelKey();
+    const tab = await t.personTab('tab-person00');
+    for (const [command, input] of [
+      ['vault.giveAccess', { how: 'session', entry: SYSTEM, agent: 'a' }],
+      ['vault.giveAccess', { how: 'always', entry: SYSTEM, to: { kind: 'project', id: 'p1', unattended: true }, passphrase: PASS }],
+      ['vault.readEntry', { id: SYSTEM }],
+      ['vault.reveal', { id: SYSTEM, how: 'show', passphrase: PASS }],
+      ['vault.editEntry', { id: SYSTEM, name: 'x' }],
+      ['vault.replaceValue', { id: SYSTEM, value: { kind: 'token', token: 'x' } }],
+    ] as const) {
+      const r = await t.send(command, input, tab);
+      expect(r, command).toMatchObject({ ok: false, error: { code: 'not_found' } });
+      expect(JSON.stringify(r)).not.toContain('MARKER-model-key');
+    }
+  });
+
+  it('no command, event, log file or plain byte of the database holds the key', async () => {
+    const t = await withModelKey();
+    const tab = await t.personTab('tab-person00');
+    t.modelKeys.use(MODEL, { id: 'a', name: 'Agent a' });
+    const answers = [await t.send('vault.listSystem', null, tab), await t.send('vault.readLog', {}, tab), await t.send('vault.listUses', null, tab)];
+    expect(answers.every((r) => r.ok)).toBe(true);
+    t.logs.flush();
+    for (const text of [JSON.stringify([answers, t.events]), ...textOf(t.dir).map((x) => x.text)]) {
+      expect(text).not.toContain('MARKER-model-key');
+      expect(text).not.toContain([...'MARKER-model-key'].reverse().join(''));
+    }
+  });
+
+  it('an old key put back does not count, also after a restart, nor does a row moved to the entries', async () => {
+    const t = await withModelKey();
+    const old = steal(t, 'vault_system');
+    t.modelKeys.save(MODEL, 'MARKER-new-key');
+    putBack(t, 'vault_system', old);
+    expect(t.modelKeys.state(MODEL)).toBe('damaged');
+    t.vault.lock();
+    t.close();
+    const again = t.start();
+    await again.vault.unlock(PASS);
+    expect(await codeOf(() => again.modelKeys.use(MODEL))).toBe('damaged');
+    putBack(t, 'vault_entries', old.filter((r) => r.id === SYSTEM));
+    expect(again.store.listEntries()).toMatchObject({ entries: [{ id: t.entry }], damaged: [SYSTEM] });
+    expect(await codeOf(() => again.access.request({ agent: 'a', entry: SYSTEM, use: { host: 'llm.example.invalid' }, reason: 'x' }))).not.toBe('nothing was thrown');
+  });
+
+  it('a key a program leaves outside the vault is not used', async () => {
+    const t = await withModelKey();
+    t.secrets.set(SYSTEM, 'planted');
+    expect(t.modelKeys.use(MODEL)).toBe('MARKER-model-key');
+    t.modelKeys.delete('m1');
+    t.secrets.set(SYSTEM, 'planted');
+    expect(t.modelKeys.has(MODEL)).toBe(false);
+  });
+
+  it('L3, a known limit: a program can make a locked vault forget that the keys were moved, so the next new key is kept outside it until the unlock', async () => {
+    const t = await withModelKey();
+    t.modelKeys.delete('m1');
+    t.vault.lock();
+    t.intruder((d) => d.exec("DELETE FROM vault_system WHERE id = 'moved:model-keys'"));
+    expect(t.modelKeys.savesTo()).toBe('secrets');
+    t.modelKeys.save(MODEL, 'typed while locked');
+    await t.vault.unlock(PASS);
+    // The log knows better: the key is not used, and the person is offered to move it.
+    expect([t.modelKeys.savesTo(), t.modelKeys.has(MODEL)]).toEqual(['vault', false]);
+    expect(t.system.list().movable).toEqual([{ kind: 'model-keys', names: ['MARKER-model'] }]);
   });
 });

@@ -1,5 +1,5 @@
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { MIGRATIONS, openDatabase, openStore, VAULT_VALUE_MAX_BYTES, VaultError, VaultStore, type Database, type VaultEntryInput, type VaultErrorCode } from '../src/index.js';
 import { cleanup, tempDir } from './helpers.js';
@@ -153,6 +153,83 @@ describe('opening and closing the Vault', () => {
     const v = new VaultStore(cheap);
     await v.unlock(PASS);
     expect(v.state()).toBe('open');
+  });
+});
+
+describe('removing a Vault nobody can open', () => {
+  const TABLES = ['vault_header', 'vault_entries', 'vault_grants', 'vault_requests', 'vault_system', 'vault_log'];
+  const rows = (d: Database) => TABLES.map((t) => Number((d.db.prepare(`SELECT count(*) AS n FROM ${t}`).get() as { n: number }).n));
+
+  it('takes everything away after a copy that still opens, and a new one can be made', async () => {
+    const file = join(tempDir(), 'oide.db');
+    const d = database(file);
+    const vault = vaultOn(d);
+    const { recoveryCode } = await vault.create(PASS);
+    const { id } = vault.addEntry(token());
+    vault.addGrant({ entry: id, holder: { kind: 'agent', id: 'a', name: 'A', projectId: 'p' } });
+    vault.addRequest({ id: 'r', at: 1, agent: 'a', project: 'p', entry: id, name: 'Stripe test key', use: { host: 'api.stripe.com' }, reason: 'x' });
+    vault.putSystem('model:m1', { name: 'Gateway', values: { key: 'made-up' } });
+    vault.setMoved('model-keys');
+    vault.lock();
+    // A row that waits for the next unlock belongs to this Vault, not to the next one.
+    vault.log.append({ kind: 'oide', action: 'restarted' });
+    expect(rows(d).every((n) => n > 0)).toBe(true);
+    const copy = vault.removeAll();
+    expect(rows(d)).toEqual([0, 0, 0, 0, 0, 0]);
+    expect(vault.state()).toBe('none');
+    expect([vault.hasSystem('model:m1'), vault.hasMoved('model-keys')]).toEqual([false, false]);
+
+    expect(dirname(copy)).toBe(dirname(file));
+    // Not one of the `.v…` backups, of which only the newest are kept.
+    expect(copy).toMatch(/oide\.db\.removed-vault-\d+\.bak$/);
+    const old = vaultOn(database(copy));
+    await old.unlockWithCode(recoveryCode);
+    expect(old.readEntry(id).secret).toEqual({ value: 'stripe-value' });
+
+    await vault.create(NEXT);
+    vault.lock();
+    await vault.unlock(NEXT);
+    expect(vault.listEntries()).toEqual({ entries: [], damaged: [] });
+    expect(vault.log.list().rows).toEqual([]);
+    expect(vault.log.check()).toEqual([]);
+  });
+
+  it('refuses while it is open, and when there is none', async () => {
+    const { vault } = await made();
+    expect(errorOf(() => vault.removeAll()).code).toBe('unlocked');
+    expect(vault.state()).toBe('open');
+    expect(errorOf(() => vaultOn(database()).removeAll()).code).toBe('none');
+  });
+
+  it('removes nothing when the copy cannot be made, and one with a damaged header all the same', async () => {
+    const dir = tempDir();
+    const blocked = join(dir, 'not-a-folder');
+    writeFileSync(blocked, '');
+    const d = openDatabase(join(dir, 'oide.db'), { backupDir: blocked });
+    open.push(d);
+    const vault = vaultOn(d);
+    await vault.create(PASS);
+    vault.lock();
+    expect(() => vault.removeAll()).toThrow();
+    await vault.unlock(PASS);
+
+    const other = database(join(dir, 'other.db'));
+    const damaged = vaultOn(other);
+    await damaged.create(PASS);
+    damaged.lock();
+    other.db.exec("UPDATE vault_header SET data = 'x'");
+    expect(existsSync(damaged.removeAll())).toBe(true);
+    expect(damaged.state()).toBe('none');
+  });
+
+  it('ends an unlock under way', async () => {
+    const vault = vaultOn(database(join(tempDir(), 'oide.db')));
+    await vault.create(PASS);
+    vault.lock();
+    const unlocking = vault.unlock(PASS);
+    vault.removeAll();
+    await expect(unlocking).rejects.toMatchObject({ name: 'VaultError' });
+    expect(vault.state()).toBe('none');
   });
 });
 
@@ -478,6 +555,7 @@ describe('what is on disk', () => {
     expect(columns('vault_entries')).toEqual(['id TEXT', 'data BLOB']);
     expect(columns('vault_grants')).toEqual(['id TEXT', 'data BLOB']);
     expect(columns('vault_requests')).toEqual(['id TEXT', 'data BLOB']);
+    expect(columns('vault_system')).toEqual(['id TEXT', 'data BLOB']);
     expect(columns('vault_log')).toEqual(['seq INTEGER', 'data BLOB']);
   });
 

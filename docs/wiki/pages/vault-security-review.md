@@ -35,10 +35,11 @@ accepted by the person on 2026-12-28, in their own comment (`m_enriqnw2yn`) on t
 | L4 | Low | Values that were used stay in oIDE's memory as strings after a lock (measured, see point 2), and could be in a core dump or a crash's minidump | The spec accepts: "An unlocked vault, against someone with admin rights or control of your account: they can read memory or record the passphrase." |
 | L5 | Low | Entry names, notes and hosts an agent was told are in its transcript, in plain text in `oide.db` and in the CLI's own files. The spec says a thief "sees only that a vault exists and its rough size" | Open. No value is there. Do not write anything secret in a name or note |
 | L6 | Low | On a server a program can, without the passphrase, read names, notes, hosts, requests, who has access and the log; it can deny, revoke and lock | Open. It can stop work, not start it |
-| L7 | Low | On a server a program can make the Vault before the person does. No entry goes in (F1), but the person cannot use it, and no command removes it | Open: a card is proposed |
+| L7 | Low | On a server a program can make the Vault before the person does. No entry goes in (F1), but the person cannot use it | Fixed after the review, on 2026-12-28: the person [removes it](vault.md#removing-it) on its locked screen and makes their own. Test: point 3 |
 | L8 | Low | A program that keeps guessing keeps the wait going, up to 5 minutes at a time, and the person waits too | Open. One count for all callers is what stops the guessing |
 | L9 | Low | An entry for `localhost:3000` trusts whatever program listens there, over plain HTTP | Open. The entry has to name that host and port |
 | L10 | Low | A server's SSH key is read from `known_hosts` when the entry is saved, and an agent can write there before | Open. A login is signed for one session with that server only, so it cannot be used at the real one. A key that was not known is shown on the request |
+| L11 | Low | On a server a program can lock the Vault and remove it without the passphrase (`vault.remove`, added after the review). It gets no value, and a copy of the database is made first, which the person's passphrase still opens | **The person's choice** on 2026-12-28: one behaviour on the desktop and on a server. A program there could already delete the rows in `oide.db`. Test: point 3 |
 
 ## What was tried
 
@@ -68,7 +69,7 @@ Every `vault.*` command was sent over HTTP with the token, a made-up tab id and 
 | --- | --- |
 | Refused | `create` (when there is one), `unlock`, `recover`, `replaceRecoveryCode`, `confirmTab`, `reveal`, `addEntry`, `makeSshKey`, `editEntry`, `replaceValue`, `replaceSshKey`, `removeEntry`, `giveAccess`, `answerRequest` with any yes |
 | Allowed, only reads and holds no value (L6) | `status`, `listEntries`, `readEntry`, `listRequests`, `listReasons`, `listAccess`, `listUses`, `readLog`, `checkLog` |
-| Allowed, only takes away (L6) | `lock`, `revokeAccess`, `answerRequest` with a no, `clearCopied` (does nothing on a server) |
+| Allowed, only takes away (L6, L11) | `lock`, `remove` (a locked one), `revokeAccess`, `answerRequest` with a no, `clearCopied` (does nothing on a server) |
 
 Another tab's proof, a proof sent again after a lock, and a call sent again without its proof are refused. The page has its proof only in memory.
 
@@ -116,6 +117,34 @@ Another tab's proof, a proof sent again after a lock, and a call sent again with
 
 - Sign-in tokens, also with broken lines, hidden characters or in capitals, and the sign-in as JSON, are refused in every field of an entry, in a new value, and in
   an agent's reason, command, address, headers and body, and in the user name, header and field names it gives for the credential (F3). It finds a mistake, not someone who hides the text.
+
+## Model keys in the Vault (2026-12-28)
+
+A later change: [system entries](vault.md#system-entries) and the move of the model keys. Reviewed by the agent that built it, not by an independent one. The attacks are point 11 of `test/security/vault.test.ts`,
+with `handlers/settings.test.ts`, `services/vault/move.test.ts` and `test/integration/vault-model-keys.test.ts`. **No finding of high or medium severity is open.**
+
+What it changes: before, an agent on a server could read every model key at any time, from `oide.db` and the key file beside it. After the move it needs the passphrase.
+
+What was tried, and held:
+
+- **An agent that wants one**: `vault_list` does not show it. `vault_ask`, `vault_fetch`, `vault_run` and a request inside main answer `not_found` for its id, its model's name and the marker of the move, open and locked. No command gives
+  access to one, shows, edits or replaces it.
+- **Without the passphrase, on a server**: `vault.moveIn`, `vault.removeSystem` and saving a key that goes to the Vault are refused. `vault.listSystem` and `settings.modelKeys` are allowed: they hold names and ids, no value (L6). The orchestrator is refused the Vault's commands.
+- **Traces**: the key is in no answer, event, log file or readable byte of the database, its WAL or shared-memory file after the move, and `secrets` has no row for it.
+- **The move stopped** at each step, or with a key that cannot be read or comes back changed: every key is readable afterwards, from one place.
+- **An old key put back**, now or after a restart, is `damaged`, and so is a row moved to `vault_entries`. A key planted in `SecretStore` after the move is not used.
+- **Another address for the model**: the key keeps its binding in the Vault, so a changed base URL, provider or environment gets none.
+
+| | Severity | What | State |
+| --- | --- | --- | --- |
+| M1 | Low | A program that can write to `oide.db` can delete the marker of the move while the Vault is locked. A key typed before the next unlock then goes to `SecretStore`, as before the move. After the unlock the log corrects that: the key is not used, and the screen offers to move it | Open, with a test. The person has to enter a key at just that time |
+| M2 | Low | The row id has the id of the model, also while locked. It is made by oIDE, not the name the person gave, and the model's settings are readable in `oide.db` anyway | Open. oIDE must know who has to wait |
+| M3 | Low | Backups of the database from before the move, among them the one an update makes, hold the keys as they were | Open. The offer says so, and advises a new key |
+| M4 | Low | A program can delete the row of a key, on a server also by removing or changing the model with `settings.deleteCustomModel` or `saveCustomModel`, or lock the Vault. Agents on that model then do not start | Open, as L6: it stops work, and starts none |
+| M5 | Low | A key removed while the Vault is locked leaves a readable note until the next unlock. A program that can write to `oide.db` can delete that note and put the old row back: then the key counts again. It can also write a false note: the next unlock then logs a removal that nobody made, and the key has to be entered again | Open. The key it puts back is one the person had entered, for the same address, and it cannot read it. Whoever wants a key gone for good revokes it at the provider |
+
+**In a running agent** the key is in the environment of its process, as before, and other programs of the same user can read it there. That is the limit the spec names for L2 ("other programs of the same user may read it while it runs"), which the
+person accepted for commands. It is now only so while such an agent runs, and no longer at any time. After a use the key stays in oIDE's memory as a string, also for the log redactor: L4.
 
 ## What could not be tested
 

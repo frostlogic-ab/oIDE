@@ -13,18 +13,24 @@ commands do, the wait after wrong tries and the errors: [vault](vault.md#command
 | Status | On the screen |
 | --- | --- |
 | `none` | "No vault yet" and Create vault… |
-| `locked` | since when oIDE runs, the passphrase with Unlock, and "Forgot it? Use the recovery code"; below it [who waits](#who-waits) |
-| `unlocked` | the tab Entries: since when, Lock now, [the open requests](#who-waits), [the entries](#the-entries), and Recovery › Replace code…; the tab Log: [every row](#the-log) |
+| `locked` | since when oIDE runs, the passphrase with Unlock, and "Forgot it? Use the recovery code"; below it [who waits](#who-waits) and [Remove this vault…](#removing-the-vault) |
+| `unlocked` | the tab Entries: since when, Lock now, [the open requests](#who-waits), [the entries](#the-entries), [Used by oIDE](#used-by-oide), and Recovery › Replace code…; the tab Log: [every row](#the-log) |
 | `refused: 'insecure'` | only "The vault needs HTTPS", whatever the state ([web mode](web-mode.md#https-or-localhost-for-the-vault)) |
 
 "oIDE restarted at …" is left out when this window saw the Vault being locked: then a restart is not the reason.
+
+## Removing the vault
+
+**Remove this vault…**, last on the locked screen, is for a vault nobody can open. The dialog (`RemoveVaultDialog` in `VaultDialogs.tsx`) says what is deleted and that a copy of the database is kept,
+and takes the typed word `remove`. Then the screen shows "No vault yet", and a toast names the copy. It is not in the unlock dialog, and closes when the vault is unlocked or removed
+elsewhere. What it does: [vault](vault.md#removing-it).
 
 ## Who waits
 
 `Waiting.tsx`. Both lists are gone when nobody waits.
 
 - **"Waiting for the vault · 3"** on the locked screen: each agent that `waitsOnVault`, the longest wait first, with its reason, project, how it was started (Autopilot, a schedule,
-  another agent) and since when. The reasons come from `vault.listReasons`; those from before a restart are not known, and the row does without. No entry is named, since the names are encrypted.
+  another agent) and since when. The reasons come from `vault.listReasons`; those from before a restart are not known, and the row does without. No entry is named, since the names are encrypted. An agent that cannot start because [the key of its model](vault.md#where-a-models-key-is-securitymodel-keysts) is in the vault says that.
 - **"Waiting for you · 1"** above the entries: each open request with the entry and what it is for. **Answer** opens the agent in [Focus](screen-focus.md#the-vault-request), the only place where it is
   allowed or denied. A form that is half filled asks first.
 - **After an unlock**, here or in the dialog, a toast says what it did: "Vault unlocked. 2 agents carry on. 1 needs your answer." (`unlockedText` in `stores/vault.ts`, from
@@ -43,6 +49,15 @@ with this part of the screen.
   Copy…, and the last use with a link to the agent. An agent that was deleted is named without a link.
 - **The tabs** are in the two `Tabs` lists of `Unlocked.tsx`: Entries and Log on the screen; Details, [Access](#access) and [Log](#the-log) on an entry.
   The tab of an entry stays while the person goes from entry to entry, and starts at Details when the panel opens. What can be done with an entry is on Details only.
+
+## Used by oIDE
+
+`UsedByOide.tsx`, below the entries: [what oIDE keeps in the Vault for itself](vault.md#system-entries). It is not there when there is nothing to show or to move. In no store, like the entries.
+
+- **"Move your model keys here"** names the models and says what it means: after a restart, agents on them wait until the vault is unlocked; agents on the normal Claude Code sign-in start as before; old
+  database backups may still hold the old copy. Nothing moves before **Move 2 keys**. On a server it asks for the passphrase first. When it fails it says why, and every key is where it was.
+- **A row**: the model's name, "Model key · used by oIDE", the last use, **Log** (its own rows, opened below it) and **Remove…**, which asks first. There is no Show, Copy, access or place: a new key is entered in Settings › Models.
+- **A damaged one** says so with the name of its model, and can be removed.
 
 ## Adding an entry
 
@@ -135,7 +150,7 @@ the rows come from: [vault](vault.md#the-audit-log-storevaultlog-vaultlogts).
 - **A closed row**: time, agent, project, in the whole log the entry, the reason in quotes, the host or command, the decision, who made it
   ("by you", "from the access you gave") and the result. **Open**: who started the agent, its card or schedule, the whole reason and command,
   the decision with its date, the result, Open agent when the agent is still there, and Revoke access while the access that let it in still exists.
-- **What the person or oIDE did** is a plain row: the Vault itself, an entry, access given in advance or revoked. An entry that is gone says "(removed)".
+- **What the person or oIDE did** is a plain row: the Vault itself, an entry, access given in advance or revoked. An entry that is gone says "(removed)". So is what concerns [what oIDE keeps for itself](#used-by-oide): moved, saved, removed, and which agent started with it.
 - **The agent's words and names are plain text** (`lib/visibleText.tsx`): control and direction characters show as marks, so a reason cannot
   look like something else.
 - **Filters** for agent and project, in the whole log only. They offer everyone who is in the log, by the last name.
@@ -198,9 +213,9 @@ the form are full-width sheets. Toasts stand above the row of buttons at the low
 
 ## Telemetry
 
-The page view `/vault`, `vault_log_checked` when a log is opened, and `vault_created` and `vault_unlocked` from main ([telemetry](telemetry.md)). `vault_entry_added`, also from main,
-says which kinds go in and whether oIDE made the key, and `vault_entry_managed` what is done with them later. `vault_access_given` and `vault_access_revoked` say whether people give access in advance and take it back. They answer whether people make a Vault, fill it and go on using it, so the
+The page view `/vault`, `vault_log_checked` when a log is opened, and `vault_created`, `vault_unlocked` and `vault_removed` from main ([telemetry](telemetry.md)). `vault_entry_added`, also from main,
+says which kinds go in and whether oIDE made the key, and `vault_entry_managed` what is done with them later. `vault_access_given` and `vault_access_revoked` say whether people give access in advance and take it back. `vault_system_moved` says whether the offer to move the model keys is taken. They answer whether people make a Vault, fill it and go on using it, so the
 screen has no event of its own.
 
-Tests: `screens/Vault/Vault.test.tsx`, `screens/Vault/Entries.test.tsx` (each kind; looks for a marker value in the page after saving), `screens/Vault/Manage.test.tsx` (each action, and when a shown value hides), `screens/Vault/Access.test.tsx` (both kinds of access, giving and revoking), `screens/Vault/Log.test.tsx` (both logs: each decision, filters, pages, damage), `components/frame/Rail.test.tsx`, `e2e/vault.spec.ts` (keyboard only, with a restart; an agent uses an entry its project was given, and asks once that is revoked) and
+Tests: `screens/Vault/Vault.test.tsx`, `screens/Vault/Entries.test.tsx` (each kind; looks for a marker value in the page after saving), `screens/Vault/Manage.test.tsx` (each action, and when a shown value hides), `screens/Vault/Access.test.tsx` (both kinds of access, giving and revoking), `screens/Vault/Log.test.tsx` (both logs: each decision, filters, pages, damage), `screens/Vault/UsedByOide.test.tsx` (the offer, its rows, log and removal), `components/frame/Rail.test.tsx`, `e2e/vault.spec.ts` (keyboard only, with a restart; an agent uses an entry its project was given, and asks once that is revoked) and
 `e2e/phone-vault.spec.ts` (touch, and a page over plain HTTP).

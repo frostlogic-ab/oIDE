@@ -18,6 +18,8 @@ import { Button, Dialog, SegmentedControl, Tabs, cn } from '@oide/ui';
 import { ipcErrorMessage, oide } from '../../lib/bridge';
 import { useCli } from '../../stores/cli';
 import { toast } from '../../stores/ui';
+import { useVault } from '../../stores/vault';
+import { useModelKeys } from './modelKeys';
 import { CustomModelForm, PROVIDER_LABEL } from './CustomModelForm';
 import { H1, Pills, Rd, Row, Sec, fullOnPhone, inp, outlineBtn, savePatch } from './ui';
 
@@ -59,12 +61,12 @@ function slotsOf(s: ModelStrategy): Array<{ key: SlotKey; label: string; slot: M
   ];
 }
 
-/** What removing a custom model loses: its keychain key, and every preset slot that points at it. */
-function removeWarning(m: CustomModel, presets: FocusPreset[]): string {
+/** What removing a custom model loses: its key, and every preset slot that points at it. */
+function removeWarning(m: CustomModel, presets: FocusPreset[], inVault: boolean): string {
   const ref = `${CUSTOM_PREFIX}${m.id}`;
   const using = presets.filter((p) => slotsOf(p.strategy).some(({ slot }) => slot.model === ref)).map((p) => p.name);
   const parts: string[] = [];
-  if (m.hasKey) parts.push('Its API key is deleted from your keychain and cannot be recovered.');
+  if (m.hasKey) parts.push(`Its API key is deleted from ${inVault ? 'the vault' : 'your keychain'} and cannot be recovered.`);
   if (using.length) parts.push(`${using.join(', ')} ${using.length === 1 ? 'uses' : 'use'} it and cannot spawn agents until you pick another model.`);
   parts.push('Sessions started with it can no longer be resumed.');
   return parts.join(' ');
@@ -294,7 +296,7 @@ function LatestDesc({ family, cli }: { family: ModelFamily; cli: CliInfo | null 
 
 /* ------------------------------------------------------------------ Your models */
 
-function envLines(m: CustomModel): Array<[string, string]> {
+function envLines(m: CustomModel, inVault: boolean): Array<[string, string]> {
   if (m.provider === 'bedrock')
     return [
       ['CLAUDE_CODE_USE_BEDROCK', '1'],
@@ -310,7 +312,7 @@ function envLines(m: CustomModel): Array<[string, string]> {
   return [
     ['ANTHROPIC_BASE_URL', m.baseUrl ?? ''],
     ['ANTHROPIC_MODEL', m.model],
-    ['ANTHROPIC_AUTH_TOKEN', m.hasKey ? '•••• from keychain' : '(none)'],
+    ['ANTHROPIC_AUTH_TOKEN', m.hasKey ? `•••• from ${inVault ? 'the vault' : 'keychain'}` : '(none)'],
   ];
 }
 
@@ -320,6 +322,9 @@ function YourModels({ customs, presets }: { customs: CustomModel[]; presets: Foc
   const [form, setForm] = useState<{ open: false } | { open: true; editing?: CustomModel }>({ open: false });
   const [tests, setTests] = useState<Record<string, TestState>>({});
   const [confirmRemove, setConfirmRemove] = useState<CustomModel | null>(null);
+  const keyPlaces = useModelKeys();
+  const { inVault } = keyPlaces;
+  const vaultLocked = useVault((s) => s.status?.state === 'locked');
 
   const test = async (id: string) => {
     setTests((t) => ({ ...t, [id]: { state: 'testing' } }));
@@ -331,10 +336,11 @@ function YourModels({ customs, presets }: { customs: CustomModel[]; presets: Foc
     }
   };
   const remove = async (m: CustomModel) => {
+    const from = inVault.has(m.id) ? 'the vault' : 'your keychain';
     setConfirmRemove(null);
     try {
       await oide.invoke('settings.deleteCustomModel', { id: m.id });
-      toast(`Removed ${m.name}. Its key was deleted from your keychain.`, 'info');
+      toast(`Removed ${m.name}. Its key was deleted from ${from}.`, 'info');
     } catch (err) {
       toast(`Could not remove ${m.name}: ${ipcErrorMessage(err)}`, 'error');
     }
@@ -364,7 +370,7 @@ function YourModels({ customs, presets }: { customs: CustomModel[]; presets: Foc
                 <span className={cn('text-[12px]', status.cls)} role="status" title={t?.state === 'done' ? t.detail : undefined}>
                   {status.text}
                 </span>
-                {m.hasKey && <span className="text-[12px] text-ink-3">Key stored</span>}
+                {m.hasKey && <span className="text-[12px] text-ink-3">{inVault.has(m.id) && vaultLocked ? 'Key stored in the locked vault' : 'Key stored'}</span>}
                 <div className="flex-1 phone:hidden" />
                 <button type="button" className="h-7 touch:min-h-11 px-2.5 rounded-sm border border-line-3 bg-transparent text-ink text-[12px] hover:bg-raised" onClick={() => void test(m.id)}>
                   Test connection
@@ -377,7 +383,7 @@ function YourModels({ customs, presets }: { customs: CustomModel[]; presets: Foc
                 </button>
               </div>
               <div className="font-mono text-[11.5px] leading-[1.7] text-ink-3 px-2.5 py-2 rounded-md bg-chrome phone:wrap-anywhere">
-                {envLines(m).map(([k, v]) => (
+                {envLines(m, inVault.has(m.id)).map(([k, v]) => (
                   <div key={k}>
                     {k}=<span className="text-ink-2">{v}</span>
                   </div>
@@ -388,14 +394,14 @@ function YourModels({ customs, presets }: { customs: CustomModel[]; presets: Foc
         })}
       </ul>
 
-      {form.open && <CustomModelForm key={form.editing?.id ?? 'new'} editing={form.editing} onClose={() => setForm({ open: false })} />}
+      {form.open && <CustomModelForm key={form.editing?.id ?? 'new'} editing={form.editing} keyPlaces={keyPlaces} onClose={() => setForm({ open: false })} />}
       <Rd className="mt-2.5">Your models show up next to Haiku, Sonnet, Opus and Fable in presets and in Spawn agent.</Rd>
 
       <Dialog
         open={Boolean(confirmRemove)}
         onClose={() => setConfirmRemove(null)}
         title={`Remove ${confirmRemove?.name ?? ''}?`}
-        description={confirmRemove ? removeWarning(confirmRemove, presets) : undefined}
+        description={confirmRemove ? removeWarning(confirmRemove, presets, inVault.has(confirmRemove.id)) : undefined}
         footer={
           <>
             <Button size={32} onClick={() => setConfirmRemove(null)}>

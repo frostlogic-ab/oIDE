@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -591,5 +591,20 @@ test('a log changed outside oIDE says so, with the times', async () => {
   await expect(main.getByRole('alert')).toContainText('The log does not add up');
   await expect(main.getByRole('alert')).toContainText(/At least one row (at|between \d\d:\d\d and) \d\d:\d\d today was changed or removed outside oIDE\./);
   await shot('33-a-damaged-log');
+  expect(ctx.consoleErrors).toEqual([]);
+});
+
+test('a vault nobody can open is removed on its locked screen, with no passphrase', async () => {
+  await nextTab('Vault', 'Entries');
+  await press('Lock now');
+  await press('Remove this vault…');
+  const remove = dialog('Remove this vault?');
+  await expect(remove.getByLabel('Type remove to confirm')).toBeFocused();
+  await page().keyboard.type('remove');
+  await shot('34-remove-the-vault');
+  await page().keyboard.press('Enter');
+  await expect(remove).toBeHidden();
+  await expect(page().getByText('No vault yet')).toBeFocused();
+  expect(readdirSync(join(userData, 'backups')).filter((f) => f.includes('removed-vault'))).toHaveLength(1);
   expect(ctx.consoleErrors).toEqual([]);
 });

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { AgentProvider } from '../../agent.js';
-import { VaultEntryKind, VaultFetchFailed, VaultNotWoken, VaultUseStopped } from '../../vault.js';
-import { DurationBucket } from '../buckets.js';
+import { VaultEntryKind, VaultFetchFailed, VaultNotWoken, VaultSystemKind, VaultUseStopped } from '../../vault.js';
+import { CountBucket, DurationBucket } from '../buckets.js';
 import { def } from '../define.js';
 
 /** The Vault (ADR 0068). Never a passphrase, a code, an entry's name, note, host, command or value, an agent's reason, or how often a try was wrong. */
@@ -16,6 +16,11 @@ export const VAULT_EVENTS = {
     question: 'Do people who have a Vault go on using it, and how often do they need the recovery code because the passphrase is forgotten? One each time a locked Vault opens; never for the one just made.',
     props: z.object({ how: z.enum(['passphrase', 'code']) }),
   }),
+  vault_removed: def({
+    from: 'main',
+    question: 'Do people have to remove a whole Vault because nobody can open it? One per Vault removed.',
+    props: z.object({}),
+  }),
   vault_entry_added: def({
     from: 'main',
     question: 'What do people keep in the Vault, and do they let oIDE make an SSH key or paste their own? One per entry added.',
@@ -25,6 +30,11 @@ export const VAULT_EVENTS = {
     from: 'main',
     question: 'What do people come back to an entry for: a new value, other places or a note, to see or copy the value themselves, or to remove it? One per action that worked.',
     props: z.object({ action: z.enum(['edit', 'replace', 'new-key', 'remove', 'show', 'copy']) }),
+  }),
+  vault_system_moved: def({
+    from: 'main',
+    question: 'Do people take the offer to move the keys that oIDE itself uses into the Vault, and how many do they have? One per move that worked.',
+    props: z.object({ what: VaultSystemKind, moved: CountBucket }),
   }),
   vault_log_checked: def({
     from: 'main',

@@ -8,7 +8,7 @@ import { fakeCli, tempDir, testSettings, waitFor } from '../test/helpers.js';
 import { ClaudeCliDriver, type AgentHandle, type DriverStartOptions } from './driver.js';
 import { CHECK_FAILURE_HEADER } from './messages.js';
 import type { ExtensionInstructions } from './args.js';
-import type { AttachmentProvider, EventSink, SettingsProvider, WorktreeProvider } from './ports.js';
+import type { AttachmentProvider, EventSink, SecretProvider, SettingsProvider, WorktreeProvider } from './ports.js';
 import { ownArtifactWrite, researchWebRead, Supervisor } from './supervisor.js';
 
 interface Harness {
@@ -27,7 +27,7 @@ afterEach(async () => {
   while (cleanups.length) await cleanups.pop()!();
 });
 
-async function harness(opts: { extraFlags: string; maxRunning?: number; sshAgent?: SettingsProvider['sshAgent']; beforeCreate?: () => Promise<void>; runSetup?: WorktreeProvider['runSetup']; removeWorktree?: WorktreeProvider['remove']; attachments?: AttachmentProvider; ask?: string[]; customModels?: CustomModel[]; accounts?: Record<string, string>; agents?: AgentsBackend; bypass?: () => boolean; extensionInstructions?: ExtensionInstructions[]; onLaunch?: (launch: DriverStartOptions['launch']) => void; afterStart?: (handle: AgentHandle) => Promise<void> }): Promise<Harness> {
+async function harness(opts: { extraFlags: string; maxRunning?: number; sshAgent?: SettingsProvider['sshAgent']; secrets?: SecretProvider; beforeCreate?: () => Promise<void>; runSetup?: WorktreeProvider['runSetup']; removeWorktree?: WorktreeProvider['remove']; attachments?: AttachmentProvider; ask?: string[]; customModels?: CustomModel[]; accounts?: Record<string, string>; agents?: AgentsBackend; bypass?: () => boolean; extensionInstructions?: ExtensionInstructions[]; onLaunch?: (launch: DriverStartOptions['launch']) => void; afterStart?: (handle: AgentHandle) => Promise<void> }): Promise<Harness> {
   const settings = testSettings({ extraFlags: opts.extraFlags, maxRunning: opts.maxRunning ?? 3 });
   const mcp = new OideMcpServer({ appDataDir: tempDir('oide-app-'), ...(opts.agents ? { agents: opts.agents } : {}) });
   await mcp.start();
@@ -77,7 +77,7 @@ async function harness(opts: { extraFlags: string; maxRunning?: number; sshAgent
           },
         }
       : undefined;
-  const sup = new Supervisor({ worktrees, sink, settings: provider, broker: mcp, ...(opts.attachments ? { attachments: opts.attachments } : {}), ...(driver ? { driver } : {}) });
+  const sup = new Supervisor({ worktrees, sink, settings: provider, broker: mcp, ...(opts.secrets ? { secrets: opts.secrets } : {}), ...(opts.attachments ? { attachments: opts.attachments } : {}), ...(driver ? { driver } : {}) });
   cleanups.push(async () => {
     await sup.shutdown();
     await mcp.close();
@@ -1093,11 +1093,121 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
     const [a] = await h.sup.spawn(spec({ goal: 'Queued goal.' }));
     await status(h, a!.id, 'turn-ended');
     // As persisted while it still waited in the queue (its "queued" event already stored).
-    const queued = { ...h.get(a!.id), status: 'queued' as const };
+    const { started: _started, ...never } = h.get(a!.id);
+    const queued = { ...never, status: 'queued' as const };
     const h2 = await harness({ extraFlags: '--fake-scenario basic' });
     h2.sup.restore([{ spec: h.sup.spec(a!.id)!, summary: queued, lastSeq: 3 }]);
     await status(h2, a!.id, 'turn-ended');
     expect(h2.events.some((e) => e.type === 'user-text' && e.text === 'Queued goal.')).toBe(true);
+  });
+
+  describe('the key of its model is in the locked Vault', () => {
+    const MODEL: CustomModel = { id: 'm1', name: 'Gateway', provider: 'compatible-api', baseUrl: 'https://llm.example.invalid', model: 'coder', hasKey: true, extraEnv: {} };
+    const custom = (patch: Partial<AgentSpecInput> = {}) => spec({ customModel: { id: 'm1' }, ...patch });
+    const vault = () => {
+      const v: { locked: boolean; secrets: SecretProvider } = { locked: false, secrets: { customModelKey: async () => 'made-up-key', keyIsLocked: () => v.locked } };
+      return v;
+    };
+    const unlock = (h: Harness, v: { locked: boolean }) => {
+      v.locked = false;
+      h.sup.modelKeysChanged();
+    };
+    const goals = (h: Harness) => h.events.filter((e) => e.type === 'user-text' && e.text === 'Make the tests pass.').length;
+
+    it('one that worked goes on with its session after a restart, and after another one before the unlock', async () => {
+      const v = vault();
+      const h = await harness({ extraFlags: '--fake-scenario basic', customModels: [MODEL], secrets: v.secrets });
+      const [a] = await h.sup.spawn(custom());
+      const id = a!.id;
+      const { sessionId } = await status(h, id, 'turn-ended');
+
+      // Restarted while it worked: resumed, it waits for the unlock.
+      v.locked = true;
+      const second = await harness({ extraFlags: '--fake-scenario basic', customModels: [MODEL], secrets: v.secrets });
+      const { started: _older, ...older } = h.get(id);
+      second.sup.restore([{ spec: h.sup.spec(id)!, summary: { ...older, status: 'running' }, lastSeq: 500, interruption: 'restart' }]);
+      await second.sup.resume(id);
+      expect(second.get(id)).toMatchObject({ status: 'queued', started: true, vaultWait: { modelKey: true } });
+
+      const launches: Array<DriverStartOptions['launch']> = [];
+      const third = await harness({ extraFlags: '--fake-scenario basic', customModels: [MODEL], secrets: v.secrets, onLaunch: (l) => launches.push(l) });
+      third.sup.restore([{ spec: second.sup.spec(id)!, summary: structuredClone(second.saved.get(id)!), lastSeq: 600 }]);
+      expect(third.get(id)).toMatchObject({ status: 'queued', vaultWait: { modelKey: true } });
+      expect(launches).toEqual([]);
+      unlock(third, v);
+      await status(third, id, 'turn-ended');
+      expect(launches).toHaveLength(1);
+      expect(launches[0]!.args[launches[0]!.args.indexOf('--resume') + 1]).toBe(sessionId);
+      expect(launches[0]!.args).not.toContain('--session-id');
+      expect(launches[0]!.firstMessage).toBeNull();
+      expect(goals(third)).toBe(0);
+      expect(third.get(id).vaultWait).toBeUndefined();
+    }, 30_000);
+
+    it('locked during its setup: it gives its slot to the next one, and starts with its goal after the unlock, without a second setup', async () => {
+      const v = vault();
+      let setups = 0;
+      const h = await harness({
+        extraFlags: '--fake-scenario basic',
+        maxRunning: 1,
+        customModels: [MODEL],
+        secrets: v.secrets,
+        runSetup: async () => {
+          if (++setups === 1) v.locked = true;
+          return { ok: true };
+        },
+      });
+      const [a] = await h.sup.spawn(custom());
+      await waitFor(() => h.get(a!.id).vaultWait?.modelKey, 10_000, 'it waits for its key');
+      expect(h.get(a!.id)).toMatchObject({ status: 'queued', worktreePath: expect.any(String) });
+      expect(h.sup.runningCount()).toBe(0);
+      const [b] = await h.sup.spawn(spec({ goal: 'On the plan.' }));
+      await status(h, b!.id, 'turn-ended');
+      expect([h.get(a!.id).status, setups, goals(h)]).toEqual(['queued', 2, 0]);
+
+      unlock(h, v);
+      await status(h, a!.id, 'turn-ended');
+      expect([setups, goals(h)]).toEqual([2, 1]);
+      expect(h.get(a!.id).vaultWait).toBeUndefined();
+    }, 30_000);
+
+    it('does not start without the key when that is deleted while it waits; resumed after that, the model may have none', async () => {
+      let state: 'locked' | 'none' = 'locked';
+      const launches: unknown[] = [];
+      const h = await harness({ extraFlags: '--fake-scenario basic', customModels: [MODEL], secrets: { customModelKey: async () => undefined, keyIsLocked: () => state === 'locked' }, onLaunch: (l) => launches.push(l) });
+      const [a] = await h.sup.spawn(custom());
+      await waitFor(() => h.get(a!.id).vaultWait?.modelKey, 10_000, 'it waits for its key');
+      state = 'none';
+      h.sup.modelKeysChanged();
+      expect((await status(h, a!.id, 'error')).error).toMatch(/no key any more.*Settings > Models/);
+      expect(launches).toEqual([]);
+      await h.sup.resume(a!.id);
+      await status(h, a!.id, 'turn-ended');
+      expect(launches).toHaveLength(1);
+    }, 30_000);
+
+    it('locked during its setup and stopped or removed then: it waits for nothing, and an unlock does not start it', async () => {
+      for (const end of ['stop', 'remove'] as const) {
+        const v = vault();
+        let started!: () => void;
+        const inSetup = new Promise<void>((r) => (started = r));
+        let finish!: () => void;
+        const done = new Promise<void>((r) => (finish = r));
+        const launches: unknown[] = [];
+        const h = await harness({ extraFlags: '--fake-scenario basic', customModels: [MODEL], secrets: v.secrets, onLaunch: (l) => launches.push(l), runSetup: async () => (started(), await done, { ok: true }) });
+        const [a] = await h.sup.spawn(custom());
+        await inSetup;
+        v.locked = true;
+        const ended = h.sup[end](a!.id);
+        finish();
+        await ended;
+        unlock(h, v);
+        await new Promise((r) => setTimeout(r, 200));
+        expect(launches, end).toEqual([]);
+        expect(h.sup.get(a!.id)?.status, end).toBe(end === 'stop' ? 'stopped' : undefined);
+        expect(h.sup.get(a!.id)?.vaultWait, end).toBeUndefined();
+      }
+    }, 30_000);
   });
 
   it('crash → error with exit code; rate limit → rate-limited with reset time and no retry', async () => {
@@ -2151,7 +2261,7 @@ describe('artifact agents take no Max running slot (ADR 0017 §1)', () => {
     const [a] = await first.sup.spawn(artifact({ goal: 'Queued chat.' }));
     await idle(first, a!.id);
     const { h } = await fullLine();
-    h.sup.restore([{ spec: first.sup.spec(a!.id)!, summary: { ...first.get(a!.id), status: 'queued' }, lastSeq: 3 }]);
+    h.sup.restore([{ spec: first.sup.spec(a!.id)!, summary: { ...first.get(a!.id), started: undefined, status: 'queued' }, lastSeq: 3 }]);
     await idle(h, a!.id);
     expect(h.events.some((e) => e.agentId === a!.id && e.type === 'user-text' && e.text === 'Queued chat.')).toBe(true);
     expect(h.sup.runningCount()).toBe(1);

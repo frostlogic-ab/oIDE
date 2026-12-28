@@ -9,12 +9,13 @@ and the Security and Settings screen pages once written.
 ## Database
 
 - `openDatabase(file, { migrations?, backupDir?, keepBackups=3 })` → `Database { db, file, version,
-  backupPath?, transaction(fn), close() }`. `node:sqlite` `DatabaseSync`, `PRAGMA foreign_keys=ON`,
+  backupPath?, backup(tag), transaction(fn), close() }`. `node:sqlite` `DatabaseSync`, `PRAGMA foreign_keys=ON`,
   `busy_timeout=5000`, WAL + `synchronous=NORMAL` on disk. `':memory:'` for tests.
 - Migrations: numbered, in `src/migrations.ts`, append-only, each in its own transaction, recorded
   in `schema_migrations`. Before any pending migration runs on an existing database, a consistent
   copy is taken with `VACUUM INTO <file>.v<old>.<ts>.bak` (last 3 kept). A database newer than the
-  build is refused. `transaction()` nests with savepoints.
+  build is refused. `backup(tag)` takes such a copy at any time, as `<file>.<tag>-<ts>.bak`, which is never pruned
+  ([removing the Vault](vault.md#removing-it)). `transaction()` nests with savepoints.
 - `openStore(file)` / `createStore(database)` → `Store { database, projects, agents, subagents,
   events, usage, review, ui, extensions, customServers, settings, vault, close() }` (`close` also locks the Vault). Main opens
   `<userData>/oide.db` once at startup.
@@ -45,7 +46,7 @@ and the Security and Settings screen pages once written.
 | `custom_servers` | `CustomServer` JSON saved to "My settings" | `CustomServersRepo` (same API) |
 | `secrets` | key, ciphertext BLOB | `SqliteSecretStore` |
 | `push_devices` | browsers that get notifications from the web server (migration 21, [web mode › Notifications](web-mode.md#notifications)): name, the address at the browser's push service (unique), the device's public key and secret for encryption, turned on, last success, Vault alerts on or off (migration 23). The address and keys never leave main | `PushDevicesRepo` (`store.pushDevices`): `list`, `get`, `byEndpoint`, `put`, `succeeded`, `setVaultAlerts`, `remove`, `clear` |
-| `vault_header`, `vault_entries`, `vault_grants`, `vault_log`, `vault_requests` | the Vault (migration 20, `vault_requests` 22; [vault](vault.md)): one readable header row (JSON: key parameters, salts, the wrapped vault key); every other row is a random id or a sequence number and one encrypted BLOB. Row 0 of `vault_log` keeps the number and hash of its newest row. `vault_grants` holds access given for always, `vault_requests` the requests nobody has answered yet | `VaultStore` (`store.vault`) |
+| `vault_header`, `vault_entries`, `vault_grants`, `vault_log`, `vault_requests`, `vault_system` | the Vault (migration 20, `vault_requests` 22, `vault_system` 24; [vault](vault.md)): one readable header row (JSON: key parameters, salts, the wrapped vault key); every other row is a random id or a sequence number and one encrypted BLOB. Row 0 of `vault_log` keeps the number and hash of its newest row. `vault_grants` holds access given for always, `vault_requests` the requests nobody has answered yet, `vault_system` [what oIDE keeps there for itself](vault.md#system-entries), whose row id says what it is for (`model:<id>`) | `VaultStore` (`store.vault`) |
 
 ### Events
 
@@ -152,11 +153,12 @@ file because an older build strips unknown fields when it rewrites `config.json`
 keeps ciphertext in `secrets`; `cipher` is `{ encrypt, decrypt, available? }`, which the desktop
 app fills from Electron `safeStorage` (writes refused when encryption is unavailable).
 `MemorySecretStore` for tests. Keys are namespaced and validated: `model:<id>`, `ext:<name>:<key>`,
-`mcp:<server>:token`, `mcp:<server>:env:<VAR>`, `voice:<provider>`, `push:vapid` (the web server's key for [notifications](web-mode.md#notifications)) (`secretKeys.*` helpers, `deletePrefix`). Claude
+`mcp:<server>:token`, `mcp:<server>:env:<VAR>`, `voice:<provider>`, `push:vapid` (the web server's key for [notifications](web-mode.md#notifications)) (`secretKeys.*` helpers, `deletePrefix`; `model:` has none, since only `security/model-keys.ts` may use it). Claude
 credentials are never stored; the namespaces leave no slot for them.
 
 The [Vault](vault.md) is separate: `SecretStore`'s key is in the OS keychain or, on a server, in a file that agents
-can read; the Vault's is never on disk unwrapped.
+can read; the Vault's is never on disk unwrapped. The person can [move the keys of custom models](vault.md#system-entries) into the Vault. `model:<id>` is then empty here for good:
+what turns up in it again is not used.
 
 ## Credential guard
 

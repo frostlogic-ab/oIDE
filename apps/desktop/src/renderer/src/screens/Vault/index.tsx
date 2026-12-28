@@ -32,6 +32,12 @@ function Body({ status, stateRef }: { status: VaultStatus | null; stateRef: Ref<
     <>
       <Locked runningSince={status.runningSince} stateRef={stateRef} />
       <WaitingForVault />
+      <p className="mt-4 mb-0 text-[12.5px] text-ink-3 leading-[1.45]">
+        Not your vault, or lost both the passphrase and the recovery code?{' '}
+        <button type="button" className="border-0 bg-transparent p-0 text-link hover:text-link-hover hover:underline text-[12.5px] touch:min-h-11" onClick={() => openVaultDialog('remove')}>
+          Remove this vault…
+        </button>
+      </p>
     </>
   );
 }

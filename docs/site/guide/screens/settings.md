@@ -23,7 +23,8 @@ default back to Auto), and **Extra CLI flags** passed to every agent.
   family and the CLI version that ran it, once an agent has run on it. When oIDE knows a newer version
   than the one your CLI ran, it says so: update the Claude Code CLI to get it.
 - **Your models**: third-party endpoints (a compatible API, a local server, Bedrock, Vertex) with
-  **Test connection**. API keys go to the OS keychain and are never shown again. Custom models can
+  **Test connection**. API keys go to the OS keychain and are never shown again. You can
+  [move them into the vault](/guide/screens/vault#move-your-model-keys-here). Custom models can
   be used for the lead agent only.
 
 ## Agents

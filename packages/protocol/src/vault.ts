@@ -23,6 +23,9 @@ export const VaultCreateInput = z.object({ passphrase: VaultNewPassphrase });
 export const VaultUnlockInput = z.object({ passphrase: VaultPassphrase });
 export const VaultRecoverInput = z.object({ code: VaultRecoveryCode, passphrase: VaultNewPassphrase });
 export const VaultReplaceRecoveryCodeInput = z.object({ passphrase: VaultPassphrase });
+/** `confirm`: the word the person typed. No passphrase: it is for a Vault nobody can open. */
+export const VAULT_REMOVE_WORD = 'remove';
+export const VaultRemoveInput = z.strictObject({ confirm: z.literal(VAULT_REMOVE_WORD) });
 export const VaultConfirmTabInput = z.object({ passphrase: VaultPassphrase });
 
 /** `runningSince`: when oIDE started, which is why the Vault is locked if nobody unlocked it since (epoch ms). */
@@ -63,6 +66,10 @@ export const VaultCreated = z.strictObject({ recoveryCode: z.string(), status: V
 export type VaultCreated = z.infer<typeof VaultCreated>;
 export const VaultRecoveryCodeReplaced = z.strictObject({ recoveryCode: z.string() });
 export type VaultRecoveryCodeReplaced = z.infer<typeof VaultRecoveryCodeReplaced>;
+
+/** `copy`: the file name, in the `backups` folder of oIDE's data, of the copy of the database made before. */
+export const VaultRemoved = z.strictObject({ status: VaultStatus, copy: z.string() });
+export type VaultRemoved = z.infer<typeof VaultRemoved>;
 
 /** On a server: `proof` says that the passphrase was given in this tab. For that tab alone, and only in its memory. */
 export const VaultTabConfirmed = z.strictObject({ proof: z.string(), validUntil: z.number().int() });
@@ -255,6 +262,17 @@ export type VaultLogEntryAction = z.infer<typeof VaultLogEntryAction>;
 export const VaultLogEditPart = z.enum(['name', 'note', 'hosts-added', 'hosts-removed', 'commands-added', 'commands-removed']);
 export type VaultLogEditPart = z.infer<typeof VaultLogEditPart>;
 
+/**
+ * What oIDE keeps in the Vault for itself (wiki vault.md › System entries), by the kind that is moved there together.
+ * No agent sees these entries or can ask for them.
+ */
+export const VaultSystemKind = z.enum(['model-keys']);
+export type VaultSystemKind = z.infer<typeof VaultSystemKind>;
+/** Not random, as an entry's: it says what the entry is for, also while the Vault is locked (`model:<id of the custom model>`). */
+export const VaultSystemId = z.string().min(1).max(200);
+export const VaultSystemRef = z.strictObject({ id: VaultSystemId, name: Name });
+export type VaultSystemRef = z.infer<typeof VaultSystemRef>;
+
 /** The access that let an agent in, or that a decision gave or ended: `at` is when the person gave it, `to` who has it. */
 export const VaultLogAccess = z.strictObject({ id: Id, at: z.number().int(), to: Named.extend({ kind: z.enum(['agent', 'project']) }) });
 export type VaultLogAccess = z.infer<typeof VaultLogAccess>;
@@ -294,6 +312,13 @@ export const VaultLogEvent = z.union([
   z.strictObject({ kind: z.literal('oide'), action: z.literal('restarted') }),
   /** An SSH key's entry now trusts these host keys of this host: read when it was saved, or after a yes to a request that showed them. */
   z.strictObject({ kind: z.literal('oide'), action: z.literal('host-keys-saved'), entry: VaultLogEntryRef, host: z.string().min(1).max(VAULT_LOG_LIMITS.host), fingerprints: z.array(z.string().max(100)).min(1) }),
+  /** The person moved everything of this kind into the Vault: from now on it is kept there. */
+  z.strictObject({ kind: z.literal('system'), action: z.literal('moved'), what: VaultSystemKind }),
+  /** A system entry was written. `rev`: of what it holds now, so an older row that is put back does not count. */
+  z.strictObject({ kind: z.literal('system'), action: z.enum(['added', 'replaced']), entry: VaultSystemRef, rev: Id }),
+  z.strictObject({ kind: z.literal('system'), action: z.literal('removed'), entry: VaultSystemRef.partial({ name: true }) }),
+  /** oIDE read it for this agent, which starts with it, or for the person's own test of it (no `agent`). */
+  z.strictObject({ kind: z.literal('system'), action: z.literal('used'), entry: VaultSystemRef, agent: Named.optional() }),
 ]);
 export type VaultLogEvent = z.infer<typeof VaultLogEvent>;
 
@@ -303,7 +328,8 @@ export type VaultLogRow = z.infer<typeof VaultLogRow>;
 
 /** A page of the log, newest first. The filters combine; `before` is the last page's `next`. */
 export const VaultLogQuery = z.strictObject({
-  entryId: Id.optional(),
+  /** Also of a system entry. */
+  entryId: VaultSystemId.optional(),
   agentId: Id.optional(),
   projectId: Id.optional(),
   before: z.number().int().positive().optional(),
@@ -383,6 +409,7 @@ export const VAULT_WORDS = {
   howLong: { once: 'once', session: 'for the rest of this session', always: 'until the user takes it back' },
   denied: (name: string): string => `${name} was denied. Do not ask for the same thing again. Carry on without it, or say what is blocked.`,
   gone: (name: string): string => `Nobody can answer this request any more: ${name} was removed from the Vault. Carry on without it, or say what is blocked.`,
+  removed: 'Nobody can answer this any more: the Vault was removed, with everything in it. Carry on without it, or say what is blocked.',
   noAnswer: (name: string): string =>
     `There is no answer yet for ${name}. Carry on with work that does not need it. If nothing is left, end your turn and say what is blocked. The request stays open, and I will tell you when it is answered.`,
   locked: 'The Vault is still locked. Carry on with work that does not need it. If nothing is left, end your turn and say what is blocked. I will tell you when it is unlocked.',
@@ -481,3 +508,20 @@ export const VaultLastUse = z.strictObject({ entry: Id, at: z.number().int(), ag
 export type VaultLastUse = z.infer<typeof VaultLastUse>;
 /** A request for this entry was opened or closed, access to it given or ended, or it was used: read the lists again. */
 export const VaultAccessChanged = z.strictObject({ entry: Id });
+
+/** What oIDE keeps in the Vault for itself, without its values. `at`: when it was last written. */
+export const VaultSystemEntry = z.strictObject({ id: VaultSystemId, kind: VaultSystemKind, name: z.string(), at: z.number().int(), lastUse: z.number().int().optional() });
+export type VaultSystemEntry = z.infer<typeof VaultSystemEntry>;
+/** A kind that can be moved into the Vault: the names of what oIDE still keeps outside it, the person's own words. */
+export const VaultMovable = z.strictObject({ kind: VaultSystemKind, names: z.array(z.string()).min(1) });
+export type VaultMovable = z.infer<typeof VaultMovable>;
+/** `damaged`: system entries that cannot be read, which can only be removed or saved anew. No `name`: what it was for is gone. */
+export const VaultSystemList = z.strictObject({ entries: z.array(VaultSystemEntry), damaged: z.array(z.strictObject({ id: VaultSystemId, name: z.string().optional() })), movable: z.array(VaultMovable) });
+export type VaultSystemList = z.infer<typeof VaultSystemList>;
+export const VaultMoveInput = z.strictObject({ kind: VaultSystemKind });
+export type VaultMoveInput = z.infer<typeof VaultMoveInput>;
+export const VaultMoved = z.strictObject({ moved: z.number().int().nonnegative() });
+export type VaultMoved = z.infer<typeof VaultMoved>;
+export const VaultSystemIdInput = z.strictObject({ id: VaultSystemId });
+/** A system entry was written, moved, used or removed: read the list again. It says nothing of the entry. */
+export const VaultSystemChanged = z.strictObject({});

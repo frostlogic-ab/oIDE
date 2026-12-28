@@ -310,6 +310,12 @@ describe('an agent that waits for the Vault', () => {
     for (const status of ['turn-ended', 'has-question'] as const) expect(placeOf(agent({ status, ...wait({ locked: false, requestId: 'r', noAnswer: true }) }))).toEqual(key);
   });
 
+  it('has it too while it is queued because the key of its model is in the Vault', () => {
+    expect(placeOf(agent({ status: 'queued', ...wait({ modelKey: true }) }))).toEqual({ step: 'working', mark: 'vault', text: 'Waits for the vault' });
+    // An unlock starts it: no wait is left.
+    expect(placeOf(agent({ status: 'queued' }))).toMatchObject({ mark: 'queued' });
+  });
+
   it('keeps the mark of what it does, asks or stopped at', () => {
     const noAnswer = wait({ noAnswer: true, requestId: 'r' });
     expect(placeOf(agent({ status: 'running', ...noAnswer })).mark).toBe('running');

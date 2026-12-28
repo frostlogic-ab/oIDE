@@ -808,7 +808,8 @@ on, text from agents, cards and files that steers the orchestrator meets no coun
   base URL's origin, the provider and the model's whole `extraEnv` as they were when it was
   entered (`model:<id>:binding`, `security/model-keys.ts`) and is used only while all of them are
   unchanged; re-pointing the model or changing its env (also through a raw `settings.update`)
-  needs the key again (SEC-09, SEC-30). Keys stored with the older origin-only binding must be
+  needs the key again (SEC-09, SEC-30). Once the person moved them, the keys are in
+  [the Vault](vault.md#system-entries), with the same binding. Keys stored with the older origin-only binding must be
   entered again.
 - Each agent's mcp.json holds no secret: the oIDE server header is `${OIDE_MCP_HANDSHAKE}` and other
   header values (the proxy secret) become `${OIDE_MCP_HEADER_n}`; the values are only in that

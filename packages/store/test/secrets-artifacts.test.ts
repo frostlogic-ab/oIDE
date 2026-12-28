@@ -16,7 +16,7 @@ describe('secrets', () => {
   it('keeps ciphertext in SQLite and only accepts namespaced keys', () => {
     const s = openStore(':memory:');
     const secrets = new SqliteSecretStore(s.database, cipher);
-    secrets.set(secretKeys.model('local-coder'), 'sk-test-123');
+    secrets.set('model:local-coder', 'sk-test-123');
     secrets.set(secretKeys.mcpToken('linear'), 'tok');
     secrets.set(secretKeys.extension('oide-git', 'token'), 'gh');
     expect(secrets.get('model:local-coder')).toBe('sk-test-123');

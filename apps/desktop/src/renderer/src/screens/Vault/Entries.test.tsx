@@ -35,6 +35,7 @@ async function invoke(command: string, input: unknown): Promise<unknown> {
   if (command === 'vault.listEntries') return { entries, damaged };
   if (command === 'vault.listAccess') return { access, damaged: [] };
   if (command === 'vault.listUses') return uses;
+  if (command === 'vault.listSystem') return { entries: [], damaged: [], movable: [] };
   sent.push([command, input]);
   await hold;
   if (command === 'vault.lock') {

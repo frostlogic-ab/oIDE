@@ -95,14 +95,18 @@ export function useVaultRequests(enabled = true): State {
 export const waitsForVault = (agent: Pick<AgentSummary, 'vaultWait'>): boolean => !!agent.vaultWait && !agent.vaultWait.notWoken;
 
 /** Its call of a Vault tool has no answer yet. After ten minutes it has one, and the request alone stays open. */
-export const vaultCallWaits = (agent: Pick<AgentSummary, 'vaultWait'>): boolean => !!agent.vaultWait && !agent.vaultWait.noAnswer;
+export const vaultCallWaits = (agent: Pick<AgentSummary, 'vaultWait'>): boolean => !!agent.vaultWait && !agent.vaultWait.noAnswer && !agent.vaultWait.modelKey;
 
 /** Statuses of a turn that is over, with nothing submitted. */
 const TURN_OVER: ReadonlySet<AgentSummary['status']> = new Set(['has-question', 'turn-ended']);
 
-/** The Vault is what the agent stands still for: its call waits, or its turn ended without the answer. */
+/** It is queued and cannot start before the unlock: the key of its model is in the Vault. */
+export const waitsForModelKey = (agent: Pick<AgentSummary, 'status' | 'vaultWait'>): boolean => agent.status === 'queued' && agent.vaultWait?.modelKey === true;
+
+/** The Vault is what the agent stands still for: its call waits, its turn ended without the answer, or it cannot start. */
 export const heldByVault = (agent: Pick<AgentSummary, 'status' | 'vaultWait' | 'pendingPermission'>): boolean =>
-  waitsForVault(agent) && ((agent.status === 'needs-permission' && !agent.pendingPermission) || (!!agent.vaultWait?.noAnswer && TURN_OVER.has(agent.status)));
+  waitsForModelKey(agent) ||
+  (waitsForVault(agent) && ((agent.status === 'needs-permission' && !agent.pendingPermission) || (!!agent.vaultWait?.noAnswer && TURN_OVER.has(agent.status))));
 
 /** Every agent an unlock or an answer moves on, whatever project or screen it is on, the longest wait first. */
 export const vaultWaiters = (byId: Record<string, AgentSummary>): AgentSummary[] =>

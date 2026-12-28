@@ -1,4 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { VaultStatus } from '@oide/protocol';
 import { openDatabase, VaultStore, type Database } from '@oide/store';
 import { VAULT_WAIT, VaultService } from './vault.js';
@@ -10,12 +13,16 @@ const CHEAP = { N: 2 ** 10, r: 8, p: 1 };
 const START = 1_800_000_000_000;
 
 const open: Database[] = [];
+const dirs: string[] = [];
 afterEach(() => {
   for (const d of open.splice(0)) d.close();
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
 function setup() {
-  const d = openDatabase(':memory:');
+  const dir = mkdtempSync(join(tmpdir(), 'oide-vault-'));
+  dirs.push(dir);
+  const d = openDatabase(':memory:', { backupDir: dir });
   open.push(d);
   const clock = { now: START };
   const now = () => clock.now;
@@ -176,6 +183,27 @@ describe('the recovery code', () => {
     await refused(t.vault.recover(first.recoveryCode, NEXT), 'wrong_code');
     await t.vault.recover(recoveryCode, NEXT);
     expect(actions(t.store)).toEqual(['create', 'recovery-code-replaced', 'lock', 'recovery-code-used']);
+  });
+});
+
+describe('removing it', () => {
+  it('needs no passphrase and it locked, tells every window and ends the wait after wrong tries', async () => {
+    const t = setup();
+    await t.vault.create(PASS);
+    await refused(t.vault.remove(), 'unlocked');
+    t.vault.lock();
+    await wrongTries(t.vault, 3);
+    const locks = vi.fn();
+    t.vault.onLock(locks);
+    const { status, copy } = await t.vault.remove();
+    expect(status).toEqual({ state: 'none', runningSince: START });
+    expect(t.told.at(-1)).toEqual(status);
+    expect(copy).toMatch(/^[^/\\]*removed-vault-\d+\.bak$/);
+    expect(locks).toHaveBeenCalledOnce();
+    expect(t.warn).toHaveBeenCalledWith(expect.stringContaining('removed'), copy);
+    await refused(t.vault.remove(), 'none');
+    expect((await t.vault.create(NEXT)).status.state).toBe('unlocked');
+    expect(actions(t.store)).toEqual(['create']);
   });
 });
 

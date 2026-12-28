@@ -64,6 +64,7 @@ export function WaitingForVault() {
           const reason = reasons.get(a.id);
           return (
             <Row key={a.id} title={a.title} facts={[projectName(projects, a.projectId), starterOf(a), `since ${sinceTime(a.vaultWait!.since)}`]}>
+              {a.vaultWait!.modelKey && <span className="block">The key of its model is in the vault. It starts once you unlock it.</span>}
               {reason && (
                 <span className="line-clamp-4 [overflow-wrap:anywhere]">
                   “<VisibleText text={reason} />”
@@ -73,9 +74,11 @@ export function WaitingForVault() {
           );
         })}
       </Waiting>
-      <p className="m-0 mt-3 text-[12.5px] text-ink-3 leading-[1.45]">
-        {byHand ? 'When you unlock, agents that have access carry on. The others ask you.' : 'When you unlock, agents you gave Always carry on. The others ask you again, because access for one session ended with the restart.'}
-      </p>
+      {agents.some((a) => !a.vaultWait!.modelKey) && (
+        <p className="m-0 mt-3 text-[12.5px] text-ink-3 leading-[1.45]">
+          {byHand ? 'When you unlock, agents that have access carry on. The others ask you.' : 'When you unlock, agents you gave Always carry on. The others ask you again, because access for one session ended with the restart.'}
+        </p>
+      )}
     </>
   );
 }

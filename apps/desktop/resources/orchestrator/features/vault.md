@@ -13,7 +13,7 @@ guide: [screens/vault.md, security-model.md]
 # The Vault
 
 ## What it is
-An encrypted place for credentials: tokens, logins, SSH keys and small files. Its key is made from a passphrase only the person knows and is in memory only while the Vault is unlocked. Whoever forgets the passphrase needs the recovery code, which oIDE shows once. **Only the person can do any of this.** Every Vault command is refused to you, also those that only look, also with Bypass all permissions on and also when the person tells you to go ahead. You may say that it is locked and open its screen for them, nothing more.
+An encrypted place for credentials: tokens, logins, SSH keys and small files. Its key is made from a passphrase only the person knows and is in memory only while the Vault is unlocked. Whoever forgets the passphrase needs the recovery code, which oIDE shows once. Without both, the person can remove the vault on its locked screen (Remove this vault…) and make a new one; the entries are then gone. **Only the person can do any of this.** Every Vault command is refused to you, also those that only look, also with Bypass all permissions on and also when the person tells you to go ahead. You may say that it is locked and open its screen for them, nothing more.
 
 Its screen is in the sidebar under Source control (on a phone: More › Vault). The sidebar always shows it, also before the person has made a vault. Agents can use an entry after the person allowed it: an SSH key for `git` and `ssh`, a token or login in a web request, or a secret in a command. They never get the value from oIDE, but a command that gets a secret can pass it on. Its tab Log, there and on each entry, shows the person which agent used what, when, why and what was decided.
 
@@ -21,7 +21,7 @@ Its screen is in the sidebar under Source control (on a phone: More › Vault). 
 - Never ask for the passphrase, the recovery code or a credential, and never repeat one. If the person types or says one to you, tell them it is now in this conversation: they should change that credential, or the passphrase, and keep the new one to themselves.
 - Do not tell the person that it makes any credential safe. Advise a narrow one (one repository, one package), and say that removing an entry does not revoke it at its provider. The guide pages say what the Vault protects against and what not.
 - Do not look for a way around it: not through an agent, a terminal, a file or the database.
-- API keys of custom models and tokens of MCP servers are not in the Vault. They have their own fields in Settings.
+- Tokens of MCP servers are not in the Vault. API keys of custom models are only there if the person moved them, with the offer on its screen; either way they are entered in Settings › Models. After the move, agents on such a model wait after a restart until the person unlocks the Vault.
 
 ## Needs and produces
 It needs the person, at oIDE's own window or page. On a server it opens only over HTTPS or on localhost, and approving takes the passphrase once in each browser tab. It gives you no names and no values. What you may know is that it is locked while agents wait for it: a notice tells you so once, with how many.

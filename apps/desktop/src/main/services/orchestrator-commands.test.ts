@@ -1045,7 +1045,7 @@ describe('oide_invoke: one question, not two', () => {
     const s = {
       store: db,
       pickedCli: new Set<string>(),
-      secrets: { get: () => undefined, delete: () => {}, keys: () => [] },
+      modelKeys: { has: () => false, delete: () => {} },
       projects: { get: (id: string) => (id === p.id ? p : undefined), require: () => p },
       checks: {
         forProject: async () => ({ checks: LIST, trusted: true, accepted: accepted === checksHash(LIST), hash: checksHash(LIST) }),

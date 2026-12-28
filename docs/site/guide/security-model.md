@@ -96,7 +96,8 @@ remote MCP servers are stored with the OS keychain (Electron `safeStorage`). If 
 available, oIDE refuses to store them rather than storing them in plain text. Keys never come back to
 the interface, and reach only the agent process that needs them. Remote MCP tokens stay in oIDE: agents
 reach those servers through a loopback proxy that adds the token, and an agent can only reach the
-servers in its own configuration. These are tokens for third-party services you signed in to, never
+servers in its own configuration. The keys of custom models can be [moved into the Vault](/guide/screens/vault#move-your-model-keys-here),
+which is worth it above all on a server, where the key to the others is in a file that agents can read. These are tokens for third-party services you signed in to, never
 Claude credentials.
 
 ## The Vault
@@ -120,7 +121,8 @@ A stolen laptop, or a copy of oIDE's database.
 - **Unlocked**: whoever has admin rights or controls your account can read oIDE's memory or record the passphrase as you type it. Values that were used
   can stay in memory after a lock too. The Vault stays unlocked until oIDE stops or you choose **Lock now**.
 - **On a server**, a program without the passphrase cannot approve a request, change an entry or see a value. While the Vault is unlocked it can read names,
-  notes and the log. It can also deny, revoke and lock, which stops work but starts none.
+  notes and the log. It can also deny, revoke, lock and remove the Vault, which stops work but starts none. Before a Vault is removed, oIDE saves a copy of its
+  database, in which your passphrase still opens it.
 
 ### An agent that misbehaves
 

@@ -1,5 +1,5 @@
 import type { AgentSummary, VaultEntryKind, VaultHostKey, VaultNotice, VaultNotWoken, VaultStatus, VaultUnlocked, VaultUse, VaultWait, VaultWaitReason } from '@oide/protocol';
-import { VAULT_ACCESS_LIMITS, VAULT_ANSWER_WAIT_MS } from '@oide/protocol';
+import { VAULT_ACCESS_LIMITS, VAULT_ANSWER_WAIT_MS, VAULT_WORDS } from '@oide/protocol';
 import { mayUseVault } from '@oide/agent-core';
 import type { VaultAskOutcome, VaultBackend, VaultListing } from '@oide/mcp-server';
 import type { VaultOpenRequest, VaultStore } from '@oide/store';
@@ -10,7 +10,7 @@ import type { VaultService } from './vault.js';
 export interface VaultAsksOptions {
   store: Pick<VaultStore, 'listEntries'>;
   vault: Pick<VaultService, 'status'>;
-  access: Pick<VaultAccess, 'ask' | 'askIfAllowed' | 'isAllowed' | 'onClosed' | 'isOpen' | 'agentsAsking' | 'noAnswer' | 'noAnswerLocked' | 'keepUntold' | 'told' | 'unlocked'>;
+  access: Pick<VaultAccess, 'ask' | 'askIfAllowed' | 'isAllowed' | 'onClosed' | 'isOpen' | 'agentsAsking' | 'noAnswer' | 'noAnswerLocked' | 'keepUntold' | 'told' | 'unlocked' | 'vaultRemoved'>;
   agent: (id: string) => VaultAgent | undefined;
   /** For an SSH key (`AgentSockets.prepare`): the server's keys when the entry has none. Throws when git and ssh could not use it. */
   prepareSsh?: (agent: string, entry: string, use: VaultUse) => Promise<VaultHostKey[] | undefined>;
@@ -18,6 +18,8 @@ export interface VaultAsksOptions {
   setWait: (agent: string, wait: VaultWait | undefined) => void;
   /** Messages the agent, which wakes it. Answers why not when it may not be woken now; the agent then got nothing. */
   wake: (agent: string, msg: VaultNotice) => VaultNotWoken | undefined;
+  /** The agents that cannot start because their model's key is in the locked Vault: an unlock moves them on too. */
+  waitingForKey?: () => string[];
   /** The person stopped it: a call that this ended is not one that waits on. */
   stopped?: (agent: string) => boolean;
   /** For its transcript only: what its call just told it (`name` is missing when the Vault was locked). */
@@ -163,8 +165,9 @@ export class VaultAsks implements Omit<VaultBackend, 'fetch'> {
     });
   }
 
-  /** The Vault was made, unlocked or locked. */
+  /** The Vault was made, unlocked, locked or removed. */
   vaultChanged(): void {
+    if (this.o.vault.status().state === 'none') return this.removed();
     const locked = this.locked();
     const opened = this.wasLocked && !locked;
     this.wasLocked = locked;
@@ -185,7 +188,8 @@ export class VaultAsks implements Omit<VaultBackend, 'fetch'> {
   restore(agents: ReadonlyArray<Pick<AgentSummary, 'id' | 'vaultWait'>>): void {
     const { state } = this.o.vault.status();
     for (const { id, vaultWait: wait } of agents) {
-      if (!wait) continue;
+      // Not one that waits for its model's key alone: it did not ask for anything.
+      if (!wait || (wait.modelKey && !wait.noAnswer)) continue;
       if (state === 'locked' || state === 'unlocked') this.keepLeft(id, { since: wait.since, ...(wait.requestId ? { request: wait.requestId } : {}) });
       this.show(id);
     }
@@ -228,6 +232,19 @@ export class VaultAsks implements Omit<VaultBackend, 'fetch'> {
 
   private locked(): boolean {
     return this.o.vault.status().state === 'locked';
+  }
+
+  /** Nothing will be answered any more: calls that wait end, and each agent whose call was over gets one message. */
+  private removed(): void {
+    this.wasLocked = false;
+    this.unlock = undefined;
+    for (const call of [...this.calls]) this.end(call, Promise.reject(new IpcError(VAULT_WORDS.removed, 'none')));
+    const since = new Map<string, number>();
+    for (const [agent, all] of [...this.left, ...this.untold]) since.set(agent, Math.min(since.get(agent) ?? Infinity, ...all.map((x) => x.since)));
+    this.left.clear();
+    this.untold.clear();
+    this.o.access.vaultRemoved();
+    for (const [agent, at] of since) this.tell(agent, { since: at, msg: { kind: 'oide-notice', notice: 'vault-gone' } });
   }
 
   // ---------------------------------------------------------------- calls
@@ -323,7 +340,7 @@ export class VaultAsks implements Omit<VaultBackend, 'fetch'> {
    * whose request is still open waits on, and any other is told to ask again. Each gets one message at most.
    */
   private carryOn(): VaultUnlocked['agents'] {
-    const goOn = new Set<string>();
+    const goOn = new Set<string>(this.o.waitingForKey?.());
     const needAnswer = new Set<string>();
     const before = new Set([...this.calls].filter((c) => c.request));
     this.lateYes = [];

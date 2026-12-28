@@ -534,6 +534,15 @@ export class VaultAccess {
     this.o.changed(id);
   }
 
+  /** The whole Vault is gone, with all that lasts. `VaultAsks` tells the agents. */
+  vaultRemoved(): void {
+    this.inMemory.clear();
+    this.untold.clear();
+    this.sshReasons.clear();
+    this.granted = [];
+    for (const r of [...this.requests.values()]) this.close(r, 'gone', false);
+  }
+
   // ---------------------------------------------------------------- access
 
   /** Access for exactly this use. A "once" is used only when nothing else allows it. */
