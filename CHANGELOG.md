@@ -10,6 +10,34 @@ Conventional Commit titles of merged pull requests, in the release pull request 
 `main`. Do not add entries by hand; give your pull request a good title instead. The pipeline is
 described in [docs/wiki/pages/release-pipeline.md](docs/wiki/pages/release-pipeline.md).
 
+## [1.15.0](https://github.com/frostlogic-ab/oIDE/compare/v1.14.0...v1.15.0) (2026-12-28)
+
+
+### Added
+
+* **artifacts:** New board… and Create a board… lead to the first board ([ec1e271](https://github.com/frostlogic-ab/oIDE/commit/ec1e2712ff7334c051c079e796ded1f4721276ed))
+* **boards:** approve waiting cards from the card menu and the Autopilot line ([be33c96](https://github.com/frostlogic-ab/oIDE/commit/be33c96772fe6abc4246a2a65855ad0793150d43))
+* **boards:** show what changed since you approved a card ([3c5a00b](https://github.com/frostlogic-ab/oIDE/commit/3c5a00b284a4445ba1461095de1acc7a8c9f6dca))
+* **orchestrator:** go on in the background when the person clicks or types ([7c22f33](https://github.com/frostlogic-ab/oIDE/commit/7c22f33294fa5d56d076955f67474e95384aad47))
+* **orchestrator:** say why a step failed, with a link to fix it ([7d127c8](https://github.com/frostlogic-ab/oIDE/commit/7d127c8866f8030151dc06eb919284da6430f8ce))
+* **review:** warn before merging work that isn't Verified ([8e6d720](https://github.com/frostlogic-ab/oIDE/commit/8e6d7205dab18c030e52d2ac2b7e16918658d8e0))
+* **wall:** add Deny to the permission cards on the Line ([51d8295](https://github.com/frostlogic-ab/oIDE/commit/51d829500c0f1b1d16cbca71917ae9b42283a98c))
+* **wall:** run held agents' checks again from the line alarm banner ([b314e9a](https://github.com/frostlogic-ab/oIDE/commit/b314e9a0a8f17340483ebcd07d2af18dc193c8f1))
+
+
+### Fixed
+
+* **agents:** Resume starts a turn for an agent its plan limit stopped ([1936f74](https://github.com/frostlogic-ab/oIDE/commit/1936f745a6006d750c6766284c58fc47b7d8c3fb))
+* **autopilot:** don't call accounts ready when none can start an agent ([a8b1189](https://github.com/frostlogic-ab/oIDE/commit/a8b118961ea6e2c99939d0cf8d5eb4b60b142d91))
+* **orchestrator:** no export dialog over the person's work once they have the window ([7f042c1](https://github.com/frostlogic-ab/oIDE/commit/7f042c15c69f50dc6d94ada302b480ffa0359626))
+* **projects:** say git is not installed when that is the problem ([0911ef3](https://github.com/frostlogic-ab/oIDE/commit/0911ef3eaee09a4760307b258acc35f4691232e3))
+* **status bar:** say Connected only once the sign-in is confirmed ([7742bf8](https://github.com/frostlogic-ab/oIDE/commit/7742bf83901a3976bac65af5465a47fb2b46709a))
+* **wall:** count work whose pull request is missing or stuck as waiting ([4e5b8c2](https://github.com/frostlogic-ab/oIDE/commit/4e5b8c2b38240c7a6370b8070a2d2ec11d2c93a3))
+* **wall:** don't ask for a review of work oIDE will land itself ([dffca0f](https://github.com/frostlogic-ab/oIDE/commit/dffca0f900c36fed90446a58f4d5dee24c73406a))
+* **wall:** show agents stopped by a plan limit as waiting on the Line ([84fdfaf](https://github.com/frostlogic-ab/oIDE/commit/84fdfafda98d75d7460f060ec99a2ae4f100944f))
+* **wall:** show the whole command before it can be allowed ([96827ff](https://github.com/frostlogic-ab/oIDE/commit/96827ff8518f0e627979223032017a9c024188eb))
+* **wall:** stop calling a finished turn a question on the Line ([7766113](https://github.com/frostlogic-ab/oIDE/commit/7766113d8299dc7a5178b287e89dcef91e5e3eff))
+
 ## [1.14.0](https://github.com/frostlogic-ab/oIDE/compare/v1.13.0...v1.14.0) (2026-12-27)
 
 
