@@ -67,6 +67,10 @@ there (`MAIN_MIN_CLASS`, and `phone:min-w-0` on the Line's box).
   Spawn.
 - **Tiles** are one column. In a question's footer the reply has a line of its own, its buttons the next. On a request Deny stands beside Allow once and
   "Always in *project*" under them; a long name is cut, never the button. By touch the buttons of the focused tile name no key, and the tip about the keyboard does not show.
+- **Checks nobody accepted** (`ChecksListHeld.tsx`), in the Line and in Tiles, are two lines and a button: the project, how many agents
+  it holds, and **Accept**, so the river and the first answer card stay on the first screen. The button opens the question that lists
+  every command. That question cuts a command over 300 characters (`PROJECT_CHECK_LIMITS.maxCommandAsked`), so with one the button is
+  **Read commands** and opens the list in full, with its own Accept. The held agents are not named: their rows and tiles say it.
 - **Archived**: a row is 118px high instead of 64px (`PHONE_ROW_HEIGHT` in `ArchivedList.tsx`; the list measures anew when the phone is turned).
   The title has a line, then outcome, project · branch and date, then Open, Unarchive and ··· (the row's menu, with Delete permanently…)
   and, in the room left beside them, the lines added and removed over the files and the cost: numbers too long for that room take a second line

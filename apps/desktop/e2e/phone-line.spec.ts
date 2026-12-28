@@ -107,6 +107,37 @@ test.afterAll(async () => {
   for (const dir of [repo, files]) if (dir) await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
 });
 
+const held = () => main().getByTestId('checks-list-held');
+const question = () => page.getByRole('dialog', { name: /Run these checks/ });
+
+test('with checks nobody accepted, the river and the first answer card are in the first screen', async () => {
+  for (const size of SIZES) {
+    await resize(size);
+    await expect(held()).toContainText('1 agent held: accept checks');
+    const accept = held().getByRole('button', { name: 'Accept', exact: true });
+    await expectFingerSize(accept);
+    expect((await held().boundingBox())!.height, 'two lines').toBeLessThan(64);
+    expect(await held().evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+    await expect(held()).toBeInViewport({ ratio: 1 });
+    await expect(main().getByTestId('river')).toBeInViewport({ ratio: 1 });
+    // The row of cards keeps its place sideways when a card comes in before it.
+    await cards().first().evaluate((el) => (el.parentElement!.scrollLeft = 0));
+    await expect(cards().first()).toBeInViewport({ ratio: 1 });
+    await phoneShot(page, AREA, 'checks-held');
+
+    // The question shows the command; a no accepts nothing.
+    await accept.tap();
+    await expect(question()).toContainText("fs.existsSync('fixed.txt')");
+    await phoneShot(page, AREA, 'checks-question');
+    await question().getByRole('button', { name: 'Cancel' }).tap();
+    await expect(question()).toHaveCount(0);
+    await expect(accept).toBeEnabled();
+    // The error that says so stays until it is closed.
+    await page.getByRole('button', { name: /^Dismiss/ }).tap();
+    await toastsGone();
+  }
+});
+
 test('a row has the whole width, 30 characters of its title and what it waits for', async () => {
   for (const size of SIZES) {
     await resize(size);
@@ -224,4 +255,18 @@ test('of the answer cards the next one shows at the right, and three are answere
     await expect.poll(() => statusOf(title), { timeout: 20_000 }).not.toBe('needs-permission');
   }
   expect(ctx.consoleErrors).toEqual([]);
+});
+
+test('the checks are accepted from the banner once their commands were read, and it goes away', async () => {
+  await held().getByRole('button', { name: 'Accept', exact: true }).tap();
+  const yes = question().getByRole('button', { name: 'Accept checks' });
+  await expect(question()).toContainText("fs.existsSync('fixed.txt')");
+  const readOn = question().getByRole('button', { name: 'Read on' });
+  while (await readOn.isVisible()) {
+    await readOn.tap();
+    await page.waitForTimeout(400);
+  }
+  await yes.tap();
+  await expect(question()).toHaveCount(0);
+  await expect(held()).toHaveCount(0, { timeout: 20_000 });
 });
