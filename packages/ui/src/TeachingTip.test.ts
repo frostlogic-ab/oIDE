@@ -22,6 +22,7 @@ describe('teachingTipPosition', () => {
       top: 670 - TEACHING_TIP_GAP - 120,
       left: 360,
       arrow: 140,
+      placement: 'top',
     });
   });
 
@@ -29,7 +30,7 @@ describe('teachingTipPosition', () => {
     const a = rect(940, 670, 40, 22); // near the right edge
     const p = teachingTipPosition(a, bubble, 'top', vp);
     expect(p.left).toBe(1000 - 8 - 280);
-    expect(p.left + p.arrow).toBe(960);
+    expect(p.left + p.arrow!).toBe(960);
   });
 
   it('never runs the arrow into the rounded corners', () => {
@@ -42,7 +43,7 @@ describe('teachingTipPosition', () => {
     const p = teachingTipPosition(a, bubble, 'right', vp);
     expect(p.left).toBe(48 + TEACHING_TIP_GAP);
     expect(p.top).toBe(700 - 8 - 120);
-    expect(p.top + p.arrow).toBe(660);
+    expect(p.top + p.arrow!).toBe(660);
   });
 
   it('puts bottom and left tips on their sides', () => {
@@ -50,10 +51,60 @@ describe('teachingTipPosition', () => {
     expect(teachingTipPosition(a, bubble, 'bottom', vp).top).toBe(120 + TEACHING_TIP_GAP);
     expect(teachingTipPosition(a, bubble, 'left', vp).left).toBe(400 - TEACHING_TIP_GAP - 280);
   });
+
+  describe('on a phone', () => {
+    const phone = { width: 360, height: 800 };
+    const covers = (p: { top: number; left: number; maxHeight?: number }, a: ReturnType<typeof rect>) => {
+      const height = Math.min(bubble.height, p.maxHeight ?? Infinity);
+      return p.top < a.bottom && p.top + height > a.top && p.left < a.right && p.left + bubble.width > a.left;
+    };
+
+    it('goes below or above an anchor that leaves no room beside it, and points at it', () => {
+      const high = rect(200, 60, 44, 44);
+      const below = teachingTipPosition(high, bubble, 'left', phone);
+      expect(below).toEqual({ top: 104 + TEACHING_TIP_GAP, left: 360 - 8 - 280, arrow: 150, placement: 'bottom' });
+      const low = rect(200, 740, 44, 44);
+      expect(teachingTipPosition(low, bubble, 'right', phone)).toMatchObject({ top: 740 - TEACHING_TIP_GAP - 120, placement: 'top' });
+      expect(teachingTipPosition(low, bubble, 'bottom', phone).placement).toBe('top');
+      expect(teachingTipPosition(high, bubble, 'top', phone).placement).toBe('bottom');
+    });
+
+    it('scrolls in the larger of the two sides when it fits in neither, and still does not cover the anchor', () => {
+      const short = { width: 390, height: 420 };
+      const tall = { width: 280, height: 300 };
+      const a = rect(20, 200, 200, 44);
+      const p = teachingTipPosition(a, tall, 'top', short);
+      expect(p).toMatchObject({ top: 8, placement: 'top', maxHeight: 200 - TEACHING_TIP_GAP - 8 });
+      expect(covers(p, a)).toBe(false);
+    });
+
+    it('lies at the lower edge, without an arrow, over an anchor that fills the window', () => {
+      const p = teachingTipPosition(rect(0, 50, 360, 720), bubble, 'left', phone);
+      expect(p).toEqual({ top: 800 - 8 - 120, left: 40, placement: 'top' });
+    });
+  });
 });
 
 describe('TeachingTip', () => {
   afterEach(cleanup);
+
+  it('is out of sight while its anchor is scrolled out of the box that clips it, and comes back with it', () => {
+    const list = document.createElement('div');
+    list.style.overflowY = 'auto';
+    const anchor = document.createElement('button');
+    list.append(anchor);
+    document.body.appendChild(list);
+    list.getBoundingClientRect = () => rect(0, 50, 360, 500) as DOMRect;
+    let top = 600;
+    anchor.getBoundingClientRect = () => rect(20, top, 100, 44) as DOMRect;
+    const { getByText } = render(createElement(TeachingTip, { anchorRef: { current: anchor }, title: 'Scrolled away', onClose: () => {}, children: 'Body' }));
+    const tip = getByText('Scrolled away').closest('[role="dialog"]')!;
+    expect(tip.classList.contains('invisible')).toBe(true);
+    top = 300;
+    fireEvent.scroll(list);
+    expect(tip.classList.contains('visible')).toBe(true);
+    list.remove();
+  });
 
   it('renders a labelled, non-modal tip in document.body that closes with ×, Got it and Esc', () => {
     const anchor = document.createElement('button');

@@ -147,7 +147,7 @@ export function StatusBar() {
       <span className={`shrink-0 ${NARROW_HIDDEN}`} data-testid="status-projects">
         {projectsText}
       </span>
-      <OnceTip id="status.plan-meter" anchorRef={meterRef} when={meterShown} placement="top" title="Your plan's limits">
+      <OnceTip id="status.plan-meter" byTouch="How much of your Claude plan's session and weekly limits your agents have used, as the Claude Code CLI reports them." anchorRef={meterRef} when={meterShown} placement="top" title="Your plan's limits">
         How much of your Claude plan's session and weekly limits your agents have used, as the Claude Code CLI reports
         them. Hover the meter for when each one resets.
       </OnceTip>
@@ -155,7 +155,7 @@ export function StatusBar() {
         Your plan's limit was reached, so these agents stopped where they were. oIDE never retries on its own: once
         the limit resets, press Resume on each agent and it continues where it stopped.
       </OnceTip>
-      <OnceTip id="status.usage" anchorRef={tokensRef} when={!!usage && sessions > 0} placement="top" title="See your usage">
+      <OnceTip id="status.usage" byTouch="Tap Tokens today for charts of tokens and sessions per day, by project and model. All measured on this computer." anchorRef={tokensRef} when={!!usage && sessions > 0} placement="top" title="See your usage">
         Click Tokens today for charts of tokens and sessions per day, by project and model. All measured on this computer.
       </OnceTip>
       <OnceTip id="status.notifications" anchorRef={bellRef} when={sessions > 0} placement="top" title="Pause notifications">

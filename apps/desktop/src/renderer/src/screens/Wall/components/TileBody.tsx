@@ -577,7 +577,7 @@ function PermissionActions({ agent, projectName, focused, open }: { agent: Agent
   const groupRef = useRef<HTMLDivElement>(null);
   return (
     <div ref={groupRef} className={FOOTER} role="group" aria-label={`Permission: ${req.summary}`}>
-      <OnceTip id="wall.permission" anchorRef={groupRef} when={fromTile && seen} placement="bottom" title="An agent is asking you">
+      <OnceTip id="wall.permission" byTouch={`Allow once lets it run this one request. Always in ${projectName} also saves a rule, so requests like it are allowed in this project from now on.`} anchorRef={groupRef} when={fromTile && seen} placement="bottom" title="An agent is asking you">
         Allow once lets it run this one request. Always in {projectName} also saves a rule, so requests like it are allowed
         in this project from now on. With the tile selected, {allowKey} allows and {denyKey} denies.
       </OnceTip>

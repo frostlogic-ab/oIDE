@@ -381,4 +381,55 @@ describe('OnceTip', () => {
     await advance(TIP_MODAL_RETRY_MS);
     expect(screen.getByRole('dialog')).toBeTruthy();
   });
+
+  it('waits while its anchor is scrolled out of the window', async () => {
+    const box = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, window.innerHeight + 50, 100, 44));
+    render(<Harness />);
+    await advance(TIP_DELAY_MS + TIP_MODAL_RETRY_MS);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(tipSaved('spawn.minimized')).toBe(false);
+    box.mockReturnValue(new DOMRect(0, 50, 100, 44));
+    await advance(TIP_MODAL_RETRY_MS);
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    box.mockRestore();
+  });
+});
+
+describe('by touch', () => {
+  function Tip({ byTouch }: { byTouch?: string | null }) {
+    const ref = useRef<HTMLButtonElement>(null);
+    return (
+      <>
+        <button ref={ref} type="button" />
+        <OnceTip id="status.usage" anchorRef={ref} title="Usage" {...(byTouch === undefined ? {} : { byTouch })}>
+          Click it.
+        </OnceTip>
+      </>
+    );
+  }
+  const pointer = (coarse: boolean) => vi.stubGlobal('matchMedia', (q: string) => ({ matches: coarse && q === '(pointer: coarse)', addEventListener: () => undefined, removeEventListener: () => undefined }));
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('says its touch text by touch and its own text with a mouse', async () => {
+    pointer(true);
+    render(<Tip byTouch="Tap it." />);
+    await advance(TIP_DELAY_MS);
+    expect(screen.getByRole('dialog').textContent).toContain('Tap it.');
+    expect(screen.getByRole('dialog').textContent).not.toContain('Click it.');
+    cleanup();
+    resetTips();
+    withSeen([]);
+    pointer(false);
+    render(<Tip byTouch="Tap it." />);
+    await advance(TIP_DELAY_MS);
+    expect(screen.getByRole('dialog').textContent).toContain('Click it.');
+  });
+
+  it('a tip about keys only (`byTouch={null}`) never shows, and is not used up', async () => {
+    pointer(true);
+    render(<Tip byTouch={null} />);
+    await advance(TIP_DELAY_MS * 5);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(tipSaved('status.usage')).toBe(false);
+  });
 });

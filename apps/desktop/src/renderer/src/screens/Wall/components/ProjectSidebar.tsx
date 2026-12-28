@@ -166,7 +166,7 @@ function ProjectGroup({ project, selected, first, onDialog }: { project: Project
       ))}
       {/* Once there is an agent to scope: only the first project row offers it (the first copy to ask wins). */}
       {first && (
-        <OnceTip id="wall.project-scope" anchorRef={rowRef} when={ids.length > 0} placement="right" title="Focus on one project">
+        <OnceTip id="wall.project-scope" byTouch="Tap a project to show only its agents. It also scopes Files and Source control. Press and hold it to start an agent there, pull, commit or push." anchorRef={rowRef} when={ids.length > 0} placement="right" title="Focus on one project">
           Click a project to show only its agents. It also scopes Files and Source control. Right-click it to start an agent
           there, pull, commit or push.
         </OnceTip>
