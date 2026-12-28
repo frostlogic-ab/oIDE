@@ -1,0 +1,132 @@
+# Vault
+
+An encrypted place for the credentials your agents need: tokens, logins, SSH keys and small files. An agent can use an entry only
+when you allow it. It cannot ask for the value: oIDE signs in, sends the web request or runs the command for it.
+
+The Vault is in the left rail under Source control (on a phone: **More › Vault**).
+
+**Before you put a key in**, read [what the Vault protects against and what it does not](/guide/security-model#the-vault). In short:
+a program that gets a credential can pass it on, so give each entry a credential that can do one job only.
+
+## Create the vault
+
+1. Open **Vault** and choose **Create vault…**.
+2. Choose a passphrase of at least 12 characters. Four or more random words are strong. You enter it after every restart of oIDE.
+3. **Save the recovery code** that comes next, on paper or in a password manager on another device. It opens the vault if you forget the passphrase.
+   oIDE shows it only this once.
+
+If you lose both the passphrase and the code, the entries are lost. Nobody can get them back for you. If only the code is lost, or
+someone else may have seen it, unlock the vault and choose **Replace code…** under **Recovery**. The old code stops working for the vault, but still
+opens [database backups](#edit-replace-show-and-remove) made before that.
+
+## Add an entry
+
+Choose **Add entry**, then:
+
+| Field | What to put in |
+| --- | --- |
+| Kind | Token, Login (user name and password), SSH key or File (text, such as a key file, at most 64 KB) |
+| Name, Note for agents | What it is and when to use it. Agents can read both, so write nothing secret there |
+| Value | The credential. It is hidden after you save it |
+| Can be used for | The web addresses (`api.example.com`) or commands (`npm publish`) it is for. Anything else asks you each time, even when the agent has access |
+
+An address is one exact host: `github.com` does not cover `api.github.com`. A command covers everything that begins with those words, so
+write `npm publish` rather than `npm`.
+
+oIDE refuses your Claude sign-in in every field. It belongs in the Claude Code CLI only.
+
+## Make an SSH key for one GitHub repository
+
+GitHub's deploy keys work for a single repository, which makes them a good fit.
+
+1. Choose **Add entry**, the kind **SSH key**, and **Generate a new key**. Name it after the repository, and add the address `github.com`.
+2. Choose **Add entry**. The entry opens with its **Public key**: copy it. The private half stays in the vault.
+3. On GitHub, open the repository's **Settings › Deploy keys › Add deploy key**, and paste it. Tick **Allow write access** only if agents
+   should push.
+4. The repository's remote must be an SSH address: `git remote set-url origin git@github.com:you/your-repo.git`.
+
+An agent with access then runs `git push` as usual, and oIDE signs the login. What to know:
+
+- **It needs OpenSSH 8.9 or later** on the computer oIDE runs on (`ssh -V`). On Windows that must be Windows' own OpenSSH, not the one in Git for
+  Windows, and no login has been tried there yet.
+- **An agent that started before you made the vault** cannot use SSH keys yet: stop it and resume it.
+- **The first time, the request may show the server's key.** Compare it with
+  [the fingerprints GitHub publishes](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/githubs-ssh-key-fingerprints).
+  oIDE then signs only for a server with that key.
+- **Allow once is one login**, so `git fetch` and then `git push` ask twice.
+
+## Answer a request
+
+When an agent needs an entry it asks, and its tile and **Needs you** say so. Open the agent: the request in Focus shows the entry, the agent and who started it,
+the exact command, address or host, and the reason in the agent's own words. Read the command or address: that is what you allow.
+
+| Answer | What it allows |
+| --- | --- |
+| **Allow once** | This one use |
+| **This session** | This agent, until it is archived, oIDE restarts or you revoke it |
+| **Always…** | This agent, or all agents in the project, until you revoke it. Needs your passphrase each time |
+| **Deny** | Nothing. The agent is told to carry on without it |
+
+**This session** and **Always…** cover only the entry's own addresses and commands, and are not offered for anything else.
+
+[Permission modes](/guide/agents-and-permissions#the-vault-asks-in-every-mode) make no difference: an agent in Auto or Bypass asks too. "Allow all" does not answer these
+requests, and neither can the orchestrator.
+
+After 10 minutes without an answer the agent carries on with other work or ends its turn. The request stays open, and when you answer it oIDE tells the
+agent.
+
+## Give access for Autopilot
+
+Agents that Autopilot or a schedule starts work while nobody watches. They wait for you like the others, also when the project has access,
+unless you say otherwise:
+
+1. Open the entry, then the tab **Access**, and choose **Give access**.
+2. Choose **A project**, and pick it.
+3. Tick **Autopilot and scheduled agents too**. It is off until you tick it.
+4. Enter your passphrase and choose **Give access**.
+
+Every agent in that project can then use the entry without asking, for its addresses and commands. Do this only with a credential
+whose misuse you could live with.
+
+In the same place you can give a project access without the tick, or give one agent access for this session or always.
+
+## Revoke access
+
+On the tab **Access** of the entry, **Revoke** works at once. It stops the next use, ends a command or web request under way and closes
+open SSH connections. It cannot undo what an agent already did, and it does not change the credential itself.
+
+## Edit, replace, show and remove
+
+All on the tab **Details** of an entry:
+
+- **Edit** its name, note, addresses and commands. A new address or command needs your passphrase, since agents with access can use it there too.
+- **Replace value…** puts in a new value. Access stays as it is.
+- **Show…** and **Copy…** need your passphrase each time, and are logged.
+- **Remove…** takes the entry and all access to it out of the vault. The log keeps its rows. Database backups made before may still hold the
+  encrypted value.
+
+**Removing or replacing an entry does not end the credential.** It still works for anyone who has it. Revoke it where it came from too: delete
+the deploy key on GitHub, revoke the token at npm, change the password.
+
+## Read the log
+
+The tab **Log** shows every request and use: when, which agent and project, the reason, the command or address, what was decided and how it ended. It
+also shows what you did: unlocking, adding, showing, giving access. Filter it by agent or project, or open the tab **Log** of one entry.
+
+Each time you open it, oIDE checks that no row was changed or is missing, and says so. The log cannot show that someone put back an older copy of all of it.
+
+## Unlock after a restart
+
+The vault locks whenever oIDE stops: when you quit, after an update, after a reboot. Open **Vault**, enter the passphrase and choose
+**Unlock**. It then stays open until oIDE stops or you choose **Lock now**.
+
+- **Agents wait meanwhile.** The status bar says **Vault locked · 3 waiting**: click it to unlock. The agents carry on, or show their request.
+- **Forgot the passphrase?** Choose **Forgot it? Use the recovery code**, and set a new passphrase.
+- **After three wrong tries** you wait 5 seconds, then longer each time, up to 5 minutes.
+
+On a server the vault opens only over HTTPS or on localhost, and asks for the passphrase once in each browser tab:
+[Open the Vault over HTTPS](/guide/run-on-a-server#open-the-vault-over-https).
+
+Internals: [vault](https://github.com/frostlogic-ab/oIDE/blob/main/docs/wiki/pages/vault.md),
+[vault-ssh](https://github.com/frostlogic-ab/oIDE/blob/main/docs/wiki/pages/vault-ssh.md),
+[screen-vault](https://github.com/frostlogic-ab/oIDE/blob/main/docs/wiki/pages/screen-vault.md).

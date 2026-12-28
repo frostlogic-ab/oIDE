@@ -70,10 +70,10 @@ async function setup(over: Partial<VaultRunsOptions> = {}, waiting: Partial<Vaul
   const warned: unknown[] = [];
   const log = { warn: (...a: unknown[]) => void warned.push(a) };
   const agent = (id: string): VaultAgent | undefined => (id === 'a' ? { title: 'Agent a', live: true, spec: { projectId: 'p1' } } : undefined);
-  const vault: VaultService = new VaultService({ store, enabled: true, changed: () => asks.vaultChanged(), log });
+  const vault: VaultService = new VaultService({ store, changed: () => asks.vaultChanged(), log });
   const person = new VaultPerson({ vault, web: false });
-  const access = new VaultAccess({ store, vault, person, agent, projectName: () => 'Project one', scheduleName: () => undefined, changed: () => {}, log });
-  const entries = new VaultEntries({ store, vault, person, changed: () => {} });
+  const access = new VaultAccess({ store, person, agent, projectName: () => 'Project one', scheduleName: () => undefined, changed: () => {}, log });
+  const entries = new VaultEntries({ store, person, changed: () => {} });
   entries.onRemoved((id) => access.entryRemoved(id));
   const asks: VaultAsks = new VaultAsks({ store, vault, access, agent, setWait: () => {}, wake: () => undefined, log, ...waiting });
   const dir = join(data, 'vault-run');

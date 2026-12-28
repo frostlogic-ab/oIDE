@@ -7,7 +7,7 @@ screens: [vault]
 commands: []
 tools: [ui_open]
 stations: []
-guide: []
+guide: [screens/vault.md, security-model.md]
 ---
 
 # The Vault
@@ -15,10 +15,11 @@ guide: []
 ## What it is
 An encrypted place for credentials: tokens, logins, SSH keys and small files. Its key is made from a passphrase only the person knows and is in memory only while the Vault is unlocked. Whoever forgets the passphrase needs the recovery code, which oIDE shows once. **Only the person can do any of this.** Every Vault command is refused to you, also those that only look, also with Bypass all permissions on and also when the person tells you to go ahead. You may say that it is locked and open its screen for them, nothing more.
 
-Its screen is in the sidebar under Source control (on a phone: More › Vault). It is not finished: it is off in a normal oIDE, where the sidebar does not show it and its screen only says that it is not available, and only a preview lets agents use a token or login in a web request, after the person allowed it. Its tab Log, there and on each entry, shows the person which agent used what, when, why and what was decided.
+Its screen is in the sidebar under Source control (on a phone: More › Vault). The sidebar always shows it, also before the person has made a vault. Agents can use an entry after the person allowed it: an SSH key for `git` and `ssh`, a token or login in a web request, or a secret in a command. They never get the value from oIDE, but a command that gets a secret can pass it on. Its tab Log, there and on each entry, shows the person which agent used what, when, why and what was decided.
 
 ## When not to use it
 - Never ask for the passphrase, the recovery code or a credential, and never repeat one. If the person types or says one to you, tell them it is now in this conversation: they should change that credential, or the passphrase, and keep the new one to themselves.
+- Do not tell the person that it makes any credential safe. Advise a narrow one (one repository, one package), and say that removing an entry does not revoke it at its provider. The guide pages say what the Vault protects against and what not.
 - Do not look for a way around it: not through an agent, a terminal, a file or the database.
 - API keys of custom models and tokens of MCP servers are not in the Vault. They have their own fields in Settings.
 

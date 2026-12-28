@@ -99,6 +99,58 @@ reach those servers through a loopback proxy that adds the token, and an agent c
 servers in its own configuration. These are tokens for third-party services you signed in to, never
 Claude credentials.
 
+## The Vault
+
+[The Vault](/guide/screens/vault) holds the credentials you let agents use. Every agent runs as the same user of your computer as oIDE,
+so a file oIDE can read by itself is a file an agent can read. The Vault is therefore encrypted with a key made from your passphrase, and
+that key is only in oIDE's memory while the Vault is unlocked. It is meant for three threats, and stops each only so far.
+
+### Someone who has your disk
+
+A stolen laptop, or a copy of oIDE's database.
+
+- **Protected**: the entries, who has access and the log are encrypted. The thief sees that there is a Vault and about how much is in it.
+- **Not protected**: a weak passphrase, which can be guessed on a copy for as long as they like. A recovery code kept on the same
+  computer. Names, notes and addresses of entries that an agent was told about: they are in that agent's transcript, in plain text.
+- **Old backups** open with the passphrase and recovery code of their time, and may hold entries you removed since.
+
+### Someone on the running computer
+
+- **Locked**: they need the passphrase, and wrong tries have to wait longer and longer.
+- **Unlocked**: whoever has admin rights or controls your account can read oIDE's memory or record the passphrase as you type it. Values that were used
+  can stay in memory after a lock too. The Vault stays unlocked until oIDE stops or you choose **Lock now**.
+- **On a server**, a program without the passphrase cannot approve a request, change an entry or see a value. While the Vault is unlocked it can read names,
+  notes and the log. It can also deny, revoke and lock, which stops work but starts none.
+
+### An agent that misbehaves
+
+- **Protected**: no agent can ask for a value or approve its own request. [Permission modes](/guide/agents-and-permissions#the-vault-asks-in-every-mode), Bypass included,
+  "Allow all" and the orchestrator do not answer one either. Outside the entry's addresses and commands it asks each time. An SSH key signs only a login at a server
+  whose key is saved in the entry. Every request and use is logged.
+- **An agent can misuse what you allowed.** With access to push, it can push the wrong thing.
+- **A command you allow gets the credential, and can pass it on.** oIDE removes the value from the output, which prevents accidents, not a hostile agent. The
+  command can print it in another form or send it elsewhere, and so can the project's own files, such as `.npmrc` or a script in `package.json`. **Always** for
+  `npm publish` also covers `npm publish --registry https://elsewhere`. The log has the whole command.
+- **A determined agent may pose as another one** and use what that one may use, since all agents run as the same user. It can, for example, use another agent's SSH
+  socket. On a server it can also start an agent that counts as started by you, which then gets the project's access without
+  the tick for Autopilot and scheduled agents. Where that user can write to oIDE's own files, it could change oIDE itself.
+
+### Use narrow credentials
+
+What an agent could do with a credential is at most what the credential itself can do. So:
+
+- **One job, one credential**: a deploy key for one repository, a token for one package, read-only where that is enough, with an end date.
+- **Never your main account's password, or a token that can do everything.**
+- **Prefer Allow once or This session.** Keep **Always**, and above all the tick for Autopilot, for credentials whose misuse you could live with.
+- **An SSH key or a web request before a command**: the agent's command then never holds the value.
+- **Removing an entry does not revoke the credential.** Revoke it at its provider too, and at once if you think it got out.
+
+### What was reviewed
+
+An agent that did not build the Vault attacked it on 2026-12-28. It passed on Linux: every serious finding is fixed or is one of the limits above, and
+the report lists the smaller limits too. What works differently on macOS and Windows was not tested, such as SSH logins and who can open the temporary file a command
+may get. [The whole report](https://github.com/frostlogic-ab/oIDE/blob/main/docs/wiki/pages/vault-security-review.md).
+
 ## Extensions and custom tools
 
 - Marketplace installs: the tarball's integrity hash is checked against the index before anything is

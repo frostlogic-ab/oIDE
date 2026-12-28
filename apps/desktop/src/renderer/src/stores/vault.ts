@@ -58,10 +58,6 @@ export const useVault = create<VaultState>()(() => ({
   },
 }));
 
-/** Whether the rail, More and the command bar offer it: not while it is off, nor before main has answered. */
-export const vaultShown = (status: VaultStatus | null): boolean => status !== null && status.state !== 'off';
-export const useVaultShown = (): boolean => useVault((s) => vaultShown(s.status));
-
 /** Opens one of the Vault's dialogs over any screen: "unlock" is what a screen that needs the Vault open asks for. */
 export const openVaultDialog = (dialog: VaultDialogId): void => useVault.setState({ dialog });
 export const closeVaultDialog = (): void => useVault.setState({ dialog: null });

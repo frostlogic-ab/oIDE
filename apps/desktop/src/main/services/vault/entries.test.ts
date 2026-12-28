@@ -22,10 +22,10 @@ async function setup() {
   const d = openDatabase(':memory:');
   open.push(d);
   const store = new VaultStore(d, { scryptCost: { N: 2 ** 10, r: 8, p: 1 } });
-  const vault = new VaultService({ store, enabled: true, changed: () => {}, log: { warn: vi.fn() } });
+  const vault = new VaultService({ store, changed: () => {}, log: { warn: vi.fn() } });
   await vault.create(PASS);
   const changed: string[] = [];
-  const entries = new VaultEntries({ store, vault, person: new VaultPerson({ vault, web: false }), changed: (id) => void changed.push(id) });
+  const entries = new VaultEntries({ store, person: new VaultPerson({ vault, web: false }), changed: (id) => void changed.push(id) });
   /** The log's rows about entries, oldest first. */
   const logged = () =>
     store.log

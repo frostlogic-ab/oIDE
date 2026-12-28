@@ -48,13 +48,7 @@ export function registerVaultHandlers(router: IpcRouter, { vault, vaultPerson: p
     }),
   );
   router.register('vault.reveal', secure((input, meta) => entries.reveal(input, meta)));
-  router.register(
-    'vault.clearCopied',
-    secure(({ text }) => {
-      vault.requireOn();
-      return clipboard.clearLater(text);
-    }),
-  );
+  router.register('vault.clearCopied', secure(({ text }) => clipboard.clearLater(text)));
   router.register('vault.listRequests', secure((_input, meta) => access.listRequests(meta)));
   router.register('vault.listReasons', secure((_input, meta) => (access.requireLook(meta), asks.reasons())));
   router.register('vault.answerRequest', secure((input, meta) => access.answer(input, meta)));
