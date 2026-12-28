@@ -68,6 +68,9 @@ export function useAcceptChecks(projectId: string, reload: () => void | Promise<
   return { busy, accept };
 }
 
+/** Whether there is a list a person can accept here: a trusted project's, and not accepted as it is now. */
+export const canAcceptChecks = (info: ProjectChecksInfo): boolean => info.trusted && info.checks.length > 0 && !info.accepted;
+
 /**
  * The list in the main checkout is not accepted on this computer, so oIDE does not run it: "This project
  * has checks…" when none ever was (`acceptedBefore` false), "This project's checks changed" when another
@@ -76,7 +79,7 @@ export function useAcceptChecks(projectId: string, reload: () => void | Promise<
  */
 export function ChecksAcceptBanner({ projectId, info, onAccepted }: { projectId: string; info: ProjectChecksInfo; onAccepted(): void | Promise<void> }) {
   const { busy, accept } = useAcceptChecks(projectId, onAccepted);
-  if (!info.trusted || info.checks.length === 0 || info.accepted) return null;
+  if (!canAcceptChecks(info)) return null;
   const first = info.acceptedBefore === false;
   return (
     <div role="region" aria-label="Checks to accept" className="flex flex-col gap-2 p-3 rounded-lg border border-warn-line bg-warn-bg text-[12.5px] leading-[1.45]">
