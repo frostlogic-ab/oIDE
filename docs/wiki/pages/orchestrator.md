@@ -596,7 +596,7 @@ Glob, Grep and Read (each asked) and its report came back.
 MCP tool `ui_open` (`UI_OPEN_TOOL`; `wall` is the Agents screen on the person's own view, the Line or Tiles, never Archived; schemas in `packages/protocol/src/ui-open.ts`). Its contract names it in drive mode.
 
 - **Input** (`UiOpenInput`, strict per target; each also takes `mode?: 'drive' | 'background'`, the request's "show me"): `{ target: 'screen', id }` (a screen that needs no id, `UI_SCREENS`:
-  wall, spawn, source-control, autopilot, files, artifacts, marketplace, settings, usage), `{ target: 'artifact', id }`,
+  wall, spawn, source-control, vault (only to show it: every `vault.*` command is refused), autopilot, files, artifacts, marketplace, settings, usage), `{ target: 'artifact', id }`,
   `{ target: 'card', id, boardId }`, `{ target: 'agent', id }`, `{ target: 'settings', section?, anchor?, projectId? }`
   (`UI_SETTINGS_SECTIONS`, `UI_SETTINGS_ANCHORS`: the Settings screen's own lists, kept equal by a compile-time test),
   `{ target: 'autopilot', projectId?, node?, edge?, runId?, range?, tab? }` (the Autopilot line: see

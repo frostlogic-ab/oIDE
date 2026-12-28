@@ -22,9 +22,9 @@ On a phone `AppFrame` has no rail and no status bar. From top to bottom: the top
 (`renderer/src/components/frame/PhoneNav.tsx`).
 
 - **The bottom bar**: Agents, Artifacts (with its count of waiting artifact agents), Source control, Autopilot and **More**, 56px high.
-  More opens a sheet with Files, Marketplace, Settings and every full-screen extension panel by name, then Status. The current
+  More opens a sheet with the [Vault](screen-vault.md#on-a-phone) (unless it is off), Files, Marketplace, Settings and every full-screen extension panel by name, then Status. The current
   screen has `aria-current="page"`, on the bar or in More; More itself then has `aria-current="true"`. A new item of the rail
-  (`RAIL_TOP`, `RAIL_BOTTOM` in `screens/registry.tsx`) is on the bar unless `IN_MORE` lists it: there is no room for a sixth.
+  (`RAIL_TOP`, `RAIL_BOTTOM` in `screens/registry.tsx`) is on the bar unless `IN_MORE` (`PhoneNav.tsx`) lists it, in the order it has in More: there is no room for a sixth.
 - **Status** (`StatusSheet.tsx`) is the status bar: the same parts from the same hooks (`useStatusData`, `useCliEntries`,
   `useAutopilotLine`, `useLandingLine`, `useGateBatchLine`), with what the bar keeps in tooltips and popovers as text. Something
   new in the status bar goes into both. `useStatusNeeds()` says what there needs the person (a CLI signed out or at its limit, a
@@ -228,6 +228,7 @@ toasts and the banner.
 `phone-marketplace.spec.ts` covers the [Marketplace](screen-marketplace.md#on-a-phone) and Add custom.
 `phone-artifacts.spec.ts` covers the Artifacts grid ([screen-artifacts](screen-artifacts.md#on-a-phone)), `phone-artifact-viewer.spec.ts`
 [an open artifact and its agent](screen-artifacts.md#an-open-artifact-on-a-phone).
+`phone-vault.spec.ts` covers the [Vault](screen-vault.md#on-a-phone).
 `phone-board.spec.ts` covers [a kanban board](kanban-boards.md#on-a-phone).
 `phone-orchestrator.spec.ts` covers [the orchestrator](orchestrator.md#on-a-phone): its panel, countdown, driving banner and voice lines.
 `phone-settings.spec.ts` covers [Settings](screen-settings.md#on-a-phone).

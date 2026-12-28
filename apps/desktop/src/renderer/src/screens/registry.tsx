@@ -9,7 +9,7 @@ import WallScreen from './Wall';
  * add an entry here. Screens other than the Wall load lazily.
  */
 /** xtension: a full-screen extension panel; the rail marks its own button (see Rail.tsx). */
-export type RailItemId = 'agents' | 'artifacts' | 'files' | 'source-control' | 'autopilot' | 'marketplace' | 'settings' | 'usage' | 'extension';
+export type RailItemId = 'agents' | 'artifacts' | 'files' | 'source-control' | 'vault' | 'autopilot' | 'marketplace' | 'settings' | 'usage' | 'extension';
 
 export interface ScreenDef {
   id: ScreenId;
@@ -45,6 +45,7 @@ export const SCREENS: Record<ScreenId, ScreenDef> = {
     scopeSwitcher: true,
     component: lazy(() => import('./SourceControl')),
   },
+  vault: { id: 'vault', title: 'Vault', rail: 'vault', header: 'title', component: lazy(() => import('./Vault')) },
   autopilot: { id: 'autopilot', title: 'Autopilot', rail: 'autopilot', header: 'title', scopeSwitcher: true, component: lazy(() => import('./Autopilot')) },
   review: { id: 'review', title: 'Review changes', rail: 'source-control', header: 'title', customTitle: true, component: lazy(() => import('./Review')) },
   files: { id: 'files', title: 'Files', rail: 'files', header: 'title', scopeSwitcher: true, commandTrigger: 'Search files, run a command, or jump to a session', component: lazy(() => import('./Files')) },
@@ -68,6 +69,8 @@ export const RAIL_TOP: RailItem[] = [
   { id: 'artifacts', label: 'Artifacts', icon: 'artifacts', screen: 'artifacts' },
   { id: 'files', label: 'Files', icon: 'file', screen: 'files' },
   { id: 'source-control', label: 'Source control', icon: 'source-control', screen: 'source-control' },
+  // Left out while the Vault is off (`useRailTop` in components/frame/Rail.tsx).
+  { id: 'vault', label: 'Vault', icon: 'key', screen: 'vault' },
   { id: 'autopilot', label: 'Autopilot', icon: 'autopilot', screen: 'autopilot' },
 ];
 export const RAIL_BOTTOM: RailItem[] = [

@@ -6,15 +6,14 @@ import { navigate, useRouter } from '../../stores/router';
 import { RAIL_BOTTOM, RAIL_TOP, SCREENS, type RailItem, type RailItemId } from '../../screens/registry';
 import { PanelTile, useScreenPanels } from '../../extensions/ExtensionRailItems';
 import { OnceTip } from '../OnceTip';
-import { SETTINGS_TIP_DELAY_MS, WaitingBadge, useArtifactsWaiting } from './Rail';
+import { SETTINGS_TIP_DELAY_MS, WaitingBadge, useArtifactsWaiting, useRailTop } from './Rail';
 import { PhoneSheet } from './PhoneSheet';
 import { SpawnDockTab } from './SpawnDockTab';
 import { StatusSheet, useStatusNeeds } from './StatusSheet';
 
-/** The rest of the rail is in More. */
-const IN_MORE: ReadonlySet<RailItemId> = new Set(['files']);
+/** The rest of the rail is in More, these first, in this order. */
+const IN_MORE: ReadonlySet<RailItemId> = new Set(['vault', 'files']);
 const BAR = RAIL_TOP.filter((i) => !IN_MORE.has(i.id));
-const MORE = [...RAIL_TOP.filter((i) => IN_MORE.has(i.id)), ...RAIL_BOTTOM];
 
 /**
  * The rail and the status bar of a phone (wiki phone.md › The frame): a bar at the bottom with the four main screens and
@@ -153,10 +152,12 @@ function MoreSheet({ active, needs, go, onClose, onStatus }: { active: RailItemI
   const route = useRouter((s) => s.route);
   const panel = route.screen === 'extension' ? route.params : undefined;
   const panels = useScreenPanels();
+  const top = useRailTop();
+  const more = [...[...IN_MORE].flatMap((id) => top.filter((i) => i.id === id)), ...RAIL_BOTTOM];
   return (
     <PhoneSheet title="More" onClose={onClose}>
       <ul className="m-0 p-2 list-none flex flex-col">
-        {MORE.map((item) => (
+        {more.map((item) => (
           <MoreRow key={item.id} icon={<Icon name={item.icon} />} label={SCREENS[item.screen].title} active={item.id === active} onClick={go(item)} />
         ))}
         {panels.map((p) => (
