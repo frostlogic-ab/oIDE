@@ -100,6 +100,8 @@ const select = (item) => { …; if (isPhone()) setDetailsOpen(true); };
 
 - **The screen owns `open`.** Close, Esc and Back only call `onClose`. A panel that exists only while something is picked (a
   board's card) passes `open: true` and is unmounted by `onClose`.
+- **The panel's own header** (its title, its Close) is `phone:hidden`: the sheet has one. Its other icon buttons go in `sheet.actions`,
+  before Close (a board's card: Delete).
 - **`MAIN_MIN_CLASS`** (`lib/panels.ts`) replaces `min-w-[360px]` on the screen's `<main>` and lifts it on a phone. Use it once
   every panel of the screen is a sheet: beside a panel that stays, main would shrink to nothing.
 - **Never mount a panel twice**, one for the phone and one for the desktop: a draft would be lost when the phone is turned
@@ -110,7 +112,7 @@ const select = (item) => { …; if (isPhone()) setDetailsOpen(true); };
   main in one scrolling column: a flex box around both that is `phone:flex-col phone:overflow-y-auto`, `phone:flex-none!
   phone:w-full! phone:min-w-0!` on the panel (they beat its own width), `handleClassName="phone:hidden"`.
 - Something that scrolls and holds `sr-only` text needs `relative`: that text is absolute, and otherwise makes the app itself scrollable.
-- Focus goes to the sheet, Tab stays in it, and it returns to what opened it (`lib/useSheet.ts`).
+- Focus goes to the sheet, Tab stays in it, and it returns to what opened it, without scrolling there (`lib/useSheet.ts`).
 
 Something that is no panel elsewhere (a doc's outline, an artifact's files) goes in `Sheet` (`components/Sheet.tsx`: `title`, `onClose`).
 Mount it only while it is open, outside positioned boxes: it fills the nearest one.
@@ -187,6 +189,7 @@ toasts and the banner.
 `phone-marketplace.spec.ts` covers the [Marketplace](screen-marketplace.md#on-a-phone) and Add custom.
 `phone-artifacts.spec.ts` covers the Artifacts grid ([screen-artifacts](screen-artifacts.md#on-a-phone)), `phone-artifact-viewer.spec.ts`
 [an open artifact and its agent](screen-artifacts.md#an-open-artifact-on-a-phone).
+`phone-board.spec.ts` covers [a kanban board](kanban-boards.md#on-a-phone).
 `phone-settings.spec.ts` covers [Settings](screen-settings.md#on-a-phone).
 `phone-autopilot.spec.ts` covers [Autopilot](screen-autopilot.md#on-a-phone).
 `phone-focus.spec.ts` and `phone-focus-read.spec.ts` cover Focus: [writing and answering](screen-focus.md#writing-and-answering-on-a-phone),

@@ -296,6 +296,7 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
   }, [local, saved]);
   const card = board && openCard ? board.cards.find((c) => c.id === openCard) : undefined;
   const last = detail.versions[0];
+  const showReadiness = !!board && readinessOpen;
 
   /** Start triage under the plan column (kanban-boards.md › Triage proposed cards): the conversation it started here, and a click main has not answered. */
   const [startedTriage, setStartedTriage] = useState<string | null>(null);
@@ -403,7 +404,8 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
         {message}
       </div>
       {phone && <ArtifactPartSwitch meta={meta} label="Board" part={part} />}
-      <div className="flex-1 min-h-0 flex phone:relative">
+      {/* The box that a phone's board and agent fill. An open card or the readiness sheet takes the whole screen area instead, over the header too. */}
+      <div className={cn('flex-1 min-h-0 flex', !card && !showReadiness && 'phone:relative')}>
         <AgentSide part={part} meta={meta} version={meta.version} versions={detail.versions} board={board} onPlan={() => setPlanning('agent_panel')} onResearch={() => setResearching('board_panel')} />
         <main aria-label={`${meta.title} board`} className={cn('flex-1 min-h-0 flex flex-col p-4 phone:p-2', MAIN_MIN_CLASS, phone && part === 'agent' && 'invisible')}>
           {board ? (
@@ -433,7 +435,7 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
             </div>
           )}
         </main>
-        {board && readinessOpen && (
+        {showReadiness && (
           <ReadinessPanel
             meta={meta}
             stations={readiness.stations}
@@ -538,6 +540,8 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
             ? {
                 onOpenReadiness: () => {
                   setSettings(false);
+                  // On a phone the open card would lie over it.
+                  if (phone) goTo(null);
                   openReadiness('board_settings');
                 },
               }

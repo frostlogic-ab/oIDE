@@ -4,11 +4,15 @@
  * columns reorder by dragging their header or from the column menu. Every change is a board operation
  * (`apply`), the same ones agents send with board_update. A column can collapse to a narrow strip: a
  * person's view preference kept on this computer (collapsedColumns.ts), never in the board file.
+ *
+ * With a finger nothing drags: a card and a column move from their `···` menu, which a long press opens too. On a
+ * phone a column nearly fills the screen, and the row of names above goes to one (kanban-boards.md › On a phone).
  */
 import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type KeyboardEvent } from 'react';
 import { BOARD_COLORS, acceptanceCriteria, boardPlanColumn, blockersOf, type AutopilotHoldReason, isBlocked, resolveRoles, type AgentSummary, type BoardCard, type BoardColumn, type BoardOp, type BoardOpResult, type KanbanBoard } from '@oide/protocol';
 import { Button, Dialog, Icon, Menu, Select, StatusDot, Tooltip, cn, useContextMenu, type ContextMenuBinding, type MenuItem } from '@oide/ui';
 import { plural } from '../../../lib/format';
+import { usePhone, useTouch } from '../../../lib/phone';
 import { isImeComposing } from '../../../lib/ime';
 import { cardChips, cardStyle, cardsToApprove, chipStyle, COLOR_LABEL, dropIndex, laneStyle, triageStateOf, type CardApproval } from './boardModel';
 import { OnceTip } from '../../../components/OnceTip';
@@ -22,6 +26,10 @@ import { APPROVAL_TIPS, BLOCKED_TIP, NEEDS_YOU_CHIP_TIP, NEXT_CHIP_TIP, NO_CRITE
 
 const CARD_TYPE = 'application/x-oide-board-card';
 const COLUMN_TYPE = 'application/x-oide-board-column';
+
+/** A 24px chip on touch, with a hit area as high as fits between the rows of chips: a tap shows what it means. */
+const CHIP_TOUCH = 'touch:h-6 touch:leading-[22px] touch:relative touch:z-1';
+const CHIP_HIT = 'touch:after:absolute touch:after:-inset-x-0.5 touch:after:-inset-y-1';
 
 export interface BoardViewProps {
   /** The board artifact's id: which columns this person collapsed is kept per board. */
@@ -96,17 +104,49 @@ export function BoardView({ boardId, board, cards, searching, pendingIds, select
   const collapsed = new Set(collapsedIds);
   /** What to focus after the next render (a selector): a card moved by keyboard re-renders in another list. */
   const focusAfter = useRef<string | null>(null);
+  /** ...without scrolling to it: a card moved by touch leaves the person where they are. */
+  const focusInPlace = useRef(false);
   const root = useRef<HTMLDivElement>(null);
+  const phone = usePhone();
+  const touch = useTouch();
+  /** On a phone: the column at the left edge, marked in the row of names. */
+  const [columnInView, setColumnInView] = useState<string | null>(null);
+  /** The column a name was tapped for: shown after the render that expands it. */
+  const jumpTo = useRef<string | null>(null);
 
   useLayoutEffect(() => {
     const selector = focusAfter.current;
     if (!selector) return;
     const el = root.current?.querySelector<HTMLElement>(selector);
     if (el) {
-      el.focus();
+      el.focus({ preventScroll: focusInPlace.current });
       focusAfter.current = null;
+      focusInPlace.current = false;
     }
   });
+
+  const columnEls = () => [...(root.current?.querySelectorAll<HTMLElement>('[data-column-id]') ?? [])];
+  /** How far (px) a column's left edge is from the board's: 0 when it is snapped into place. */
+  const fromEdge = (el: HTMLElement) => el.getBoundingClientRect().left - (root.current?.getBoundingClientRect().left ?? 0);
+  const onBoardScroll = () => {
+    if (!phone) return;
+    const [first, ...rest] = columnEls();
+    if (first) setColumnInView(rest.reduce((a, b) => (Math.abs(fromEdge(b)) < Math.abs(fromEdge(a)) ? b : a), first).dataset.columnId ?? null);
+  };
+  const jump = () => {
+    const el = columnEls().find((c) => c.dataset.columnId === jumpTo.current);
+    if (el && root.current) root.current.scrollLeft += fromEdge(el);
+    jumpTo.current = null;
+  };
+  useLayoutEffect(() => {
+    if (jumpTo.current) jump();
+  });
+  /** A collapsed column opens first: a strip shows no cards. */
+  const goToColumn = (id: string) => {
+    jumpTo.current = id;
+    if (collapsed.has(id)) useCollapsedColumns.getState().setCollapsed(boardId, id, false);
+    else jump();
+  };
 
   const byColumn = new Map<string, BoardCard[]>(board.columns.map((c) => [c.id, []]));
   for (const c of cards) byColumn.get(c.column)?.push(c);
@@ -122,10 +162,21 @@ export function BoardView({ boardId, board, cards, searching, pendingIds, select
     if (value) trackBoardColumnCollapsed(columnRole(board, col.id), allByColumn.get(col.id)?.length ?? 0);
   };
 
+  /** The card after `card` in its column (or before it, or the column's New card button): what gets the focus when it goes. */
+  const neighbourSelector = (card: BoardCard) => {
+    const shown = byColumn.get(card.column) ?? [];
+    const i = shown.indexOf(card);
+    const next = shown[i + 1] ?? shown[i - 1];
+    return next ? cardSelector(next.id) : `[data-new-card="${CSS.escape(card.column)}"]`;
+  };
+
   const move = async (card: BoardCard, column: string, index: number | undefined, viaKeyboard = false) => {
     // A card moved into a collapsed column is not shown: focus that column's strip instead.
     const into = collapsed.has(column);
-    if (viaKeyboard) focusAfter.current = into ? expandSelector(column) : cardSelector(card.id);
+    // By touch the board stays where it is, to go on with the next card: focus its neighbour, not the card in its new column.
+    focusInPlace.current = viaKeyboard && touch && column !== card.column;
+    if (focusInPlace.current) focusAfter.current = neighbourSelector(card);
+    else if (viaKeyboard) focusAfter.current = into ? expandSelector(column) : cardSelector(card.id);
     const res = await apply([{ op: 'move_card', cardId: card.id, column, ...(index !== undefined ? { index } : {}) }]);
     if (res) announce(`Moved ${card.title} to ${columnName(column)}${index !== undefined ? `, position ${index + 1}` : ''}.${into ? ' The column is collapsed.' : ''}`);
   };
@@ -133,10 +184,7 @@ export function BoardView({ boardId, board, cards, searching, pendingIds, select
   /** Deletes the card the tile menu asked about, once confirmed; focus goes to its neighbour (or the column's New card button). */
   const confirmDelete = (card: BoardCard) => {
     setDeleting(null);
-    const shown = byColumn.get(card.column) ?? [];
-    const i = shown.indexOf(card);
-    const next = shown[i + 1] ?? shown[i - 1];
-    focusAfter.current = next ? cardSelector(next.id) : `[data-new-card="${CSS.escape(card.column)}"]`;
+    focusAfter.current = neighbourSelector(card);
     void apply([{ op: 'delete_card', cardId: card.id }]).then((r) => r && announce(`Deleted ${card.title}.`));
   };
 
@@ -209,7 +257,15 @@ export function BoardView({ boardId, board, cards, searching, pendingIds, select
   };
 
   return (
-    <div ref={root} className="flex-1 min-h-0 min-w-0 overflow-x-auto overflow-y-hidden">
+    <>
+    {phone && (
+      <ColumnNames
+        columns={board.columns.map((c) => ({ id: c.id, name: c.name, color: c.color, count: (searching ? byColumn : allByColumn).get(c.id)?.length ?? 0 }))}
+        current={board.columns.find((c) => c.id === columnInView)?.id ?? board.columns[0]?.id}
+        onPick={goToColumn}
+      />
+    )}
+    <div ref={root} onScroll={onBoardScroll} className="relative flex-1 min-h-0 min-w-0 overflow-x-auto overflow-y-hidden phone:snap-x phone:snap-mandatory phone:motion-safe:scroll-smooth">
       <ol aria-label="Columns" className="list-none m-0 p-0 h-full flex gap-3 items-stretch">
         {board.columns.map((col, ci) => {
           const list = byColumn.get(col.id) ?? [];
@@ -219,10 +275,13 @@ export function BoardView({ boardId, board, cards, searching, pendingIds, select
           return (
             <li
               key={col.id}
+              data-column-id={col.id}
               aria-label={`${col.name}, ${plural(total, 'card')}${isCollapsed ? ', collapsed' : ''}`}
               className={cn(
                 'relative shrink-0 h-full min-h-0 flex flex-col rounded-xl border border-transparent',
-                isCollapsed ? 'w-10' : 'w-[280px]',
+                // On a phone the next column shows by 28px, so it is seen that there is one.
+                isCollapsed ? 'w-10 touch:w-12' : 'w-[280px] phone:w-[calc(100%-40px)]',
+                'phone:snap-start',
                 dropHere && 'border-accent/60',
                 drag?.kind === 'column' && drag.id === col.id && 'opacity-50',
               )}
@@ -248,7 +307,7 @@ export function BoardView({ boardId, board, cards, searching, pendingIds, select
                   if (isCollapsed) setCollapsed(col, false);
                   setAdding(col.id);
                 }}
-                draggable={!searching}
+                draggable={!searching && !touch}
                 onDragStart={(e) => {
                   e.dataTransfer.setData(COLUMN_TYPE, col.id);
                   e.dataTransfer.effectAllowed = 'move';
@@ -258,7 +317,7 @@ export function BoardView({ boardId, board, cards, searching, pendingIds, select
               />
               {!isCollapsed && (
                 <>
-                  <ol aria-label={`${col.name} cards`} className="list-none m-0 px-2 pb-2 flex-1 min-h-[40px] overflow-y-auto flex flex-col gap-2">
+                  <ol aria-label={`${col.name} cards`} className="relative list-none m-0 px-2 pb-2 flex-1 min-h-[40px] overflow-y-auto flex flex-col gap-2">
                     {list.map((card, i) => (
                       <li key={card.id} data-card-id={card.id} className="relative" aria-busy={pendingIds.has(card.id) || undefined}>
                         {dropHere && target.index === i && drag.id !== card.id && <DropLine />}
@@ -268,7 +327,8 @@ export function BoardView({ boardId, board, cards, searching, pendingIds, select
                           column={col}
                           selected={selectedCardId === card.id}
                           dragging={drag?.kind === 'card' && drag.id === card.id}
-                          draggable={!searching && !pendingIds.has(card.id)}
+                          draggable={!searching && !touch && !pendingIds.has(card.id)}
+                          touch={touch}
                           pending={pendingIds.has(card.id)}
                           agents={agents}
                           // Triage on: the Next chip only on a card triaged ready (main never names another).
@@ -286,7 +346,7 @@ export function BoardView({ boardId, board, cards, searching, pendingIds, select
                             setDrag({ kind: 'card', id: card.id });
                           }}
                           onDragEnd={endDrag}
-                          menu={cardMenu(board, card, (allByColumn.get(col.id) ?? []).indexOf(card), allByColumn.get(col.id)?.length ?? 0, searching, {
+                          menu={cardMenu(board, card, (allByColumn.get(col.id) ?? []).indexOf(card), allByColumn.get(col.id)?.length ?? 0, { searching, touch }, {
                             open: () => onOpenCard(card.id),
                             move: (column, index) => void move(card, column, index, true),
                             remove: () => setDeleting(card),
@@ -323,20 +383,20 @@ export function BoardView({ boardId, board, cards, searching, pendingIds, select
                         type="button"
                         data-new-card={col.id}
                         onClick={() => setAdding(col.id)}
-                        className="w-full h-8 flex items-center gap-1.5 px-2 rounded-md text-[12.5px] text-ink-3 hover:bg-raised hover:text-ink-2"
+                        className="w-full h-8 touch:min-h-11 flex items-center gap-1.5 px-2 rounded-md text-[12.5px] text-ink-3 hover:bg-raised hover:text-ink-2"
                       >
                         <Icon name="plus" size={14} />
                         New card<span className="sr-only"> in {col.name}</span>
                       </button>
                     )}
-                    {planTriage && col.id === planColumnId && <StartTriageButton triage={planTriage} column={col} count={total} />}
+                    {planTriage && col.id === planColumnId && <StartTriageButton triage={planTriage} column={col} count={total} touch={touch} />}
                   </div>
                 </>
               )}
             </li>
           );
         })}
-        <li className="shrink-0 w-[240px]">
+        <li className="shrink-0 w-[240px] phone:snap-end">
           {newColumn !== null ? (
             <form
               className="flex flex-col gap-2 p-2 rounded-xl border border-line-2 bg-panel"
@@ -366,7 +426,7 @@ export function BoardView({ boardId, board, cards, searching, pendingIds, select
                     setNewColumn(null);
                   }
                 }}
-                className="h-8 px-2 rounded-md border border-line-3 bg-card text-[13px] text-ink outline-none focus:border-accent"
+                className="h-8 touch:min-h-11 px-2 rounded-md border border-line-3 bg-card text-[13px] text-ink outline-none focus:border-accent"
               />
               <div className="flex gap-2">
                 <Button size={28} variant="primary" type="submit" disabled={!newColumn.trim()}>
@@ -381,7 +441,7 @@ export function BoardView({ boardId, board, cards, searching, pendingIds, select
             <button
               type="button"
               onClick={() => setNewColumn('')}
-              className="h-9 w-full flex items-center gap-1.5 px-3 rounded-xl border border-dashed border-line-3 text-[12.5px] text-ink-3 hover:text-ink-2 hover:border-line-hover"
+              className="h-9 touch:min-h-11 w-full flex items-center gap-1.5 px-3 rounded-xl border border-dashed border-line-3 text-[12.5px] text-ink-3 hover:text-ink-2 hover:border-line-hover"
             >
               <Icon name="plus" size={14} />
               Add column
@@ -391,6 +451,40 @@ export function BoardView({ boardId, board, cards, searching, pendingIds, select
       </ol>
       {deleting && <DeleteCardDialog title={deleting.title} onCancel={() => setDeleting(null)} onConfirm={() => confirmDelete(deleting)} />}
     </div>
+    </>
+  );
+}
+
+/** The row above a phone's board: every column by name with its count (its matches while searching). A tap goes to it. */
+function ColumnNames({ columns, current, onPick }: { columns: Array<{ id: string; name: string; color: BoardColumn['color']; count: number }>; current: string | undefined; onPick: (id: string) => void }) {
+  const row = useRef<HTMLElement>(null);
+  // Only its own box scrolls: `scrollIntoView` could move the page too.
+  useLayoutEffect(() => {
+    const box = row.current;
+    const picked = box?.querySelector('[aria-current]');
+    if (!box || !picked) return;
+    const b = box.getBoundingClientRect();
+    const p = picked.getBoundingClientRect();
+    box.scrollLeft += p.left + p.width / 2 - (b.left + b.width / 2);
+  }, [current]);
+  return (
+    <nav ref={row} aria-label="Go to column" className="relative shrink-0 -mx-2 -mt-2 mb-1 px-2 flex overflow-x-auto motion-safe:scroll-smooth [scrollbar-width:none]">
+      {columns.map((c) => (
+        <button
+          key={c.id}
+          type="button"
+          aria-current={c.id === current ? 'true' : undefined}
+          onClick={() => onPick(c.id)}
+          className={cn('shrink-0 h-11 px-2.5 flex items-center gap-1.5 border-0 border-b-2 bg-transparent text-[12.5px]', c.id === current ? 'border-accent text-ink font-semibold' : 'border-transparent text-ink-3')}
+        >
+          <span className="max-w-[160px] truncate">{c.name}</span>
+          <span className="min-w-[20px] h-5 px-1 rounded-[5px] border text-[11px] leading-[18px] text-center font-normal" style={chipStyle(c.color)}>
+            {c.count}
+            <span className="sr-only"> {c.count === 1 ? 'card' : 'cards'}</span>
+          </span>
+        </button>
+      ))}
+    </nav>
   );
 }
 
@@ -431,30 +525,31 @@ function cardMenu(
   card: BoardCard,
   index: number,
   count: number,
-  searching: boolean,
+  { searching, touch }: { searching: boolean; touch: boolean },
   act: { open: () => void; move: (column: string, index?: number) => void; remove: () => void; /** Only for a queue card without a valid approval. */ approve?: () => void },
 ): MenuItem[] {
   return [
     { id: 'open', label: 'Open', onSelect: act.open },
     ...(act.approve ? [{ id: 'approve', label: 'Approve', icon: 'check' as const, onSelect: act.approve }] : []),
-    ...(index > 0 && !searching ? [{ id: 'up', label: 'Move up', hint: 'Alt+↑', onSelect: () => act.move(card.column, index - 1) }] : []),
-    ...(index < count - 1 && !searching ? [{ id: 'down', label: 'Move down', hint: 'Alt+↓', onSelect: () => act.move(card.column, index + 1) }] : []),
+    ...(index > 0 && !searching ? [{ id: 'up', label: 'Move up', ...(touch ? {} : { hint: 'Alt+↑' }), onSelect: () => act.move(card.column, index - 1) }] : []),
+    ...(index < count - 1 && !searching ? [{ id: 'down', label: 'Move down', ...(touch ? {} : { hint: 'Alt+↓' }), onSelect: () => act.move(card.column, index + 1) }] : []),
     ...board.columns.filter((c) => c.id !== card.column).map((c) => ({ id: `to-${c.id}`, label: `Move to ${c.name}`, onSelect: () => act.move(c.id) })),
     { id: 'delete', label: 'Delete card', icon: 'trash' as const, danger: true, onSelect: act.remove },
   ];
 }
 
 /** Under the plan column's New card: start triage of its cards, or open the one already live. */
-function StartTriageButton({ triage, column, count }: { triage: PlanTriage; column: BoardColumn; count: number }) {
+function StartTriageButton({ triage, column, count, touch }: { triage: PlanTriage; column: BoardColumn; count: number; touch: boolean }) {
   const why = triage.live ? undefined : count === 0 ? `No cards in ${column.name} to triage.` : (triage.blocked ?? (triage.starting ? 'Starting the triage agent…' : undefined));
   return (
+    <>
     <button
       type="button"
       data-start-triage={column.id}
       disabled={why !== undefined}
       title={why ?? (triage.live ? 'Open the triage conversation in the Agent panel' : `An agent reads the cards in ${column.name}, sharpens them and says which need you. You still approve each one.`)}
       onClick={triage.onClick}
-      className="w-full h-8 flex items-center gap-1.5 px-2 rounded-md text-[12.5px] text-ink-3 hover:bg-raised hover:text-ink-2 disabled:text-ink-4 disabled:hover:bg-transparent disabled:cursor-default"
+      className="w-full h-8 touch:min-h-11 flex items-center gap-1.5 px-2 rounded-md text-[12.5px] text-ink-3 hover:bg-raised hover:text-ink-2 disabled:text-ink-4 disabled:hover:bg-transparent disabled:cursor-default"
     >
       <Icon name="agents" size={14} />
       {triage.live ? (
@@ -466,6 +561,9 @@ function StartTriageButton({ triage, column, count }: { triage: PlanTriage; colu
         </>
       )}
     </button>
+    {/* No hover to read why it is off. */}
+    {touch && why && <p className="m-0 px-2 pb-1 text-[11.5px] text-ink-3">{why}</p>}
+    </>
   );
 }
 
@@ -476,6 +574,8 @@ interface CardTileProps {
   selected: boolean;
   dragging: boolean;
   draggable: boolean;
+  /** The pointer is a finger: a tap on a chip explains it instead of opening the card. */
+  touch: boolean;
   /** Being saved: shown, but opened and moved only once main has answered. */
   pending: boolean;
   agents: Record<string, AgentSummary | undefined>;
@@ -498,7 +598,7 @@ interface CardTileProps {
   onDragEnd: () => void;
 }
 
-function CardTile({ board, card, column, selected, dragging, draggable, pending, agents, notApproved, noCriteria = false, next = false, nextStarts = false, nextHolding, triage, menu, onOpen, onKeyDown, onDragStart, onDragEnd }: CardTileProps) {
+function CardTile({ board, card, column, selected, dragging, draggable, touch, pending, agents, notApproved, noCriteria = false, next = false, nextStarts = false, nextHolding, triage, menu, onOpen, onKeyDown, onDragStart, onDragEnd }: CardTileProps) {
   const chips = cardChips(board, card);
   const blocked = isBlocked(board, card);
   const done = new Set(resolveRoles(board).done);
@@ -539,8 +639,8 @@ function CardTile({ board, card, column, selected, dragging, draggable, pending,
         )}
         style={cardStyle(column.color)}
         onClick={(e) => {
-          // The menu and its items handle their own clicks.
-          if (pending || (e.target as HTMLElement).closest('[data-card-menu]')) return;
+          // The menu and its items handle their own clicks (the items are in a portal: React bubbles them here).
+          if (pending || !e.currentTarget.contains(e.target as Node) || (e.target as HTMLElement).closest(touch ? '[data-card-menu],[data-chip]' : '[data-card-menu]')) return;
           onOpen();
         }}
       >
@@ -565,25 +665,25 @@ function CardTile({ board, card, column, selected, dragging, draggable, pending,
           >
             {card.title}
           </button>
-          {!pending && <span data-card-menu className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 -mr-1 -mt-0.5">
+          {!pending && <span data-card-menu className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 touch:opacity-100 -mr-1 -mt-0.5 touch:-mr-3 touch:-mt-2.5 touch:-mb-2">
             <Menu
               label={`Actions for ${card.title}`}
               align="end"
               portal
               trigger={<Icon name="more" size={14} />}
-              triggerClassName="h-6 w-6 rounded-md text-ink-3 hover:bg-raised hover:text-ink"
+              triggerClassName="h-6 w-6 touch:justify-center touch:border-transparent rounded-md text-ink-3 hover:bg-raised hover:text-ink"
               items={menu}
             />
           </span>}
         </div>
         {(blocked || notApproved || noCriteria || next || triage === 'pending' || triage === 'needs_person') && (
-          <ul aria-label="Status" className="list-none m-0 p-0 flex flex-wrap gap-1">
+          <ul aria-label="Status" className="list-none m-0 p-0 flex flex-wrap gap-1 touch:gap-2">
             {next && (
-              <li ref={nextRef} className="flex max-w-full min-w-0">
-                <Tooltip content={<TipLines lines={[nextChipTip(nextHolding)]} />} placement="bottom-start" portal>
+              <li ref={nextRef} data-chip className="flex max-w-full min-w-0">
+                <Tooltip content={<TipLines lines={[nextChipTip(nextHolding)]} />} placement="bottom-start" portal showOnTap anchorClassName={CHIP_HIT}>
                   <span
                     tabIndex={0}
-                    className={cn(TIP_TRIGGER, 'h-5 px-1.5 rounded-[4px] border border-accent/40 bg-accent/15 text-accent text-[11px] leading-[18px] inline-flex items-center gap-1 max-w-full truncate')}
+                    className={cn(TIP_TRIGGER, CHIP_TOUCH, 'h-5 px-1.5 rounded-[4px] border border-accent/40 bg-accent/15 text-accent text-[11px] leading-[18px] inline-flex items-center gap-1 max-w-full truncate')}
                   >
                     Next<span className="sr-only"> for Autopilot</span>
                   </span>
@@ -591,11 +691,11 @@ function CardTile({ board, card, column, selected, dragging, draggable, pending,
               </li>
             )}
             {blocked && (
-              <li ref={blockedRef} className="flex max-w-full min-w-0">
-                <Tooltip content={<TipLines lines={blockedTip(waitingFor)} />} placement="bottom-start" portal>
+              <li ref={blockedRef} data-chip className="flex max-w-full min-w-0">
+                <Tooltip content={<TipLines lines={blockedTip(waitingFor)} />} placement="bottom-start" portal showOnTap anchorClassName={CHIP_HIT}>
                   <span
                     tabIndex={0}
-                    className={cn(TIP_TRIGGER, 'h-5 px-1.5 rounded-[4px] border border-bad-line bg-bad-bg text-bad text-[11px] leading-[18px] inline-flex items-center gap-1 max-w-full truncate')}
+                    className={cn(TIP_TRIGGER, CHIP_TOUCH, 'h-5 px-1.5 rounded-[4px] border border-bad-line bg-bad-bg text-bad text-[11px] leading-[18px] inline-flex items-center gap-1 max-w-full truncate')}
                   >
                     <Icon name="alert-circle" size={11} />
                     Blocked
@@ -604,36 +704,36 @@ function CardTile({ board, card, column, selected, dragging, draggable, pending,
               </li>
             )}
             {triage === 'needs_person' && (
-              <li className="flex max-w-full min-w-0">
-                <Tooltip content={<TipLines lines={[NEEDS_YOU_CHIP_TIP.body]} />} placement="bottom-start" portal>
-                  <span tabIndex={0} className={cn(TIP_TRIGGER, 'h-5 px-1.5 rounded-[4px] border border-warn-line bg-warn-bg text-warn text-[11px] leading-[18px] max-w-full truncate')}>
+              <li data-chip className="flex max-w-full min-w-0">
+                <Tooltip content={<TipLines lines={[NEEDS_YOU_CHIP_TIP.body]} />} placement="bottom-start" portal showOnTap anchorClassName={CHIP_HIT}>
+                  <span tabIndex={0} className={cn(TIP_TRIGGER, CHIP_TOUCH, 'h-5 px-1.5 rounded-[4px] border border-warn-line bg-warn-bg text-warn text-[11px] leading-[18px] max-w-full truncate')}>
                     Needs you<span className="sr-only"> after triage</span>
                   </span>
                 </Tooltip>
               </li>
             )}
             {triage === 'pending' && (
-              <li className="flex max-w-full min-w-0">
-                <Tooltip content={<TipLines lines={[TRIAGING_CHIP_TIP.body]} />} placement="bottom-start" portal>
-                  <span tabIndex={0} className={cn(TIP_TRIGGER, 'h-5 px-1.5 rounded-[4px] border border-line-3 text-ink-2 text-[11px] leading-[18px] max-w-full truncate')}>
+              <li data-chip className="flex max-w-full min-w-0">
+                <Tooltip content={<TipLines lines={[TRIAGING_CHIP_TIP.body]} />} placement="bottom-start" portal showOnTap anchorClassName={CHIP_HIT}>
+                  <span tabIndex={0} className={cn(TIP_TRIGGER, CHIP_TOUCH, 'h-5 px-1.5 rounded-[4px] border border-line-3 text-ink-2 text-[11px] leading-[18px] max-w-full truncate')}>
                     Triaging<span className="sr-only">: waits for the triage agent</span>
                   </span>
                 </Tooltip>
               </li>
             )}
             {notApproved && (
-              <li ref={notApprovedRef} className="flex max-w-full min-w-0">
-                <Tooltip content={<TipLines lines={approvalTip(notApproved)} />} placement="bottom-start" portal>
-                  <span tabIndex={0} className={cn(TIP_TRIGGER, 'h-5 px-1.5 rounded-[4px] border border-warn-line bg-warn-bg text-warn text-[11px] leading-[18px] max-w-full truncate')}>
+              <li ref={notApprovedRef} data-chip className="flex max-w-full min-w-0">
+                <Tooltip content={<TipLines lines={approvalTip(notApproved)} />} placement="bottom-start" portal showOnTap anchorClassName={CHIP_HIT}>
+                  <span tabIndex={0} className={cn(TIP_TRIGGER, CHIP_TOUCH, 'h-5 px-1.5 rounded-[4px] border border-warn-line bg-warn-bg text-warn text-[11px] leading-[18px] max-w-full truncate')}>
                     {notApproved === 'changed' ? 'Changed since approved' : 'Not approved'}
                   </span>
                 </Tooltip>
               </li>
             )}
             {noCriteria && (
-              <li className="flex max-w-full min-w-0">
-                <Tooltip content={<TipLines lines={[...NO_CRITERIA_TIP]} />} placement="bottom-start" portal>
-                  <span tabIndex={0} className={cn(TIP_TRIGGER, 'h-5 px-1.5 rounded-[4px] border border-line-3 text-ink-3 text-[11px] leading-[18px] max-w-full truncate')}>
+              <li data-chip className="flex max-w-full min-w-0">
+                <Tooltip content={<TipLines lines={[...NO_CRITERIA_TIP]} />} placement="bottom-start" portal showOnTap anchorClassName={CHIP_HIT}>
+                  <span tabIndex={0} className={cn(TIP_TRIGGER, CHIP_TOUCH, 'h-5 px-1.5 rounded-[4px] border border-line-3 text-ink-3 text-[11px] leading-[18px] max-w-full truncate')}>
                     No criteria
                   </span>
                 </Tooltip>
@@ -653,18 +753,31 @@ function CardTile({ board, card, column, selected, dragging, draggable, pending,
           {APPROVAL_TIPS.none.body}
         </OnceTip>
         {chips.length > 0 && (
-          <ul aria-label="Properties" className="list-none m-0 p-0 flex flex-wrap gap-1">
-            {chips.map((c) => (
-              <li
-                key={c.key}
-                title={c.title}
-                className={cn('h-5 px-1.5 rounded-[4px] border text-[11px] leading-[18px] max-w-full truncate', !c.color && 'border-line-3 text-ink-2 bg-raised')}
-                style={c.color ? chipStyle(c.color) : undefined}
-              >
-                <span className="sr-only">{c.title.slice(0, c.title.length - c.label.length)}</span>
-                {c.label}
-              </li>
-            ))}
+          <ul aria-label="Properties" className="list-none m-0 p-0 flex flex-wrap gap-1 touch:gap-2">
+            {chips.map((c) => {
+              const look = {
+                className: cn('h-5 px-1.5 rounded-[4px] border text-[11px] leading-[18px] max-w-full truncate', !c.color && 'border-line-3 text-ink-2 bg-raised', touch && CHIP_TOUCH),
+                style: c.color ? chipStyle(c.color) : undefined,
+              };
+              const text = (
+                <>
+                  <span className="sr-only">{c.title.slice(0, c.title.length - c.label.length)}</span>
+                  {c.label}
+                </>
+              );
+              // A finger has no hover for the title ("Priority: P1"): a tap shows it.
+              return touch ? (
+                <li key={c.key} data-chip className="flex max-w-full min-w-0">
+                  <Tooltip content={c.title} placement="bottom-start" portal showOnTap anchorClassName={CHIP_HIT} className="whitespace-normal! w-max max-w-[280px] break-words">
+                    <span {...look}>{text}</span>
+                  </Tooltip>
+                </li>
+              ) : (
+                <li key={c.key} title={c.title} {...look}>
+                  {text}
+                </li>
+              );
+            })}
           </ul>
         )}
         {(card.comments.length > 0 || card.agents.length > 0 || designs > 0) && (
@@ -802,7 +915,7 @@ function ColumnHeader({ board, column, index, count, matches, collapsed, onColla
   const contextMenu = useContextMenu({ onOpen: (via) => trackContextMenuOpened('board_column', via) });
   const cm = renaming ? undefined : inDom(contextMenu.bind());
   const contextMenuEl = contextMenu.menu(items, `Column ${column.name} actions`);
-  const menu = <Menu label={`Column ${column.name} actions`} align={collapsed ? 'start' : 'end'} portal trigger={<Icon name="more" size={14} />} triggerClassName="h-6 w-6 rounded-md text-ink-3 hover:bg-raised hover:text-ink" items={items} />;
+  const menu = <Menu label={`Column ${column.name} actions`} align={collapsed ? 'start' : 'end'} portal trigger={<Icon name="more" size={14} />} triggerClassName="h-6 w-6 touch:justify-center touch:border-transparent rounded-md text-ink-3 hover:bg-raised hover:text-ink" items={items} />;
   const deleteDialog = deleting && <DeleteColumnDialog board={board} column={column} count={count} apply={apply} announce={announce} onClose={() => setDeleting(false)} />;
   if (collapsed) {
     return (
@@ -815,7 +928,7 @@ function ColumnHeader({ board, column, index, count, matches, collapsed, onColla
           aria-expanded={false}
           title="Expand"
           onClick={() => onCollapsedChange(false)}
-          className="h-6 w-6 grid place-items-center rounded-md text-ink-3 hover:bg-raised hover:text-ink"
+          className="h-6 w-6 touch:min-h-11 touch:min-w-11 grid place-items-center rounded-md text-ink-3 hover:bg-raised hover:text-ink"
         >
           <Icon name="chevron-right" size={14} />
         </button>
@@ -846,7 +959,7 @@ function ColumnHeader({ board, column, index, count, matches, collapsed, onColla
   }
   return (
     <>
-    <div draggable={draggable && !renaming} onDragStart={onDragStart} onDragEnd={onDragEnd} {...cm} className="flex items-center gap-1.5 px-2 pt-2 pb-1.5 shrink-0 cursor-grab active:cursor-grabbing">
+    <div draggable={draggable && !renaming} onDragStart={onDragStart} onDragEnd={onDragEnd} {...cm} className="flex items-center gap-1.5 touch:gap-0 px-2 pt-2 touch:pt-0 touch:pr-0.5 pb-1.5 touch:pb-0 shrink-0 cursor-grab active:cursor-grabbing">
       {renaming ? (
         <input
           autoFocus
@@ -877,7 +990,7 @@ function ColumnHeader({ board, column, index, count, matches, collapsed, onColla
         </h3>
       )}
       <span className="flex-1" />
-      <button type="button" aria-label={`New card in ${column.name}`} title="New card" onClick={onAdd} className="h-6 w-6 grid place-items-center rounded-md text-ink-3 hover:bg-raised hover:text-ink">
+      <button type="button" aria-label={`New card in ${column.name}`} title="New card" onClick={onAdd} className="h-6 w-6 touch:min-h-11 touch:min-w-11 grid place-items-center rounded-md text-ink-3 hover:bg-raised hover:text-ink">
         <Icon name="plus" size={14} />
       </button>
       <button
@@ -887,7 +1000,7 @@ function ColumnHeader({ board, column, index, count, matches, collapsed, onColla
         aria-expanded={true}
         title="Collapse"
         onClick={() => onCollapsedChange(true)}
-        className="h-6 w-6 grid place-items-center rounded-md text-ink-3 hover:bg-raised hover:text-ink"
+        className="h-6 w-6 touch:min-h-11 touch:min-w-11 grid place-items-center rounded-md text-ink-3 hover:bg-raised hover:text-ink"
       >
         <Icon name="chevron-left" size={14} />
       </button>
