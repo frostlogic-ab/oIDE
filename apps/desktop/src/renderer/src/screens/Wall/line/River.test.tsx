@@ -94,7 +94,7 @@ describe('River: status chips', () => {
   it('one per status that has agents; a count of 0 has no chip', async () => {
     seed(sample.filter((a) => !['stopped', 'review'].includes(lineMarkOf(a)?.mark ?? '')));
     await renderLine();
-    expect(chips().map((c) => c.dataset.chip)).toEqual(['running', 'failing', 'failed', 'permission', 'question', 'limit', 'ended', 'unchecked', 'checks', 'ci', 'conflicts', 'fixing', 'person', 'unverified']);
+    expect(chips().map((c) => c.dataset.chip)).toEqual(['running', 'failing', 'failed', 'vault', 'permission', 'question', 'limit', 'ended', 'unchecked', 'checks', 'ci', 'conflicts', 'fixing', 'person', 'unverified']);
     for (const c of chips()) expect(c.getAttribute('aria-label')).toMatch(/^[1-9]/);
   });
 

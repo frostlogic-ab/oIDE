@@ -15,6 +15,7 @@ import { useProjects } from '../../stores/projects';
 import { useRouter } from '../../stores/router';
 import { useAgy } from '../../stores/agy';
 import { useCodex } from '../../stores/codex';
+import { useVault } from '../../stores/vault';
 import { useTerminals } from '../../stores/terminals';
 import { resetTips } from '../../stores/tips';
 import { trackTipClosed } from '../../lib/telemetry';
@@ -1024,5 +1025,41 @@ describe('StatusSheet: the status bar of a phone, as text', () => {
     expect(needs()).toEqual(['Claude Code: signed out', 'Rate limited']);
     render(<StatusSheet onClose={onClose} />);
     expect(part('Plan usage').textContent).toContain('Agents wait, they do not retry in a loop.');
+  });
+});
+
+describe('a locked Vault', () => {
+  const lockedWith = (waiting: number) => {
+    useVault.setState({ status: { state: 'locked', runningSince: 1 }, dialog: null });
+    const list = agents.slice(0, 4).map((a, i) => ({ ...structuredClone(a), status: 'turn-ended' as const, ...(i < waiting ? { vaultWait: { since: i, locked: true, noAnswer: true as const } } : {}) }));
+    useAgents.setState({ byId: Object.fromEntries(list.map((a) => [a.id, a])), order: list.map((a) => a.id) });
+  };
+  afterEach(() => useVault.setState({ status: null, dialog: null }));
+
+  it('that agents wait for is in the bar, and opens the unlock dialog', () => {
+    lockedWith(3);
+    render(<StatusBar />);
+    fireEvent.click(screen.getByRole('button', { name: 'Vault locked · 3 waiting' }));
+    expect(useVault.getState().dialog).toBe('unlock');
+  });
+
+  it.each([
+    ['nobody waits', () => lockedWith(0)],
+    ['it is unlocked', () => (lockedWith(3), useVault.setState({ status: { state: 'unlocked', runningSince: 1, unlockedSince: 2 } }))],
+    ['there is none', () => (lockedWith(3), useVault.setState({ status: { state: 'none', runningSince: 1 } }))],
+  ])('is not in the bar when %s, nor a need of Status', (_, set) => {
+    set();
+    render(<StatusBar />);
+    expect(screen.queryByText(/Vault/)).toBeNull();
+    expect(renderHook(() => useStatusNeeds()).result.current).toEqual([]);
+  });
+
+  it('on a phone: a need of Status (More’s dot), and Unlock in the sheet closes it', () => {
+    lockedWith(2);
+    expect(renderHook(() => useStatusNeeds()).result.current).toEqual(['Vault locked · 2 waiting']);
+    const onClose = vi.fn();
+    render(<StatusSheet onClose={onClose} />);
+    fireEvent.click(within(screen.getByRole('region', { name: 'Vault' })).getByRole('button', { name: 'Unlock…' }));
+    expect([useVault.getState().dialog, onClose.mock.calls.length]).toEqual(['unlock', 1]);
   });
 });

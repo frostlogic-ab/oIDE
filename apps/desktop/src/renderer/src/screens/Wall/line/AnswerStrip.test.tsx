@@ -15,6 +15,7 @@ import { useRouter } from '../../../stores/router';
 import { useScope } from '../../../stores/scope';
 import { useSettings } from '../../../stores/settings';
 import { useUi } from '../../../stores/ui';
+import { useVault } from '../../../stores/vault';
 import { allowAll, denyAll } from '../actions';
 import WallScreen from '../index';
 import { useWall } from '../wallState';
@@ -30,7 +31,11 @@ let conflicts: string[] = [];
 let configures: string[] = [];
 /** Agents whose changed files cannot be read. */
 let unreadable: string[] = [];
+let vaultRequests: unknown[] = [];
 const invoke = vi.fn(async (command: string, input?: unknown): Promise<unknown> => {
+  if (command === 'vault.listRequests') return vaultRequests;
+  if (command === 'vault.listEntries') return { entries: [], damaged: 0 };
+  if (command === 'vault.listAccess') return { access: [], damaged: [] };
   if (command === 'agents.answerPermission' || command === 'agents.resume') {
     const { agentId } = input as { agentId: string };
     if (refuses[agentId]) throw new Error(refuses[agentId]);
@@ -688,4 +693,53 @@ it('by touch, three cards are all there, and each is answered by its own button'
   } finally {
     vi.unstubAllGlobals();
   }
+});
+
+describe('the Vault', () => {
+  const since = new Date().setHours(14, 2, 0, 0);
+  const waits = (title: string, patch: Partial<AgentSummary> = {}) => agent(title, { status: 'needs-permission', pendingPermission: undefined, vaultWait: { since, locked: true }, ...patch });
+  const state = (s: 'none' | 'locked' | 'unlocked') => useVault.setState({ status: s === 'unlocked' ? { state: s, runningSince: 1, unlockedSince: 2 } : { state: s, runningSince: 1 }, dialog: null });
+  afterEach(() => {
+    vaultRequests = [];
+    useVault.setState({ status: null, dialog: null });
+  });
+
+  it('locked: one card for every agent that waits, also of a project that is not on screen; Unlock opens the dialog', async () => {
+    seed(waits('Publish'), waits('Nightly', { projectId: 'billing-api', status: 'turn-ended', vaultWait: { since, locked: true, noAnswer: true } }), waits('Retry'));
+    useScope.setState({ scope: 'oide' });
+    state('locked');
+    await show();
+    expect(cards()).toEqual([expect.stringContaining('Vault locked, 3 agents wait')]);
+    await click('Unlock…');
+    expect(useVault.getState().dialog).toBe('unlock');
+    expect(trackLineAnswered).toHaveBeenLastCalledWith('vault', 3);
+    expect(answers()).toEqual([]);
+  });
+
+  it('locked and nobody waits: the quiet card, and what the strip says without it', async () => {
+    seed(agent('At work'));
+    state('locked');
+    await show();
+    expect(cards()).toEqual([expect.stringContaining('No agent waits for it yet.'), 'Nothing waits for you. The line runs on its own.']);
+  });
+
+  it('no access: names the entry, and Answer opens the request in Focus without answering', async () => {
+    seed(waits('Publish', { vaultWait: { since, locked: false, requestId: 'v1' } }));
+    vaultRequests = [{ id: 'v1', agent: { id: 'id-Publish', name: 'Publish' }, entry: { id: 'e1', name: 'npm publish token', kind: 'token' } }];
+    state('unlocked');
+    await show();
+    await waitFor(() => expect(cards()).toEqual(['1 wants npm publish tokenPublish has no access to it. Waiting since 14:02.Answer']));
+    expect(within(strip()).queryByRole('button', { name: /Allow/ })).toBeNull();
+    await click('Answer');
+    expect(useRouter.getState().route).toMatchObject({ screen: 'focus', params: { agentId: 'id-Publish' } });
+    expect(sent('vault.answerRequest')).toEqual([]);
+  });
+
+  it('without a vault nothing is there, and nothing is asked', async () => {
+    seed(agent('At work'));
+    state('none');
+    await show();
+    expect(cards()).toEqual(['Nothing waits for you. The line runs on its own.']);
+    expect(invoke.mock.calls.filter(([c]) => c.startsWith('vault.'))).toEqual([]);
+  });
 });

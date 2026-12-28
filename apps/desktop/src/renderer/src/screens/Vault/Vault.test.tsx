@@ -1,11 +1,16 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { OideBridge, VaultStatus } from '@oide/protocol';
+import type { AgentSummary, OideBridge, VaultRequest, VaultStatus, VaultUnlocked, VaultWaitReason } from '@oide/protocol';
 import { installFallbackBridge } from '../../lib/bridge';
 import { commands } from '../../lib/commands';
 import { registerCoreCommands } from '../../lib/coreCommands';
-import { connectVault, openVaultDialog, useVault } from '../../stores/vault';
+import { agents as mockAgents, projects } from '../../lib/mock/fixtures';
+import { useAgents } from '../../stores/agents';
+import { useProjects } from '../../stores/projects';
+import { useRouter } from '../../stores/router';
+import { useUi } from '../../stores/ui';
+import { connectVault, openVaultDialog, unlockedText, useVault } from '../../stores/vault';
 import VaultScreen from './index';
 import { VaultDialogs } from './VaultDialogs';
 import { atTime, sinceTime } from './time';
@@ -24,6 +29,10 @@ let passphrase: string | undefined;
 let code: string;
 let refused: { code: string; message: string } | undefined;
 let sent: Array<[string, unknown]>;
+/** What the unlock did for the agents. */
+let agents: VaultUnlocked['agents'] = { carryOn: 0, needAnswer: 0 };
+let requests: VaultRequest[] = [];
+let reasons: VaultWaitReason[] = [];
 /** Holds the next answer back until it is called. */
 let hold: Promise<void> | undefined;
 const listeners = new Set<(s: VaultStatus) => void>();
@@ -43,6 +52,8 @@ async function invoke(command: string, input: unknown): Promise<unknown> {
   // The entries of the unlocked screen: Entries.test.tsx.
   if (command === 'vault.listEntries' || command === 'vault.listAccess') return { entries: [], access: [], damaged: [] };
   if (command === 'vault.listUses') return [];
+  if (command === 'vault.listRequests') return requests;
+  if (command === 'vault.listReasons') return reasons;
   sent.push([command, input]);
   await hold;
   if (refused) throw fail(refused.code, refused.message);
@@ -57,13 +68,13 @@ async function invoke(command: string, input: unknown): Promise<unknown> {
       return { recoveryCode: code, status: tell(unlocked()) };
     case 'vault.unlock':
       check();
-      return tell(unlocked());
+      return { ...tell(unlocked()), agents };
     case 'vault.lock':
       return tell(locked());
     case 'vault.recover':
       if (i.code !== code) throw fail('wrong_code', 'That is not the recovery code.');
       passphrase = i.passphrase;
-      return tell(unlocked());
+      return { ...tell(unlocked()), agents };
     case 'vault.replaceRecoveryCode':
       check();
       code = CODES[1]!;
@@ -73,6 +84,9 @@ async function invoke(command: string, input: unknown): Promise<unknown> {
 }
 
 let offs: Array<() => void> = [];
+const at = (time: string) => new Date().setHours(Number(time.slice(0, 2)), Number(time.slice(3)), 0, 0);
+const waits = (id: string, title: string, since: string, patch: Partial<AgentSummary> = {}): AgentSummary => ({ ...mockAgents[0]!, id, title, projectId: 'oide', status: 'turn-ended', pendingPermission: undefined, vaultWait: { since: at(since), locked: true, noAnswer: true }, ...patch });
+const seed = (...list: AgentSummary[]) => useAgents.setState({ byId: Object.fromEntries(list.map((a) => [a.id, a])), order: list.map((a) => a.id), loaded: true });
 beforeEach(() => {
   status = locked();
   passphrase = PASSPHRASE;
@@ -80,6 +94,11 @@ beforeEach(() => {
   refused = undefined;
   hold = undefined;
   sent = [];
+  agents = { carryOn: 0, needAnswer: 0 };
+  requests = [];
+  reasons = [];
+  seed();
+  useProjects.setState({ list: projects });
   listeners.clear();
   useVault.setState({ status: null, lockedByHand: false, dialog: null });
   installFallbackBridge({
@@ -332,4 +351,66 @@ it('times of another day say which day', () => {
   expect(atTime(now, now)).toBe('at 09:00');
   expect(sinceTime(at, now)).toMatch(/21.*, 08:31$/);
   expect(atTime(at, now)).toMatch(/^on .*21.* at 08:31$/);
+});
+
+describe('agents that wait', () => {
+  const three = () => [
+    waits('b', 'Nightly staging check', '08:15', { projectId: 'billing-api', schedule: 'sch-1' }),
+    waits('a', 'Publish version 1.14.1', '08:14', { autopilot: { boardId: 'b', cardId: 'c' } as AgentSummary['autopilot'] }),
+    waits('c', 'Retry failed webhooks', '08:20'),
+    waits('x', 'Stopped by you', '08:01', { status: 'stopped' }),
+  ];
+
+  it('locked: names who waits, since when, how it was started and its reason, the longest wait first', async () => {
+    seed(...three());
+    reasons = [{ agent: 'a', reason: 'Publishing\u200b it is the last step.' }];
+    await show(locked());
+    const list = within(screen.getByRole('region', { name: 'Waiting for the vault · 3' }));
+    await list.findByText(/last step/);
+    // A character nobody sees is written out: the reason is an agent's own text.
+    expect(list.getAllByRole('listitem').map((r) => r.textContent)).toEqual([
+      'Publish version 1.14.1“Publishing[U+200B] it is the last step.”oide · Autopilot · since 08:14',
+      'Nightly staging checkbilling-api · schedule · since 08:15',
+      'Retry failed webhooksoide · since 08:20',
+    ]);
+    expect(screen.getByText(/^When you unlock, agents you gave Always carry on/)).toBeTruthy();
+  });
+
+  it('the unlock dialog says how many wait, and the message after it what the unlock did', async () => {
+    seed(...three());
+    agents = { carryOn: 2, needAnswer: 1 };
+    render(<VaultDialogs />);
+    await act(() => useVault.getState().refresh());
+    act(() => openVaultDialog('unlock'));
+    const d = await dialog('Unlock the vault');
+    expect(d.textContent).toContain('oIDE restarted at 08:12. 3 agents wait for the vault.');
+    expect(d.textContent).toContain('It then stays open until oIDE restarts again.');
+    type('Passphrase', PASSPHRASE, d);
+    press('Unlock', d);
+    await gone('Unlock the vault');
+    expect(useUi.getState().toasts.at(-1)?.message).toBe('Vault unlocked. 2 agents carry on. 1 needs your answer.');
+  });
+
+  it.each([
+    [0, 0, 'Vault unlocked.'],
+    [1, 0, 'Vault unlocked. 1 agent carries on.'],
+    [0, 1, 'Vault unlocked. 1 agent needs your answer.'],
+    [1, 2, 'Vault unlocked. 1 agent carries on. 2 need your answer.'],
+  ])('%i carry on, %i need an answer', (carryOn, needAnswer, text) => expect(unlockedText({ carryOn, needAnswer })).toBe(text));
+
+  it('unlocked: the open requests above the entries; Answer opens the agent and decides nothing', async () => {
+    seed(waits('a', 'Publish version 1.14.1', '14:02'));
+    requests = [
+      {
+        id: 'r1', at: at('14:02'), agent: { id: 'a', name: 'Publish version 1.14.1' }, project: { id: 'oide', name: 'oide' }, startedBy: { kind: 'autopilot' }, unattended: true,
+        entry: { id: 'e', name: 'npm publish token', kind: 'token' }, use: { command: 'npm publish --access public', secretIn: { way: 'env', variable: 'NPM_TOKEN' } }, outside: false, reason: 'The last step.',
+      },
+    ];
+    await show(unlocked());
+    const list = within(await screen.findByRole('region', { name: 'Waiting for you · 1' }));
+    expect(list.getByRole('listitem').textContent).toBe('Publish version 1.14.1Wants npm publish token for npm publish --access publicoide · Autopilot · since 14:02Answer');
+    fireEvent.click(list.getByRole('button', { name: 'Answer Publish version 1.14.1' }));
+    expect(useRouter.getState().route).toMatchObject({ screen: 'focus', params: { agentId: 'a' } });
+    expect(sent).toEqual([]);
+  });
 });

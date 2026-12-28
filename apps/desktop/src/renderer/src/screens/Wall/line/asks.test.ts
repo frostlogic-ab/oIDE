@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { AgentSummary, PermissionRequest } from '@oide/protocol';
 import { formatResetTime } from '../../../lib/format';
 import { lineAgents } from '../../../lib/mock/wall';
-import { answeredToast, askGroups, askText, canResume, MAX_CARDS, requestKey, waitingAgents, waitText, type AskGroup } from './asks';
+import { answeredToast, askGroups, askText, canResume, MAX_CARDS, requestKey, waitingAgents, waitText, type AskGroup, type VaultAsked } from './asks';
 
 const base = lineAgents()[0]!;
 let made = 0;
@@ -291,5 +291,54 @@ describe('answeredToast', () => {
 
   it('cuts a long command', () => {
     expect(answeredToast(request('y'.repeat(500)), 'allow', { answered: ['a'], missed: [] }).message.length).toBeLessThan(110);
+  });
+});
+
+describe('the Vault', () => {
+  const at = new Date().setHours(14, 2, 0, 0);
+  const waits = (title: string, patch: Partial<AgentSummary> = {}) => agent({ title, status: 'needs-permission', pendingPermission: undefined, vaultWait: { since: at, locked: true }, ...patch });
+  const cards = (agents: AgentSummary[], vault: VaultAsked | undefined) => askGroups(agents, undefined, undefined, vault);
+  const token = { id: 'e1', name: 'npm publish token' };
+
+  it.each([
+    [['Publish'], 'Vault locked, 1 agent waits', 'Publish waits until you unlock it.'],
+    [['Publish', 'Nightly'], 'Vault locked, 2 agents wait', 'Publish and Nightly wait until you unlock it.'],
+    [['Publish', 'Nightly', 'Retry'], 'Vault locked, 3 agents wait', 'Publish, Nightly and 1 more wait until you unlock it.'],
+  ])('locked: one card, however many wait (%s)', (titles, title, next) => {
+    const agents = titles.map((t) => waits(t));
+    const groups = cards(agents, { locked: true, agents });
+    expect(groups.map(read)).toEqual([{ title, next, button: 'Unlock…' }]);
+  });
+
+  it('locked and nobody waits: a quiet card, after all others', () => {
+    const groups = cards([install()], { locked: true, agents: [] });
+    expect(groups.map((g) => g.kind)).toEqual(['permission', 'vault']);
+    expect(read(groups[1]!)).toEqual({ title: 'Vault locked', next: 'No agent waits for it yet.', button: 'Unlock…' });
+  });
+
+  it('of the same size it comes before a request', () => {
+    const vault = waits('Publish');
+    expect(cards([install(), vault], { locked: true, agents: [vault] }).map((g) => g.kind)).toEqual(['vault', 'permission']);
+  });
+
+  it('no access: a card per entry, that can only be answered elsewhere', () => {
+    const [a, b, c] = [waits('Publish'), waits('Release'), waits('Nightly')];
+    const groups = cards([a, b, c], { locked: false, asking: [{ agent: a, entry: token }, { agent: c, entry: { id: 'e2', name: 'Staging login' } }, { agent: b, entry: token }] });
+    expect(groups.map(read)).toEqual([
+      { title: '2 want', entry: 'npm publish token', next: 'Publish and Release have no access to it. Waiting since 14:02.', button: 'Answer' },
+      { title: '1 wants', entry: 'Staging login', next: 'Nightly has no access to it. Waiting since 14:02.', button: 'Answer' },
+    ]);
+    expect(groups.flatMap((g) => (g.kind === 'permission' ? g.asked : []))).toEqual([]);
+  });
+
+  it('says so before it knows the name', () => {
+    const a = waits('Publish');
+    expect(read(cards([a], { locked: false, asking: [{ agent: a }] })[0]!)).toEqual({ title: '1 waits for your answer', next: 'Publish asks for an entry of the vault. Waiting since 14:02.', button: 'Answer' });
+  });
+
+  it('without a Vault there is no card', () => expect(cards([], undefined)).toEqual([]));
+
+  it('what no card answers says that it waits for the vault', () => {
+    expect(waitText([waits('Publish'), agent({ status: 'ready-for-review', vaultWait: { since: 1, locked: false, requestId: 'r', noAnswer: true } })])).toBe('2 wait for the vault');
   });
 });

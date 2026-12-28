@@ -31,6 +31,7 @@ const emit = (event: string, payload: unknown) => act(() => listeners.get(event)
 async function invoke(command: string, input: unknown): Promise<unknown> {
   if (!command.startsWith('vault.')) return {};
   if (refused?.command === command) throw new Error(`[${refused.code}] ${refused.message}`);
+  if (command === 'vault.listRequests') return [];
   if (command === 'vault.listEntries') return { entries, damaged };
   if (command === 'vault.listAccess') return { access, damaged: [] };
   if (command === 'vault.listUses') return uses;

@@ -195,6 +195,8 @@ const asks = (title: string, askedAgo: number, command: string): LineSample => (
   status: 'needs-permission',
   pendingPermission: { requestId: `perm-${title}`, agentId: '', toolName: 'Bash', input: { command }, summary: `Run ${command}`, createdAt: ago(askedAgo) },
 });
+/** Its call waits for the person's answer about an entry of the Vault. */
+const wantsVault = (title: string, askedAgo: number): LineSample => ({ title, status: 'needs-permission', vaultWait: { since: ago(askedAgo), locked: false, requestId: `vault-${title}` } });
 const runs = (title: string, now: string, subagents: string[] = []): LineSample => ({
   title,
   status: 'running',
@@ -211,6 +213,7 @@ const LINE_SAMPLES: LineSample[] = [
   { title: 'Proofread every page', status: 'queued' },
   asks('Address autocomplete', 2, 'pnpm install'),
   asks('Partition the events table', 13, 'pnpm db:migrate --env test'),
+  wantsVault('Publish the emulator image', 5),
   // The project of the other one, so the two share a card.
   { ...asks('Order summary panel', 7, 'pnpm install'), projectId: 'billing-api' },
   { title: 'Coupon field', status: 'has-question', activity: ['Read CouponField.tsx'], lastMessage: 'Show it open or folded?' },
