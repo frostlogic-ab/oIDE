@@ -12,7 +12,7 @@ rules in [constraints](constraints.md). Where things live: [desktop-shell](deskt
 - One `BrowserWindow`: `contextIsolation`, `sandbox`, `nodeIntegration: false` (also in workers and
   subframes), `webSecurity`, no `<webview>`, `app.enableSandbox()`.
 - Every webContents refuses navigation away from the app and `window.open`; allow-listed `https` hosts
-  open in the system browser (`security/external.ts`). A link the user clicks in the chat
+  open in the system browser (`security/external.ts`). A link the user clicks in the chat, or taps in a terminal,
   (`shell.openLink`, `security/open-link.ts`) may go to any `http`/`https` site: allow-listed ones open
   at once, any other only after main's own native "Open link?" confirmation, which shows the site and
   the whole URL with hidden characters escaped (Cancel is the default; web mode asks the browser).
