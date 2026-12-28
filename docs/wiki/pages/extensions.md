@@ -96,6 +96,8 @@ the URL, before it clones.
   (verified on CLI 2.1.325, see [cli-integration](cli-integration.md), "MCP tool names": `db.schema` → `mcp__postgres__db_schema`).
 - The server name `oide` is reserved for oIDE's own MCP server; duplicate names are skipped with a
   warning.
+- `usesStoredSecret(server, projectId, trusted)` says whether an agent gets a token or variable of a custom server from oIDE. When
+  the person moved those into [the Vault](vault.md#where-an-mcp-servers-tokens-are-securitymcp-tokensts) and it is locked, such an agent waits in the queue; `resolveAgentMcpConfig` would throw `SecretsLockedError`.
 - Custom stdio servers get `${OIDE_MCP_<SERVER>_<KEY>}` placeholders; the values come back in
   `env` for the spawn and never touch the generated `mcp.json`. Servers saved to the project's
   `.mcp.json` are left to the CLI (it reads that file natively) but still get their allow/deny
@@ -138,7 +140,7 @@ in Electron, `nodeFork()` in tests and plain Node (`HOST_PROCESS_ENTRY` is the T
 the desktop build emits its own bundle and passes `entry`). It implements the extension API over
 the channel by calling an injected `HostServices`; `createHostServices` is the default
 implementation (settings namespaced `extensions:<name>:<key>`, a separator package names cannot
-contain; secret ones in the SecretStore under `extension/<name>/<key>`; agents, events and
+contain; secret ones in the SecretStore under `extension/<name>/<key>`, which stay there and never go to [the Vault](vault.md#system-entries); agents, events and
 `artifacts.read` limited to projects where the extension is enabled, project-less artifacts
 readable by any running extension).
 Commands run with a timeout; panel ids are checked against the manifest. On a crash the client

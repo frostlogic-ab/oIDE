@@ -30,7 +30,7 @@ elsewhere. What it does: [vault](vault.md#removing-it).
 `Waiting.tsx`. Both lists are gone when nobody waits.
 
 - **"Waiting for the vault · 3"** on the locked screen: each agent that `waitsOnVault`, the longest wait first, with its reason, project, how it was started (Autopilot, a schedule,
-  another agent) and since when. The reasons come from `vault.listReasons`; those from before a restart are not known, and the row does without. No entry is named, since the names are encrypted. An agent that cannot start because [the key of its model](vault.md#where-a-models-key-is-securitymodel-keysts) is in the vault says that.
+  another agent) and since when. The reasons come from `vault.listReasons`; those from before a restart are not known, and the row does without. No entry is named, since the names are encrypted. An agent that cannot start because [the key of its model](vault.md#where-a-models-key-is-securitymodel-keysts) or [the token of an MCP server](vault.md#where-an-mcp-servers-tokens-are-securitymcp-tokensts) is in the vault says which (`startNeeds`).
 - **"Waiting for you · 1"** above the entries: each open request with the entry and what it is for. **Answer** opens the agent in [Focus](screen-focus.md#the-vault-request), the only place where it is
   allowed or denied. A form that is half filled asks first.
 - **After an unlock**, here or in the dialog, a toast says what it did: "Vault unlocked. 2 agents carry on. 1 needs your answer." (`unlockedText` in `stores/vault.ts`, from
@@ -56,8 +56,9 @@ with this part of the screen.
 
 - **"Move your model keys here"** names the models and says what it means: after a restart, agents on them wait until the vault is unlocked; agents on the normal Claude Code sign-in start as before; old
   database backups may still hold the old copy. Nothing moves before **Move 2 keys**. On a server it asks for the passphrase first. When it fails it says why, and every key is where it was.
-- **A row**: the model's name, "Model key · used by oIDE", the last use, **Log** (its own rows, opened below it) and **Remove…**, which asks first. There is no Show, Copy, access or place: a new key is entered in Settings › Models.
-- **A damaged one** says so with the name of its model, and can be removed.
+- **"Move your MCP tokens here"** is an offer of its own, with the names of the servers: after a restart, agents that use one wait, and while the vault is locked running agents cannot use a server they reach over the web. **Move 2 servers’ tokens**.
+- **A row**: the model's name, "Model key · used by oIDE", the last use, **Log** (its own rows, opened below it) and **Remove…**, which asks first. There is no Show, Copy, access or place: a new key is entered in Settings › Models. For a server: "MCP token · used by oIDE", and Remove… says that it signs out; to sign in again, remove the server in the Marketplace and add it again.
+- **A damaged one** says so with the name of its model or server, and can be removed.
 
 ## Adding an entry
 
@@ -214,7 +215,7 @@ the form are full-width sheets. Toasts stand above the row of buttons at the low
 ## Telemetry
 
 The page view `/vault`, `vault_log_checked` when a log is opened, and `vault_created`, `vault_unlocked` and `vault_removed` from main ([telemetry](telemetry.md)). `vault_entry_added`, also from main,
-says which kinds go in and whether oIDE made the key, and `vault_entry_managed` what is done with them later. `vault_access_given` and `vault_access_revoked` say whether people give access in advance and take it back. `vault_system_moved` says whether the offer to move the model keys is taken. They answer whether people make a Vault, fill it and go on using it, so the
+says which kinds go in and whether oIDE made the key, and `vault_entry_managed` what is done with them later. `vault_access_given` and `vault_access_revoked` say whether people give access in advance and take it back. `vault_system_moved` says whether the offers to move the model keys and the MCP tokens are taken. They answer whether people make a Vault, fill it and go on using it, so the
 screen has no event of its own.
 
 Tests: `screens/Vault/Vault.test.tsx`, `screens/Vault/Entries.test.tsx` (each kind; looks for a marker value in the page after saving), `screens/Vault/Manage.test.tsx` (each action, and when a shown value hides), `screens/Vault/Access.test.tsx` (both kinds of access, giving and revoking), `screens/Vault/Log.test.tsx` (both logs: each decision, filters, pages, damage), `screens/Vault/UsedByOide.test.tsx` (the offer, its rows, log and removal), `components/frame/Rail.test.tsx`, `e2e/vault.spec.ts` (keyboard only, with a restart; an agent uses an entry its project was given, and asks once that is revoked) and

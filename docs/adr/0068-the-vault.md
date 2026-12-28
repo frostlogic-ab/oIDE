@@ -100,3 +100,13 @@ everywhere**: a button on the locked screen, with a typed word.
 - **Only a locked Vault**, and first a copy of the whole database, so what was removed still opens with its passphrase or code. Without the copy nothing is removed.
 - **On a server this is no proof**: a program there can lock the Vault and remove it. It learns nothing by that, and it could already delete the rows in the
   database, which left no copy.
+
+## Amendment (2026-12-28): the tokens of MCP servers
+As the model keys, with an offer of their own. What is different:
+
+- **One entry per server** and not per value: everything of it is saved, bound to its address, and deleted together.
+- **A token that a server renews while the Vault is locked is kept in memory only**, until the unlock. Written outside the Vault an agent could read it; dropped, the person would have to sign in after each lock. It is lost when oIDE
+  stops first: then the old one is tried, and at worst the person signs in again.
+- **An agent waits for the unlock before it starts, but does not stop for a missing token.** Without its model's key it cannot work at all, and could end up on another plan; without a server it has fewer tools.
+- **The proxy answers 423, not 401**, while the Vault is locked, as the CLI answers a 401 with a sign-in of its own.
+- **The secrets of extensions, the voice keys and the push key stay in `SecretStore`**: they are needed when nobody is there to unlock.

@@ -153,11 +153,11 @@ file because an older build strips unknown fields when it rewrites `config.json`
 keeps ciphertext in `secrets`; `cipher` is `{ encrypt, decrypt, available? }`, which the desktop
 app fills from Electron `safeStorage` (writes refused when encryption is unavailable).
 `MemorySecretStore` for tests. Keys are namespaced and validated: `model:<id>`, `ext:<name>:<key>`,
-`mcp:<server>:token`, `mcp:<server>:env:<VAR>`, `voice:<provider>`, `push:vapid` (the web server's key for [notifications](web-mode.md#notifications)) (`secretKeys.*` helpers, `deletePrefix`; `model:` has none, since only `security/model-keys.ts` may use it). Claude
+`mcp:<server>/oauth/…`, `mcp:<server>/header`, `mcp:<server>/origin`, `mcp:<server>/env/<VAR>`, `voice:<provider>`, `push:vapid` (the web server's key for [notifications](web-mode.md#notifications)) (`secretKeys.*` helpers, `deletePrefix`; `model:` has none, since only `security/model-keys.ts` may use it; `mcp:` belongs to `security/mcp-tokens.ts` in the same way). Claude
 credentials are never stored; the namespaces leave no slot for them.
 
 The [Vault](vault.md) is separate: `SecretStore`'s key is in the OS keychain or, on a server, in a file that agents
-can read; the Vault's is never on disk unwrapped. The person can [move the keys of custom models](vault.md#system-entries) into the Vault. `model:<id>` is then empty here for good:
+can read; the Vault's is never on disk unwrapped. The person can [move the keys of custom models and the tokens of MCP servers](vault.md#system-entries) into the Vault, each by itself. `model:` or `mcp:` is then empty here for good:
 what turns up in it again is not used.
 
 ## Credential guard
