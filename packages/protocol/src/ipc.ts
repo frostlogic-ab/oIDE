@@ -44,7 +44,7 @@ import { VoiceOutEvent, VoiceOutPlayedInput, VoiceOutStatus } from './voice-out.
 import { VoiceModelDownloadInput, VoiceSetupDismissInput, VoiceSetupEvent, VoiceSetupStatus } from './voice-setup.js';
 import { ProjectScript } from './scripts.js';
 // The Vault (ADR 0068). Its own line, so the lists above merge cleanly.
-import { VaultCreated, VaultCreateInput, VaultRecoverInput, VaultRecoveryCodeReplaced, VaultReplaceRecoveryCodeInput, VaultStatus, VaultUnlockInput } from './vault.js';
+import { VaultConfirmTabInput, VaultCreated, VaultCreateInput, VaultRecoverInput, VaultRecoveryCodeReplaced, VaultReplaceRecoveryCodeInput, VaultStatus, VaultTabConfirmed, VaultUnlockInput } from './vault.js';
 import {
   LspAt,
   LspCompletionItem,
@@ -1864,6 +1864,11 @@ export const Commands = {
   'vault.recover': cmd(VaultRecoverInput, VaultStatus),
   /** A new recovery code, given this one time; the old one stops working. Needs the Vault unlocked and its passphrase. */
   'vault.replaceRecoveryCode': cmd(VaultReplaceRecoveryCodeInput, VaultRecoveryCodeReplaced),
+  /**
+   * On a server only: the passphrase, so that this browser tab may approve for 12 hours, until it closes or the Vault locks.
+   * The web bridge keeps the proof from the answer and sends it with this tab's later `vault.*` commands.
+   */
+  'vault.confirmTab': cmd(VaultConfirmTabInput, VaultTabConfirmed),
 } as const;
 
 export type CommandName = keyof typeof Commands;

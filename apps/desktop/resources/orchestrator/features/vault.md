@@ -23,7 +23,7 @@ It is not finished: it is off in a normal oIDE, has no screen yet, and no agent 
 - API keys of custom models and tokens of MCP servers are not in the Vault. They have their own fields in Settings.
 
 ## Needs and produces
-It needs the person, at oIDE's own window or page. It gives you nothing: no state, no names, no values.
+It needs the person, at oIDE's own window or page. On a server it opens only over HTTPS or on localhost, and approving takes the passphrase once in each browser tab. It gives you nothing: no state, no names, no values.
 
 ## Feeds and is fed by
 Nothing yet. It locks when oIDE stops, and stays locked after a restart until the person unlocks it.
