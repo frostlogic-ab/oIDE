@@ -1997,3 +1997,11 @@ export function textStyleFor(styles: DesignStyles | null, s: { fontFamily?: stri
     return true;
   });
 }
+
+/** Compare's code diff: two columns, or one with removed lines above added ones. */
+export type CodeLayout = 'side' | 'inline';
+
+/** How the code diff starts: one column where room is short (on a phone, and beside the Agent panel). */
+export function startingCodeLayout(room: { phone: boolean; panelOpen: boolean }): CodeLayout {
+  return room.phone || room.panelOpen ? 'inline' : 'side';
+}

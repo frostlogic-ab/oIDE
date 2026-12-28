@@ -3,7 +3,7 @@ import { navigate } from '../../stores/router';
 import { useArtifactFeedback } from './feedbackStore';
 
 /**
- * Where an artifact agent is shown: its artifact's open view with the Agent panel showing (ADR 0017,
+ * Where an artifact agent is shown: its artifact's open view with the Agent panel showing, on a phone on its agent (ADR 0017,
  * amendment 2026-12-07; it is never on the Wall). The Command bar, a desktop notification, a toast's
  * Open and the Artifacts rail item's needs-you mark all go here, never to Focus.
  *
@@ -13,7 +13,7 @@ import { useArtifactFeedback } from './feedbackStore';
 export function openArtifactAgent(artifactId: string, agentId?: string): void {
   const ui = useArtifactFeedback.getState();
   if (agentId) ui.selectConversation(artifactId, agentId);
-  ui.setPanelOpen(true);
+  ui.setPanelOpen(artifactId, true);
   navigate('artifacts', { artifactId, open: true });
 }
 

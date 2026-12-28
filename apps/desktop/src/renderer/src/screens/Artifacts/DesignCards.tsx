@@ -123,7 +123,7 @@ export function DesignCardsStrip({ meta }: { meta: Pick<ArtifactMeta, 'id' | 'ki
       <span className="text-ink-3 shrink-0">
         On cards: <span className="text-ink-2">{designCardsProgress(links)}</span>
       </span>
-      <span className="flex-1 min-w-0 flex items-center gap-3 overflow-hidden">
+      <span className="flex-1 min-w-0 flex items-center gap-3 overflow-hidden phone:flex-wrap phone:flex-auto phone:gap-y-0.5">
         {cards.slice(0, 3).map((c) => (
           <span key={`${c.boardId}/${c.cardId}`} className="flex min-w-0 items-baseline gap-1.5">
             <CardLink card={c} />
