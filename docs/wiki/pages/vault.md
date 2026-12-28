@@ -6,7 +6,7 @@ An encrypted place in oIDE for credentials: tokens, logins, SSH keys and small f
 
 **Built so far: the storage, the audit log, the commands that make, unlock, lock and recover the Vault, those for its entries,
 the check that a command comes from the person, who may use an entry, and the tools with which an agent sees the entries and asks.** The person makes, unlocks, locks and recovers it on [its screen](screen-vault.md), sees the entries there and adds new ones. It does not show requests yet.
-An agent that got a yes cannot use the entry yet: the ways to do that are still to come. **It is off** until its
+An agent can use an entry in [a command that oIDE runs](#commands-with-a-secret-vault_run); SSH and web requests are still to come. **It is off** until its
 security review has passed: start oIDE with `OIDE_VAULT_PREVIEW=1` to try it, and put no real key in.
 
 ## Why not `SecretStore`
@@ -206,7 +206,7 @@ Two tools of [oIDE's MCP server](mcp-server.md). `VaultAsks` (`services/vault/as
 
 ### No answer yet
 
-After 10 minutes `vault_ask` returns: there is no answer yet (or: the Vault is still locked), carry on with other work, or end the turn and say what
+After 10 minutes `vault_ask`, or a `vault_run` that waits for the person, returns: there is no answer yet (or: the Vault is still locked), carry on with other work, or end the turn and say what
 is blocked. This holds for every agent. The words are `VAULT_WORDS` (`packages/protocol/src/vault.ts`), shared by the tool's answers and the later messages.
 
 - **The request stays open**, and the log gets `no-answer` with `stillOpen`, once per request. For a locked Vault the row has no entry, since what the agent called it was not looked up.
@@ -233,8 +233,58 @@ agent that goes on. An agent that could not be woken is in neither.
 The Vault is locked at every start. Requests made while it was unlocked are encrypted in `vault_requests` and open again after the unlock. What was asked while it was locked was only in
 memory: that agent is told to ask again. The supervisor keeps `vaultWait` for both.
 
-**For a tool that uses an entry**: wait with `VaultAsks.ask`, and call `VaultAccess.request` after its yes. A tool that waits on `onClosed` by itself is not known as a
+**For a tool that uses an entry**, as `vault_run`: wait with `VaultAsks.ask`, and call `VaultAccess.request` after its yes. A tool that waits on `onClosed` by itself is not known as a
 waiting call, so the agent would get a message as well.
+
+### Commands with a secret (`vault_run`)
+
+For programs that need the credential themselves, such as `npm publish`. `VaultRuns` (`services/vault/run.ts`) runs exactly the command
+the person allowed, gives it the secret, and removes the value from the output (`services/vault/redact.ts`). **This protects against
+accidents, not against a hostile agent**: [what it does not protect against](#what-vault_run-does-not-protect-against).
+
+`vault_run { entry, program, args, secretIn, reason }`, for the same agents as `vault_ask`. The answer is the command, its exit code and the end of its output.
+
+| `secretIn` | The command gets |
+| --- | --- |
+| `{ way: 'stdin' }` | the value on its standard input, with no line break added |
+| `{ way: 'env', variable }` | the value in that variable |
+| `{ way: 'login', usernameVariable, passwordVariable }` | a login's user name and password in two variables. The other ways give a login's password alone |
+| `{ way: 'file', variable? }` | the path of a temporary file, in the variable, in place of `{file}` in `args`, or both |
+
+- **Asking.** Without access it opens a request and waits, as `vault_ask` does, [10 minutes at most](#no-answer-yet); that tool is not needed first. The request, the access and
+  the log hold `use: { command, secretIn }`. **A screen that shows a request must show both**, and say that this way protects against accidents only. A `once` is for that command with
+  that `secretIn`, so one given through `vault_ask`, which has no `secretIn`, does not cover it.
+- **The command as text**: each argument is one word; one that is not plain is in quotes as JSON writes it, so no two commands read the
+  same. An argument with a shell sign (`&&`, `$(…)`) is always outside the entry's commands and asks each time.
+- **No shell.** Arguments reach the program as they are. On Windows a `.cmd` or `.bat` program (`npm`) can only run through `cmd.exe`: oIDE
+  uses Windows' own, puts each argument in quotes, and refuses arguments with ``& | < > ^ % ! " ( )`` or a line break.
+- **The program**: a name is looked up on the PATH only. PATH folders that are relative, empty or inside the agent's folder are left out,
+  also for what the command starts. A path is read from the agent's folder and shown in full, so it does not count as `npm`. It runs in the agent's worktree or project folder.
+- **The environment** is the agents' allow-list plus the variables named. Refused as names (`isForbiddenVariable`): everything on that list
+  (`PATH`, `HOME`, proxies), loaders (`LD_*`, `DYLD_*`), start files and options (`BASH_ENV`, `NODE_OPTIONS`, `PYTHONPATH`, `JAVA_TOOL_OPTIONS`, …) and
+  programs that others start (`GIT_SSH_COMMAND`, `EDITOR`, …), in upper or lower case.
+- **The temporary file** is in `<userData>/vault-run/`, mode 0600 in a folder of mode 0700, and is deleted when the command ends, fails or oIDE quits. The folder is emptied at every start.
+- **It ends** after 10 minutes, and at once on revoke, when the entry is removed, on archive, on lock, at quit, and when the CLI drops the call. The whole
+  process group goes: SIGTERM, then SIGKILL after 2 seconds (Windows: `taskkill /T /F`). What a command leaves running ends with it. A
+  `once` is used up at the start, so it is not in the list to revoke; removing the entry, a lock or Archive stops that command.
+- **Output**: the last 1 MB of each stream is read and the last 30,000 characters go to the agent. The value is removed first, so no piece is left at a cut.
+- **Removed**: the value as it is, in Base64 (also inside a longer text, such as `user:password`), URL-encoded and JSON-escaped, and a login's
+  user name. Also each line of the value, the value of a setting (`NAME=value`, `name: value`, also when it is the only line) and each text in JSON, of 8 characters or more.
+- **Not for SSH keys** (`wrong_kind`).
+- **Logged**: the command and `secretIn`, then the same with `result`: `ok`, `code` (the exit code) and `stopped` (`revoked`, `removed`, `archived`, `locked`, `cancelled`, `timed-out`, `quit`).
+- **Permission modes and rules do not count here**, plan mode included: only the access does.
+- Telemetry: `vault_command_run`.
+
+#### What `vault_run` does not protect against
+
+- **A command that hides or sends the value.** It can print it in another form (reversed, in hex, compressed, one letter a line, half on each stream), write it to a
+  file the agent reads, or send it to any host. oIDE does not look at what a command does.
+- **A secret inside a line of another layout**, printed alone: the password in a `.netrc` line or in a URL (`https://user:password@host`). Only the whole line is known. Also a setting value under 8 characters.
+- **Code the agent can change.** `npm publish` runs the scripts in `package.json`, and a script given by its path can be edited after the yes. Session and always access let every command through that begins with the entry's words, whatever follows.
+- **Other programs of the same OS user**, agents included, while it runs: they can read its environment (`/proc/<pid>/environ`), its memory and the temporary file.
+- **What the program keeps**: its own logs, caches and settings (`gcloud auth` saves a sign-in), and what it did before a revoke.
+- **A process that leaves the group** (`setsid`, a service it asks to start). On Windows also what is still running once the command itself has ended.
+- **The file after a crash**, until oIDE starts again.
 
 ### Asking (inside main)
 
@@ -278,7 +328,7 @@ Schemas: `packages/protocol/src/vault.ts`. A row is `{ seq, at, event }`, and th
 
 | `kind` | Holds |
 | --- | --- |
-| `access` | an agent's request, a decision or a use: agent, project, `work` (card or schedule), `startedBy`, entry, `reason` (the agent's own words), `target` (host or command), `decision` (`once`, `session`, `always`, `denied`, `no-answer`, `revoked`), `stillOpen` (with `no-answer`: it can still be answered), `decidedBy` (`person` or an earlier `grant`), `result` (`ok` and an HTTP status or exit code), `unattended` (with `always` for a project) |
+| `access` | an agent's request, a decision or a use: agent, project, `work` (card or schedule), `startedBy`, entry, `reason` (the agent's own words), `target` (host, or command and `secretIn`), `decision` (`once`, `session`, `always`, `denied`, `no-answer`, `revoked`), `stillOpen` (with `no-answer`: it can still be answered), `decidedBy` (`person` or an earlier `grant`), `result` (`ok`, an HTTP status or exit code, and why oIDE `stopped` it), `unattended` (with `always` for a project) |
 | `person` | `create`, `unlock`, `lock`, `recovery-code-used`, `recovery-code-replaced`; with an entry `add`, `edit` (and `changed`, which parts), `replace`, `remove`, `show`, `copy` |
 | `oide` | `restarted`, which leaves the Vault locked |
 
@@ -325,5 +375,5 @@ with it; its SSH agent is built, but not connected to the Vault or to agents yet
 
 Tests: `packages/store/test/vault-log.test.ts` for the log, and `packages/store/test/vault.test.ts`, which also searches the raw bytes of the database, its WAL file and a
 `VACUUM INTO` copy for texts, passphrases, codes and the key. For the commands: `services/vault/vault.test.ts`,
-`services/vault/entries.test.ts`, `services/vault/access.test.ts` (who is let in, as a table), `services/vault/ask.test.ts` (the two tools over HTTP, with a real supervisor and the fake CLI), `services/vault/waiting.test.ts` (no answer in time, late answers, unlock, restart, Max running, with a fake clock), `services/vault/person.test.ts`, `server/http.test.ts`, `handlers/vault.test.ts` (which searches the
+`services/vault/entries.test.ts`, `services/vault/access.test.ts` (who is let in, as a table), `services/vault/ask.test.ts` (the two tools over HTTP, with a real supervisor and the fake CLI), `services/vault/waiting.test.ts` (no answer in time, late answers, unlock, restart, Max running, with a fake clock), `services/vault/run.test.ts` (real processes) and `services/vault/redact.test.ts`, `services/vault/person.test.ts`, `server/http.test.ts`, `handlers/vault.test.ts` (which searches the
 answers, events, logs and errors for passphrases, codes and values) and `test/integration/vault.test.ts`.

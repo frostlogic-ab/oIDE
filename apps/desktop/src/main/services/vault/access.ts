@@ -663,7 +663,8 @@ export class VaultAccess {
   }
 }
 
-const sameUse = (a: VaultLogTarget, b: VaultLogTarget): boolean => ('host' in a ? 'host' in b && a.host === b.host : 'command' in b && a.command === b.command);
+/** Also the same way for the secret to go in: that is part of what the person allowed. */
+const sameUse = (a: VaultLogTarget, b: VaultLogTarget): boolean => ('host' in a ? 'host' in b && a.host === b.host : 'command' in b && a.command === b.command && JSON.stringify(a.secretIn) === JSON.stringify(b.secretIn));
 const projectOf = (holder: VaultAccessHolder): string => (holder.kind === 'project' ? holder.id : holder.projectId);
 const noAgent = () => new IpcError('There is no such agent at work.', 'not_found');
 const codeOf = (e: unknown): unknown => (e as { code?: unknown } | undefined)?.code ?? 'unknown';

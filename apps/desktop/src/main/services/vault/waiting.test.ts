@@ -356,6 +356,25 @@ describe('an agent that may not be woken', () => {
   });
 });
 
+describe('a call that says how the entry must be', () => {
+  it('is not told that it can use one that does not fit, asked for while the Vault was locked', async () => {
+    const t = await setup();
+    await t.access.give({ how: 'session', entry: t.entry, agent: 'a' }, desktop);
+    t.vault.lock();
+    const checked: string[] = [];
+    const check = (id: string) => {
+      checked.push(id);
+      throw new Error('Only a login');
+    };
+    const asked = t.asks.ask({ agentId: 'a' }, { entry: NPM, use: PUBLISH, reason: REASON, check });
+    t.clock.pass(VAULT_ANSWER_WAIT_MS);
+    expect(await asked).toEqual({ outcome: 'no-answer' });
+    await t.unlock();
+    expect(checked).toEqual([t.entry]);
+    expect(t.texts()).toEqual(['a: The Vault is unlocked. Ask again for what you need and carry on.']);
+  });
+});
+
 describe('an agent at a permission prompt', () => {
   it('hears it once the prompt is answered, so that the prompt stays on screen', () => {
     const held: unknown[] = [];

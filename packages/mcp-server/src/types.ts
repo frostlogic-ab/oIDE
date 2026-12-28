@@ -1,4 +1,4 @@
-import type { AgentArtifactFileInput, ArtifactFile, ArtifactFileContent, ArtifactKind, ArtifactMeta, ArtifactUse, BoardCardMove, BoardOp, BoardOpResult, CheckResult, FileDiff, KanbanBoard, PermissionRequest, PermissionResolvedReason, ProposeCardInput, ProposedBy, ReviewEvidence, ReviewVerdictInput, TriageCardInput, UiOpenInput, UiOpenResult, VideoExportFinish, ListedPrompt, ResearchDocType, ResearchHandoffTo, PromptAnswerInput, PromptAnswerOutcome, CardsApproveAnswer, CardsApproveInput, CommandListing, IpcResult, OideCommandsInput, OideInvokeInput, OrchestratorPresentation, SayInput, BoardTriageScope, OideGuideInput, ProjectStatusAnswer, ProjectStatusInput, PlanUpdateInput, ThreadReadAnswer, ThreadReadInput, ThreadSearchAnswer, ThreadSearchInput, TopicSetAnswer, TopicSetInput, WishKeepAnswer, WishKeepInput, VaultEntryKind, VaultEntrySummary, VaultLogTarget } from '@oide/protocol';
+import type { AgentArtifactFileInput, ArtifactFile, ArtifactFileContent, ArtifactKind, ArtifactMeta, ArtifactUse, BoardCardMove, BoardOp, BoardOpResult, CheckResult, FileDiff, KanbanBoard, PermissionRequest, PermissionResolvedReason, ProposeCardInput, ProposedBy, ReviewEvidence, ReviewVerdictInput, TriageCardInput, UiOpenInput, UiOpenResult, VideoExportFinish, ListedPrompt, ResearchDocType, ResearchHandoffTo, PromptAnswerInput, PromptAnswerOutcome, CardsApproveAnswer, CardsApproveInput, CommandListing, IpcResult, OideCommandsInput, OideInvokeInput, OrchestratorPresentation, SayInput, BoardTriageScope, OideGuideInput, ProjectStatusAnswer, ProjectStatusInput, PlanUpdateInput, ThreadReadAnswer, ThreadReadInput, ThreadSearchAnswer, ThreadSearchInput, TopicSetAnswer, TopicSetInput, WishKeepAnswer, WishKeepInput, VaultEntryKind, VaultEntrySummary, VaultLogTarget, VaultSecretIn, VaultUseStopped } from '@oide/protocol';
 
 /**
  * Types shared with @oide/agent-core. They are declared here structurally (no dependency on
@@ -674,6 +674,22 @@ export interface VaultBackend {
   ask(ctx: ArtifactContext, input: { entry: string; use: VaultLogTarget; reason: string }, signal?: AbortSignal): Promise<VaultAskOutcome>;
 }
 
+/** One stream of a command's output, without the secret. `cut`: only its end is here. */
+export interface VaultRunOutput {
+  text: string;
+  cut: boolean;
+}
+
+/** `code` is missing when a signal ended the command. The other outcomes are those of asking: it did not run. */
+export type VaultRunOutcome =
+  | { outcome: 'ran'; command: string; code?: number; stopped?: VaultUseStopped; stdout: VaultRunOutput; stderr: VaultRunOutput }
+  | Exclude<VaultAskOutcome, { outcome: 'allowed' }>;
+
+/** Implemented in main (`services/vault/run.ts`): runs one command with a secret, once the person allows it. Offered to whom `VaultBackend` is. */
+export interface VaultRunBackend {
+  run(ctx: ArtifactContext, input: { entry: string; program: string; args: string[]; secretIn: VaultSecretIn; reason: string }, signal?: AbortSignal): Promise<VaultRunOutcome>;
+}
+
 export interface OideMcpServerOptions {
   /** `<app-data>`; mcp.json files go to `<app-data>/agents/<id>/mcp.json`. */
   appDataDir: string;
@@ -689,6 +705,8 @@ export interface OideMcpServerOptions {
   messages?: AgentMessagesBackend;
   /** The Vault (ADR 0068): `vault_list` and `vault_ask`. */
   vault?: VaultBackend;
+  /** Commands with a secret (ADR 0068): `vault_run`. */
+  vaultRun?: VaultRunBackend;
   /** Video export sessions (ADR 0052): `video_export_finish`, and the read-only rules of such an agent. */
   videoExport?: VideoExportBackend;
   /** Research agents (ADR 0056): their short tool list, and the refusal of everything else oIDE offers. */

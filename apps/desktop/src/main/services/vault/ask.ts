@@ -33,6 +33,8 @@ interface Asked {
   entry: string;
   use: VaultLogTarget;
   reason: string;
+  /** Throws when the entry (its id) cannot be used like that. It runs once the Vault is open, before a request is. */
+  check?: (entry: string) => void;
 }
 
 /** One call that waits: for the Vault to be unlocked, or for the answer to `request`. */
@@ -216,8 +218,8 @@ export class VaultAsks implements VaultBackend {
 
   /** Asks for what the call wants, now that the Vault is open. Undefined: it waits for the answer to its request. */
   private lookUp(call: Call): VaultAskOutcome | undefined {
-    const { entry, use, reason } = call.asked;
-    const asked = this.o.access.ask({ agent: call.agent, entry: this.entryId(entry), use, reason });
+    const { use, reason } = call.asked;
+    const asked = this.o.access.ask({ agent: call.agent, entry: this.checkedEntry(call.asked), use, reason });
     const about = { name: asked.name, kind: asked.kind, use: asked.use };
     if (asked.state === 'allowed') return { outcome: 'allowed', how: asked.how, ...about };
     call.request = { id: asked.request, ...about };
@@ -314,7 +316,7 @@ export class VaultAsks implements VaultBackend {
   private accessFor(agent: string, { asked }: Left): LateYes['msg'] | 'none' | 'unknown' {
     if (!asked) return 'unknown';
     try {
-      const a = this.o.access.askIfAllowed({ agent, entry: this.entryId(asked.entry), use: asked.use, reason: asked.reason });
+      const a = this.o.access.askIfAllowed({ agent, entry: this.checkedEntry(asked), use: asked.use, reason: asked.reason });
       return a ? { kind: 'oide-notice', notice: 'vault-allowed', name: a.name, how: a.how, use: a.use } : 'none';
     } catch {
       return 'unknown';
@@ -360,8 +362,14 @@ export class VaultAsks implements VaultBackend {
     );
   }
 
+  private checkedEntry({ entry, check }: Asked): string {
+    const id = this.entryId(entry);
+    check?.(id);
+    return id;
+  }
+
   /** By id, or by name without regard to case. Names are the person's, so two entries can have the same one. */
-  private entryId(asked: string): string {
+  entryId(asked: string): string {
     const { entries } = this.o.store.listEntries();
     if (entries.some((e) => e.id === asked)) return asked;
     const named = entries.filter((e) => e.name.toLowerCase() === asked.toLowerCase());
