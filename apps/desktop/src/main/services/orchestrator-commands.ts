@@ -32,7 +32,7 @@ import IPC_SOURCE from '../../../../../packages/protocol/src/ipc.ts?raw';
 import { IpcError } from '../ipc/router.js';
 import { watchConfirms } from '../security/confirm.js';
 import type { ConfirmResult } from './orchestrator-approvals.js';
-import { PICKER_WINDOW_TAKEN_REFUSAL, type OrchestratorDriveService } from './orchestrator-drive.js';
+import { EXPORT_BACKGROUND_REFUSAL, PICKER_WINDOW_TAKEN_REFUSAL, type OrchestratorDriveService } from './orchestrator-drive.js';
 
 /**
  * Parity with the person (ADR 0059, wiki orchestrator.md › Every command): main's side of `oide_commands` and
@@ -197,6 +197,9 @@ export class OrchestratorCommandsService implements OrchestratorCommandsBackend 
     // Left out for this input only (a call that would just open a native picker; drive mode shows it to the person).
     const leftOutHere = orchestratorLeftOut(command, parsed.data ?? {}, pickers);
     if (leftOutHere) return this.refused(command, leftOutHere);
+    // In the background an export's save dialog would open over what the person does, as a picker would.
+    const savesInDialog = exportOpensDialog(command, parsed.data, this.d.saveDialog?.() ?? true);
+    if (savesInDialog && !pickers) return this.done(command, { ok: false, error: { ...EXPORT_BACKGROUND_REFUSAL } });
     // Only the person's own turn approves work or pauses notifications: refused before the window moves or a countdown shows.
     const fromPerson = this.d.turnFromPerson();
     const pauses = PERSON_ONLY_PAUSE.has(command) || (command === 'settings.update' && patchesNotificationsPause(parsed.data));
@@ -209,7 +212,7 @@ export class OrchestratorCommandsService implements OrchestratorCommandsBackend 
     if (picker) this.d.drive?.dialog();
     else await this.d.drive?.before(mode, plan?.route);
     // An export's save dialog neither: checked after the rest, as the person may have taken the window meanwhile.
-    const dialog = picker !== undefined || exportOpensDialog(command, parsed.data, this.d.saveDialog?.() ?? true);
+    const dialog = picker !== undefined || savesInDialog;
     const taken = () => dialog && this.d.drive?.personHasWindow === true;
     if (taken()) return this.done(command, { ok: false, error: { ...PICKER_WINDOW_TAKEN_REFUSAL } });
     // A native picker in drive mode opens only after the person's countdown: the orchestrator chose to show it.

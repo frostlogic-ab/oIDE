@@ -14,18 +14,22 @@
  * When the switch can't go on, it stays focusable (aria-disabled) and says why on hover and focus,
  * and the one action that fixes it sits next to it: Trust this project…, or Columns and properties….
  *
+ * On a phone it is a row of the strip: the line, or why the switch can't go on, in full, and the links beside or under it.
+ *
  * "Ready: 7 of 9" opens the Autopilot readiness panel (ReadinessPanel.tsx). Switching Autopilot on while a
  * station is missing opens that panel too, once main's first-time dialog has closed (whatever the answer).
  */
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { autopilotAccountText, autopilotHoldText, boardLongWaitText, resolveRoles, type AutopilotBoardStatus, type AutopilotHoldReason, type AutopilotTriageProblem, type ArtifactMeta, type KanbanBoard } from '@oide/protocol';
-import { Toggle, Tooltip } from '@oide/ui';
+import { Toggle, Tooltip, cn } from '@oide/ui';
 import { TIP_TRIGGER, TipLines } from '../../../components/TipLines';
 import { AUTOPILOT_HOLDING_TIP, AUTOPILOT_HOLD_TIPS, TRIAGE_PROBLEM_TEXT, triageProblemTip } from '../../../lib/badgeTips';
 import { autopilotHoldAction, type AutopilotHoldAction } from '../../../lib/autopilotHold';
+import { STRIP_ROW, STRIP_TEXT } from '../ArtifactHeader';
 import { useArtifactFeedback } from '../feedbackStore';
 import { ipcErrorMessage } from '../../../lib/bridge';
 import { formatResetTime, plural } from '../../../lib/format';
+import { usePhone } from '../../../lib/phone';
 import { openProjectSettings, returnToBoard } from '../../../lib/projectSettings';
 import { trackHoldAction, trackWaitingList } from '../../../lib/telemetry';
 import { pauseAutopilot, useAutopilot } from '../../../stores/autopilot';
@@ -38,7 +42,7 @@ import { OnceTip } from '../../../components/OnceTip';
 import { readyCount, type Station } from './readiness';
 import { WaitingAgentsDialog } from './WaitingAgentsDialog';
 
-const LINK = 'shrink-0 bg-transparent border-0 p-0 text-link hover:text-link-hover hover:underline cursor-pointer text-[12px] whitespace-nowrap';
+const LINK = 'shrink-0 bg-transparent border-0 p-0 text-link hover:text-link-hover hover:underline cursor-pointer text-[12px] whitespace-nowrap touch:min-h-11';
 
 /** Why nothing in the queue can start, with counts: "2 cards are not approved by a person", "1 card waits for its blockers". */
 export function nothingEligibleText(status: AutopilotBoardStatus, board: KanbanBoard): string {
@@ -274,6 +278,7 @@ export function AutopilotBar({
   toApprove?: number;
   onApproveCards?: () => void;
 }) {
+  const phone = usePhone();
   const status = useAutopilot((s) => s.boards[meta.id]);
   const paused = useAutopilot((s) => s.paused);
   const triagingAgain = useAutopilot((s) => !!s.triagingAgain[meta.id]);
@@ -326,7 +331,7 @@ export function AutopilotBar({
       : 'Start agents for cards you approve into the queue, on their own.';
   const label = <span className="text-[12.5px] text-ink-2">Autopilot</span>;
   return (
-    <div className="flex-initial min-w-0 flex items-center gap-2">
+    <div className={cn('flex-initial min-w-0 flex items-center gap-2', STRIP_ROW)}>
       {/* One switch in every state, so focus stays on it when the reason comes or goes. aria-disabled (not
           disabled) keeps it focusable: the reason shows on hover and on keyboard focus. */}
       <Tooltip content={tip} placement="bottom" portal anchorClassName="shrink-0" className="whitespace-normal! w-max max-w-[300px]">
@@ -340,6 +345,7 @@ export function AutopilotBar({
           label={label}
         />
       </Tooltip>
+      {phone && off && <span className={cn('text-ink-3', STRIP_TEXT)}>{blocker!.reason}</span>}
       {fix === 'trust' && project && (
         <button type="button" className={LINK} onClick={() => {
             if (!off) trackHoldAction('untrusted');
@@ -357,13 +363,13 @@ export function AutopilotBar({
         // One element whether or not Autopilot holds, so focus and the live region survive a hold
         // starting or ending. While it holds, or cards wait too long, the tooltip (and accessible description)
         // says why, with its number; otherwise a plain title shows a line cut short in full.
-        <Tooltip content={<TipLines lines={cut ? [line, ...holdTip] : holdTip} />} disabled={!holdTip.length} placement="bottom-start" portal anchorClassName="min-w-0">
+        <Tooltip content={<TipLines lines={cut ? [line, ...holdTip] : holdTip} />} disabled={!holdTip.length} placement="bottom-start" portal showOnTap={!triageAgent} anchorClassName={cn('min-w-0', STRIP_TEXT)}>
           <span
             ref={lineRef}
             role="status"
             tabIndex={0}
             title={holdTip.length ? undefined : line}
-            className={`${TIP_TRIGGER} min-w-0 text-[12px] ${stopped ? 'text-warn' : 'text-ink-3'} truncate rounded-sm ${triageAgent ? 'cursor-pointer hover:text-ink-2' : ''}`}
+            className={`${TIP_TRIGGER} min-w-0 text-[12px] ${stopped ? 'text-warn' : 'text-ink-3'} truncate phone:whitespace-normal phone:overflow-visible rounded-sm ${triageAgent ? 'cursor-pointer hover:text-ink-2' : ''}`}
             // A click opens the live triage conversation; the Open triage button beside it does the same from the keyboard.
             onClick={triageAgent ? openTriage : undefined}
             data-testid="autopilot-line"

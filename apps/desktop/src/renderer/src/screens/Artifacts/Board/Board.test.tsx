@@ -2548,6 +2548,76 @@ describe('On a phone (kanban-boards.md › On a phone)', () => {
     expect(readCollapsedColumns()['art-b'] ?? []).toEqual([]);
   });
 
+  it('the header has Back, the title, search and More, which has every other action', async () => {
+    media(PHONE_QUERY, TOUCH_QUERY);
+    render(<Harness />);
+    const row = screen.getByTestId('artifact-header-row');
+    expect(within(row).getAllByRole('button').map((b) => b.getAttribute('aria-label') ?? b.textContent)).toEqual(['Artifacts', 'Search cards', 'More actions for Product Backlog']);
+    const more = () => fireEvent.click(within(row).getByRole('button', { name: 'More actions for Product Backlog' }));
+    more();
+    const items = within(screen.getByRole('menu')).getAllByRole('menuitem').map((m) => m.textContent);
+    expect(items.slice(0, 6)).toEqual(['New card', 'Plan with an agent…', 'Research…', 'Columns and properties', 'Sources (GitHub issues)', 'Autopilot readiness']);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Plan with an agent…' }));
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Plan with an agent' })).getByRole('button', { name: 'Cancel' }));
+    more();
+    fireEvent.click(screen.getByRole('menuitem', { name: 'New card' }));
+    await waitFor(() => expect(calls[0]?.[0]).toMatchObject({ op: 'add_card', title: 'Untitled' }));
+  });
+
+  it('search takes the whole row and the room of the status rows; Close drops it and gives the focus back', () => {
+    media(PHONE_QUERY, TOUCH_QUERY);
+    render(<Harness />);
+    const row = screen.getByTestId('artifact-header-row');
+    fireEvent.click(within(row).getByRole('button', { name: 'Search cards' }));
+    const field = within(row).getByRole('searchbox', { name: 'Search cards' });
+    expect(document.activeElement).toBe(field);
+    expect(within(row).queryByRole('heading')).toBeNull();
+    expect(screen.queryByRole('group', { name: 'Board status' })).toBeNull();
+    fireEvent.change(field, { target: { value: 'dark' } });
+    expect(screen.queryByRole('button', { name: 'Fix login' })).toBeNull();
+    // Text in it keeps it open when the keyboard goes.
+    act(() => field.blur());
+    expect(within(row).getByRole('searchbox', { name: 'Search cards' })).toBeTruthy();
+    fireEvent.click(within(row).getByRole('button', { name: 'Close search' }));
+    expect(screen.getByRole('button', { name: 'Fix login' })).toBeTruthy();
+    expect(document.activeElement).toBe(within(row).getByRole('button', { name: 'Search cards' }));
+    expect(screen.getByRole('group', { name: 'Board status' })).toBeTruthy();
+  });
+
+  it('the strip says what a tooltip says elsewhere, and has no row with nothing to say', async () => {
+    media(PHONE_QUERY, TOUCH_QUERY);
+    board = { ...board, sources: [{ kind: 'github-issues', label: 'oide' }] };
+    issueStatus = { boardId: 'art-b', sources: 1, issues: 12, nextAt: Date.now() + 60_000, last: { at: Date.now() - 60_000, outcome: 'ok', added: 0, changed: 0, closed: 0, open: 12 }, changedCards: [], importedCards: [], syncing: false };
+    boardFlow = { shipped: 14, medianLeadMs: 5 * 3_600_000, leadFrom: 'approval' };
+    const first = render(<Harness />);
+    const strip = screen.getByRole('group', { name: 'Board status' });
+    expect(await within(strip).findByText(/A board syncs at most every 2 minutes/)).toBeTruthy();
+    expect((await within(strip).findByTestId('board-flow')).textContent).toBe('Last 30 days: 14 shipped · median 5 h from approval to merge');
+    expect(strip.children).toHaveLength(3);
+    first.unmount();
+    issueStatus = null;
+    boardFlow = { shipped: 0 };
+    render(<Harness />);
+    await waitFor(() => expect(screen.getByRole('group', { name: 'Board status' }).children).toHaveLength(1));
+  });
+
+  it('Columns and properties: Done saves a name still being typed, which an iPhone does not blur', async () => {
+    media(PHONE_QUERY, TOUCH_QUERY);
+    render(<Harness />);
+    fireEvent.click(screen.getByRole('button', { name: 'More actions for Product Backlog' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Columns and properties' }));
+    const dialog = screen.getByRole('dialog', { name: 'Columns and properties' });
+    fireEvent.click(within(dialog).getByRole('tab', { name: 'Columns' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Move Proposed right' }));
+    await waitFor(() => expect(board.columns[1]!.name).toBe('Proposed'));
+    const name = within(dialog).getByRole('textbox', { name: 'Name of column Proposed' });
+    act(() => name.focus());
+    fireEvent.change(name, { target: { value: 'Ideas' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Done' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await waitFor(() => expect(board.columns[1]!.name).toBe('Ideas'));
+  });
+
   it('drags nothing by touch: the menu moves a card, names no keys, and the focus stays in the column', async () => {
     media(TOUCH_QUERY);
     render(<Harness />);

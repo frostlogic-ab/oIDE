@@ -11,6 +11,7 @@ import {
   MODEL_FAMILIES,
   type OideBridge,
 } from '@oide/protocol';
+import { TOUCH_QUERY } from '@oide/ui';
 import { installFallbackBridge } from '../../../lib/bridge';
 import { useAgents } from '../../../stores/agents';
 import { useSettings } from '../../../stores/settings';
@@ -38,6 +39,21 @@ describe('PlanDialog Goal hint', () => {
   it.each(['win32', 'linux'])('names Ctrl+Enter on %s', (platform) => {
     renderOn(platform);
     expect(screen.getByText('What you want, in a few sentences. Paste a screenshot to show it. Ctrl+Enter starts.')).toBeTruthy();
+  });
+});
+
+describe('PlanDialog by touch', () => {
+  it('names no keys and leaves the goal without the focus, which would open the keyboard', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === TOUCH_QUERY, addEventListener: () => {}, removeEventListener: () => {} }));
+    try {
+      renderOn('linux');
+      expect(screen.getByText('What you want, in a few sentences.')).toBeTruthy();
+      const dialog = screen.getByRole('dialog', { name: 'Plan with an agent' });
+      await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true));
+      expect(document.activeElement).not.toBe(screen.getByLabelText('Goal'));
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 

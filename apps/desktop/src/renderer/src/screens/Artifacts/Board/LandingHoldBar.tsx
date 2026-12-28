@@ -5,7 +5,7 @@
  * while the queue moves, is paused (the status bar says so), or the project does not merge into main. Work that waits
  * for its next try, or that the queue stopped landing, is named here too with its last error (`LandingHoldBar`). A hold
  * that ends with commands in a terminal has them in a row under the strip (`LandingHoldRow`): the strip is one line and
- * cuts text short.
+ * cuts text short. On a phone the hold and the waiting work are rows of their own there, in full (`STRIP_ROW`).
  */
 import { Fragment, useState } from 'react';
 import { localLandingHoldActions, localLandingHoldFix, localLandingHoldLine, type LocalLandingHold, type LocalLandingHoldAction } from '@oide/protocol';
@@ -13,11 +13,13 @@ import { cn } from '@oide/ui';
 import { LandingHoldFix } from '../../../components/LandingHoldFix';
 import { ipcErrorMessage } from '../../../lib/bridge';
 import { landingWaits } from '../../../lib/landingWaits';
+import { usePhone } from '../../../lib/phone';
 import { openProjectSettings } from '../../../lib/projectSettings';
 import { showMainChanges } from '../../../lib/showChanges';
 import { useAgents } from '../../../stores/agents';
 import { useLanding } from '../../../stores/landing';
 import { toast } from '../../../stores/ui';
+import { STRIP_ROW, STRIP_TEXT } from '../ArtifactHeader';
 
 const LINK = 'shrink-0 bg-transparent border-0 p-0 text-link hover:text-link-hover hover:underline cursor-pointer whitespace-nowrap disabled:opacity-60 disabled:cursor-default';
 
@@ -52,7 +54,7 @@ export function LandingHoldActions({ projectId, reason, className }: { projectId
   };
   return localLandingHoldActions(reason).map((action, i) => (
     <Fragment key={action}>
-      {i > 0 ? ' · ' : ' '}
+      {i > 0 ? <span data-separator=""> · </span> : ' '}
       <button type="button" className={cn(LINK, className)} title={ACTIONS[action].title} disabled={busy} onClick={() => void run(action)}>
         {ACTIONS[action].label}
       </button>
@@ -70,6 +72,9 @@ export function useLandingHold(projectId: string | undefined): { line: string; r
 
 export function LandingHoldBar({ projectId }: { projectId: string }) {
   const hold = useLandingHold(projectId);
+  const phone = usePhone();
+  /** On a phone, where no tooltip lists them: every wait shows, not only the first. */
+  const [all, setAll] = useState(false);
   const status = useLanding((s) => s.status);
   const byId = useAgents((s) => s.byId);
   const waits = landingWaits(status.projects.find((p) => p.projectId === projectId), status.paused).map((w) => `${byId[w.agentId]?.title ?? 'An agent'}: ${w.text}`);
@@ -77,14 +82,30 @@ export function LandingHoldBar({ projectId }: { projectId: string }) {
   return (
     <>
       {hold && (
-        <div className="flex-initial min-w-0 flex items-center gap-2" data-testid="landing-hold">
-          <span role="status" tabIndex={0} title={hold.line} className="min-w-0 truncate text-[12px] text-warn rounded-sm" data-testid="landing-hold-line">
+        <div className={cn('flex-initial min-w-0 flex items-center gap-2 phone:[&>[data-separator]]:hidden', STRIP_ROW)} data-testid="landing-hold">
+          <span role="status" tabIndex={0} title={hold.line} className={cn('min-w-0 truncate text-[12px] text-warn rounded-sm', STRIP_TEXT)} data-testid="landing-hold-line">
             {hold.line}
           </span>
-          <LandingHoldActions projectId={projectId} reason={hold.reason} className="text-[12px]" />
+          <LandingHoldActions projectId={projectId} reason={hold.reason} className="text-[12px] touch:min-h-11" />
         </div>
       )}
-      {waits.length > 0 && (
+      {phone && waits.length > 0 && (
+        <div className={cn('flex items-center', STRIP_ROW)}>
+          <div role="status" className={cn('text-warn', STRIP_TEXT)} data-testid="landing-waits">
+            {(all ? waits : waits.slice(0, 1)).map((w, i) => (
+              <p key={i} className="m-0 not-first:mt-1">
+                {w}
+              </p>
+            ))}
+          </div>
+          {waits.length > 1 && (
+            <button type="button" className={cn(LINK, 'text-[12px] touch:min-h-11')} aria-expanded={all} onClick={() => setAll(!all)}>
+              {all ? 'Show less' : `and ${waits.length - 1} more`}
+            </button>
+          )}
+        </div>
+      )}
+      {!phone && waits.length > 0 && (
         <span role="status" tabIndex={0} title={waits.join('\n')} className="flex-initial min-w-0 truncate text-[12px] text-warn rounded-sm" data-testid="landing-waits">
           {waits[0]}
           {waits.length > 1 && ` · and ${waits.length - 1} more`}
@@ -94,12 +115,12 @@ export function LandingHoldBar({ projectId }: { projectId: string }) {
   );
 }
 
-/** Under the strip: the commands that end the project's hold, in full. Nothing for a hold that needs none. */
+/** Under the strip (on a phone in it, under the hold): the commands that end the project's hold, in full. Nothing for a hold that needs none. */
 export function LandingHoldRow({ projectId }: { projectId: string }) {
   const hold = useLandingHold(projectId);
   if (!hold || !localLandingHoldFix(hold.reason)) return null;
   return (
-    <div className="px-5 pb-2 border-b border-line bg-panel text-[12px] text-ink-2" data-testid="landing-hold-row">
+    <div className="px-5 pb-2 border-b border-line bg-panel text-[12px] text-ink-2 phone:w-full phone:px-0 phone:border-b-0" data-testid="landing-hold-row">
       <LandingHoldFix reason={hold.reason} />
     </div>
   );
