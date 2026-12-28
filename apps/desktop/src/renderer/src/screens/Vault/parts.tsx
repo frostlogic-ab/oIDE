@@ -1,8 +1,10 @@
-import { useId, type ReactNode, type Ref } from 'react';
+import { useId, useLayoutEffect, useRef, type ReactNode, type Ref } from 'react';
 import type { VaultEntryKind, VaultEntrySummary } from '@oide/protocol';
 import { Button, EmptyState, Icon, type IconName } from '@oide/ui';
 import { copyText } from '../Focus/actions';
 import { MAIN_MIN_CLASS } from '../../lib/panels';
+import { usePhone } from '../../lib/phone';
+import { onResize } from '../../lib/roomAbove';
 
 /** `secret`: what the entry keeps hidden. `noun`: what the person calls it in a sentence. */
 export const KINDS: Record<VaultEntryKind, { icon: IconName; name: string; secret: string; noun: string }> = {
@@ -48,6 +50,27 @@ export function VaultPage({ children, aside }: { children: ReactNode; aside?: Re
         </div>
       </main>
       {aside}
+    </div>
+  );
+}
+
+/** The row of buttons at the lower edge of the panel. On a phone toasts stand above it, not on it (`--toast-lift`, components/frame/BottomLines.tsx). */
+export function PanelActions({ children }: { children: ReactNode }) {
+  const phone = usePhone();
+  const row = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = row.current;
+    if (!phone || !el) return;
+    const root = document.documentElement.style;
+    const stop = onResize([el], () => root.setProperty('--toast-lift', `${el.offsetHeight}px`));
+    return () => {
+      stop();
+      root.removeProperty('--toast-lift');
+    };
+  }, [phone]);
+  return (
+    <div ref={row} className="shrink-0 flex flex-wrap justify-end gap-2 px-4 py-3 border-t border-line">
+      {children}
     </div>
   );
 }
