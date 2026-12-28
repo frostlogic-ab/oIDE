@@ -28,18 +28,36 @@ export function imageFiles(list: FileList | null | undefined): File[] {
   return list ? [...list].filter((f) => /^image\//i.test(f.type) || /\.(png|jpe?g|gif|webp)$/i.test(f.name)) : [];
 }
 
-/** A big screenshot re-encoded as WebP (smaller, still sharp), or undefined when the browser cannot. */
+/** The most pixels an iPhone draws on a canvas: a photo of 48 megapixels is made smaller. */
+const CANVAS_PIXELS = 16_000_000;
+
+/**
+ * A big screenshot or a phone's photo re-encoded as WebP (smaller, still sharp), or undefined when the browser cannot.
+ * Safari writes no WebP (it answers with a PNG): JPEG there.
+ */
 async function shrink(file: Blob): Promise<Uint8Array | undefined> {
   if (typeof createImageBitmap !== 'function' || typeof document === 'undefined') return undefined;
   try {
     const bmp = await createImageBitmap(file);
     const canvas = document.createElement('canvas');
-    canvas.width = bmp.width;
-    canvas.height = bmp.height;
-    canvas.getContext('2d')?.drawImage(bmp, 0, 0);
+    const scale = Math.min(1, Math.sqrt(CANVAS_PIXELS / (bmp.width * bmp.height)));
+    canvas.width = Math.floor(bmp.width * scale);
+    canvas.height = Math.floor(bmp.height * scale);
+    const ctx = canvas.getContext('2d');
+    ctx?.drawImage(bmp, 0, 0, canvas.width, canvas.height);
     bmp.close();
+    const encode = (type: string, q: number) => new Promise<Blob | null>((res) => canvas.toBlob(res, type, q));
+    let type = 'image/webp';
     for (const q of [0.9, 0.75, 0.6]) {
-      const blob = await new Promise<Blob | null>((res) => canvas.toBlob(res, 'image/webp', q));
+      let blob = await encode(type, q);
+      if (blob && blob.type !== type && ctx) {
+        type = 'image/jpeg';
+        // JPEG has no transparency: white behind it, not black.
+        ctx.globalCompositeOperation = 'destination-over';
+        ctx.fillStyle = '#fff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        blob = await encode(type, q);
+      }
       if (!blob) return undefined;
       if (blob.size <= CARD_IMAGE_LIMITS.bytes) return new Uint8Array(await blob.arrayBuffer());
     }

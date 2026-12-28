@@ -85,7 +85,8 @@ export function ContextMenu({ at, items, label, onClose }: ContextMenuProps) {
   const finish = (refocus: boolean) => {
     const el = opener.current;
     onClose();
-    if (refocus && el && document.contains(el)) el.focus();
+    // A long press moves no focus, so by touch this may be a row far from the finger: no scroll to it.
+    if (refocus && el && document.contains(el)) el.focus({ preventScroll: isTouch() });
   };
 
   const move = (dir: 1 | -1) => {

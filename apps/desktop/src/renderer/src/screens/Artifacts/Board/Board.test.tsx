@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { AgentSummary, applyBoardOps, type AutopilotBoardStatus, ArtifactMeta, cardContentHash, cardImagePath, CliInfo, defaultBoard, parseBoard, serializeBoard, Settings, TIP_IDS, type BoardOp, type CommandOutput, type KanbanBoard, type OideBridge, type TipId } from '@oide/protocol';
+import { PHONE_QUERY, TOUCH_QUERY } from '@oide/ui';
 import { installFallbackBridge } from '../../../lib/bridge';
 import { settings as fxSettings } from '../../../lib/mock/fixtures';
 import { useSettings } from '../../../stores/settings';
@@ -2313,5 +2314,129 @@ describe('The board header (kanban-boards.md › The header)', () => {
     } finally {
       detach();
     }
+  });
+});
+
+describe('On a phone (kanban-boards.md › On a phone)', () => {
+  const media = (...on: string[]) => vi.stubGlobal('matchMedia', (query: string) => ({ matches: on.includes(query), addEventListener: () => {}, removeEventListener: () => {} }));
+  afterEach(() => void vi.unstubAllGlobals());
+  const sheet = () => screen.getByRole('dialog', { name: 'Card' });
+  const openMenu = (title: string) => {
+    fireEvent.click(screen.getByRole('button', { name: `Actions for ${title}` }));
+    return screen.getByRole('menu');
+  };
+  const tips = () => [...document.querySelectorAll('[role="tooltip"][data-open]')].map((t) => t.textContent);
+
+  it('opens a card in a sheet with Delete and Close, and Close goes back to the board with the focus on the card', () => {
+    media(PHONE_QUERY, TOUCH_QUERY);
+    render(<Harness />);
+    const tile = screen.getByRole('button', { name: 'Fix login' });
+    tile.focus();
+    fireEvent.click(tile);
+    for (const name of ['Column', 'Priority']) expect(within(sheet()).getByRole('combobox', { name })).toBeTruthy();
+    for (const name of ['Description', 'Comments', 'Agents']) expect(within(sheet()).getByRole('region', { name })).toBeTruthy();
+    expect(within(sheet()).getAllByRole('button', { name: 'Delete Fix login' })).toHaveLength(2);
+    fireEvent.click(within(sheet()).getByRole('button', { name: 'Close' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.activeElement).toBe(tile);
+  });
+
+  it('asks before Close drops a comment that was typed', () => {
+    media(PHONE_QUERY, TOUCH_QUERY);
+    render(<Harness />);
+    fireEvent.click(screen.getByRole('button', { name: 'Fix login' }));
+    fireEvent.change(within(sheet()).getByRole('textbox', { name: 'Add a comment' }), { target: { value: 'Half a thought' } });
+    fireEvent.click(within(sheet()).getByRole('button', { name: 'Close' }));
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Discard what you typed?' })).getByRole('button', { name: 'Keep editing' }));
+    expect((within(sheet()).getByRole('textbox', { name: 'Add a comment' }) as HTMLTextAreaElement).value).toBe('Half a thought');
+  });
+
+  it('saves a title and a property still being typed when the card closes without a blur (Back)', async () => {
+    media(PHONE_QUERY, TOUCH_QUERY);
+    board = applyBoardOps(board, [{ op: 'add_property', name: 'Owner', type: 'text' }], { author: 'user' }).board;
+    render(<Harness />);
+    for (const [name, value] of [['Title', 'Fix the login'], ['Owner', 'Kim']] as const) {
+      fireEvent.click(screen.getByRole('button', { name: /^Fix (the )?login$/ }));
+      const field = within(sheet()).getByRole('textbox', { name });
+      act(() => field.focus());
+      fireEvent.change(field, { target: { value } });
+      fireEvent.click(within(sheet()).getByRole('button', { name: 'Close' }));
+      expect(screen.queryByRole('dialog')).toBeNull();
+      await screen.findByRole('button', { name: 'Fix the login' });
+    }
+    const card = board.cards.find((c) => c.title === 'Fix the login')!;
+    await waitFor(() => expect(board.cards.find((c) => c.id === card.id)!.props[board.properties.find((p) => p.name === 'Owner')!.id]).toBe('Kim'));
+    expect(calls).toHaveLength(2);
+  });
+
+  it('shows readiness in a sheet', () => {
+    media(PHONE_QUERY, TOUCH_QUERY);
+    render(<Harness />);
+    act(() => useReadinessPanel.getState().open('art-b'));
+    const readiness = screen.getByRole('dialog', { name: 'Autopilot readiness' });
+    expect(within(readiness).getByRole('list', { name: 'Stations' })).toBeTruthy();
+    fireEvent.click(within(readiness).getByRole('button', { name: 'Close' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('names every column with its count above the board; a tap on a collapsed one opens it', () => {
+    media(PHONE_QUERY, TOUCH_QUERY);
+    useCollapsedColumns.getState().setCollapsed('art-b', board.columns[4]!.id, true);
+    render(<Harness />);
+    const names = within(screen.getByRole('navigation', { name: 'Go to column' })).getAllByRole('button');
+    expect(names.map((b) => b.textContent)).toEqual(['Proposed0 cards', 'Approved2 cards', 'In progress0 cards', 'In review0 cards', 'Shipped0 cards', "Won't do0 cards"]);
+    expect(names[0]!.getAttribute('aria-current')).toBe('true');
+    expect(screen.getByRole('button', { name: 'Expand Shipped' })).toBeTruthy();
+    fireEvent.click(names[4]!);
+    expect(screen.queryByRole('button', { name: 'Expand Shipped' })).toBeNull();
+    expect(readCollapsedColumns()['art-b'] ?? []).toEqual([]);
+  });
+
+  it('drags nothing by touch: the menu moves a card, names no keys, and the focus stays in the column', async () => {
+    media(TOUCH_QUERY);
+    render(<Harness />);
+    expect(document.querySelectorAll('[draggable="true"]')).toHaveLength(0);
+    expect(openMenu('Fix login').textContent).not.toContain('Alt+');
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Move to In progress' }));
+    await waitFor(() => expect(within(column(/^In progress, 1 card/)).getByRole('button', { name: 'Fix login' })).toBeTruthy());
+    expect(calls).toEqual([[{ op: 'move_card', cardId: board.cards.find((c) => c.title === 'Fix login')!.id, column: board.columns[2]!.id }]]);
+    expect(document.activeElement?.textContent).toBe('Dark mode');
+  });
+
+  it('a tap on a chip explains it and does not open the card', async () => {
+    media(PHONE_QUERY, TOUCH_QUERY);
+    render(<Harness />);
+    const approved = column(/^Approved/);
+    fireEvent.click(within(approved).getByText('P1'));
+    expect(tips()).toEqual(['Priority: P1']);
+    fireEvent.pointerDown(document.body);
+    expect(tips()).toEqual([]);
+    fireEvent.click((await within(approved).findAllByText('Not approved'))[0]!);
+    expect(tips()[0]).toContain(APPROVAL_TIPS.none.body);
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('says that a move to the queue approves the card, and moving it there does', async () => {
+    media(PHONE_QUERY, TOUCH_QUERY);
+    board = applyBoardOps(board, [{ op: 'add_card', title: 'Backups', column: 'Proposed' }], { author: 'user' }).board;
+    render(<Harness />);
+    fireEvent.click(screen.getByRole('button', { name: 'Backups' }));
+    expect(within(sheet()).getByRole('region', { name: 'Approval' }).textContent).toContain('Moving it there approves it for an agent.');
+    fireEvent.click(within(sheet()).getByRole('button', { name: 'Move to Approved' }));
+    const card = board.cards.find((c) => c.title === 'Backups')!;
+    await waitFor(() => expect(seenCalls).toEqual([{ [card.id]: cardContentHash(card) }]));
+    await waitFor(() => expect(within(sheet()).getByRole('region', { name: 'Approval' }).textContent).toMatch(/^Approved/));
+  });
+
+  it('with a mouse: cards drag, the card is a panel, and a pick in the menu does not open the card under it', async () => {
+    render(<Harness />);
+    expect(document.querySelectorAll('[data-card-id] [draggable="true"]')).toHaveLength(2);
+    expect(screen.queryByRole('navigation', { name: 'Go to column' })).toBeNull();
+    openMenu('Dark mode');
+    fireEvent.click(screen.getByRole('menuitem', { name: /^Move up/ }));
+    await waitFor(() => expect(calls).toHaveLength(1));
+    expect(screen.queryByRole('complementary', { name: 'Card' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Dark mode' }));
+    expect(screen.getByRole('complementary', { name: 'Card' })).toBeTruthy();
   });
 });
