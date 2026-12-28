@@ -136,11 +136,41 @@ nginx sends the header with its own `$scheme`. **It listens on plain HTTP, so be
 and the Vault stays closed** until the line in `docker/nginx/default.conf.template` passes the other proxy's value on:
 [the guide](../../site/guide/run-on-a-server.md#open-the-vault-over-https).
 
+## Notifications
+
+Settings › Notifications, in web mode only ([ADR 0069](../../adr/0069-push-notifications-from-the-web-server-with-node.md)): a phone or
+computer gets notifications from the server also while oIDE is closed. **For now the test is the only message**; `platform.notify`
+still does nothing here.
+
+- **Sending**: `server/push.ts` (`PushService`). `send(kind)` goes to every device, `test(id)` to one. A kind is an entry of `PUSH_MESSAGES`
+  (`packages/protocol/src/push.ts`): title, words and the screen a tap opens, all fixed. **A new notification** is a new entry
+  there, a `PushScreen` when it opens another screen, and a call of `send`; never pass it a title or a name.
+- **The way**: encrypted for one device (RFC 8291) and signed with the server's key (`push:vapid` in `SecretStore`), through the
+  push service of the browser's maker. Kept there for an hour when the device is off; a newer message of a kind replaces the older.
+- **Held**: nothing goes out during [Do not disturb](desktop-shell.md) (`notificationsPausedUntil`), nor afterwards, and at most 10 of a kind
+  an hour (`PUSH_PER_HOUR`; the times are in `ui_state`, `push:sent`). The test is held too, and Settings says why.
+- **The address** comes from the page, so the server calls only port 443 of a host name whose addresses are all public, checks that at
+  each send, and connects to the addresses it checked. No redirects, 10 s, one try. An address is never shown or logged.
+- **Devices** (`push_devices`, at most 20): name, turned on, last sent. An answer of 404 or 410 removes the device; other failures
+  keep it. If the key can no longer be read (`web-secrets.key` was replaced), a new one is made and every device must be turned on again.
+- **In the browser**: `renderer/src/lib/web/push.ts`. `pushSupport()` says what is missing: HTTPS, a refused permission, the home screen
+  (iPhone, iPad), or push itself. Turn on asks for the permission, registers the worker and subscribes; Turn off undoes it.
+- **The web app**: `server/web-app.ts` has the manifest, icons and `push-worker.js`, bundled into the server only; `webIndexHtml` adds
+  the links to the page. The worker has no `fetch` listener and keeps nothing. A tap brings the page used last forward
+  (`postMessage`), or opens `/#open=<screen>`; both take only a `PushScreen`.
+- **Commands**: `push.status`, `push.subscribe`, `push.remove`, `push.test`. The desktop app registers none of them. The orchestrator can
+  read the list, send a test and remove a device (countdown), but not turn one on.
+- **Telemetry**: none, as in all of web mode.
+
+Tests: `server/push.test.ts` (the RFC's example, a message read with the device's key from a stand-in push service, addresses, limits),
+`server/web-app.test.ts` (the worker), and `e2e/phone-push.spec.ts` with the real worker and a stand-in for the browser's own
+subscription. No test reaches a real push service: after a change here, send a test to a real phone.
+
 ## How it works
 
 - `apps/desktop/src/server/index.ts`: opens the store, builds `MainContext`, creates the core services
   with the web platform, registers `registerDomainHandlers` plus `server/handlers.ts`
-  (`web.dialogAnswer`, `web.browse`, and web versions of `shell.openExternal` / `shell.revealPath`),
+  (`web.dialogAnswer`, `web.browse`, [`push.*`](#notifications), and web versions of `shell.openExternal` / `shell.revealPath`),
   listens, and runs the quit hooks on SIGTERM/SIGINT (agents stop, sessions stay resumable).
 - `server/http.ts`: `/` (index.html with the session token meta, CSP header with `frame-src 'self'` and
   `frame-ancestors 'none'`), `/_oide/invoke` (POST, token header, Origin and `Sec-Fetch-Site` checks,
@@ -261,7 +291,7 @@ server's.
 
 ## Not in web mode
 
-Push to talk from another app or inside a preview, desktop notifications, links opened by the server itself (`web.openUrl` opens in every tab and popup
+Push to talk from another app or inside a preview, desktop notifications (a phone or computer can get [push notifications](#notifications)), links opened by the server itself (`web.openUrl` opens in every tab and popup
 blockers usually stop it; links you click work), Reveal in file manager and Open logs folder, dropping files other than
 images from your computer onto a prompt (Attach file picks on the server; images can be dropped, pasted or picked with
 [Photo from this device](screen-focus.md#attachments)), grid thumbnails of designs, auto-update

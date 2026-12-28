@@ -131,6 +131,11 @@ back to the built-in keys.
 The accent colour: blue `#7AA2F7` (default), green, violet or amber, plus any themes from extensions
 you turned on.
 
+## Notifications
+
+Only when oIDE [runs on a server](../run-on-a-server.md#get-notifications-on-your-phone): turn on notifications for the device you are
+on, see every device that gets them, send a test and remove one. In the desktop app, the notification switches are under **Agents**.
+
 ## Privacy
 
 **Share anonymous usage analytics** and **Send crash and error reports**: both off until you turn

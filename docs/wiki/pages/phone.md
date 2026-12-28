@@ -157,6 +157,12 @@ and the other is dropped.
 A button that has nothing else to do passes `showOnTap` (with `portal`), as Settings' info buttons do. Hover styles do not
 apply on touch either (Tailwind's `hover:` needs a pointer that hovers): what `group-hover:` reveals needs a `touch:` way too.
 
+## Notifications
+
+A phone gets them from the server ([web mode › Notifications](web-mode.md#notifications)), turned on in Settings › Notifications on the
+phone itself. It needs HTTPS. An iPhone or iPad also needs oIDE on its home screen: Safari has no push in a tab. There oIDE runs in a
+window of its own (`display: standalone` in the manifest), without the browser's bars and with a sign-in of its own.
+
 ## Testing at phone size
 
 `launchWebApp(env, { phone: true })` (`apps/desktop/e2e/web-app.ts`) opens the built web app at 390 × 844 with touch and the
@@ -196,6 +202,7 @@ toasts and the banner.
 `phone-board.spec.ts` covers [a kanban board](kanban-boards.md#on-a-phone).
 `phone-orchestrator.spec.ts` covers [the orchestrator](orchestrator.md#on-a-phone): its panel, countdown, driving banner and voice lines.
 `phone-settings.spec.ts` covers [Settings](screen-settings.md#on-a-phone).
+`phone-push.spec.ts` covers [Settings › Notifications](web-mode.md#notifications).
 `phone-files.spec.ts` covers the tree, search, tabs and activity of [Files](screen-files.md#on-a-phone), `phone-files-editor.spec.ts`
 [an open file](screen-files.md#an-open-file-on-a-phone).
 `phone-autopilot.spec.ts` covers [Autopilot](screen-autopilot.md#on-a-phone).

@@ -17,7 +17,7 @@ import type { WebDialogBroker } from './dialogs.js';
  * The services' platform in web mode (ADR 0025), the counterpart of main/services/electron-platform.ts:
  * dialogs go to the browser (dialogs.ts), "open in browser" opens a tab there, secrets use a file key
  * (cipher.ts), extension host code and the speech and voice helpers run in a `child_process.fork`. No desktop notifications (the
- * browser already shows oIDE's toasts), no file manager, no grid thumbnails. A design's Export › PNG /
+ * browser already shows oIDE's toasts; messages to a phone are push.ts and send nothing on their own), no file manager, no grid thumbnails. A design's Export › PNG /
  * PDF renders in the server's headless Chromium when it has one (`exportArtifactPage`, design-render.ts)
  * and goes back to the browser as a download (no save dialog or clipboard here).
  */

@@ -216,6 +216,7 @@ export function drivePlanFor(command: string, input: unknown): DrivePlan | undef
   if (command === 'settings.saveProjectPermissions') return settingsPlan('perms');
   if (command === 'settings.saveTechnique' || command === 'settings.deleteTechnique') return settingsPlan('tech');
   if (command === 'settings.saveCustomModel' || command === 'settings.deleteCustomModel' || command === 'settings.testCustomModel') return settingsPlan('models');
+  if (area === 'push') return settingsPlan('notify');
   if (command === 'orchestrator.start' || command === 'orchestrator.stop') return settingsPlan('orchestrator');
 
   // Review and merge: Review on that branch.

@@ -18,6 +18,7 @@ import { CodexSection } from './CodexSection';
 import { ClaudeCodeSection } from './ClaudeCodeSection';
 import { DiagnosticsSection } from './DiagnosticsSection';
 import { KeysSection } from './KeysSection';
+import { NotificationsSection } from './NotificationsSection';
 import { OrchestratorSection } from './OrchestratorSection';
 import { AppearanceSection, ArtifactsSection, EditorSection, PrivacySection, ProjectsSection } from './OtherSections';
 import { PermissionsSection } from './PermissionsSection';
@@ -28,8 +29,9 @@ import { ExtensionSettingsSection } from '../../extensions/ExtensionSettingsSect
 import { ResizableAside } from '../../components/ResizableAside';
 import { MAIN_MIN_CLASS, PANELS } from '../../lib/panels';
 import { usePhone } from '../../lib/phone';
+import { isWebMode } from '../../lib/web/bridge';
 
-export type SectionId = 'cli' | 'models' | 'antigravity' | 'codex' | 'agents' | 'orchestrator' | 'tech' | 'perms' | 'projects' | 'artifacts' | 'ext' | 'keys' | 'look' | 'editor' | 'privacy' | 'updates' | 'diag';
+export type SectionId = 'cli' | 'models' | 'antigravity' | 'codex' | 'agents' | 'orchestrator' | 'tech' | 'perms' | 'projects' | 'artifacts' | 'ext' | 'keys' | 'look' | 'editor' | 'notify' | 'privacy' | 'updates' | 'diag';
 export interface LoadError {
   projectId?: string;
   file: string;
@@ -49,9 +51,9 @@ export type SectionGroup = (typeof SECTION_GROUPS)[number]['id'];
 
 /**
  * Sections in nav order, with the words their rows contain (for Search settings). A section with a
- * `parent` is a tab of that section: the nav shows the parent (search results show the tab too).
+ * `parent` is a tab of that section: the nav shows the parent (search results show the tab too). `web`: only in web mode.
  */
-export const SECTIONS: Array<{ id: SectionId; label: string; keywords: string; group: SectionGroup; parent?: SectionId }> = [
+export const SECTIONS: Array<{ id: SectionId; label: string; keywords: string; group: SectionGroup; parent?: SectionId; web?: true }> = [
   { id: 'cli', label: 'Claude Code', group: 'clis', keywords: 'claude cli path version account accounts subscription sign in plan default mode bypass permissions extra flags' },
   { id: 'models', label: 'Claude Code › Models', group: 'clis', parent: 'cli', keywords: 'models default focus presets cheap balanced quality effort opus sonnet haiku fable versions latest pinned your models custom local bedrock vertex api key endpoint test connection' },
   { id: 'antigravity', label: 'Antigravity', group: 'clis', keywords: 'antigravity agy google gemini cli path version sign in subscription plan default model thinking level mode bypass permissions extra flags acp' },
@@ -66,6 +68,7 @@ export const SECTIONS: Array<{ id: SectionId; label: string; keywords: string; g
   { id: 'keys', label: 'Keyboard shortcuts', group: 'app', keywords: 'keyboard shortcuts keys bindings' },
   { id: 'look', label: 'Appearance', group: 'app', keywords: 'appearance accent colour color theme sidebar width resize teaching tips show tips again hints onboarding' },
   { id: 'editor', label: 'Editor', group: 'app', keywords: 'editor files auto save autosave save automatically ctrl+s cmd+s unsaved changes' },
+  { id: 'notify', label: 'Notifications', group: 'app', web: true, keywords: 'notifications push phone device devices iphone android home screen alert test turn on' },
   { id: 'privacy', label: 'Privacy', group: 'app', keywords: 'privacy telemetry analytics usage statistics crash error reports send share npm registry package versions dependencies' },
   { id: 'updates', label: 'Updates', group: 'app', keywords: 'updates version upgrade channel stable beta check now release download install' },
   { id: 'diag', label: 'Diagnostics', group: 'app', keywords: 'diagnostics logs log folder git version gh node keychain database mcp port report troubleshooting' },
@@ -113,7 +116,8 @@ export function findSettingsRow(root: ParentNode, words: string[]): HTMLElement 
 export default function SettingsScreen() {
   const route = useRouter((s) => s.route);
   const param = route.screen === 'settings' ? route.params.section : undefined;
-  const section: SectionId = isSection(param) ? param : 'cli';
+  // The desktop app's notification switches are in Agents.
+  const section: SectionId = param === 'notify' && !isWebMode() ? 'agents' : isSection(param) ? param : 'cli';
   const go = (id: SectionId) => useRouter.getState().replace('settings', { section: id });
   const anchor = route.screen === 'settings' ? route.params.anchor : undefined;
   const anchorProject = route.screen === 'settings' ? route.params.projectId : undefined;
@@ -244,8 +248,9 @@ export default function SettingsScreen() {
   // Every word of the query must appear in the section's name or keywords, in any order (`lib/search`).
   const visible = useMemo(() => {
     const words = queryWords(query);
-    if (!words.length) return SECTIONS.filter((s) => !s.parent);
-    return SECTIONS.filter((s) => matchesWords([s.label, s.keywords], words));
+    const here = SECTIONS.filter((s) => !s.web || isWebMode());
+    if (!words.length) return here.filter((s) => !s.parent);
+    return here.filter((s) => matchesWords([s.label, s.keywords], words));
   }, [query]);
   const current = SECTIONS.find((s) => s.id === section);
   const isCurrent = (id: SectionId) => !listOnly && (id === section || (!query.trim() && current?.parent === id));
@@ -352,6 +357,8 @@ export default function SettingsScreen() {
                 <AppearanceSection settings={settings} />
               ) : section === 'editor' ? (
                 <EditorSection settings={settings} />
+              ) : section === 'notify' ? (
+                <NotificationsSection />
               ) : section === 'updates' ? (
                 <UpdatesSection settings={settings} />
               ) : section === 'diag' ? (

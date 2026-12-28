@@ -58,6 +58,7 @@ export const ORCHESTRATOR_LEFT_OUT: Readonly<Record<string, string>> = {
   'dialog.pickCli': "It only opens a file picker for the person to click. Ask them to choose the CLI in Settings, or set its path with settings.update.",
   'files.openDialog': 'It only opens a file picker for the person to click. Show the file with ui_open, or read it with files.read.',
   'web.dialogAnswer': "oIDE's own dialogs are the person's to answer.",
+  'push.subscribe': "Only a device's own browser can turn on its notifications. Ask the person to open Settings › Notifications on that device.",
   'telemetry.track': 'The window reports its own screen views; there is nothing for you to report.',
   'voice.pressed': "The window reports what came of the person's own press of push-to-talk; there is nothing for you to report.",
   'app.reportError': "The window reports its own screens' errors; there is nothing for you to report.",
