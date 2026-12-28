@@ -39,6 +39,16 @@ describe('readWebConfig', () => {
     expect(read(env).scriptedStt).toBeUndefined();
   });
 
+  it('reads OIDE_E2E_CPU_LOAD (0..1) under the same limits', () => {
+    const env = { OIDE_E2E_CPU_LOAD: '0' };
+    expect(read(env).cpuLoad).toBe(0);
+    expect(read().cpuLoad).toBeUndefined();
+    for (const bad of ['', 'busy', '-1', '2']) expect(read({ OIDE_E2E_CPU_LOAD: bad }).cpuLoad).toBeUndefined();
+    expect(read({ ...env, OIDE_WEB_HOST: '0.0.0.0' }).cpuLoad).toBeUndefined();
+    rmSync(join(dir, 'pnpm-workspace.yaml'));
+    expect(read(env).cpuLoad).toBeUndefined();
+  });
+
   it('derives the build and repo paths from the server folder', () => {
     const c = read();
     expect(c.rendererDir).toBe(join(dir, 'out', 'renderer'));

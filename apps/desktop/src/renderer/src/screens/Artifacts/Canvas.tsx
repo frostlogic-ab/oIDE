@@ -821,12 +821,12 @@ export function DesignCanvas({ meta, saved, pages, tool, onTool, onPickable, onO
             triggerClassName="h-7 px-2.5 rounded-md border border-line-3 text-[12px] text-ink-2 font-mono hover:bg-raised"
             trigger={<>{Math.round(v.zoom * 100)}%</>}
             items={[
-              { id: 'in', label: 'Zoom in', icon: 'zoom-in', hint: `${mod}=`, onSelect: () => step(1) },
-              { id: 'out', label: 'Zoom out', icon: 'zoom-out', hint: `${mod}-`, onSelect: () => step(-1) },
-              { id: 'fit', label: 'Zoom to fit', hint: 'Shift+1', onSelect: fit },
-              { id: 'frame', label: 'Zoom to frame', hint: 'Shift+2', disabled: !frames.length, onSelect: () => toFrame() },
+              { id: 'in', label: 'Zoom in', icon: 'zoom-in', hint: touch ? undefined : `${mod}=`, onSelect: () => step(1) },
+              { id: 'out', label: 'Zoom out', icon: 'zoom-out', hint: touch ? undefined : `${mod}-`, onSelect: () => step(-1) },
+              { id: 'fit', label: 'Zoom to fit', hint: touch ? undefined : 'Shift+1', onSelect: fit },
+              { id: 'frame', label: 'Zoom to frame', hint: touch ? undefined : 'Shift+2', disabled: !frames.length, onSelect: () => toFrame() },
               { id: '50', label: 'Zoom to 50%', onSelect: () => zoomTo(0.5) },
-              { id: '100', label: 'Zoom to 100%', hint: 'Shift+0', onSelect: () => zoomTo(1) },
+              { id: '100', label: 'Zoom to 100%', hint: touch ? undefined : 'Shift+0', onSelect: () => zoomTo(1) },
               { id: '200', label: 'Zoom to 200%', onSelect: () => zoomTo(2) },
               { id: 'reset', label: 'Reset layout', icon: 'refresh', title: 'A row per page at Desktop and Mobile, as a new canvas starts', onSelect: resetLayout },
             ]}

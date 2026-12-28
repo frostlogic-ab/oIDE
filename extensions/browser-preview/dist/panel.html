@@ -12,6 +12,8 @@
   input { flex: 1; height: 30px; padding: 0 10px; border-radius: 8px; border: 1px solid #343A44; background: #0B0D10; color: #E6E8EB; font: 12px 'JetBrains Mono', ui-monospace, monospace; }
   button { height: 30px; padding: 0 12px; border-radius: 8px; border: 1px solid #343A44; background: #15181D; color: #E6E8EB; font: inherit; cursor: pointer; }
   button:focus-visible, input:focus-visible { outline: 2px solid #7AA2F7; outline-offset: 1px; }
+  /* A finger needs 44px, and an iPhone zooms the page for a field with text under 16px. */
+  @media (pointer: coarse) { input, button { height: 44px; min-width: 0; } input { font-size: 16px; } }
   p { margin: 0; padding: 6px 10px; color: #F08A8A; font-size: 12px; }
   iframe { flex: 1; border: 0; background: #fff; }
 </style>

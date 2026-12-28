@@ -355,7 +355,7 @@ export function NameInput({ row, root, onDone }: { row: TreeRow; root: string; /
         onBlur={() => {
           if (!touch) void commit(false);
         }}
-        className={`w-full min-w-0 h-[18px] touch:h-10 touch:ml-0 touch:px-2 touch:rounded-sm px-1 -ml-1 rounded-none border bg-ground text-ink text-[13px] font-[inherit] outline-none ${problem ? 'border-bad' : 'border-accent'}`}
+        className={`w-full min-w-0 h-[18px] touch:h-11 touch:ml-0 touch:px-2 touch:rounded-sm px-1 -ml-1 rounded-none border bg-ground text-ink text-[13px] font-[inherit] outline-none ${problem ? 'border-bad' : 'border-accent'}`}
       />
       {touch && (
         // The buttons take no focus: the keyboard stays open while a refused name is corrected.

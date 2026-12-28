@@ -662,7 +662,7 @@ function PhoneBoardSearch({ search }: { search: BoardSearchState }) {
           }}
           onBlur={search.leave}
           placeholder="Search cards"
-          className="flex-1 min-w-0 bg-transparent border-0 outline-none text-ink text-[12.5px] placeholder:text-ink-3 [&::-webkit-search-cancel-button]:hidden"
+          className="flex-1 min-w-0 touch:h-[42px] bg-transparent border-0 outline-none text-ink text-[12.5px] placeholder:text-ink-3 [&::-webkit-search-cancel-button]:hidden"
         />
       </label>
       {/* The press keeps the focus in the field: an empty one that lost it would be gone before the click. */}

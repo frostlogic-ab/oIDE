@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -107,5 +107,18 @@ describe('SttModelStore', () => {
     expect(await s.isInstalled('whisper-tiny')).toBe(false);
     expect(readdirSync(dir)).not.toContain('whisper-tiny');
     expect(statuses[statuses.length - 1]).toMatchObject({ model: 'whisper-tiny', installed: false });
+  });
+
+  it('a check under way while the model is removed does not bring it back', async () => {
+    const contents = useSmallModel();
+    const { s, dir } = store(fakeHub(contents) as never);
+    // The check and the removal race on the file system, so more than once.
+    for (let i = 0; i < 50; i++) {
+      mkdirSync(join(dir, 'whisper-tiny'), { recursive: true });
+      for (const [name, data] of Object.entries(contents)) writeFileSync(join(dir, 'whisper-tiny', name), data);
+      const check = s.isInstalled('whisper-tiny');
+      await Promise.all([check, s.remove('whisper-tiny')]);
+      expect(await s.isInstalled('whisper-tiny')).toBe(false);
+    }
   });
 });

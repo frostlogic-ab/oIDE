@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { askedQuestions, type PermissionRequest } from '@oide/protocol';
 import { Button } from '@oide/ui';
 import { ipcErrorMessage, oide } from '../../../lib/bridge';
+import { useTouch } from '../../../lib/phone';
 import { useKeymapScope, useShortcutLabel } from '../../../lib/useKeymap';
 import { toast } from '../../../stores/ui';
 import { isPlanApproval, permissionAnswer, permissionCopy, planOf, type PermissionChoice } from '../model/focus';
@@ -59,11 +60,12 @@ function ToolPermissionPrompt({ agentId, request, projectName, subagentName, onV
   const { verb, detail, fields, body } = permissionCopy(request);
   const plan = isPlanApproval(request);
   const planText = plan ? planOf(request) : undefined;
-  // Show the real binding (rebindable in Settings > Keys); no hint when the action is unbound.
+  // Show the real binding (rebindable in Settings > Keys); no hint when the action is unbound, nor by touch.
   const allowLabel = useShortcutLabel('permission.allow');
   const denyLabel = useShortcutLabel('permission.deny');
-  const allowKey = shortcuts ? allowLabel : '';
-  const denyKey = shortcuts ? denyLabel : '';
+  const hints = !useTouch() && shortcuts;
+  const allowKey = hints ? allowLabel : '';
+  const denyKey = hints ? denyLabel : '';
 
   useEffect(() => {
     answered.current = null;

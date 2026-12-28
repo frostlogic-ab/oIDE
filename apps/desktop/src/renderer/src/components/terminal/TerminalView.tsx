@@ -473,8 +473,8 @@ export function TerminalView({ session, visible, autoFocus = true, label }: { se
           { id: 'linkSep', separator: true },
         ] satisfies ContextMenuEntry[])
       : []),
-    { id: 'copy', label: 'Copy', icon: 'copy', hint: mac ? '⌘C' : 'Ctrl+C', disabled: !menu?.hasSelection, onSelect: touch ? () => void copyText('text', instRef.current?.term.getSelection()) : act(copySelection) },
-    { id: 'paste', label: 'Paste', icon: 'clipboard', hint: mac ? '⌘V' : 'Ctrl+V', onSelect: touch ? () => void pasteByTouch() : act(pasteClipboard) },
+    { id: 'copy', label: 'Copy', icon: 'copy', hint: touch ? undefined : mac ? '⌘C' : 'Ctrl+C', disabled: !menu?.hasSelection, onSelect: touch ? () => void copyText('text', instRef.current?.term.getSelection()) : act(copySelection) },
+    { id: 'paste', label: 'Paste', icon: 'clipboard', hint: touch ? undefined : mac ? '⌘V' : 'Ctrl+V', onSelect: touch ? () => void pasteByTouch() : act(pasteClipboard) },
     { id: 'sep', separator: true },
     { id: 'selectAll', label: 'Select all', onSelect: act((t) => t.selectAll()) },
     { id: 'clear', label: 'Clear', onSelect: act((t) => t.clear()) },

@@ -2872,7 +2872,8 @@ describe('Folders (screen-artifacts.md › Folders)', () => {
       expect(screen.queryByRole('dialog')).toBeNull();
       fireEvent.click(await more('Webhook retry design'));
       const names = within(screen.getByRole('menu')).getAllByRole('menuitem').map((m) => m.textContent);
-      expect(names).toEqual(['Open', 'Details', 'Give to an agent…', 'Rename…F2', 'Move to folder…', 'Move to Personal…', 'Copy artifact id', 'Delete…Del']);
+      // No keys beside them: a phone has none.
+      expect(names).toEqual(['Open', 'Details', 'Give to an agent…', 'Rename…', 'Move to folder…', 'Move to Personal…', 'Copy artifact id', 'Delete…']);
       fireEvent.click(menuItem(/^Details/));
       const sheet = await screen.findByRole('dialog', { name: 'Details' });
       expect(await within(sheet).findByRole('heading', { name: 'Webhook retry design', level: 2 })).toBeTruthy();
@@ -2883,7 +2884,7 @@ describe('Folders (screen-artifacts.md › Folders)', () => {
       expect(screen.queryByRole('dialog')).toBeNull();
 
       fireEvent.click(await more('the folder Clients'));
-      expect(within(screen.getByRole('menu')).getAllByRole('menuitem').map((m) => m.textContent)).toEqual(['Open', 'New folder inside', 'RenameF2', 'Move to folder…', 'Delete folder…Del']);
+      expect(within(screen.getByRole('menu')).getAllByRole('menuitem').map((m) => m.textContent)).toEqual(['Open', 'New folder inside', 'Rename', 'Move to folder…', 'Delete folder…']);
       expect(params()).toEqual({ screen: 'artifacts', params: { artifactId: 'a-doc' } });
     });
 

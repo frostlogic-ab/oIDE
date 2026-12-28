@@ -199,7 +199,7 @@ test('the lines that say whether it is on, and why it waits, stand there in full
   await openLine();
   const state = page.getByTestId('autopilot-board-state');
   await expect(state).toContainText(BOARD);
-  await expect(page.getByTestId('autopilot-board-reason')).toHaveText('No card in the queue is approved, unchanged, unblocked and without a live agent.');
+  await expect(page.getByTestId('autopilot-board-reason')).toHaveText('No card in the queue is approved, unchanged, unblocked and without a live agent. Autopilot starts one on its own as soon as there is one.');
   for (const size of [PHONE, SMALL_PHONE]) {
     await resize(size);
     await expectNoSideways(main());

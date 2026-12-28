@@ -124,7 +124,8 @@ async function start(): Promise<void> {
   // and `project_status` (ADR 0059) run commands through this same router.
   const router = new IpcRouter({ log, validateOutput: true });
   ctx.invoke = (request) => router.dispatch(request, ORCHESTRATOR_SENDER);
-  const services = await createCoreServices({ ctx, platform: webPlatform({ config, broker, emit, terminals, log, ...(exportArtifactPage ? { exportArtifactPage } : {}) }), terminals, store });
+  const { cpuLoad } = config;
+  const services = await createCoreServices({ ctx, platform: webPlatform({ config, broker, emit, terminals, log, ...(exportArtifactPage ? { exportArtifactPage } : {}) }), terminals, store, ...(cpuLoad !== undefined ? { cpuLoad: () => cpuLoad } : {}) });
   late.services = services;
   ctx.onQuit(() => services.dispose(), 'services');
 

@@ -437,7 +437,7 @@ const Line = memo(function Line({ line }: { line: TranscriptLine }) {
         </>
       );
       const what = line.open ? (
-        <button type="button" onClick={() => openLine(line.open!, line.state === 'failed')} className="text-left text-link hover:underline">
+        <button type="button" onClick={() => openLine(line.open!, line.state === 'failed')} className="text-left text-link hover:underline touch:min-h-11">
           {body}
         </button>
       ) : (

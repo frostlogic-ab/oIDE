@@ -44,11 +44,12 @@ export interface LaunchedWebApp {
  * downloads none. `extraEnv` adds or replaces variables of the server, `browserArgs` adds switches of the browser, and
  * `hosts` are more names the server answers to, on its own port (the browser finds them with `--host-resolver-rules`).
  * `phone` opens the page as a phone does: 390 × 844, a finger as the pointer, the mobile viewport (helpers in phone.ts).
+ * `deviceScaleFactor: 1` with it draws frames of another origin (a design, the browser preview) at their real size (wiki phone.md).
  * `OIDE_E2E_HEADED=1` shows the browser.
  */
 export async function launchWebApp(
   extraEnv: Record<string, string> = {},
-  { browserArgs = [], hosts = [], phone = false }: { browserArgs?: string[]; hosts?: string[]; phone?: boolean } = {},
+  { browserArgs = [], hosts = [], phone = false, deviceScaleFactor }: { browserArgs?: string[]; hosts?: string[]; phone?: boolean; deviceScaleFactor?: number } = {},
 ): Promise<LaunchedWebApp> {
   if (!existsSync(serverEntry)) throw new Error(`No web server at ${serverEntry}. Run \`pnpm run build:web\` in apps/desktop first.`);
   const executablePath = findChromium(process.env.OIDE_WEB_CHROMIUM, process.platform);
@@ -61,7 +62,7 @@ export async function launchWebApp(
   let browser: Browser | undefined;
 
   const openPage = async (url: string, beside?: Page): Promise<Page> => {
-    const context = beside?.context() ?? (await browser!.newContext(phone ? PHONE : { viewport: { width: 1440, height: 900 } }));
+    const context = beside?.context() ?? (await browser!.newContext(phone ? { ...PHONE, ...(deviceScaleFactor ? { deviceScaleFactor } : {}) } : { viewport: { width: 1440, height: 900 } }));
     const page = await context.newPage();
     page.on('console', (msg) => {
       if (msg.type() === 'error') consoleErrors.push(`${msg.text()} (${msg.location().url})`);
@@ -122,6 +123,8 @@ function serverEnv(userData: string, extra: Record<string, string>): Record<stri
     OIDE_AGY_PATH: join(appDir, 'e2e', 'no-agy'),
     OIDE_CODEX_PATH: join(appDir, 'e2e', 'no-codex'),
     OIDE_TELEMETRY: '0',
+    // As launchApp: a check run never waits on the load of the machine the tests run on.
+    OIDE_E2E_CPU_LOAD: '0',
     OIDE_NPM_REGISTRY: 'off',
     OIDE_WEB_HOST: '127.0.0.1',
     // The pickers never leave the profile, and no design export starts a second browser.

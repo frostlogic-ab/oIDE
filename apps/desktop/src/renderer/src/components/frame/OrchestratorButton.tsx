@@ -114,7 +114,7 @@ export function OrchestratorButton() {
             useOrchestrator.getState().togglePanel();
           }}
           className={cn(
-            'relative size-[30px] flex items-center justify-center rounded-full border select-none touch-none',
+            'relative size-[30px] flex items-center justify-center rounded-full border select-none touch-none touch:after:absolute touch:after:-inset-2',
             panel === 'closed'
               ? 'border-transparent hover:bg-[color-mix(in_srgb,var(--color-accent)_16%,transparent)]'
               : 'border-[color-mix(in_srgb,var(--color-accent)_55%,transparent)] bg-[color-mix(in_srgb,var(--color-accent)_24%,transparent)]',

@@ -691,7 +691,7 @@ export default function ArtifactsScreen() {
       { id: 'move-folder', label: 'Move to folder…', onSelect: () => setBulk({ kind: 'move', keys }) },
       ...(upFrom !== undefined ? [{ id: 'move-up', label: 'Move to parent folder', onSelect: () => moveSelectionUp(keys) }] : []),
       { id: 'sep-delete', separator: true },
-      { id: 'delete', label: 'Delete…', danger: true, hint: 'Del', onSelect: () => setBulk({ kind: 'delete', keys }) },
+      { id: 'delete', label: 'Delete…', danger: true, hint: touch ? undefined : 'Del', onSelect: () => setBulk({ kind: 'delete', keys }) },
     ];
   };
   /** True when `key` is one of several selected: its menu, its Delete key and its drag act on them all. */
@@ -716,7 +716,7 @@ export default function ArtifactsScreen() {
         : []),
       { id: 'give', label: 'Give to an agent…', onSelect: () => giveToAgent(a) },
       { id: 'sep-edit', separator: true },
-      { id: 'rename', label: 'Rename…', hint: 'F2', onSelect: () => askRename(a) },
+      { id: 'rename', label: 'Rename…', hint: touch ? undefined : 'F2', onSelect: () => askRename(a) },
       { id: 'move-folder', label: 'Move to folder…', onSelect: () => setFolderDialog({ kind: 'move-artifact', id: a.id }) },
       ...(at
         ? [{ id: 'move-up', label: 'Move to parent folder', onSelect: () => void placeArtifact(a, folders.find((f) => f.id === at)?.parentId ?? null).catch(failed(a.title)) }]
@@ -740,7 +740,7 @@ export default function ArtifactsScreen() {
           ]
         : []),
       { id: 'sep-delete', separator: true },
-      { id: 'delete', label: 'Delete…', danger: true, hint: 'Del', onSelect: () => askDelete(a) },
+      { id: 'delete', label: 'Delete…', danger: true, hint: touch ? undefined : 'Del', onSelect: () => askDelete(a) },
     ];
   };
   const folderItems = (f: ArtifactFolder | undefined): ContextMenuEntry[] =>
@@ -750,13 +750,13 @@ export default function ArtifactsScreen() {
         ? [
             { id: 'open', label: 'Open', onSelect: () => goToFolder(f.id) },
             { id: 'new-inside', label: 'New folder inside', onSelect: () => void newFolder(f.id) },
-            { id: 'rename', label: 'Rename', hint: 'F2', onSelect: () => setRenamingFolder(f.id) },
+            { id: 'rename', label: 'Rename', hint: touch ? undefined : 'F2', onSelect: () => setRenamingFolder(f.id) },
             { id: 'move-folder', label: 'Move to folder…', onSelect: () => setFolderDialog({ kind: 'move-folder', id: f.id }) },
             ...(f.parentId
               ? [{ id: 'move-up', label: 'Move to parent folder', onSelect: () => void moveFolder(f, folders.find((x) => x.id === f.parentId)?.parentId ?? null).catch(failed(f.name)) }]
               : []),
             { id: 'sep-delete', separator: true },
-            { id: 'delete', label: 'Delete folder…', danger: true, hint: 'Del', onSelect: () => setFolderDialog({ kind: 'delete-folder', id: f.id }) },
+            { id: 'delete', label: 'Delete folder…', danger: true, hint: touch ? undefined : 'Del', onSelect: () => setFolderDialog({ kind: 'delete-folder', id: f.id }) },
           ]
         : [];
   const gridItems: ContextMenuEntry[] = [

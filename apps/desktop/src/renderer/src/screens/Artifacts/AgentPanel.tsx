@@ -117,7 +117,7 @@ import { usePhoneDock } from '../Focus/components/phoneDock';
 import { DEFAULT_SLASH_COMMANDS, MODE_LABEL, modeChoices, nextMode, type ModeChoice, type ModeOptions } from '../Focus/model/focus';
 import { enterSends } from '../../lib/enterKey';
 import { isImeComposing } from '../../lib/ime';
-import { loadOlder, useFocusHistory, useTranscriptHistory } from '../Focus/model/history';
+import { loadOlder, useHeldHistory, useTranscriptHistory } from '../Focus/model/history';
 import { buildRows, eventsFor, groupByParent, reportedSlashCommands } from '../Focus/model/transcript';
 import { FALLBACK_PRESETS, applyVersions, availableEfforts, availableStrategies, defaultModelFor, familyOf, presetsOf, slotsFromStrategy, strategySummary, toStrategy } from '../Spawn/spawnModel';
 import { useArtifactFeedback, useLostPins, usePins, type QuestionRequest } from './feedbackStore';
@@ -1030,9 +1030,7 @@ function PanelHeader({
 /** The transcript rows of one conversation (Focus's own model), live or ended. */
 function useConversationRows(agent: AgentSummary) {
   useTranscriptHistory(agent.id);
-  const events = useFocusHistory((s) => s.events);
-  const hasMore = useFocusHistory((s) => s.hasMore);
-  const loading = useFocusHistory((s) => s.loading);
+  const { events, hasMore, loading } = useHeldHistory(agent.id);
   const now = useNow();
   const subs = useMemo(() => Object.fromEntries(agent.subagents.map((s) => [s.id, s])) as Record<string, SubagentInfo>, [agent.subagents]);
   const subEvents = useMemo(() => groupByParent(events), [events]);

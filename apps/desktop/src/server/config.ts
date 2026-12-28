@@ -44,6 +44,8 @@ export interface WebConfig {
    * server that runs from the source checkout on loopback, never by the Docker image.
    */
   scriptedStt?: string;
+  /** E2E only (`OIDE_E2E_CPU_LOAD`, 0..1), read as `scriptedStt` is: the CPU load the checks' capacity check sees, as on the desktop. */
+  cpuLoad?: number;
   /**
    * The headless Chromium that renders a design's Export › PNG / PDF (design-render.ts): `OIDE_WEB_CHROMIUM`
    * (an absolute path, or `off`), else the first usual install path that exists. None: Export stays hidden.
@@ -82,6 +84,7 @@ export function readWebConfig(env: NodeJS.ProcessEnv, serverDir: string): WebCon
   // On loopback, only loopback names by default: a page that reaches the port through DNS rebinding is refused.
   const loopback = ['127.0.0.1', 'localhost', '::1'].includes(host);
   const allowedHosts = hosts.length ? hosts : loopback ? [`localhost:${port}`, `127.0.0.1:${port}`, `[::1]:${port}`] : null;
+  const cpuLoad = checkout && loopback && env.OIDE_E2E_CPU_LOAD ? Number(env.OIDE_E2E_CPU_LOAD) : NaN;
   const chromiumPath = findChromium(env.OIDE_WEB_CHROMIUM, process.platform);
   const lsp = env.OIDE_WEB_LANGUAGE_SERVERS ? env.OIDE_WEB_LANGUAGE_SERVERS.split(delimiter).filter(Boolean) : [join(root, 'node_modules')];
   return {
@@ -103,6 +106,7 @@ export function readWebConfig(env: NodeJS.ProcessEnv, serverDir: string): WebCon
     ...(env.OIDE_AGY_PATH ? { agyPath: env.OIDE_AGY_PATH } : {}),
     ...(env.OIDE_CODEX_PATH ? { codexPath: env.OIDE_CODEX_PATH } : {}),
     ...(checkout && loopback && env.OIDE_E2E_STT ? { scriptedStt: env.OIDE_E2E_STT } : {}),
+    ...(cpuLoad >= 0 && cpuLoad <= 1 ? { cpuLoad } : {}),
     ...(env.OIDE_LOG_LEVEL ? { logLevel: env.OIDE_LOG_LEVEL } : {}),
     ...(chromiumPath ? { chromiumPath } : {}),
     chromiumNoSandbox: (env.OIDE_WEB_CHROMIUM_SANDBOX ?? '').trim().toLowerCase() === 'off',
