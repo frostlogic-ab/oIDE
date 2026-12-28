@@ -1730,12 +1730,12 @@ export const Commands = {
   /** Opens an allow-listed URL in the system browser. */
   'shell.openExternal': cmd(z.object({ url: z.string().url() }), Ok),
   /**
-   * A link the user clicked in text oIDE does not write (chat Markdown). http(s) only. An
+   * A link the user clicked in text oIDE does not write (chat Markdown, or a terminal by touch: `from`). http(s) only. An
    * allow-listed URL opens in the system browser at once; any other one only after main's own
    * "Open this link?" confirmation, which shows the whole URL. `opened` is false when declined;
    * `asked` tells whether the confirmation was shown.
    */
-  'shell.openLink': cmd(z.object({ url: z.string().url().max(8192) }), z.object({ opened: z.boolean(), asked: z.boolean() })),
+  'shell.openLink': cmd(z.object({ url: z.string().url().max(8192), from: z.enum(['chat', 'terminal']).optional() }), z.object({ opened: z.boolean(), asked: z.boolean() })),
   /** Shows a file or folder in the system's file manager. */
   'shell.revealPath': cmd(z.object({ path: z.string() }), Ok),
   /** Native folder picker. Main remembers the picked path for the follow-up command. */

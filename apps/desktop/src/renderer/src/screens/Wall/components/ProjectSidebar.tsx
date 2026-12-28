@@ -8,7 +8,8 @@ import { openNewProject } from '../../../stores/newProject';
 import { useScope } from '../../../stores/scope';
 import { useWall } from '../wallState';
 import { useMarksShown } from '../line/useMarks';
-import { tileDomId } from './AgentTile';
+import { inWallView, matchesFilter, queryWords } from '../logic';
+import { focusTile, tileDomId } from './AgentTile';
 import { ResizableAside } from '../../../components/ResizableAside';
 import { OnceTip } from '../../../components/OnceTip';
 import { StatusMark } from '../../../components/StatusMark';
@@ -33,7 +34,7 @@ export function openProject(): void {
 /**
  * Projects + sessions tree (Main.dc.html left aside, 248px). "All projects" and each project
  * header are the shared project scope switcher (they scope the Wall, Files and Source control).
- * Clicking an agent selects its tile, or its row on the line.
+ * Clicking an agent selects its tile, or its row on the line; from Archived it goes to the one of the two used last.
  */
 export function ProjectSidebar() {
   const projects = useProjects((s) => s.list);
@@ -214,9 +215,37 @@ function PullButton({ project }: { project: Project }) {
   );
 }
 
+/** The agent whose tile or row to select: a reviewer has no row on the line, the builder it reviews stands for it (lib/line.ts). */
+function shownAs(agentId: string): string {
+  const builder = useWall.getState().view === 'line' ? useAgents.getState().byId[agentId]?.reviewOf : undefined;
+  return builder ?? agentId;
+}
+
 /**
- * One agent under its project. Click selects its tile or row; a right-click, or the Menu key / Shift+F10, opens the
- * agent's menu (`agentMenuItems`, the tile's). Subscribes to a few fields only; the menu reads the whole agent.
+ * Archived has no live agents: go to the live view used last and select the agent there. Its tile or row is not drawn
+ * yet, so the filter, the search and the scope are each asked whether they hide it, and only one that does is reset.
+ */
+function selectFromArchived(agentId: string): void {
+  useWall.getState().showLive();
+  const { view, filter, query, setFilter, setQuery, setFocused } = useWall.getState();
+  const target = shownAs(agentId);
+  const { byId } = useAgents.getState();
+  const agent = byId[target] ?? byId[agentId];
+  if (!agent) return;
+  const { scope, setScope } = useScope.getState();
+  const projects = useProjects.getState().list;
+  if (scope !== 'all' && agent.projectId !== scope) void setScope('all');
+  if (!inWallView(agent, { scope: 'all', words: queryWords(query), projects })) setQuery('');
+  // The line has no filter chips.
+  if (view !== 'line' && !matchesFilter(agent, filter)) setFilter('all');
+  setFocused(target);
+  requestAnimationFrame(() => focusTile(target));
+}
+
+/**
+ * One agent under its project. Click selects its tile or row (from Archived, in the live view used last); a right-click,
+ * or the Menu key / Shift+F10, opens the agent's menu (`agentMenuItems`, the tile's). Subscribes to a few fields only;
+ * the menu reads the whole agent.
  */
 const SidebarAgent = memo(function SidebarAgent({ agentId }: { agentId: string }) {
   const title = useAgents((s) => s.byId[agentId]?.title ?? '');
@@ -229,9 +258,8 @@ const SidebarAgent = memo(function SidebarAgent({ agentId }: { agentId: string }
   const { archive, dialog: archiveDialog } = useArchiveAgent({ id: agentId, title, purpose, videoExport });
   const agent = menu.open ? useAgents.getState().byId[agentId] : undefined;
   const select = () => {
-    // A reviewer has no row on the line: the builder it reviews stands for it (lib/line.ts).
-    const builder = useWall.getState().view === 'line' ? useAgents.getState().byId[agentId]?.reviewOf : undefined;
-    const target = builder ?? agentId;
+    if (useWall.getState().view === 'archived') return selectFromArchived(agentId);
+    const target = shownAs(agentId);
     const el = document.getElementById(tileDomId(target));
     if (el) {
       el.focus();

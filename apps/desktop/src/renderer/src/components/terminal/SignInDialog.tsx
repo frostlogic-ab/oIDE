@@ -44,6 +44,8 @@ export function SignInDialog() {
       width={760}
       dismissOnScrim={false}
       showClose={false}
+      // By touch the dialog is as high as the visible window, so the terminal gives way to the keyboard and its last line stays in view.
+      className="touch:h-full"
       title={`Sign in to ${session.title}`}
       description={
         agy ? (
@@ -57,25 +59,27 @@ export function SignInDialog() {
         )
       }
     >
-      {/* Keys stay in the terminal: Esc and Tab belong to the CLI, not to the dialog. */}
-      <div className="flex flex-col h-[440px] px-5 pt-3 pb-2" onKeyDown={(e) => e.stopPropagation()}>
-        <Suspense
-          fallback={
-            <div className="flex-1 grid place-items-center">
-              <Spinner />
-            </div>
-          }
-        >
-          <TerminalView session={session} visible label={`Sign-in terminal for ${session.title}`} />
-        </Suspense>
-      </div>
-      <div className="flex items-center gap-3 px-5 py-3 border-t border-line">
-        <span className="flex-1 text-[12px] text-ink-3" role="status">
-          {exited ? `${cli} has exited. You can close this window.` : agy ? 'When agy shows its prompt, you are signed in: type /exit or close this window.' : codex ? 'When codex says you are logged in, close this window.' : 'When claude says you are signed in, type /exit or close this window.'}
-        </span>
-        <Button variant={exited ? 'primary' : 'secondary'} onClick={close}>
-          {exited ? 'Done' : 'Close'}
-        </Button>
+      <div className="touch:h-full touch:flex touch:flex-col touch:pt-2 box-border">
+        {/* Keys stay in the terminal: Esc and Tab belong to the CLI, not to the dialog. */}
+        <div className="flex flex-col h-[440px] touch:h-auto touch:flex-1 touch:min-h-0 px-5 pt-3 pb-2 touch:p-0" onKeyDown={(e) => e.stopPropagation()}>
+          <Suspense
+            fallback={
+              <div className="flex-1 grid place-items-center">
+                <Spinner />
+              </div>
+            }
+          >
+            <TerminalView session={session} visible label={`Sign-in terminal for ${session.title}`} />
+          </Suspense>
+        </div>
+        <div className="shrink-0 flex items-center gap-3 px-5 py-3 phone:px-4 phone:py-1.5 border-t border-line">
+          <span className="flex-1 text-[12px] text-ink-3" role="status">
+            {exited ? `${cli} has exited. You can close this window.` : agy ? 'When agy shows its prompt, you are signed in: type /exit or close this window.' : codex ? 'When codex says you are logged in, close this window.' : 'When claude says you are signed in, type /exit or close this window.'}
+          </span>
+          <Button variant={exited ? 'primary' : 'secondary'} onClick={close}>
+            {exited ? 'Done' : 'Close'}
+          </Button>
+        </div>
       </div>
     </Dialog>
   );
