@@ -595,6 +595,7 @@ test('a log changed outside oIDE says so, with the times', async () => {
 });
 
 test('a vault nobody can open is removed on its locked screen, with no passphrase', async () => {
+  await nextTab('Vault', 'Entries');
   await press('Lock now');
   await press('Remove this vault…');
   const remove = dialog('Remove this vault?');
