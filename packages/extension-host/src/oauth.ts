@@ -333,7 +333,7 @@ export class TokenSource {
     const now = (this.o.now ?? Date.now)();
     // A minute early, or half its life when that is shorter.
     const early = Math.min(60_000, (t.expires_in ?? Infinity) * 500);
-    if (mayRefresh && t.expires_at !== undefined && t.expires_at - early < now && t.refresh_token) {
+    if (mayRefresh && t.expires_at !== undefined && t.expires_at - early <= now && t.refresh_token) {
       if (await this.refresh()) return this.current(false);
     }
     return { authorization: `${/^bearer$/i.test(t.token_type) ? 'Bearer' : t.token_type} ${t.access_token}` };
