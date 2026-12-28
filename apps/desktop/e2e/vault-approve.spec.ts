@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { FAKE_CLAUDE, launchApp, openTiles, type LaunchedApp } from './app';
 import { invoker } from './autopilot-setup';
-import { askAs, KEY, makeEntries, PASSPHRASE, press, saidBy, SHORT_WAIT, TOKEN, type Asked } from './vault-ask';
+import { askAs, KEY, knownServer, makeEntries, PASSPHRASE, press, saidBy, SHORT_WAIT, TOKEN, type Asked } from './vault-ask';
 import { makeRepo } from './vault-setup';
 
 /**
@@ -29,6 +29,8 @@ const card = () => page.getByRole('main').getByRole('group', { name: 'Vault requ
 const dialog = (name: string) => page.getByRole('dialog', { name, exact: true });
 const shot = async (name: string) => {
   mkdirSync(OUT, { recursive: true });
+  // A toast would hide what the picture is for.
+  for (const close of await page.getByRole('button', { name: /^Dismiss: / }).all()) await close.click({ timeout: 1000 }).catch(() => undefined);
   await page.screenshot({ path: join(OUT, `${name}-1280x800.png`) });
 };
 /** The line of the agent's call in its transcript. */
@@ -51,7 +53,7 @@ const startAndOpen = async (title: string, asked: Asked, more?: Record<string, u
 test.beforeAll(async () => {
   userData = mkdtempSync(join(tmpdir(), 'oide-e2e-vault-approve-'));
   ({ dir, repo } = makeRepo());
-  ctx = await launchApp({ OIDE_VAULT_PREVIEW: '1', OIDE_CLAUDE_PATH: FAKE_CLAUDE, OIDE_E2E_TRUST: 'trust', OIDE_E2E_CONFIRM: 'accept', OIDE_E2E_OPEN_PATHS: repo }, { userData });
+  ctx = await launchApp({ OIDE_VAULT_PREVIEW: '1', OIDE_CLAUDE_PATH: FAKE_CLAUDE, OIDE_E2E_TRUST: 'trust', OIDE_E2E_CONFIRM: 'accept', OIDE_E2E_OPEN_PATHS: repo, ...knownServer(dir) }, { userData });
   page = ctx.page;
   await ctx.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setContentSize(1280, 800));
   await invoke('settings.update', { patch: { claude: { allowBypass: true }, agents: { maxRunning: 6 } } });
@@ -99,6 +101,7 @@ test('This session, for an SSH host', async () => {
   const id = await startAndOpen('Check staging', { entry: KEY, host: 'staging.example.com', reason: 'The deploy says it is done. I look at the log on the server.' });
   await expect(card()).toContainText('oIDE signs the connection. The agent does not see the key.');
   await expect(card().getByRole('button', { name: 'This session' })).not.toHaveAttribute('aria-disabled');
+  await expect(card()).toContainText('Server key');
   await shot('6-an-ssh-host');
   await press(card(), 'This session');
   expect(await saidBy(invoke, id)).toContain('for the rest of this session');
@@ -121,7 +124,7 @@ test('a very long command is read in full before it is answered', async () => {
 
 test('a locked vault offers Unlock, and then shows the request', async () => {
   await invoke('vault.lock');
-  const id = await askAs(invoke, projectId, 'Asks while it is locked', { host: 'registry.npmjs.org' });
+  const id = await askAs(invoke, projectId, 'Asks while it is locked', { url: 'https://registry.npmjs.org/-/whoami' });
   await openTiles(page);
   await expect(page.locator(`[data-agent-id="${id}"]`).getByText('The vault is locked.')).toBeVisible({ timeout: 30_000 });
   await shot('10-locked-on-the-wall');
@@ -149,7 +152,7 @@ for (const mode of ['auto', 'bypassPermissions']) {
 }
 
 test('after ten minutes the agent ends its turn; the request stays, and the answer still counts', async () => {
-  await ctx.app.evaluate((_electron, code) => void (0, eval)(code), SHORT_WAIT);
+  await ctx.app.evaluate((_electron, code) => void (0, eval)(`globalThis.usualTimeout = globalThis.setTimeout; ${code}`), SHORT_WAIT);
   const id = await startAndOpen('Publish when I am away', { command: 'npm publish' });
   expect(await saidBy(invoke, id)).toContain('There is no answer yet');
   await expect(card()).toContainText('The agent has ended its turn and uses no running slot. If you allow this, oIDE tells it to carry on.');
@@ -157,11 +160,11 @@ test('after ten minutes the agent ends its turn; the request stays, and the answ
   await shot('13-the-turn-ended');
   await press(card(), /^Allow once/);
   await expect(card()).toBeHidden();
-  await expect(page.getByRole('main').getByRole('note', { name: 'Message sent by oIDE' }).last()).toContainText(TOKEN);
+  await expect(page.getByRole('main').getByText(`oIDE told the agent that it can use ${TOKEN} now`)).toBeVisible();
+  await ctx.app.evaluate(() => void (0, eval)('globalThis.setTimeout = globalThis.usualTimeout'));
 });
 
-// Last: from here on the entry asks nobody in this project.
-test('Always asks for the passphrase, and then nobody is asked again', async () => {
+test('a command that oIDE runs says how it gets the secret, and how it ended', async () => {
   const id = await startAndOpen('Publish the next one', { program: 'true', secretIn: { way: 'env', variable: 'NODE_AUTH_TOKEN' } });
   // `true` is not one of the entry's commands: it can only be allowed once.
   await expect(card()).toContainText('In the variable NODE_AUTH_TOKEN');
@@ -169,7 +172,10 @@ test('Always asks for the passphrase, and then nobody is asked again', async () 
   await press(card(), /^Allow once/);
   expect(await saidBy(invoke, id)).toContain('It ended with exit code 0.');
   await expect(line('Vault npm publish token, allowed, exit 0')).toBeVisible();
+});
 
+// Last: from here on the entry asks nobody in this project.
+test('Always asks for the passphrase, and then nobody is asked again', async () => {
   const next = await startAndOpen('Publish version 1.15.0', { command: 'npm publish --access public' });
   await press(card(), 'Always…');
   const always = dialog(`Always allow ${TOKEN}?`);

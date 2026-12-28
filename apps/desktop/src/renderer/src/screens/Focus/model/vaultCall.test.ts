@@ -5,7 +5,7 @@ import { subagentSteps, toolLabel, toolLineLabel, toolMeta, type ToolCall } from
 type Answer = { text: string; isError: boolean };
 /** From the tools themselves. No typed import: their types need Node's, which code of the window must not see. */
 const tools = async (file: string): Promise<Record<string, (outcome: object) => Answer>> => import(new URL(`../../../../../../../../packages/mcp-server/src/${file}.ts`, import.meta.url).href);
-const { formatVaultAnswer } = (await tools('vault')) as { formatVaultAnswer: (outcome: object) => Answer };
+const { formatVaultAnswer, formatVaultFetch } = (await tools('vault')) as { formatVaultAnswer: (outcome: object) => Answer; formatVaultFetch: (outcome: object) => Answer };
 const { formatVaultRun } = (await tools('vault-run')) as { formatVaultRun: (outcome: object) => Answer };
 
 const NAME = 'npm publish token';
@@ -37,6 +37,16 @@ describe('a call of a Vault tool in the transcript', () => {
     expect(meta(formatVaultRun({ ...ran, code: 0 }))).toEqual({ text: 'allowed, exit 0', tone: 'ok' });
     expect(meta(formatVaultRun({ ...ran, code: 1 }))).toEqual({ text: 'allowed, exit 1', tone: 'bad' });
     expect(meta(formatVaultRun({ ...ran, stopped: 'revoked' }))).toEqual({ text: 'allowed, then stopped', tone: 'bad' });
+  });
+
+  it('a web request says what the service answered, or why there is no answer', () => {
+    const answered = { outcome: 'answered', headers: [], cookiesLeftOut: false, body: { text: 'You can use x at y, once. It ended with exit code 0.' } };
+    expect(meta(formatVaultFetch({ ...answered, status: 200 }))).toEqual({ text: 'allowed, answer 200', tone: 'ok' });
+    expect(meta(formatVaultFetch({ ...answered, status: 403 }))).toEqual({ text: 'allowed, answer 403', tone: 'bad' });
+    const why = (w: string) => meta(formatVaultFetch({ outcome: 'stopped', why: w })).text;
+    expect(['revoked', 'locked', 'quit', 'removed', 'archived'].map(why)).toEqual(Array(5).fill('allowed, then stopped'));
+    expect(['not-sent', 'certificate', 'timed-out', 'connection'].map(why)).toEqual(['allowed, not sent', 'allowed, not sent', 'allowed, no full answer', 'allowed, connection failed']);
+    expect(meta(formatVaultFetch({ outcome: 'denied', name: NAME }))).toEqual({ text: 'denied', tone: 'bad' });
   });
 
   it('a mistake in the call shows its own text', () => {

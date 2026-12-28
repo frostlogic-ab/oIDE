@@ -29,6 +29,14 @@ const between = (text: string, [before, after]: [string, string]): string | unde
 
 const nameIn = (text: string): string | undefined => between(text, DENIED) ?? between(text, NO_ANSWER) ?? between(text, GONE) ?? /^You can use (.+?) (?:for|at) /.exec(text)?.[1];
 
+/** How a web request ends without an answer, in the words of `vault_fetch`. */
+const FETCH_FAILED: ReadonlyArray<[words: string, text: string]> = [
+  ['stopped the request.', 'allowed, then stopped'],
+  ['Not sent: ', 'allowed, not sent'],
+  ['No full answer came within ', 'allowed, no full answer'],
+  ['The connection failed or broke off.', 'allowed, connection failed'],
+];
+
 /** What the call came to. Undefined while it has no result, and for one this does not know (a mistake in the call). */
 export function vaultCallMeta({ result }: Pick<ToolCall, 'result'>): ToolMeta | undefined {
   const text = result?.content.trim();
@@ -38,12 +46,17 @@ export function vaultCallMeta({ result }: Pick<ToolCall, 'result'>): ToolMeta | 
   if (between(text, NO_ANSWER) !== undefined) return { text: 'no answer yet', tone: 'blocked' };
   if (text === VAULT_WORDS.locked) return { text: 'the vault is locked', tone: 'blocked' };
   if (between(text, GONE) !== undefined) return { text: 'removed from the vault', tone: 'bad' };
+  // `vault_fetch`: the status on the first line, then what the service said.
+  const status = /^Answered (\d{3})(?:\n|$)/.exec(text)?.[1];
+  if (status !== undefined) return { text: `allowed, answer ${status}`, tone: status < '400' ? 'ok' : 'bad' };
   // `vault_run`: the command on the first line, how it ended on the second, then its output, which could say anything.
   const how = text.split('\n', 2)[1] ?? '';
   const code = /^It ended with exit code (-?\d+)\.$/.exec(how)?.[1];
   if (code !== undefined) return { text: `allowed, exit ${code}`, tone: code === '0' ? 'ok' : 'bad' };
   if (how.startsWith('oIDE stopped it: ')) return { text: 'allowed, then stopped', tone: 'bad' };
   if (how === 'It was ended by a signal.') return { text: 'allowed, ended by a signal', tone: 'bad' };
+  const failed = result!.isError && FETCH_FAILED.find(([words]) => text.includes(words));
+  if (failed) return { text: failed[1], tone: 'bad' };
   if (result!.isError || !text.startsWith('You can use ')) return undefined;
   const { once, session, always } = VAULT_WORDS.howLong;
   // The last of them: a command in the text before it may hold the same words.

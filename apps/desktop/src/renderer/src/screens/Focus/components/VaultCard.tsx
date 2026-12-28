@@ -9,7 +9,7 @@ import { openVaultDialog, useVault } from '../../../stores/vault';
 import { dropVaultRequest, reloadVaultRequests, requestOf, useVaultRequests } from '../../../stores/vaultRequests';
 import { NEEDS_HTTPS, NEEDS_HTTPS_WHY } from '../../Vault/parts';
 import { useCutOff } from '../../Wall/line/AnswerStrip';
-import { lateText, placesOf, secretInText, startedByText, askedUse, whatOideDoes, type VaultDecision } from '../model/vaultRequest';
+import { askedUse, hostKeysText, lateText, placesOf, secretInText, startedByText, whatOideDoes, type VaultDecision } from '../model/vaultRequest';
 import { ASK_ACTIONS, ASK_FRAME, ASK_TEXT, ASK_TITLE } from './askFrame';
 import { useSidePanelsContext } from './SidePanels';
 import { AlwaysAllowDialog, ConfirmTabDialog } from './VaultRequestDialogs';
@@ -35,7 +35,8 @@ export function VaultCard({ agent, onAnswered }: Props) {
   if (found) {
     const { request, more } = found;
     // A new request, or one that means something else now, starts afresh: what was about to be clicked was the old one.
-    return <RequestCard key={`${request.id} ${request.outside}`} agent={agent} request={request} more={more} places={placesOf(request.use, data?.entries.find((e) => e.id === request.entry.id))} onAnswered={onAnswered} />;
+    const meaning = [request.id, request.outside, ...(request.hostKeys ?? []).map((k) => k.fingerprint)].join(' ');
+    return <RequestCard key={meaning} agent={agent} request={request} more={more} places={placesOf(request.use, data?.entries.find((e) => e.id === request.entry.id))} onAnswered={onAnswered} />;
   }
   if (!error) return null;
   return (
@@ -103,7 +104,7 @@ function RequestCard({ agent, request, more, places, onAnswered }: Props & { req
   const allowKey = useShortcutLabel('permission.allow');
   const denyKey = useShortcutLabel('permission.deny');
   const panels = useSidePanelsContext();
-  const { entry, use, outside, reason } = request;
+  const { entry, use, outside, reason, hostKeys } = request;
   const { label, text, secretIn } = askedUse(use);
   const late = lateText(agent, request);
 
@@ -178,6 +179,19 @@ function RequestCard({ agent, request, more, places, onAnswered }: Props & { req
             <dd>{secretInText(secretIn)}</dd>
           </>
         )}
+        {hostKeys?.length ? (
+          <>
+            <dt>{hostKeys.length === 1 ? 'Server key' : 'Server keys'}</dt>
+            <dd>
+              {hostKeys.map((k) => (
+                <div key={k.fingerprint}>
+                  <span className="font-mono text-[12px]">{k.fingerprint}</span> <span className="text-ink-3">{k.type}</span>
+                </div>
+              ))}
+              <span className="text-ink-3">{hostKeysText(hostKeys)}</span>
+            </dd>
+          </>
+        ) : null}
       </dl>
       <div className="mt-0.5 flex flex-col gap-1 rounded-md border border-warn-line bg-card px-2.5 py-2">
         <span className="text-[11px] text-ink-3">Reason, in the agent’s own words</span>
@@ -193,7 +207,7 @@ function RequestCard({ agent, request, more, places, onAnswered }: Props & { req
       {late && <p className={ASK_TEXT}>{late}</p>}
       {more > 0 && <p className={ASK_TEXT}>{more === 1 ? 'One more request of this agent comes after this one.' : `${more} more requests of this agent come after this one.`}</p>}
       {/* On a phone Deny sits beside Allow once, and the two that last longer under them. */}
-      <div className={`${ASK_ACTIONS} [&>[aria-disabled]]:opacity-60`}>
+      <div className={`${ASK_ACTIONS} phone:grid phone:grid-cols-2 [&>[aria-disabled]]:opacity-60`}>
         <Button variant="warn" size={32} kbd={allowKey || undefined} aria-disabled={off} onClick={() => void answer('once')}>
           Allow once
         </Button>

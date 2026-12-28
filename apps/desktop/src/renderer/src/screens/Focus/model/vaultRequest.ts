@@ -1,5 +1,5 @@
 /** The words on a Vault request (wiki screen-focus.md › The Vault request). Pure. */
-import type { AgentSummary, VaultEntryKind, VaultEntrySummary, VaultRequest, VaultSecretIn } from '@oide/protocol';
+import type { AgentSummary, VaultEntryKind, VaultEntrySummary, VaultHostKey, VaultRequest, VaultSecretIn } from '@oide/protocol';
 
 export type VaultDecision = 'once' | 'session' | 'always' | 'denied';
 
@@ -18,9 +18,16 @@ export function startedByText({ startedBy, work }: Pick<VaultRequest, 'startedBy
 }
 
 /** What the agent wants to do with the entry, whole. */
-export function askedUse(use: VaultRequest['use']): { label: 'Command' | 'Host'; text: string; secretIn?: VaultSecretIn | undefined } {
-  return 'command' in use ? { label: 'Command', text: use.command, secretIn: use.secretIn } : { label: 'Host', text: use.host };
+export function askedUse(use: VaultRequest['use']): { label: 'Command' | 'Request' | 'Host'; text: string; secretIn?: VaultSecretIn | undefined } {
+  if ('command' in use) return { label: 'Command', text: use.command, secretIn: use.secretIn };
+  return 'url' in use ? { label: 'Request', text: `${use.method} ${use.url}` } : { label: 'Host', text: use.host };
 }
+
+/** Where the keys of an SSH server came from, and what a yes does with them. They have one source: `known_hosts`, or the server. */
+export const hostKeysText = (keys: readonly VaultHostKey[]): string =>
+  keys.every((k) => k.known)
+    ? 'From a known_hosts file on the computer oIDE runs on. oIDE signs only for a server with this key.'
+    : 'Not in a known_hosts file: this is what the server says. Compare it with the one you were given for it. oIDE signs only for a server with this key.';
 
 const SECRET: Record<VaultEntryKind, string> = { token: 'token', login: 'login', 'ssh-key': 'key', file: 'file’s text' };
 

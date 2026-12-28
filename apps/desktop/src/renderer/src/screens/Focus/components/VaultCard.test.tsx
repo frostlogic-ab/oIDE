@@ -147,15 +147,30 @@ describe('what it shows', () => {
   });
 
   it('a web request and an SSH host', async () => {
-    requests = [request({ use: { host: 'api.npmjs.org' }, startedBy: { kind: 'autopilot' } })];
+    requests = [request({ use: { host: 'api.npmjs.org', method: 'POST', url: 'https://api.npmjs.org/v1/packages?dry=1' }, startedBy: { kind: 'autopilot' } })];
     await open();
-    expect(card().textContent).toContain('Hostapi.npmjs.org');
+    expect(card().textContent).toContain('RequestPOST https://api.npmjs.org/v1/packages?dry=1');
     expect(card().textContent).toContain('started by Autopilot');
     expect(card().textContent).toContain('oIDE sends the request. The agent sees only the answer.');
     requests = [request({ id: 'v2', entry: { id: 'e-key', name: 'staging key', kind: 'ssh-key' }, use: { host: 'staging.example.com' } })];
     await emit('vault.accessChanged', { entry: 'e-key' });
     expect(card().textContent).toContain('Hoststaging.example.com');
     expect(card().textContent).toContain('oIDE signs the connection. The agent does not see the key.');
+    expect(card().textContent).not.toContain('Server key');
+  });
+
+  it('shows the key of the SSH server that a yes is for, and whether it was known; another key is another request', async () => {
+    const key = { host: 'staging.example.com', type: 'ssh-ed25519', key: 'AAAA', fingerprint: 'SHA256:first', known: false };
+    const ssh = request({ entry: { id: 'e-key', name: 'staging key', kind: 'ssh-key' }, use: { host: 'staging.example.com' }, hostKeys: [key] });
+    requests = [ssh];
+    await open();
+    expect(card().textContent).toContain('Server keySHA256:first ssh-ed25519Not in a known_hosts file: this is what the server says.');
+    await settle();
+    requests = [{ ...ssh, hostKeys: [{ ...key, fingerprint: 'SHA256:other', known: true }] }];
+    await emit('vault.accessChanged', { entry: 'e-key' });
+    expect(card().textContent).toContain('SHA256:other ssh-ed25519From a known_hosts file');
+    await click(button(/^Allow once/));
+    expect(sent()).toEqual([]);
   });
 
   it('a use outside the entry says so, and lasts for no longer than this once', async () => {
