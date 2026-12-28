@@ -24,7 +24,7 @@ export interface SearchCheckout {
  * Files › Search (Ctrl/Cmd+Shift+F): query with match case / whole word / regex, include and
  * exclude globs, scope (the current project's checkout or every project in scope), results grouped
  * by file with highlighted previews, and Replace / Replace all through a confirm with a preview. On a phone it is a part of
- * the screen that scrolls as a whole, hidden while not `shown`.
+ * the screen that scrolls as a whole, hidden while not `shown`, with the scope and the globs behind one Options button.
  */
 export function SearchPanel({
   checkouts,
@@ -114,6 +114,64 @@ export function SearchPanel({
     runNow();
   };
 
+  // On a phone one button folds the scope and the globs away: with the keyboard open the results need the room.
+  const limited = Boolean(s.include || s.exclude) || (phone && multi && s.scope === 'checkout');
+  const scopeRow = multi && (
+    <div className="flex items-center gap-2 pl-6 phone:pl-0">
+      <span className="text-[11.5px] text-ink-3 shrink-0">Search in</span>
+      <SegmentedControl<SearchScope>
+        label="Search in"
+        variant="inset"
+        value={s.scope}
+        onChange={(scope) => s.update({ scope })}
+        options={[
+          { value: 'checkout', label: <span className="block max-w-[92px] truncate">{current ? labelOf(current.root) : 'This project'}</span> },
+          { value: 'all', label: `All ${checkouts.length} projects` },
+        ]}
+      />
+    </div>
+  );
+  const optionsButton = (
+    <button
+      type="button"
+      aria-expanded={s.filtersOpen}
+      onClick={() => s.update({ filtersOpen: !s.filtersOpen })}
+      className="self-start shrink-0 flex items-center gap-1 h-6 touch:h-11 px-1 -ml-1 rounded-xs border-0 bg-transparent text-[11.5px] text-ink-3 cursor-pointer hover:text-ink"
+    >
+      <Icon name={s.filtersOpen ? 'chevron-down' : 'chevron-right'} size={12} />
+      {phone ? 'Options' : 'Files to include and exclude'}
+      {!s.filtersOpen && limited && <span className="text-accent">· on</span>}
+    </button>
+  );
+  const globs = s.filtersOpen && (
+    <>
+      <GlobField label="Files to include" placeholder="e.g. src/**, *.ts" value={s.include} onChange={(include) => s.update({ include })} onKeyDown={onFieldKey} />
+      <GlobField label="Files to exclude" placeholder="e.g. dist, **/*.test.ts" value={s.exclude} onChange={(exclude) => s.update({ exclude })} onKeyDown={onFieldKey} />
+    </>
+  );
+  const status = (
+    <div aria-live="polite" className="pl-6 phone:pl-0 phone:flex-1 phone:min-w-0 min-h-4 flex items-center gap-2 text-[11.5px] text-ink-3">
+      {regexError ? (
+        <span className="text-bad">Invalid regular expression: {regexError}</span>
+      ) : s.status === 'searching' ? (
+        <>
+          <Spinner size={12} label="Searching" />
+          <span>Searching… {total > 0 && resultSummary(total, s.files.length)}</span>
+          <button type="button" onClick={() => s.cancel()} className="ml-auto touch:min-h-11 touch:px-3 border-0 bg-transparent p-0 text-[11.5px] text-link underline underline-offset-2 cursor-pointer">
+            Cancel
+          </button>
+        </>
+      ) : s.status === 'error' ? (
+        <span className="text-bad">{s.error}</span>
+      ) : s.status === 'done' ? (
+        <span>
+          {total === 0 ? 'No results.' : resultSummary(total, s.files.length)}
+          {s.truncated && ` Showing the first ${MAX_RESULTS.toLocaleString('en-US')}; narrow the search to see more.`}
+        </span>
+      ) : null}
+    </div>
+  );
+
   return (
     <ResizableAside part={{ shown }} panel={PANELS.filesSearch} aria-label="Search" className="flex flex-col bg-panel border-r border-line box-border min-h-0 phone:overflow-y-auto">
       <div className="flex items-center gap-1 h-10 touch:h-11 px-3 phone:pr-1 shrink-0 phone:sticky phone:top-0 phone:z-10 phone:bg-panel">
@@ -184,61 +242,25 @@ export function SearchPanel({
           </div>
         </div>
 
-        {multi && (
-          <div className="flex items-center gap-2 pl-6 phone:pl-0">
-            <span className="text-[11.5px] text-ink-3 shrink-0">Search in</span>
-            <SegmentedControl<SearchScope>
-              label="Search in"
-              variant="inset"
-              value={s.scope}
-              onChange={(scope) => s.update({ scope })}
-              options={[
-                { value: 'checkout', label: <span className="block max-w-[92px] truncate">{current ? labelOf(current.root) : 'This project'}</span> },
-                { value: 'all', label: `All ${checkouts.length} projects` },
-              ]}
-            />
-          </div>
+        {phone ? (
+          <>
+            <div className="flex items-center gap-2">
+              {optionsButton}
+              {status}
+            </div>
+            {s.filtersOpen && scopeRow}
+            {globs}
+          </>
+        ) : (
+          <>
+            {scopeRow}
+            <div className="pl-6 flex flex-col gap-1.5">
+              {optionsButton}
+              {globs}
+            </div>
+            {status}
+          </>
         )}
-
-        <div className="pl-6 phone:pl-0 flex flex-col gap-1.5">
-          <button
-            type="button"
-            aria-expanded={s.filtersOpen}
-            onClick={() => s.update({ filtersOpen: !s.filtersOpen })}
-            className="self-start flex items-center gap-1 h-6 touch:h-11 px-1 -ml-1 rounded-xs border-0 bg-transparent text-[11.5px] text-ink-3 cursor-pointer hover:text-ink"
-          >
-            <Icon name={s.filtersOpen ? 'chevron-down' : 'chevron-right'} size={12} />
-            Files to include and exclude
-            {!s.filtersOpen && (s.include || s.exclude) && <span className="text-accent">· on</span>}
-          </button>
-          {s.filtersOpen && (
-            <>
-              <GlobField label="Files to include" placeholder="e.g. src/**, *.ts" value={s.include} onChange={(include) => s.update({ include })} onKeyDown={onFieldKey} />
-              <GlobField label="Files to exclude" placeholder="e.g. dist, **/*.test.ts" value={s.exclude} onChange={(exclude) => s.update({ exclude })} onKeyDown={onFieldKey} />
-            </>
-          )}
-        </div>
-
-        <div aria-live="polite" className="pl-6 phone:pl-0 min-h-4 flex items-center gap-2 text-[11.5px] text-ink-3">
-          {regexError ? (
-            <span className="text-bad">Invalid regular expression: {regexError}</span>
-          ) : s.status === 'searching' ? (
-            <>
-              <Spinner size={12} label="Searching" />
-              <span>Searching… {total > 0 && resultSummary(total, s.files.length)}</span>
-              <button type="button" onClick={() => s.cancel()} className="ml-auto touch:min-h-11 touch:px-3 border-0 bg-transparent p-0 text-[11.5px] text-link underline underline-offset-2 cursor-pointer">
-                Cancel
-              </button>
-            </>
-          ) : s.status === 'error' ? (
-            <span className="text-bad">{s.error}</span>
-          ) : s.status === 'done' ? (
-            <span>
-              {total === 0 ? 'No results.' : resultSummary(total, s.files.length)}
-              {s.truncated && ` Showing the first ${MAX_RESULTS.toLocaleString('en-US')}; narrow the search to see more.`}
-            </span>
-          ) : null}
-        </div>
       </div>
 
       <ul aria-label="Search results" className="flex-1 min-h-0 overflow-auto phone:flex-none phone:overflow-visible list-none m-0 px-2 py-2">

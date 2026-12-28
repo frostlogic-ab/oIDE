@@ -70,14 +70,20 @@ The rules are in [phone](phone.md). One part shows at a time, all of them mounte
 The tree by touch, and in a phone's window:
 
 - Rows and project headers are 44px (`FINGER_H`). The toolbar has Search, Run, Reveal and one "…" with the expand and collapse
-  actions. Every project has its folder menu, also when it is the only one in scope; on a phone **New file** and **New folder**
-  stand beside it and make the entry at the top of the project.
+  actions. Every project has its folder menu, also when it is the only one in scope, with **New file** and **New folder**, which
+  make the entry at the top of the project.
+- On a phone a project's name has the row to itself and that menu, and wraps to two lines (40 letters show whole at 360px). The
+  branch menu is a second 44px row under it, as wide as the screen, in an open project only (`headerOf` in `TreePanel.tsx`).
 - The chosen row (tapped last, and the open file's) has **"…"** with the whole right-click menu. A long press opens it on any row.
 - The name field has **Save** and **Cancel** by touch, and leaving the field does neither: closing the on-screen keyboard leaves it
   too. It stays in the DOM when it is scrolled out of view, so what was typed is not lost. The legend gives it its room.
 
 Tabs: × is always there by touch, and "…" has the active tab's menu (Keep open, Close, Close all to the right, Close all). The
-active tab is scrolled into view inside the tab strip. Search: the whole panel scrolls, under its title and Close; a result starts
+active tab is scrolled into view inside the tab strip.
+
+Search: the whole panel scrolls, under its title and Close. One **Options** button folds "Search in" and the include and exclude
+globs away (closed at first, "· on" when they limit the search), with the status line beside it: with the keyboard open
+(390 × 420) two results are in view, also with Replace open. A result starts
 just before its match, and the replace buttons always show by touch while Replace is open. The replace dialog wraps its lines and
 cuts the unchanged text to 24 characters beside each change (`aroundChanges` in `searchModel.ts`).
 
@@ -189,7 +195,8 @@ Like the VS Code explorer's git decorations, each shown checkout marks what it c
 - New file / New folder: an inline name field at the top of the target folder (the folder itself,
   or a file's folder; it expands). Type the name with its extension (`/` makes missing folders:
   `utils/helpers.ts`). Enter creates (`files.create`), Esc cancels, leaving the field commits a
-  valid name (not [by touch](#on-a-phone)). A new file opens in the editor. Problems show under the field as you type
+  valid name (not [by touch](#on-a-phone)). A new file opens in the editor. Problems show under the field as you type, a missing
+  name (nothing, or nothing after the last `/`) only once Enter was pressed on it, which keeps the field open
   (`validateName`: empty, leading/trailing spaces, `..`, `.git`, Windows-reserved names and
   characters, a name already in the folder, case-insensitive); a refusal from main keeps the field open.
 - Rename (F2): the same field on the row, the stem selected ("index" of "index.ts"); a compacted
@@ -646,7 +653,7 @@ semver precedence, bump size, prerelease channels, the goal), `main/services/npm
 registry and scopes, concurrency), `Files.test.tsx` (a hint click opens Spawn with the goal),
 `test/integration/deps.test.ts` (IPC validation, path guard, package.json only, off switch).
 
-On a phone: `e2e/phone-files.spec.ts` (tapping only, two projects), `e2e/phone-files-editor.spec.ts` (an open file: edit, undo and
+On a phone: `e2e/phone-files.spec.ts` (tapping only, three projects), `e2e/phone-files-editor.spec.ts` (an open file: edit, undo and
 save, Find, the selection toolbar, a diff with Split saved, Markdown, an image, the terminal panel), `Files.test.tsx` › Files on a
 phone and the selection toolbar, `ImageViewer.test.tsx` › Files images by touch, `Lsp.test.tsx`, `TreeActions.test.tsx` ›
 Naming by touch, `searchModel.test.ts` (`aroundChanges`).
