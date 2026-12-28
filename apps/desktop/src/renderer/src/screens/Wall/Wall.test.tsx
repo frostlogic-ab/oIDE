@@ -132,6 +132,14 @@ describe('a request for the Vault', () => {
     const ended = await show('unlocked', { status: 'turn-ended', vaultWait: { since: 1, locked: false, requestId: 'v1', noAnswer: true } });
     expect(ended.getByRole('note', { name: 'Vault request' }).textContent).toContain('npm publish token');
   });
+
+  it('of an agent whose model key is in the locked vault: why it does not start, and Unlock on the tile', async () => {
+    const t = await show('locked', { status: 'queued', vaultWait: { since: Date.now() - 60_000, locked: true, modelKey: true } });
+    expect(t.getByRole('note', { name: 'Waits for the vault' }).textContent).toContain('The key of its model is in the vault.');
+    fireEvent.click(t.getByRole('button', { name: 'Unlock the vault for Publish' }));
+    expect(useVault.getState().dialog).toBe('unlock');
+    useVault.setState({ dialog: null });
+  });
 });
 
 describe('Wall tiles', () => {

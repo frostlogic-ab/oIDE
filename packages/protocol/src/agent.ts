@@ -1731,8 +1731,11 @@ export function waitsOnVault({ vaultWait, status, budget }: Pick<AgentSummary, '
 /** Statuses in which an agent does nothing until someone comes. */
 const AT_REST: ReadonlySet<AgentStatus> = new Set<AgentStatus>(['has-question', 'turn-ended', 'ready-for-review', 'done', 'stopped']);
 
-/** Its turn is over, and the Vault still owes it an unlock or an answer: it needs the person (Needs you, the app icon badge). */
-export const restsOnVault = (a: Pick<AgentSummary, 'vaultWait' | 'status' | 'budget'>): boolean => waitsOnVault(a) && AT_REST.has(a.status);
+/**
+ * Its turn is over, and the Vault still owes it an unlock or an answer, or it cannot start before an unlock: it needs the
+ * person (Needs you, the app icon badge).
+ */
+export const restsOnVault = (a: Pick<AgentSummary, 'vaultWait' | 'status' | 'budget'>): boolean => waitsOnVault(a) && (AT_REST.has(a.status) || a.vaultWait?.modelKey === true);
 
 export const AgentSummary = z.object({
   id: Id,

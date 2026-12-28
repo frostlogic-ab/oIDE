@@ -50,7 +50,11 @@ export class VaultSystem {
         const lastUse = systemUses.get(id)?.at;
         return source ? [{ id, kind: source.kind, name: source.nameOf(id) ?? name, at, ...(lastUse === undefined ? {} : { lastUse }) }] : [];
       }),
-      damaged: damaged.filter((id) => this.sourceOf(id)),
+      damaged: damaged.flatMap((id) => {
+        const source = this.sourceOf(id);
+        const name = source?.nameOf(id);
+        return source ? [{ id, ...(name === undefined ? {} : { name }) }] : [];
+      }),
       movable: this.o.sources.flatMap((s) => {
         const names = s.toMove().map((i) => i.name);
         return names.length ? [{ kind: s.kind, names }] : [];

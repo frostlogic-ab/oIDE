@@ -204,6 +204,13 @@ describe('what it shows', () => {
     height.mockRestore();
   });
 
+  it('an agent that cannot start because its model key is in the locked vault: says so, and offers Unlock', async () => {
+    await open({ status: 'queued', goal: 'Do it', vaultWait: { since: 1, locked: true, modelKey: true } }, LOCKED);
+    expect(card().textContent).toContain("The key of this agent's model is in it. The agent starts once you unlock it.");
+    expect(buttons()).toEqual(['Unlock']);
+    expect(screen.getByRole('region', { name: 'Waiting for the vault' })).toBeTruthy();
+  });
+
   it('a locked vault offers Unlock, and asks main for no names', async () => {
     await open({ vaultWait: { since: 1, locked: true } }, LOCKED);
     expect(card().textContent).toContain('The vault is locked');

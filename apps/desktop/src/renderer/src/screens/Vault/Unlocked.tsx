@@ -16,6 +16,7 @@ import { KINDS, StateText, VaultPage } from './parts';
 import { sinceTime, usedText } from './time';
 import { EntryLog, WholeLog } from './VaultLog';
 import { accessText, useEntries, type VaultEntries } from './useEntries';
+import { UsedByOide } from './UsedByOide';
 import { useShown } from './useShown';
 import { WaitingForYou } from './Waiting';
 
@@ -181,6 +182,7 @@ export function Unlocked({ since, stateRef }: { since: number; stateRef: Ref<HTM
               }
             />
           </section>
+          <UsedByOide data={data} />
           <section className="mt-[22px]">
             <SectionLabel as="h2">Recovery</SectionLabel>
             <div className="flex items-center gap-4 py-3.5 phone:flex-wrap">

@@ -3,7 +3,9 @@ import type { CustomModel } from '@oide/protocol';
 import { SegmentedControl, cn } from '@oide/ui';
 import { ipcErrorMessage, oide } from '../../lib/bridge';
 import { toast } from '../../stores/ui';
-import { inp, inpSm, inpInvalid } from './ui';
+import { asPerson, openVaultDialog, useVault } from '../../stores/vault';
+import type { ModelKeyPlaces } from './modelKeys';
+import { inp, inpSm, inpInvalid, outlineBtn } from './ui';
 
 type Provider = CustomModel['provider'];
 
@@ -28,7 +30,7 @@ const regionKey = (p: Provider) => (p === 'bedrock' ? 'AWS_REGION' : 'CLOUD_ML_R
  * `settings.saveCustomModel` the state is cleared and the form closes, so the key is never shown
  * again (the card says "Key stored").
  */
-export function CustomModelForm({ editing, onClose }: { editing?: CustomModel; onClose: () => void }) {
+export function CustomModelForm({ editing, keyPlaces: { inVault, place }, onClose }: { editing?: CustomModel; keyPlaces: ModelKeyPlaces; onClose: () => void }) {
   const [provider, setProvider] = useState<Provider>(editing?.provider ?? 'local');
   const [name, setName] = useState(editing?.name ?? '');
   const [modelId, setModelId] = useState(editing?.model ?? '');
@@ -37,6 +39,8 @@ export function CustomModelForm({ editing, onClose }: { editing?: CustomModel; o
   const [apiKey, setApiKey] = useState('');
   const [tried, setTried] = useState(false);
   const [saving, setSaving] = useState(false);
+  const toVault = place === 'vault' || (editing !== undefined && inVault.has(editing.id));
+  const locked = useVault((s) => toVault && s.status?.state === 'locked');
   const first = useRef<HTMLInputElement>(null);
 
   useEffect(() => first.current?.focus(), []);
@@ -70,8 +74,8 @@ export function CustomModelForm({ editing, onClose }: { editing?: CustomModel; o
     const key = apiKey;
     setApiKey(''); // never keep the secret in React state past this point
     try {
-      await oide.invoke('settings.saveCustomModel', key ? { model, apiKey: key } : { model });
-      toast(key ? `${model.name} saved. Key stored in your keychain.` : `${model.name} saved.`, 'success');
+      await asPerson(() => oide.invoke('settings.saveCustomModel', key ? { model, apiKey: key } : { model }));
+      toast(key ? `${model.name} saved. Key stored in ${toVault ? 'the vault' : 'your keychain'}.` : `${model.name} saved.`, 'success');
       onClose();
     } catch (err) {
       toast(`Could not save ${model.name}: ${ipcErrorMessage(err)}`, 'error');
@@ -178,13 +182,23 @@ export function CustomModelForm({ editing, onClose }: { editing?: CustomModel; o
             autoComplete="off"
             className={inp}
             value={apiKey}
-            placeholder={editing?.hasKey ? 'Key stored · leave empty to keep it' : 'Stored in your OS keychain'}
+            disabled={locked}
+            placeholder={editing?.hasKey ? (locked ? 'Key stored in the vault' : 'Key stored · leave empty to keep it') : toVault ? 'Stored in the vault' : 'Stored in your OS keychain'}
             aria-describedby="cm-key-hint"
             onChange={(e) => setApiKey(e.target.value)}
           />
           <span id="cm-key-hint" className="text-[11.5px] text-ink-3">
-            Saved to your OS keychain and never shown again.
+            {locked
+              ? `Model keys are kept in the vault, which is locked. Unlock it to ${editing?.hasKey ? 'replace this key' : 'save a key'}.`
+              : toVault
+                ? 'Saved to the vault and never shown again. After a restart of oIDE, agents on this model wait until you unlock the vault.'
+                : 'Saved to your OS keychain and never shown again.'}
           </span>
+          {locked && (
+            <button type="button" className={cn(outlineBtn, 'self-start rounded-md')} onClick={() => openVaultDialog('unlock')}>
+              Unlock the vault
+            </button>
+          )}
         </div>
       </div>
       <div className="flex justify-end gap-2 phone:*:flex-1">

@@ -7,7 +7,7 @@ import { useKeymapScope, useShortcutLabel } from '../../../lib/useKeymap';
 import { VisibleText } from '../../../lib/visibleText';
 import { toast } from '../../../stores/ui';
 import { openVaultDialog, useVault } from '../../../stores/vault';
-import { dropVaultRequest, reloadVaultRequests, requestOf, useVaultRequests } from '../../../stores/vaultRequests';
+import { dropVaultRequest, reloadVaultRequests, requestOf, useVaultRequests, waitsForModelKey } from '../../../stores/vaultRequests';
 import { NEEDS_HTTPS, NEEDS_HTTPS_WHY } from '../../Vault/parts';
 import { useCutOff } from '../../Wall/line/AnswerStrip';
 import { askedUse, hostKeysText, lateText, placesOf, secretInText, startedByText, whatOideDoes, type VaultDecision } from '../model/vaultRequest';
@@ -64,9 +64,10 @@ function Note({ title, text, children }: { title: string; text: string; children
 
 function Locked({ agent }: { agent: AgentSummary }) {
   const { noAnswer, requestId } = agent.vaultWait ?? {};
+  const startsThen = waitsForModelKey(agent);
   const then = requestId ? 'Unlock it to see the request and answer it.' : noAnswer ? 'Once you unlock it, oIDE tells the agent to ask again.' : 'Once you unlock it, you see what for, and answer.';
   return (
-    <Note title="The vault is locked" text={`This agent wants to use something from it. ${then}`}>
+    <Note title="The vault is locked" text={startsThen ? "The key of this agent's model is in it. The agent starts once you unlock it." : `This agent wants to use something from it. ${then}`}>
       <Button size={32} variant="warn" onClick={() => openVaultDialog('unlock')}>
         Unlock
       </Button>

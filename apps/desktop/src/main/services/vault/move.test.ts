@@ -194,9 +194,9 @@ describe('the list for the person', () => {
     t.d.db.prepare("UPDATE vault_system SET data = x'00' WHERE id = 'model:b'").run();
     t.d.db.prepare("DELETE FROM vault_system WHERE id = 'model:c'").run();
     const list = system.list();
-    expect(list).toEqual({ entries: [{ id: 'model:a', kind: 'model-keys', name: 'Model a', at: expect.any(Number), lastUse: expect.any(Number) }], damaged: ['model:c', 'model:b'], movable: [] });
+    expect(list).toEqual({ entries: [{ id: 'model:a', kind: 'model-keys', name: 'Model a', at: expect.any(Number), lastUse: expect.any(Number) }], damaged: [{ id: 'model:c', name: 'Model c' }, { id: 'model:b', name: 'Model b' }], movable: [] });
     expect(JSON.stringify(list)).not.toContain(KEYS.a);
-    for (const id of list.damaged) system.remove(id);
+    for (const { id } of list.damaged) system.remove(id);
     expect(system.list().damaged).toEqual([]);
     expect(() => system.remove('model:b')).toThrow('no such entry');
     expect(() => system.remove('moved:model-keys')).toThrow('no such entry');

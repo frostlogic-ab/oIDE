@@ -52,6 +52,7 @@ async function invoke(command: string, input: unknown): Promise<unknown> {
   // The entries of the unlocked screen: Entries.test.tsx.
   if (command === 'vault.listEntries' || command === 'vault.listAccess') return { entries: [], access: [], damaged: [] };
   if (command === 'vault.listUses') return [];
+  if (command === 'vault.listSystem') return { entries: [], damaged: [], movable: [] };
   if (command === 'vault.listRequests') return requests;
   if (command === 'vault.listReasons') return reasons;
   sent.push([command, input]);

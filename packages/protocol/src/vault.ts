@@ -507,8 +507,8 @@ export type VaultSystemEntry = z.infer<typeof VaultSystemEntry>;
 /** A kind that can be moved into the Vault: the names of what oIDE still keeps outside it, the person's own words. */
 export const VaultMovable = z.strictObject({ kind: VaultSystemKind, names: z.array(z.string()).min(1) });
 export type VaultMovable = z.infer<typeof VaultMovable>;
-/** `damaged`: the ids of system entries that cannot be read, which can only be removed or saved anew. */
-export const VaultSystemList = z.strictObject({ entries: z.array(VaultSystemEntry), damaged: z.array(VaultSystemId), movable: z.array(VaultMovable) });
+/** `damaged`: system entries that cannot be read, which can only be removed or saved anew. No `name`: what it was for is gone. */
+export const VaultSystemList = z.strictObject({ entries: z.array(VaultSystemEntry), damaged: z.array(z.strictObject({ id: VaultSystemId, name: z.string().optional() })), movable: z.array(VaultMovable) });
 export type VaultSystemList = z.infer<typeof VaultSystemList>;
 export const VaultMoveInput = z.strictObject({ kind: VaultSystemKind });
 export type VaultMoveInput = z.infer<typeof VaultMoveInput>;

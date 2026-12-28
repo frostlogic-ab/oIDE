@@ -180,6 +180,9 @@ export function createWebBridge(marker: WebMarker, opts: { fetch?: typeof fetch;
   /** That the Vault's passphrase was given in this tab. Only here, in memory: a reload or another tab asks again. */
   let vaultProof: string | undefined;
 
+  /** Saving a model's key may put it in the Vault, which only the person does. */
+  const takesProof = (command: string): boolean => command.startsWith('vault.') || command === 'settings.saveCustomModel';
+
   const call = async (command: string, input: unknown, signal?: AbortSignal): Promise<unknown> => {
     let res: Response;
     try {
@@ -189,7 +192,7 @@ export function createWebBridge(marker: WebMarker, opts: { fetch?: typeof fetch;
           'content-type': 'application/json',
           'x-oide-token': marker.token,
           'x-oide-tab': tabId,
-          ...(vaultProof && command.startsWith('vault.') ? { 'x-oide-vault-proof': vaultProof } : {}),
+          ...(vaultProof && takesProof(command) ? { 'x-oide-vault-proof': vaultProof } : {}),
         },
         body: JSON.stringify({ command, input }),
         credentials: 'same-origin',
