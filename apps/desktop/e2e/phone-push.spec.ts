@@ -243,8 +243,17 @@ test('a tap on an alert about the Vault opens the request in Focus, or the unloc
   await phoneShot(page, AREA, 'tap-request');
 
   await saidBy(invoke, agent);
-  await ctx.restart();
-  page = await opened('vault-unlock');
+  // At night the server restarts under the open page, which still thinks that the Vault is open. The worker gives it the tap.
+  await expect(vault(await opened('vault-unlock'))).toBeVisible();
+  await ctx.restart({ keepTab: true });
+  page = ctx.page;
+  await page.evaluate(() => navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: { type: 'oide-open', open: 'vault-unlock' } })));
+  const reload = page.getByRole('dialog', { name: 'Reload to open this' });
+  await expect(reload).toBeVisible();
+  await expectInReach(reload);
+  await phoneShot(page, AREA, 'tap-old-page');
+  await expectFingerSize(reload.getByRole('button', { name: 'Reload' }));
+  await reload.getByRole('button', { name: 'Reload' }).tap();
   const unlock = page.getByRole('dialog', { name: 'Unlock the vault', exact: true });
   await expect(unlock).toContainText('1 agent waits for the vault.');
   await expectInReach(unlock);

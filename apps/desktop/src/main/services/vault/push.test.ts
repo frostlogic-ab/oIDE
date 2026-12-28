@@ -57,8 +57,10 @@ afterEach(async () => {
 /** One run of oIDE. */
 function run() {
   const warn = vi.fn();
+  const over = new Set<string>();
   const alerts = new VaultPush({
     push: sender,
+    isOpen: (id) => !over.has(id),
     log: { warn },
     after: (ms, fn) => {
       expect(ms).toBe(REQUESTS_TOGETHER_MS);
@@ -75,7 +77,9 @@ function run() {
       return m.clear ? `clear ${m.clear}` : `${m.title}: ${m.body}`;
     });
   };
-  return { alerts, got };
+  /** The person answers it, as `VaultAccess` tells it. */
+  const answer = (id: string) => (over.add(id), alerts.closed(id));
+  return { alerts, got, answer, over };
 }
 const minute = () => timers.splice(0).forEach((fn) => fn());
 
@@ -155,20 +159,50 @@ describe('an agent asks for access', () => {
   });
 
   it('answered elsewhere: within the minute there is no alert, later it goes with the last answer', async () => {
-    const { alerts, got } = await unlocked();
+    const { alerts, got, answer } = await unlocked();
     alerts.waits([asks('a')]);
+    answer('r-a');
     alerts.waits([]);
     minute();
     expect(await got()).toEqual([]);
 
     alerts.waits([asks('b'), asks('c')]);
     minute();
+    answer('r-b');
     alerts.waits([asks('c')]);
     expect(await got()).toHaveLength(1);
-    // Answered, though oIDE cannot tell the agent yet.
+    answer('r-c');
+    // oIDE cannot tell the agent yet.
     alerts.waits([agent('c', { since: 1, locked: false, requestId: 'r-c', noAnswer: true, notWoken: 'budget' })]);
     alerts.waits([]);
     expect((await got()).slice(1)).toEqual(['clear vault-request']);
+  });
+
+  it('two requests of one agent, whose summary names one at a time: each is told once, and the alert goes with the last answer', async () => {
+    const { alerts, got, answer } = await unlocked();
+    const names = (requestId: string, more: Partial<VaultWait> = {}) => alerts.waits([agent('a', { since: 1, locked: false, requestId, ...more })]);
+    names('r1');
+    minute();
+    // Its call ended without an answer, and the next one waits.
+    names('r1', { noAnswer: true });
+    names('r2');
+    minute();
+    expect(await got()).toEqual([ONE_ASKS, ONE_ASKS]);
+    answer('r2');
+    names('r1', { noAnswer: true });
+    minute();
+    expect(await got()).toEqual([ONE_ASKS, ONE_ASKS]);
+    answer('r1');
+    expect(await got()).toEqual([ONE_ASKS, ONE_ASKS, 'clear vault-request']);
+  });
+
+  it('a request that is over without a word goes with the next news', async () => {
+    const { alerts, got, over } = await unlocked();
+    alerts.waits([asks('a')]);
+    minute();
+    over.add('r-a');
+    alerts.waits([]);
+    expect(await got()).toEqual([ONE_ASKS, 'clear vault-request']);
   });
 
   it('locked within the minute: only the locked Vault is told', async () => {
@@ -181,12 +215,17 @@ describe('an agent asks for access', () => {
   });
 
   it('answered after a restart: the alert of the last run goes too', async () => {
-    const { alerts, got } = run();
-    alerts.start(true, [agent('a', { since: 1, locked: true, requestId: 'r-a', noAnswer: true })]);
+    const { alerts, got, answer, over } = run();
+    // It is read from the Vault at the unlock.
+    over.add('r-a');
+    const locked = [agent('a', { since: 1, locked: true, requestId: 'r-a', noAnswer: true })];
+    alerts.start(true, locked);
+    alerts.waits(locked);
+    over.delete('r-a');
     alerts.changed(false);
     alerts.waits([asks('a')]);
     minute();
-    alerts.waits([]);
+    answer('r-a');
     expect((await got()).slice(1)).toEqual(['clear vault-locked', 'clear vault-request']);
   });
 });
@@ -194,13 +233,13 @@ describe('an agent asks for access', () => {
 describe('nothing is sent', () => {
   /** Everything there is to tell, in one run. */
   async function everything() {
-    const { alerts, got } = run();
+    const { alerts, got, answer } = run();
     alerts.start(true, []);
     alerts.waits([waits('a')]);
     alerts.changed(false);
     alerts.waits([asks('a')]);
     minute();
-    alerts.waits([]);
+    answer('r-a');
     return got();
   }
 
@@ -247,13 +286,13 @@ it('no message holds an entry, an agent, a project, a reason or a command', asyn
       reason: 'MARKER-reason',
       command: 'MARKER-command',
     }) as AgentSummary;
-  const { alerts, got } = run();
+  const { alerts, got, answer } = run();
   alerts.start(true, []);
   alerts.waits([marked('MARKER-agent-1', { since: 1, locked: true })]);
   alerts.changed(false);
   alerts.waits([marked('MARKER-agent-1', { since: 1, locked: false, requestId: 'MARKER-entry-1' })]);
   minute();
-  alerts.waits([]);
+  answer('MARKER-entry-1');
   alerts.waits(['2', '3'].map((n) => marked(`MARKER-agent-${n}`, { since: 1, locked: false, requestId: `MARKER-entry-${n}` })));
   minute();
   expect(await got()).toEqual([RESTARTED, `${LOCKED}: 1 agent waits until you unlock it.`, 'clear vault-locked', ONE_ASKS, 'clear vault-request', expect.stringMatching(/^2 agents ask for access: /)]);

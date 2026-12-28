@@ -247,9 +247,11 @@ It has a `VaultWaitNotices` of its own, so Settings › Agents › Notifications
 - **What it says** is a fixed list (`PUSH_MESSAGES`) and a number of agents: never the entry, the agent, the project, the reason or the command. It passes through another company's service and shows on a locked
   phone. `PushSender` takes only a kind and a number, and the notification does not know which agent it is about: the window looks that up after the tap (`renderer/src/lib/web/push.ts`).
 - **A tap only opens.** Nothing can be allowed or unlocked from the notification. When the request was answered or the Vault unlocked meanwhile, it opens the Vault screen.
+- **A page that is open already** gets the tap, and may be old. So it always asks the server first, and waits when there is no network yet. After a restart the server no longer knows that page:
+  it then offers a reload (`components/PushReload.tsx`) that leads to what was tapped. It does not reload by itself, since text in it would be lost.
 - **The minute** (`REQUESTS_TOGETHER_MS`) also means that a request answered within it is never an alert. A lock within it drops the request: the locked Vault is told instead.
 - **Off**: Settings › Notifications › Vault alerts, for each device, on when the device is turned on. During Do not disturb nothing is sent, nor later. No Vault, no alerts.
-- **It goes away** when the Vault is unlocked, or the last request it was about is answered (`PushService.clear`, a message the service worker shows nothing for).
+- **It goes away** when the Vault is unlocked, or the last request it was about is answered (`VaultAccess.onClosed`, not the agent's summary, which names only one of its requests; `PushService.clear`, a message the service worker shows nothing for).
 
 What a phone does not allow:
 

@@ -1,4 +1,4 @@
-import { waitsOnVault, type AgentSummary, type PushKind, type PushOutcome, type PushTag } from '@oide/protocol';
+import type { AgentSummary, PushKind, PushOutcome, PushTag } from '@oide/protocol';
 import { VaultWaitNotices } from './wait-notices.js';
 
 /** Requests within this time of the first one are one alert. One that is answered meanwhile is in none. */
@@ -12,6 +12,8 @@ export interface PushSender {
 
 export interface VaultPushOptions {
   push: PushSender;
+  /** Nobody has answered this request yet (`VaultAccess.isOpen`). Right only while the Vault is open. */
+  isOpen: (request: string) => boolean;
   log: { warn: (message: string, ...details: unknown[]) => void };
   /** Runs `fn` after `ms`, unless what it returns is called first. */
   after?: (ms: number, fn: () => void) => () => void;
@@ -27,8 +29,12 @@ export class VaultPush {
   /** New requests that no alert has told yet, with the agent of each. */
   private readonly fresh = new Map<string, string>();
   private cancelTimer: (() => void) | undefined;
-  /** The requests the last alert was about, as far as they are open. */
-  private told = new Set<string>();
+  /**
+   * Open requests that an alert was about. An agent's summary names only one of its requests, so one that is not named any
+   * more is not over: it can come back once the other is answered.
+   */
+  private readonly told = new Set<string>();
+  private locked = false;
   /** Alerts that may be on a phone now. */
   private readonly shown = new Set<PushTag>();
   /** One message after another, so that one that takes an alert away is never faster than the alert. */
@@ -41,10 +47,11 @@ export class VaultPush {
   /** oIDE started, with these agents still waiting. `locked`: there is a Vault, which every start leaves locked. */
   start(locked: boolean, agents: readonly AgentSummary[]): void {
     this.notices.changed(locked);
+    this.locked = locked;
     if (locked) {
       // The last run may have sent these.
       this.shown.add('vault-locked');
-      this.told = openRequests(agents);
+      for (const a of agents) if (a.vaultWait?.requestId) this.told.add(a.vaultWait.requestId);
       if (this.told.size) this.shown.add('vault-request');
     }
     // Those who wait make it one alert, with their number.
@@ -54,6 +61,7 @@ export class VaultPush {
   /** Before the agents hear of it. */
   changed(locked: boolean): void {
     this.notices.changed(locked);
+    this.locked = locked;
     // Nobody can answer now. The alert of the locked Vault counts those agents too.
     if (locked) this.forgetFresh();
     else this.clear('vault-locked');
@@ -62,24 +70,26 @@ export class VaultPush {
   /** `agents`: every agent with a `vaultWait`. True when it told of a locked Vault. */
   waits(agents: readonly AgentSummary[]): boolean {
     const { locked, requests } = this.notices.news(agents);
-    const open = openRequests(agents);
-    if (this.told.size) {
-      this.told = new Set([...this.told].filter((id) => open.has(id)));
-      if (!this.told.size) this.clear('vault-request');
-    }
-    for (const id of this.fresh.keys()) if (!open.has(id)) this.fresh.delete(id);
+    // While it is locked nobody can answer, and after a restart its requests are not read yet.
+    if (!this.locked) for (const id of [...this.told, ...this.fresh.keys()]) if (!this.o.isOpen(id)) this.closed(id);
     if (locked) {
       this.send('vault-waiting', locked.length);
       return true;
     }
-    for (const a of requests) this.fresh.set(a.vaultWait!.requestId!, a.id);
+    for (const { id, vaultWait } of requests) if (!this.told.has(vaultWait!.requestId!)) this.fresh.set(vaultWait!.requestId!, id);
     if (this.fresh.size) this.cancelTimer ??= this.after(REQUESTS_TOGETHER_MS, () => this.tellFresh());
     return false;
   }
 
+  /** The request is over: answered, or its agent or entry is gone. The agent's summary need not change with it. */
+  closed(request: string): void {
+    this.fresh.delete(request);
+    if (this.told.delete(request) && !this.told.size) this.clear('vault-request');
+  }
+
   private tellFresh(): void {
     const agents = new Set(this.fresh.values()).size;
-    this.told = new Set([...this.told, ...this.fresh.keys()]);
+    for (const id of this.fresh.keys()) this.told.add(id);
     this.forgetFresh();
     if (agents) this.send('vault-request', agents);
   }
@@ -107,9 +117,6 @@ export class VaultPush {
     this.queue = this.queue.then(work).catch((e: unknown) => this.o.log.warn('[vault] could not send an alert', (e as { code?: unknown }).code ?? 'unknown'));
   }
 }
-
-/** An answered request that oIDE could not tell its agent yet is over for the person. */
-const openRequests = (agents: readonly AgentSummary[]): Set<string> => new Set(agents.filter(waitsOnVault).flatMap((a) => a.vaultWait!.requestId ?? []));
 
 function afterTimeout(ms: number, fn: () => void): () => void {
   const timer = setTimeout(fn, ms);

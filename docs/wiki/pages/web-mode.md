@@ -159,7 +159,7 @@ still does nothing here.
   (iPhone, iPad), or push itself. Turn on asks for the permission, registers the worker and subscribes; Turn off undoes it.
 - **The web app**: `server/web-app.ts` has the manifest, icons and `push-worker.js`, bundled into the server only; `webIndexHtml` adds
   the links to the page. The worker has no `fetch` listener and keeps nothing. A tap brings the page used last forward
-  (`postMessage`), or opens `/#open=<screen>`; both take only a `PushScreen`.
+  (`postMessage`), or opens `/#open=<screen>`; both take only a `PushScreen`. A page from before a server restart offers a reload that keeps the screen ([why](vault.md#on-your-phone)).
 - **Commands**: `push.status`, `push.subscribe`, `push.remove`, `push.setVaultAlerts`, `push.test`. The desktop app registers none of them. The
   orchestrator can read the list, send a test, and remove a device or switch its Vault alerts (countdown), but not turn one on.
 - **Telemetry**: none, as in all of web mode.

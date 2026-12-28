@@ -1,8 +1,8 @@
-import { PUSH_NAME_MAX, PUSH_OPEN_HASH, PUSH_SCREENS, PushScreen, type PushDevice, type PushTag } from '@oide/protocol';
+import { create } from 'zustand';
+import { PUSH_NAME_MAX, PUSH_OPEN_HASH, PUSH_SCREENS, PushScreen, waitsOnVault, type AgentSummary, type PushDevice, type PushTag } from '@oide/protocol';
 import { conversationArtifact, useAgents } from '../../stores/agents';
-import { openVaultDialog, useVault } from '../../stores/vault';
-import { vaultWaiters } from '../../stores/vaultRequests';
-import { oide } from '../bridge';
+import { openVaultDialog, readVaultStatus, useVault } from '../../stores/vault';
+import { ipcErrorCode, oide } from '../bridge';
 import { openUiRequest } from '../uiOpen';
 import { onWebResumed } from './bridge';
 
@@ -80,44 +80,62 @@ export async function turnOffPush(): Promise<void> {
   await registration?.unregister();
 }
 
-const nothing = () => undefined;
+/** A tap whose page can no longer ask the server anything: the screen it was for, until the person reloads (components/PushReload.tsx). */
+export const usePushReload = create<{ screen: PushScreen | null }>()(() => ({ screen: null }));
 
-/** Resolves once `ready` says yes, at once when it does already. */
-function until<T>(store: { getState(): T; subscribe(fn: (s: T) => void): () => void }, ready: (s: T) => boolean): Promise<void> {
-  if (ready(store.getState())) return Promise.resolve();
-  return new Promise((resolve) => {
-    const off = store.subscribe((s) => {
-      if (!ready(s)) return;
-      off();
-      resolve();
-    });
-  });
+/** Waits between tries while the server does not answer; the last one repeats. */
+const RETRY_MS = [500, 1_000, 2_000, 5_000];
+/** Only the newest tap counts. */
+let taps = 0;
+
+/**
+ * What main says now, never what this page still knows: a page that slept in the background has an old state, and a phone
+ * that just woke up often no network yet, so this waits for an answer. `gone`: the server restarted since this page was
+ * loaded, or a proxy wants the password again, and only a reload helps. Undefined: there was a newer tap.
+ */
+async function ask<T>(read: () => Promise<T>, tap: number): Promise<{ answer: T } | 'gone' | undefined> {
+  for (let i = 0; tap === taps; i++) {
+    try {
+      const answer = await read();
+      return tap === taps ? { answer } : undefined;
+    } catch (err) {
+      if (ipcErrorCode(err) === 'forbidden') return tap === taps ? 'gone' : undefined;
+      await new Promise((r) => setTimeout(r, RETRY_MS[Math.min(i, RETRY_MS.length - 1)]));
+    }
+  }
+  return undefined;
 }
 
-/** The Vault's state as it is now: a page that a tap opened has none yet, and one that slept in the background an old one. */
-async function vaultLocked(): Promise<boolean> {
-  if (useVault.getState().status) await useVault.getState().refresh().catch(nothing);
-  await until(useVault, (s) => s.status !== null);
-  return useVault.getState().status?.state === 'locked';
-}
+const isAsking = (a: AgentSummary): boolean => waitsOnVault(a) && a.vaultWait?.requestId !== undefined;
 
-/** Agents with a request nobody has answered, as of now. The last one is what the newest notification is about. */
-async function askingAgents() {
-  if (useAgents.getState().loaded) await useAgents.getState().load();
-  await until(useAgents, (s) => s.loaded);
-  return vaultWaiters(useAgents.getState().byId).filter((a) => a.vaultWait?.requestId);
+/** The page is not reloaded by itself, as text in it would be lost: the person is asked, and whichever way they reload, it leads to the screen. */
+function offerReload(screen: PushScreen): void {
+  history.replaceState(history.state, '', `${location.pathname}${location.search}${PUSH_OPEN_HASH}${screen}`);
+  usePushReload.setState({ screen });
 }
 
 async function openPushScreen(name: unknown): Promise<void> {
   const screen = PushScreen.safeParse(name);
   if (!screen.success) return;
+  const tap = ++taps;
   const request = PUSH_SCREENS[screen.data];
   if (request.to === 'vault-unlock') {
-    if (await vaultLocked()) return openVaultDialog('unlock');
+    const status = await ask(readVaultStatus, tap);
+    if (!status) return;
+    if (status === 'gone') return offerReload(screen.data);
+    if (status.answer.state === 'locked') return openVaultDialog('unlock');
   } else if (request.to === 'vault-request') {
-    const agent = (await askingAgents()).at(-1);
-    const artifactId = conversationArtifact(agent);
-    if (agent) return openUiRequest({ to: 'agent', agentId: agent.id, ...(artifactId ? { artifactId } : {}) });
+    const agents = await ask(() => oide.invoke('agents.list', undefined), tap);
+    if (!agents) return;
+    if (agents === 'gone') return offerReload(screen.data);
+    // The one that asked last is what the newest notification is about.
+    const agent = agents.answer.filter((a) => !a.archived && isAsking(a)).sort((x, y) => y.vaultWait!.since - x.vaultWait!.since)[0];
+    if (agent) {
+      // This page may not have heard of it, or of its request.
+      useAgents.getState().applySummary(agent);
+      const artifactId = conversationArtifact(agent);
+      return openUiRequest({ to: 'agent', agentId: agent.id, ...(artifactId ? { artifactId } : {}) });
+    }
   } else return openUiRequest(request);
   // Unlocked or answered meanwhile.
   openUiRequest({ to: 'screen', screen: 'vault' });
@@ -134,22 +152,25 @@ export function connectPushAlerts(): () => void {
     const { loaded, byId } = useAgents.getState();
     const over: PushTag[] = [];
     if (status && status.state !== 'locked') over.push('vault-locked');
-    if (loaded && !vaultWaiters(byId).some((a) => a.vaultWait?.requestId)) over.push('vault-request');
+    if (loaded && !Object.values(byId).some(isAsking)) over.push('vault-request');
     if (over.join() === last) return;
     last = over.join();
-    void closeAlerts(over).catch(nothing);
+    void closeAlerts(over).catch(() => undefined);
   };
   const offs = [
     useVault.subscribe(tidy),
     useAgents.subscribe((s, prev) => {
       if (s.byId !== prev.byId || s.loaded !== prev.loaded) tidy();
     }),
-    // What came while the page slept may be over by now, and what this page knows is old until both are read again.
+    // What came while the page slept may be over by now. Without an answer from main nothing is: what this page knows is old.
     onWebResumed(() => {
-      void Promise.all([useVault.getState().refresh().catch(nothing), useAgents.getState().load()]).then(() => {
-        last = '';
-        tidy();
-      });
+      void Promise.all([readVaultStatus(), oide.invoke('agents.list', undefined).then(() => useAgents.getState().load())]).then(
+        () => {
+          last = '';
+          tidy();
+        },
+        () => undefined,
+      );
     }),
   ];
   return () => offs.forEach((off) => off());

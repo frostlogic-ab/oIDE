@@ -131,7 +131,9 @@ async function start(): Promise<void> {
   ctx.onQuit(() => services.dispose(), 'services');
 
   const push = new PushService({ devices: store.pushDevices, secrets: services.secrets, kv: store.ui.kv, notifications: () => store.settings.get().agents.notifications, log });
-  services.agents.followVaultWaits(new VaultPush({ push, log }), services.vault.status().state === 'locked');
+  const vaultPush = new VaultPush({ push, isOpen: (id) => services.vaultAccess.isOpen(id), log });
+  services.vaultAccess.onClosed((id) => vaultPush.closed(id));
+  services.agents.followVaultWaits(vaultPush, services.vault.status().state === 'locked');
   registerDomainHandlers(router, services, ctx);
   registerWebHandlers(router, { broker, browseRoot: config.browseRoot, startPath: config.startPath, ctx, push });
 

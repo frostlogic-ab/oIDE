@@ -5,7 +5,7 @@ import { useAgents } from '../../stores/agents';
 import { useRouter } from '../../stores/router';
 import { useVault } from '../../stores/vault';
 import { installFallbackBridge } from '../bridge';
-import { connectPushAlerts, connectPushOpens } from './push';
+import { connectPushAlerts, connectPushOpens, usePushReload } from './push';
 
 const resumed = vi.hoisted(() => new Set<() => void>());
 vi.mock('./bridge', async (original) => ({ ...(await original<typeof import('./bridge')>()), onWebResumed: (fn: () => void) => (resumed.add(fn), () => resumed.delete(fn)) }));
@@ -17,6 +17,8 @@ const asks = (id: string, since: number, patch: Partial<AgentSummary> = {}) => (
 /** What main says. */
 let status: VaultStatus;
 let agents: AgentSummary[];
+/** Why main does not answer. */
+let failure: string | undefined;
 let off: () => void;
 let shown: Array<{ tag: string; close(): void }>;
 const tags = () => shown.map((n) => n.tag);
@@ -27,10 +29,15 @@ const list = (all: AgentSummary[]) => useAgents.setState({ loaded: true, byId: O
 const settle = () => new Promise((r) => setTimeout(r, 20));
 
 beforeEach(() => {
-  [status, agents, off] = [LOCKED, [], () => undefined];
+  [status, agents, failure, off] = [LOCKED, [], undefined, () => undefined];
+  usePushReload.setState({ screen: null });
+  history.replaceState(null, '', '/');
   notify();
   installFallbackBridge({
-    invoke: (async (command: string) => (command === 'vault.status' ? status : command === 'agents.list' ? agents : undefined)) as unknown as OideBridge['invoke'],
+    invoke: (async (command: string) => {
+      if (failure) throw new Error(`[${failure}] No`);
+      return command === 'vault.status' ? status : command === 'agents.list' ? agents : undefined;
+    }) as unknown as OideBridge['invoke'],
     on: () => () => {},
     platform: 'linux',
   });
@@ -53,12 +60,44 @@ describe('a tap on an alert', () => {
   };
   const route = () => useRouter.getState().route;
 
-  it('waits for what a new page does not know yet, then opens the unlock dialog', async () => {
+  it('on a new page, which knows nothing yet, opens the unlock dialog', async () => {
     await tap('vault-unlock');
-    expect(useVault.getState().dialog).toBeNull();
-    useVault.setState({ status: LOCKED });
-    await settle();
-    expect(useVault.getState().dialog).toBe('unlock');
+    expect(useVault.getState()).toMatchObject({ dialog: 'unlock', status: LOCKED });
+  });
+
+  it.each([
+    ['vault-unlock', () => useVault.setState({ status: OPEN })],
+    ['vault-request', () => list([asks('old', 1)])],
+  ])('%s on a page from before the server restarted: acts on nothing it knew, and offers a reload that leads there', async (open, knew) => {
+    knew();
+    failure = 'forbidden';
+    await tap(open);
+    expect([useVault.getState().dialog, route().screen]).toEqual([null, 'wall']);
+    expect([usePushReload.getState().screen, location.hash]).toEqual([open, `#open=${open}`]);
+  });
+
+  it.each([
+    ['vault-unlock', () => useVault.setState({ status: OPEN }), () => expect(useVault.getState().dialog).toBe('unlock')],
+    ['vault-request', () => list([]), () => expect(route()).toMatchObject({ screen: 'focus', params: { agentId: 'a' } })],
+  ])('%s on a phone without a network yet: waits for an answer', async (open, knew, done) => {
+    knew();
+    agents = [asks('a', 1)];
+    failure = 'unavailable';
+    await tap(open);
+    expect([useVault.getState().dialog, route().screen, usePushReload.getState().screen]).toEqual([null, 'wall', null]);
+    failure = undefined;
+    await vi.waitFor(done, { timeout: 2_000 });
+  });
+
+  it('while one waits, only the newest counts', async () => {
+    failure = 'unavailable';
+    await tap('vault-unlock');
+    off();
+    await tap('notifications');
+    expect(route().screen).toBe('settings');
+    failure = undefined;
+    await new Promise((r) => setTimeout(r, 700));
+    expect([useVault.getState().dialog, route().screen]).toEqual([null, 'settings']);
   });
 
   it('asks main first when the page slept: unlocked elsewhere opens the Vault', async () => {
@@ -113,6 +152,11 @@ describe('alerts on this device', () => {
     await settle();
     notify('vault-locked', 'vault-request');
     [status, agents] = [OPEN, [asks('b', 5)]];
+    failure = 'unavailable';
+    for (const fn of resumed) fn();
+    await settle();
+    expect(tags(), 'main did not answer').toEqual(['vault-locked', 'vault-request']);
+    failure = undefined;
     for (const fn of resumed) fn();
     await settle();
     expect(tags()).toEqual(['vault-request']);
