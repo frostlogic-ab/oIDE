@@ -349,7 +349,7 @@ describe('the audit log', () => {
     expect((await read(t, { projectId: 'p2' })).rows).toEqual([]);
     const first = await read(t, { limit: 5 });
     expect((await read(t, { limit: 5, before: first.next })).rows).toEqual(all.rows.slice(5));
-    expect(await t.run('vault.readLog', { limit: 1000 })).toMatchObject({ ok: false, error: { code: 'bad_request' } });
+    expect(await t.run('vault.readLog', { limit: 1000 })).toMatchObject({ ok: false, error: { code: 'invalid_input' } });
     expect(await ok(t.run('vault.checkLog'))).toEqual({ problems: [] });
   });
 
