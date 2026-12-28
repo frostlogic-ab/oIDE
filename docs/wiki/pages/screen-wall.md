@@ -46,9 +46,32 @@ all three views and stays in place when the view changes. The rest of this page 
 | --- | --- | --- |
 | Projects sidebar (248px) | "All projects" + each project with its agent count and, when its main checkout is behind its upstream after the background fetch, an amber **Pull N** button (`git.pull` with `from: 'sidebar'`, fast-forward only; a toast says what was pulled or why git refused; when the checkout also has unpushed commits it opens the rebase-or-merge dialog instead, see [screen-source-control](screen-source-control.md); sync state from `useSyncStates`, one `git.sync` per project, refreshed on `git.changed`), and an icon while an extension works on it, needs the person or failed there (`ProjectStatusIcon`, [extensions](extensions.md#status-ctx-status)); agent rows with status dot (click selects the tile, or the row on the Line, and first shows what a search, a chip or the scope hides; on the Line a reviewer, which has no row, selects its builder's; in Archived the click first goes to the live view used last (`showLive`), selects the agent there, and resets the search, the chip or the scope only where that one hides it); New project (+, opens the [New project](new-project.md) dialog); Legend (Tiles and Archived: running, waiting on you, ready for review, subagent; the Line: [its marks](#the-line-view)). **Right click on a project** (or the Menu key / Shift+F10 on it) opens its context menu (`ProjectMenu.tsx`, `ContextMenu` from `@oide/ui`): New agent… (Spawn on the project); Fetch, Pull (count behind), Commit… (the Source control Commit dialog with the main checkout's uncommitted files; off when there are none), Push (count ahead), Open in Source control; Open terminal (a shell in the project folder, Files terminal panel), Reveal in File Explorer / Finder, Copy path; **Remove from oIDE…** (`projects.remove`: the folder stays; asks first only when the project has agents, which go with it, their worktree folders kept) and **Remove & delete folder…** (`projects.delete`: the user types the project name, main checks it again, removes the project with its agents *and their worktrees*, then moves the folder to the Recycle Bin / Trash; never a filesystem root or the home folder; the dialog lists uncommitted files and unpushed commits; if only the trash step fails, a warning says so and the project stays removed) | `useProjects`, `useAgents`; "All projects" and project headers set the shared scope (`useScope.setScope`), so they double as the project scope switcher for Files and Source control |
 | Header row | "All agents" or the project name; filter chips All / Needs you / Running / Review with counts; **Search agents** (Line and Tiles, with agents only: title, branch, project name and latest activity line, case-insensitive, every word must match in any order, `-` and `_` read as spaces (`lib/search.ts`, shared with Settings, board cards and the Marketplace); combines with the chips and scope, the chip counts ignore it; query in `wallState.ts`, cleared by Spawn; `matchesQuery` in `logic.ts`; no match → "No agents match …" with Clear search; `wall_search_used` 1.5 s after typing stops, once per distinct query per visit); Spawn agent | counts from `filterCounts()` over agents in scope |
-| Tile grid | `repeat(auto-fill, minmax(300px, 1fr))`, gap 12 | one `AgentTile` per visible id |
+| Tile grid | `repeat(auto-fill, minmax(300px, 1fr))`, gap 12; one column [on a phone](#on-a-phone) | one `AgentTile` per visible id |
 | Artifacts aside (280px, hidden under 1280px) | three newest artifacts in scope with 72px thumbnails (design snapshots, doc excerpts) (the shared `ArtifactThumbnail` from the Artifacts screen; the stylised kind blocks until it loads or when there is nothing to show), "used by N agents" / "being written now"; the promo card (`PromoCard.tsx`): oIDE's own promos, not ads, rotating in queue order every 30 minutes on wall-clock slots (every window and restart agree), with dots to switch by hand until the next slot. Queue: Marketplace (Browse extensions), Find us on Product Hunt (the website's "Find us on" badge drawn inline, no request to Product Hunt; opens `producthunt.com/products/oide` in the browser), Join our Discord (Discord's logo drawn inline; opens oIDE's invite `discord.gg/CNJC7vt9K5` in the browser). Add a promo by adding to `PROMOS` and to the `wall_promo_clicked` enum in [telemetry](telemetry.md) | `artifacts.list`, `artifacts.uses` (reloads on `artifacts.changed`) |
 | Compact confirm | "Compact this session?" with the 44px ring | opened by a tile's context ring |
+
+## On a phone
+
+Under 700px wide ([phone](phone.md)); with a mouse at 1280px nothing differs. Every view has the whole width: main has no minimum
+there (`MAIN_MIN_CLASS`, and `phone:min-w-0` on the Line's box).
+
+- **The Projects sidebar is a sheet** (`ResizableAside`'s `sheet`). The button in the bar that names the chosen project (`ProjectsButton`
+  in `index.tsx`, "Projects: *name*" to a screen reader) opens it; it stands in for the title, which stays for screen readers, and for
+  the Line's project picker. Choosing a project or an agent closes the sheet, and the agent's tile or row has the focus. A tap on the
+  chosen project keeps it, where a click beside main goes back to All projects. Opening Spawn closes the sheet too: Agents stays mounted
+  under Spawn, and the new tile would come back under it. With no project open there is no button: the empty state opens one.
+- **In the sheet** New project is a button with its name. By touch each project has a visible **···** with the entries of the
+  right-click menu (`openFrom`), also on a tablet; it, Pull, the projects and the agents are 44px high. The dialogs of that menu are
+  drawn beside the sidebar, not in it: Back closes the sheet, and all that is in it is hidden then.
+- **The bar** wraps: project and views, then in Tiles the chips, then the search and Spawn. In Archived the search has the last line with
+  Spawn.
+- **Tiles** are one column. In a question's footer the reply has a line of its own, its buttons the next. On a request Deny stands beside Allow once and
+  "Always in *project*" under them; a long name is cut, never the button. By touch the buttons of the focused tile name no key, and the tip about the keyboard does not show.
+- **Archived**: a row is 118px high instead of 64px (`PHONE_ROW_HEIGHT` in `ArchivedList.tsx`; the list measures anew when the phone is turned).
+  The title has a line, then outcome, project · branch and date, then Open, Unarchive and ··· (the row's menu, with Delete permanently…)
+  beside the changes and the cost. The merge commit and "worktree deleted" are not on it.
+
+`e2e/phone-agents.spec.ts` covers all of it by tapping at 390 × 844 and 360 × 800. The Line's own columns and cards have a card of their own.
 
 ## Tile
 
@@ -541,7 +564,7 @@ artifact agent started stays). `screens/Wall/line/LineView.test.tsx` covers the 
 tooltip, menu, keys, the dialog Y opens for a cut-off request, notices, empty states, landed rows, usual times and the bar's sentence. `River.test.tsx` covers the picture's name, the chips, light, pin and Esc; `riverPath.test.ts` the shapes. `asks.test.ts` covers which requests are the same, the order of the cards, who they name, the error's first line, and what the agents wait for that no card can answer;
 `AnswerStrip.test.tsx` each kind of card, the confirm before a merge, projects that land another way (`lib/mergeAgent.test.ts`: each reason not to merge and its text, the order, skipped branches and the toast), the reasons on the review card and in the tooltip, `allowAll` and `denyAll` (skipped, late and failing agents), the names of Allow and Deny, the agents' names and the error, no Deny on plans and questions, the double click, the light, the empty texts, "and N more" and Show them (also by keyboard). `screens/Wall/line/useLineHistory.test.ts`
 covers what is read and when (today's merges, pages, scope, live archive, midnight, no repeated read) and the numbers.
-`screens/Wall/components/ProjectSidebar.test.tsx` covers the sidebar's Pull button, menus, legend and extension icons, and a click on an agent in Archived.
+`screens/Wall/components/ProjectSidebar.test.tsx` covers the sidebar's Pull button, menus, legend and extension icons, a click on an agent in Archived, and the sheet on a phone.
 
 ## Archived agents
 
