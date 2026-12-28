@@ -13,6 +13,7 @@ import {
 } from '@oide/protocol';
 import { secretKeys, type SecretStore } from '@oide/store';
 import type { BrowserTab } from '../../context.js';
+import { withoutInternalIds } from '../kokoro-text.js';
 import { adapterFor, REALTIME_DEFAULT_MODELS, REALTIME_ENDPOINTS, type ProviderEvent, type RealtimeAdapter, type RealtimeEndpoint } from './providers.js';
 
 /**
@@ -223,11 +224,12 @@ export class RealtimeVoiceService {
   /**
    * The orchestrator's reply (or a line it says, or an oIDE notice it passes on): the model says it in its own words.
    * True only when a ready connection took it (then local voice stays quiet); false: speak it locally. A reply it took
-   * but could not say before the connection closed is pushed back as `speak-locally`.
+   * but could not say before the connection closed is pushed back as `speak-locally`. The model never gets oIDE's
+   * internal ids, so it cannot read one out; the panel shows the whole reply.
    */
   relay(text: string): boolean {
     const c = this.conn;
-    const t = text.trim();
+    const t = withoutInternalIds(text).trim();
     // Paused: not said at all (local voice stays quiet too).
     if (!c || c.state !== 'ready' || !t || this.d.paused?.()) return false;
     c.lastActivity = this.now();
@@ -297,9 +299,12 @@ export class RealtimeVoiceService {
     this.emit({ kind: 'connection', provider: c.provider, state: c.state === 'ready' ? 'open' : 'connecting' });
   }
 
-  /** Something the window says aloud: dropped while notifications are paused. */
+  /** Something the window says aloud: dropped while notifications are paused. A line it says itself holds no internal id. */
   private aloud(e: Extract<RealtimeVoiceEvent, { kind: 'audio' | 'speak-locally' }>): void {
-    if (!this.d.paused?.()) this.emit(e);
+    if (this.d.paused?.()) return;
+    if (e.kind === 'audio') return this.emit(e);
+    const text = withoutInternalIds(e.text);
+    if (text) this.emit({ ...e, text });
   }
 
   /** The connection for the chosen provider: the open one, or a new one; a fallback reason when there can be none. */

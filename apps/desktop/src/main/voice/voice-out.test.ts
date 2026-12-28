@@ -582,3 +582,32 @@ describe('VoiceOutService in web mode: each line plays in one browser tab', () =
     expect(a.lines()).toEqual(['s2 audio']);
   });
 });
+
+describe("VoiceOutService: oIDE's internal ids are never spoken", () => {
+  const AGENT = 'agt-dd46ee21-3637-4d03-9384-5d8d8b4ad229';
+  const UUID = '45255dff-70ef-474f-a289-24a0266cdf70';
+
+  it('with the local voice, in say lines (countdowns and dialog questions too) and replies', async () => {
+    const h = harness({ settings: { speakReplies: true } });
+    await h.service.say('Approving c_mebex13qc1 and the well-known sign-in card now.');
+    await h.service.say(`Merge ${AGENT} into main? Answer in the dialog.`);
+    await h.service.reply(`Approved 2 cards: c_mebex13qc1, c_escrdtxzwm. The board (${UUID}) is up-to-date.`);
+    await h.settle();
+    expect(h.spoken.map((s) => s.text)).toEqual(['Approving and the well known sign in card now.', 'Merge into main?', 'Answer in the dialog.', 'Approved two cards.', 'The board is up to date.']);
+  });
+
+  it('in a line handed to the cloud voice', async () => {
+    const relayed: string[] = [];
+    const h = harness({ settings: { voiceMode: 'openai-realtime' }, relay: (text) => relayed.push(text) > 0 });
+    expect(await h.service.say(`Started ${AGENT} for 2 well-known cards.`)).toEqual({ spoken: true });
+    expect(relayed).toEqual(['Started for 2 well-known cards.']);
+  });
+
+  it('a line or reply of only ids is not spoken, and say tells why', async () => {
+    const h = harness({ settings: { speakReplies: true } });
+    expect(await h.service.say('c_mebex13qc1')).toEqual({ spoken: false, reason: 'only-ids' });
+    await h.service.reply(UUID);
+    await h.settle();
+    expect(h.spoken).toEqual([]);
+  });
+});

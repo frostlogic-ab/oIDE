@@ -840,11 +840,9 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   });
   // Voice approvals (ADR 0059 decision 8): the orchestrator's Allows go ahead only after a countdown the person can cancel.
   const confirmations = new ConfirmationService({
-    emit: (e) => {
-      ctx.emit('orchestrator.event', e);
-      // Voice out (ADR 0061): the countdown's line is spoken too, so the person hears what goes ahead.
-      if (e.kind === 'confirm') void voiceOut.service.say(e.label).catch(() => undefined);
-    },
+    emit: (e) => ctx.emit('orchestrator.event', e),
+    // Voice out (ADR 0061): the countdown is spoken too, so the person hears what goes ahead.
+    speak: (line) => void voiceOut.service.say(line).catch(() => undefined),
     seconds: () => settings.get().orchestrator.confirmSeconds,
     bypass: () => settings.get().orchestrator.bypassApprovals,
     paused,
@@ -892,7 +890,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     readBoard: (id) => artifacts.readBoard(id),
     readVersion: (id, version) => artifacts.readVersion(id, version),
     dispatch: (request) => (ctx.invoke ? ctx.invoke(request) : Promise.resolve({ ok: false as const, error: { code: 'unavailable', message: 'oIDE is still starting. Try again in a moment.' } })),
-    confirm: (label, signal) => confirmations.confirm({ for: 'command', label, ...(signal ? { signal } : {}) }),
+    confirm: (label, spoken, signal) => confirmations.confirm({ for: 'command', label, spoken, ...(signal ? { signal } : {}) }),
     drive,
     // The outcome and how many cards only: never an id or a title.
     track: (props) => void ctx.telemetry?.service.track('orchestrator_cards_approve', props),

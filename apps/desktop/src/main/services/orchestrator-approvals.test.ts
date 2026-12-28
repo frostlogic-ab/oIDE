@@ -18,6 +18,7 @@ const request = (requestId: string, agentId: string, over: Partial<PermissionReq
 function setup(opts: { window?: boolean; seconds?: number; bypass?: boolean; paused?: boolean } = {}) {
   const events: OrchestratorEvent[] = [];
   const tracked: unknown[] = [];
+  const spoken: string[] = [];
   const answers: Array<[string, PermissionAnswer]> = [];
   const agents = [agent('agt-1'), agent('agt-orch', { kind: 'orchestrator' } as Partial<AgentSummary>), agent('agt-old', { archived: { at: 1, reason: 'archived-by-user' } } as Partial<AgentSummary>)];
   const pending = new Map<string, PermissionRequest[]>([
@@ -30,6 +31,7 @@ function setup(opts: { window?: boolean; seconds?: number; bypass?: boolean; pau
   let paused = opts.paused ?? false;
   const confirmations = new ConfirmationService({
     emit: (e) => events.push(e),
+    speak: (line) => spoken.push(line),
     seconds: () => opts.seconds ?? 5,
     hasWindow: () => window,
     bypass: () => bypass,
@@ -53,11 +55,38 @@ function setup(opts: { window?: boolean; seconds?: number; bypass?: boolean; pau
     now: () => 3_000,
   });
   const lastConfirm = () => events.filter((e): e is Extract<OrchestratorEvent, { kind: 'confirm' }> => e.kind === 'confirm').at(-1)!;
-  return { events, tracked, answers, pending, confirmations, approvals, lastConfirm, setWindow: (w: boolean) => (window = w), setBypass: (b: boolean) => (bypass = b), setPaused: (p: boolean) => (paused = p) };
+  return { events, spoken, tracked, answers, pending, confirmations, approvals, lastConfirm, setWindow: (w: boolean) => (window = w), setBypass: (b: boolean) => (bypass = b), setPaused: (p: boolean) => (paused = p) };
 }
 
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
+
+describe('voice approvals: what the voice says', () => {
+  it("speaks the pill's line, with the title of what it is about", async () => {
+    const t = setup();
+    const merge = t.confirmations.confirm({ for: 'command', label: 'Merge Fix login into main' });
+    const allow = t.approvals.answer({ requestId: 'perm-1', decision: 'allow' });
+    expect(t.spoken).toEqual(['Merge Fix login into main', 'Allow Run npm test for Agent agt-1']);
+    t.confirmations.cancelAll();
+    await Promise.all([merge, allow]);
+  });
+
+  it('speaks a line of its own when the caller gives one, and the pill keeps its label', async () => {
+    const t = setup();
+    const run = t.confirmations.confirm({ for: 'command', label: 'Approve 2 cards for work: "A", "B"', spoken: 'Approve 2 cards for work' });
+    expect(t.spoken).toEqual(['Approve 2 cards for work']);
+    expect(t.lastConfirm().label).toBe('Approve 2 cards for work: "A", "B"');
+    t.confirmations.cancelAll();
+    await run;
+  });
+
+  it('says nothing when no countdown runs (Bypass, or nobody to see it)', async () => {
+    for (const t of [setup({ bypass: true }), setup({ window: false })]) {
+      await t.confirmations.confirm({ for: 'command', label: 'Merge work' });
+      expect(t.spoken).toEqual([]);
+    }
+  });
+});
 
 describe('voice approvals: Bypass all permissions', () => {
   it("an allow answers another agent's prompt at once, with no pill and no window, tracked as skipped", async () => {

@@ -13,12 +13,20 @@ Related: [orchestrator](orchestrator.md), [voice-in](voice-in.md), [video-voices
 - **`say { text }`**: the orchestrator's MCP tool (orchestrator only, pre-allowed: it only speaks) for a short progress
   line mid-turn, at most 300 characters (`SAY_MAX`). Lines are spoken in the order they came, after any still being
   spoken; the call returns at once with `{ spoken: true }`, or `{ spoken: false, reason }` (`no-voice`, `cloud-voice`,
-  `needs-model`, `unavailable`, `paused`). Its contract tells it to use `say` for one line before a long step, never to repeat
+  `needs-model`, `unavailable`, `paused`, `only-ids`). Its contract tells it to use `say` for one line before a long step, never to repeat
   its reply.
 - **The final reply of each turn**, cut to its first two sentences (`REPLY_SENTENCES`, `firstSentences`), when
   Settings › Orchestrator › `speakReplies` is on and a `voice` is picked. The whole text stays in the panel. A turn
   for the person (voice or typed) or for one of oIDE's notices is spoken; oIDE's hello and restart turns are not, nor
   a turn that was interrupted, nor a `NOTHING_TO_SAY` reply.
+- **Approval countdowns and dialog questions** ([Voice approvals](orchestrator.md#voice-approvals-mainservicesorchestrator-approvalsts)),
+  as `say` lines. A countdown speaks the pill's label, or a line of its own (`ConfirmationService.confirm({ spoken })`):
+  `cards_approve` names one card by its whole title and says how many for several, while the pill lists every title.
+- **Never an internal id.** `withoutInternalIds` (`main/voice/kokoro-text.ts`) takes card, column, property, agent and artifact
+  ids, bare UUIDs and oIDE's other generated ids out of every line, with the quotes, brackets, "id:" or comma that only
+  held them. `say` and `reply` do it first, so the local voice and the `relay` get the same text; `RealtimeVoiceService.relay`
+  does it too, because a turn's reply reaches it straight from `services/core.ts`, and so do its `speak-locally` lines. A
+  line of nothing but ids is not spoken (`only-ids`). Text without an id is not touched, and the panel shows the reply as written.
 - **"Heard you"**: right after a voice request reaches the orchestrator (not a cancel word), the window plays a
   two-note earcon (Web Audio, about 0.2 s), before the model answers.
 - In a cloud voice mode the realtime model speaks instead: nothing is spoken here (`cloud-voice`); a `say` line goes to
@@ -36,7 +44,7 @@ Related: [orchestrator](orchestrator.md), [voice-in](voice-in.md), [video-voices
 | --- | --- | --- |
 | Contract | `packages/protocol/src/voice-out.ts` | `SAY_TOOL`, `SayInput`, `KOKORO_MODEL` (pinned files), `KOKORO_SPEAKER_IDS`, `voiceAccent`, `splitSentences` / `firstSentences`, `ESC_TWICE_MS` (1 s), `VoiceOutEvent`, `VoiceOutStatus`. |
 | Service | `main/voice/voice-out.ts` | `VoiceOutService`: the queue (in order), sentence-by-sentence synthesis, `stop(reason)`, `bargeIn()`, `ack()`, `played(id)`, `prewarm()`, `check()` (makes a short piece of audio without playing it; voice setup calls it before "Voice is ready"). |
-| Text | `main/voice/kokoro-text.ts` | `speakableText` (no Markdown, code, URLs or paths; numbers as words; "oIDE" and acronyms spelled) and `lexiconInflections` (below). |
+| Text | `main/voice/kokoro-text.ts` | `speakableText` (no Markdown, code, URLs or paths; numbers as words; "oIDE" and acronyms spelled), `withoutInternalIds` (above) and `lexiconInflections` (below). |
 | Engine | `main/voice/kokoro.ts`, `tts-worker.ts`, `tts-engine.ts` | Kokoro through `sherpa-onnx-node`'s `OfflineTts` in its own long-lived utility process (`out/main/tts-worker.js`): loaded once per accent, stopped after 10 idle minutes; a crash fails the line and the next line starts a new helper. On the web server it is a Node child process instead ([web mode](web-mode.md#speech-and-voice-helpers)). Every `generateAsync` call passes `enableExternalBuffer: false`, so the engine copies its samples into a normal buffer. It must stay: Electron's V8 memory cage forbids the external buffer the engine returns by default, and without the option every line fails with only "TTS settlement failed" (plain Node does not show it). |
 | Model | `main/voice/tts-model.ts` | `TtsModelStore`: downloads `KOKORO_MODEL` into `<userData>/voice/tts/kokoro-v1/`, each file checked by SHA-256 and size (`fetchPinnedFile`, shared with voice in's models). |
 | Player | `renderer/src/lib/voice/voiceOut.ts` | `VoiceOutController`: plays each sentence back to back (Web Audio), `stop` silences at once, Esc twice, the earcon, `voiceOut.played` per line. |
@@ -163,7 +171,7 @@ speaking, so a barge-in or Stop still silences it. It is tracked once, as `faile
   when the orchestrator is idle and only speaking (the window is silenced first, main still drops its lines).
 - `packages/mcp-server/src/say.test.ts`: `say` is listed for the orchestrator only, passes lines in order, refuses
   other agents and bad input. `packages/protocol/src/voice-out.test.ts`: speaker ids, pinned files, sentences.
-- `main/voice/kokoro-text.test.ts` (inflections, speakable text), `tts-engine.test.ts` (one load, a crash restarts and
+- `main/voice/kokoro-text.test.ts` (inflections, speakable text, internal ids), `tts-engine.test.ts` (one load, a crash restarts and
   reloads; the same with the real `tts-worker.ts` in a Node child process and a fake engine: samples arrive byte for byte,
   none is left after dispose). `kokoro.test.ts` runs the real engine when `OIDE_TTS_MODEL_DIR` points at the model's files (skipped
   otherwise: tests never download). It runs in plain Node, which does not show what only Electron forbids.

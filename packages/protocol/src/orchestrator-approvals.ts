@@ -165,6 +165,16 @@ export function cardsConfirmLabel(titles: readonly string[], sentBack = 0): stri
   return clip(line(max), CONFIRM_LABEL_MAX);
 }
 
+/**
+ * What the voice says for `cards_approve`, while the pill shows `cardsConfirmLabel`: one card by its whole title
+ * (`Approve "Fix login" for work`), several by their count (`Approve 20 cards for work`), since a list of cut titles
+ * sounds like codes. It says when triage sent cards back, as the pill does.
+ */
+export function cardsConfirmSpoken(titles: readonly string[], sentBack = 0): string {
+  if (titles.length === 1) return `Approve "${titles[0]!.trim().replace(/\s+/g, ' ')}" for work${sentBack ? ' as it is, triage sent it back' : ''}`;
+  return `Approve ${titles.length} cards for work${sentBack ? `, ${sentBack} sent back by triage` : ''}`;
+}
+
 /** Longest pill line (the `confirm` event's `label`). */
 export const CONFIRM_LABEL_MAX = 300;
 
