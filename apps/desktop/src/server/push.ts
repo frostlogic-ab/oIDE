@@ -125,6 +125,8 @@ export class PushService {
   }
 
   async subscribe(name: string, s: PushSubscriptionInput): Promise<PushDevice> {
+    // A new key removes every device, so it is there before this one is added.
+    this.key();
     const url = pushAddress(s.endpoint);
     // A name that cannot be looked up now is no reason to refuse: every send checks it again.
     const found = url && (await this.resolve(url.hostname).catch(() => []));

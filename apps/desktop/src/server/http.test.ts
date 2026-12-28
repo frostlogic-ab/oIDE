@@ -110,6 +110,31 @@ describe('web server: app page', () => {
   });
 });
 
+describe('web server: the web app', () => {
+  it('links the manifest from the page and serves it with its icons', async () => {
+    await start();
+    expect(await (await fetch(`${base}/`)).text()).toContain('<link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials" />');
+    const res = await fetch(`${base}/manifest.webmanifest`);
+    expect(res.headers.get('content-type')).toContain('application/manifest+json');
+    const manifest = (await res.json()) as { display: string; icons: Array<{ src: string }> };
+    expect(manifest.display).toBe('standalone');
+    for (const { src } of manifest.icons) {
+      const icon = await fetch(`${base}${src}`);
+      expect(icon.headers.get('content-type'), src).toBe('image/png');
+      expect(Buffer.from(await icon.arrayBuffer()).subarray(1, 4).toString(), src).toBe('PNG');
+    }
+  });
+
+  it('serves the service worker with a policy of its own, checked again each time', async () => {
+    await start();
+    const res = await fetch(`${base}/push-worker.js`);
+    expect(res.headers.get('content-type')).toContain('text/javascript');
+    expect(res.headers.get('cache-control')).toBe('no-cache');
+    expect(res.headers.get('content-security-policy')).toBe("default-src 'none'; img-src 'self'");
+    expect(await res.text()).toContain('notificationclick');
+  });
+});
+
 describe('web server: /_oide/invoke', () => {
   it('rejects a missing or wrong token with 403', async () => {
     await start();
