@@ -7,6 +7,7 @@ import { installFallbackBridge } from '../../lib/bridge';
 import { agents as fxAgents, settings as fxSettings } from '../../lib/mock/fixtures';
 import { connectAutopilot, useAutopilot } from '../../stores/autopilot';
 import { useAgents } from '../../stores/agents';
+import { useNewProject } from '../../stores/newProject';
 import { useProjects } from '../../stores/projects';
 import { useRouter } from '../../stores/router';
 import { useScope } from '../../stores/scope';
@@ -239,6 +240,18 @@ describe('Autopilot screen, past runs and live agents', () => {
     render(<AutopilotScreen />);
     expect(screen.getByText('Open a project to see its line')).toBeTruthy();
     expect(screen.queryByTestId('line-graph')).toBeNull();
+    useProjects.setState({ loaded: false });
+  });
+
+  it('opens the New project dialog on Open folder from "Open a project…", and opens no folder itself', () => {
+    const invoke = mockRuns(() => RUNS);
+    useProjects.setState({ list: [], loaded: true });
+    useNewProject.setState({ open: false, tab: 'clone' });
+    render(<AutopilotScreen />);
+    fireEvent.click(screen.getByRole('button', { name: 'Open a project…' }));
+    expect(useNewProject.getState()).toMatchObject({ open: true, tab: 'open' });
+    expect(invoke.mock.calls.map(([command]) => command)).not.toContain('projects.open');
+    useNewProject.setState({ open: false, tab: 'open' });
     useProjects.setState({ loaded: false });
   });
 
