@@ -50,6 +50,21 @@ describe('valueRemover', () => {
     expect(json('line hkiG9w0BAQEFAASC')).toBe(`line ${REMOVED}`);
   });
 
+  it.each([
+    ['.npmrc', '//registry.npmjs.org/:_authToken=npm_abcdef123456\n', 'npm_abcdef123456'],
+    ['.env', 'API_KEY=abcdef-123456', 'abcdef-123456'],
+    ['.env with export and quotes', 'export API_KEY="abcdef-123456"\n', 'abcdef-123456'],
+    ['AWS credentials', 'aws_secret_access_key = wJalrXUt/nFEMI+K7MDENG', 'wJalrXUt/nFEMI+K7MDENG'],
+    ['YAML', '- token: abcdef-123456', 'abcdef-123456'],
+  ])('removes the value alone of a file with one setting: %s', (_what, content, value) => {
+    for (const file of [content, `# a comment\n${content}\n`]) {
+      const clean = valueRemover([file]);
+      expect(clean(`Authorization: Bearer ${value}`)).toBe(`Authorization: Bearer ${REMOVED}`);
+      expect(clean(b64(value))).toBe(REMOVED);
+      expect(clean(content.trim())).toBe(REMOVED);
+    }
+  });
+
   it('a value whose start was cut off leaves nothing', () => {
     const secret = 'S3CRET-'.repeat(20);
     expect(remove('x'.repeat(10), true)).toBe(REMOVED);

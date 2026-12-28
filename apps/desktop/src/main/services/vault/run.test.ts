@@ -1,7 +1,9 @@
+import { spawn } from 'node:child_process';
+import { EventEmitter } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { formatVaultRun, OideMcpServer, type VaultRunOutcome } from '@oide/mcp-server';
@@ -14,6 +16,12 @@ import { VaultEntries } from './entries.js';
 import { VaultPerson } from './person.js';
 import { CMD_READS, commandText, isForbiddenVariable, runEnv, startOf, VaultRuns, type VaultRunsOptions } from './run.js';
 import { VaultService } from './vault.js';
+
+// The real one, but for the one test that says otherwise.
+vi.mock('node:child_process', async (original) => {
+  const real = await original<typeof import('node:child_process')>();
+  return { ...real, spawn: vi.fn(real.spawn) };
+});
 
 const PASS = 'correct horse battery staple';
 const VALUE = 'MARKER/value+7f3a"q';
@@ -245,6 +253,17 @@ describe('the command', () => {
     expect([ask('TWO'), ask('ONE'), ask('ONE')]).toEqual(['waiting', 'allowed', 'waiting']);
   });
 
+  it('one that cannot run is refused after the unlock, before the person is asked', async () => {
+    const t = await setup();
+    t.entries.add(token);
+    t.vault.lock();
+    const run = t.node('', [], { secretIn: { way: 'login', usernameVariable: 'U', passwordVariable: 'P' } });
+    const refused = expect(run).rejects.toThrow('Only a login');
+    await t.vault.unlock(PASS);
+    await refused;
+    expect(t.access.listRequests(desktop)).toEqual([]);
+  });
+
   it('does not run after a no; waits for the unlock', async () => {
     const t = await setup();
     t.entries.add(token);
@@ -314,6 +333,24 @@ describe('the temporary file', () => {
     expect(t.files()).toEqual([]);
     expect(await run).toMatchObject({ stopped: 'quit' });
     expect(t.rows()[0]).toMatchObject({ result: { ok: false, stopped: 'quit' } });
+  });
+
+  it('is gone when oIDE has no file descriptors left, and that is logged', async () => {
+    const t = await setup();
+    await t.add(token);
+    // What Node 24 gives then: no pid, no streams, and the error in the next tick.
+    vi.mocked(spawn).mockImplementationOnce(() => {
+      const child = Object.assign(new EventEmitter(), { pid: undefined, exitCode: null, stdin: undefined, stdout: undefined, stderr: undefined });
+      process.nextTick(() => {
+        child.exitCode = -24 as never;
+        child.emit('error', Object.assign(new Error('spawn EMFILE'), { code: 'EMFILE' }));
+      });
+      return child as never;
+    });
+    const r = ranWith(await t.node('', [], { secretIn: FILE }));
+    expect(r.stderr.text).toBe('The command could not be started (EMFILE).');
+    expect(t.files()).toEqual([]);
+    expect(t.rows()[0]).toMatchObject({ result: { ok: false } });
   });
 
   it('left by a crash, it is gone after the next start', async () => {

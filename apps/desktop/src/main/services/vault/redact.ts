@@ -56,15 +56,16 @@ function partsOf(secret: string): string[] {
   const lines = (text: string) => {
     for (const line of text.split(/[\r\n]+/)) {
       long(line);
-      // `NAME=value` and `name: value`: the value alone.
-      const [, value] = /^(?:export\s+)?[^=\s]*?(?:=|:\s)\s*(.+)$/.exec(line.trim()) ?? [];
+      // `NAME=value`, `name = value` and `- name: value`: the value alone.
+      const [, value] = /^.*?(?:=|:\s)\s*(.+)$/.exec(line.trim()) ?? [];
       if (value) long(value.replace(/^(["'])(.*)\1[,;]?$/, '$2'));
     }
   };
-  if (/[\r\n]/.test(secret.trim())) lines(secret);
+  // Also of one line: the usual .npmrc is no longer.
+  lines(secret);
   for (const text of jsonTexts(secret)) {
     long(text);
-    if (/[\r\n]/.test(text)) lines(text);
+    lines(text);
   }
   return parts.filter(Boolean);
 }

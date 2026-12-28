@@ -72,17 +72,20 @@ export class VaultRuns implements VaultRunBackend {
     // All of this before the person is asked: they never read a command that cannot run.
     const command = this.read(agent, input);
     const use = { command: command.text, secretIn: command.secretIn };
+    const check = (entry: string) => {
+      if (command.secretIn.way === 'login' && this.o.store.readEntry(entry).kind !== 'login') throw refused('Only a login has a user name and a password. Use one variable.');
+    };
     for (;;) {
       if (signal?.aborted || this.disposed) return { outcome: 'dropped' };
       if (this.o.vault.status().state !== 'locked') {
         const entry = this.o.asks.entryId(input.entry);
-        if (command.secretIn.way === 'login' && this.o.store.readEntry(entry).kind !== 'login') throw refused('Only a login has a user name and a password. Use one variable.');
+        check(entry);
         const asked = this.o.access.request({ agent, entry, use, reason: input.reason });
         // In the same step: a lock or a revoke cannot come between the access and the start.
         if (asked.state === 'allowed') return this.start({ agent, entry, access: asked.access.id }, command, asked.done, signal);
       }
-      // Joins the request that was opened just now. While the Vault is locked it waits for the unlock and opens it then.
-      const answer = await this.o.asks.ask(ctx, { entry: input.entry, use, reason: input.reason }, signal);
+      // Joins the request that was opened just now. While the Vault is locked it waits for the unlock, checks, and opens it then.
+      const answer = await this.o.asks.ask(ctx, { entry: input.entry, use, reason: input.reason, check }, signal);
       if (answer.outcome !== 'allowed') return answer;
     }
   }
@@ -165,8 +168,9 @@ export class VaultRuns implements VaultRunBackend {
 
     return new Promise((resolve) => {
       const [out, err] = [new Tail(), new Tail()];
-      child.stdout!.on('data', (b: Buffer) => out.push(b));
-      child.stderr!.on('data', (b: Buffer) => err.push(b));
+      // Without free file descriptors Node makes no streams at all, and says so with 'error' in the next tick.
+      child.stdout?.on('data', (b: Buffer) => out.push(b));
+      child.stderr?.on('data', (b: Buffer) => err.push(b));
       let stopped: VaultUseStopped | undefined;
       let failed: string | undefined;
       let hard: NodeJS.Timeout | undefined;
@@ -189,8 +193,8 @@ export class VaultRuns implements VaultRunBackend {
         ended();
         this.runs.delete(run);
         signal?.removeEventListener('abort', cancelled);
-        child.stdout!.destroy();
-        child.stderr!.destroy();
+        child.stdout?.destroy();
+        child.stderr?.destroy();
         const code = child.exitCode !== null && child.exitCode >= 0 ? child.exitCode : undefined;
         const ok = code === 0 && !stopped && !failed;
         done({ ok, ...(code !== undefined ? { code } : {}), ...(stopped ? { stopped } : {}) });

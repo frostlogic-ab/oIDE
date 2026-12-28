@@ -235,7 +235,7 @@ accidents, not against a hostile agent**: [what it does not protect against](#wh
   `once` is used up at the start, so it is not in the list to revoke; removing the entry, a lock or Archive stops that command.
 - **Output**: the last 1 MB of each stream is read and the last 30,000 characters go to the agent. The value is removed first, so no piece is left at a cut.
 - **Removed**: the value as it is, in Base64 (also inside a longer text, such as `user:password`), URL-encoded and JSON-escaped, and a login's
-  user name. Of a value with several lines also each line, setting value and text in JSON of 8 characters or more.
+  user name. Also each line of the value, the value of a setting (`NAME=value`, `name: value`, also when it is the only line) and each text in JSON, of 8 characters or more.
 - **Not for SSH keys** (`wrong_kind`).
 - **Logged**: the command and `secretIn`, then the same with `result`: `ok`, `code` (the exit code) and `stopped` (`revoked`, `removed`, `archived`, `locked`, `cancelled`, `timed-out`, `quit`).
 - **Permission modes and rules do not count here**, plan mode included: only the access does.
@@ -245,6 +245,7 @@ accidents, not against a hostile agent**: [what it does not protect against](#wh
 
 - **A command that hides or sends the value.** It can print it in another form (reversed, in hex, compressed, one letter a line, half on each stream), write it to a
   file the agent reads, or send it to any host. oIDE does not look at what a command does.
+- **A secret inside a line of another layout**, printed alone: the password in a `.netrc` line or in a URL (`https://user:password@host`). Only the whole line is known. Also a setting value under 8 characters.
 - **Code the agent can change.** `npm publish` runs the scripts in `package.json`, and a script given by its path can be edited after the yes. Session and always access let every command through that begins with the entry's words, whatever follows.
 - **Other programs of the same OS user**, agents included, while it runs: they can read its environment (`/proc/<pid>/environ`), its memory and the temporary file.
 - **What the program keeps**: its own logs, caches and settings (`gcloud auth` saves a sign-in), and what it did before a revoke.
