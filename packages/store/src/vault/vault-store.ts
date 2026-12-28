@@ -154,7 +154,7 @@ export class VaultStore {
     for (const r of this.d.db.prepare('SELECT id, data FROM vault_entries').all() as Row[]) {
       const id = String(r.id);
       try {
-        entries.push(summaryOf(unsealEntry(key, id, this.current(r.data))));
+        entries.push(summaryOf(unsealEntry(key, id, this.currentEntry(id, r.data))));
       } catch {
         damaged.push(id);
       }
@@ -168,7 +168,7 @@ export class VaultStore {
     const key = this.requireKey();
     const r = this.d.db.prepare('SELECT data FROM vault_entries WHERE id = ?').get(id) as Row | undefined;
     if (!r) throw notFound();
-    return unsealEntry(key, id, this.current(r.data));
+    return unsealEntry(key, id, this.currentEntry(id, r.data));
   }
 
   addEntry(input: VaultEntryInput): VaultEntrySummary {
@@ -288,6 +288,8 @@ export class VaultStore {
     } catch (e) {
       // Nothing was changed, so what was there counts again.
       for (const nonce of this.over) if (!over.has(nonce)) this.over.delete(nonce);
+      // It may have read rows that are gone now.
+      this.log.forget();
       throw e;
     } finally {
       db.exec(`PRAGMA secure_delete = ${secureDelete}`);
@@ -324,6 +326,12 @@ export class VaultStore {
     const nonce = nonceOf(blob);
     if (nonce !== undefined && this.over.has(nonce)) throw new VaultError('damaged', 'This part of the Vault was put back after it was changed or removed. It does not count.');
     return blob;
+  }
+
+  /** Also after a restart: the log says which entries were removed, and an id is never used again. */
+  private currentEntry(id: string, blob: unknown): unknown {
+    if (this.log.seen().removed.has(id)) throw new VaultError('damaged', 'This entry was put back after it was removed. It does not count.');
+    return this.current(blob);
   }
 
   private inTurn<T>(work: () => Promise<T>): Promise<T> {

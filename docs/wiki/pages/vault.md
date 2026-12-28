@@ -192,7 +192,7 @@ answer them, and nothing is written to `.oide/permissions.json`.
 - **An SSH key at a host whose keys the entry does not have** asks also with access, so the person sees the fingerprints once.
 - **While locked** nothing is granted: every call fails with `locked`. Requests, session and always access are there again after the unlock, and open requests that access covers are then allowed.
 - **Access put back in the database** by another program after it was revoked, or after its entry was removed, lets nobody in and is under `damaged`: while oIDE runs
-  `VaultStore` knows the blobs it replaced or removed, and after a restart the log says which access ended (`seen()`).
+  `VaultStore` knows the blobs it replaced or removed, and after a restart the log says which access ended and which entries were removed (`seen()`). Such an entry is under `damaged` too.
 - **Removing an entry** ends all access to it. A project removed while the Vault is locked leaves its rows, which then let nobody in.
 
 ### Asking (`vault_list` and `vault_ask`)
@@ -448,7 +448,7 @@ Revoke, archive and lock also end the `ssh` that logged in with the key. It need
 - Someone who controls the OS account while the Vault is open: the key is in oIDE's memory. Strings that held a passphrase
   or a value cannot be overwritten in JavaScript.
 - An older copy of the whole Vault put back, or entries deleted. After a restart also an older copy of an entry that was only changed, and
-  access that was revoked when the log was deleted too. For the log, see above.
+  access that was revoked, or an entry that was removed, when the log was deleted too. For the log, see above.
 - Old database backups: they open with the passphrase and code of their time, and may hold entries removed since. Revoke a
   removed credential at its provider too.
 

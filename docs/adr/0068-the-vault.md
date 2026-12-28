@@ -79,6 +79,6 @@ An SSH key may sign only for a server whose host key belongs to one of the entry
 
 ## Amendment (2026-12-28): after the security review
 - **Changing entries on a server** needs the tab's proof, as an approval does. Without it a program there could change what the person thinks they approve.
-- **A row of an entry or of access that is put back** no longer counts while oIDE runs, and revoked access also not after a restart. The consequence above about an
-  older copy holds for the whole Vault, and after a restart for an entry that was only changed.
+- **A row of an entry or of access that is put back** no longer counts while oIDE runs, and revoked access and removed entries also not after a restart, as the log
+  names them. The consequence above about an older copy holds for the whole Vault, and after a restart for an entry that was only changed.
 Findings and what is left: [the review](../wiki/pages/vault-security-review.md).

@@ -5,8 +5,8 @@ the oIDE doc "Vault spec" (2026-12-27), above all its three threats: a stolen di
 misbehaving agent. All credentials were made up. The [verdict](#verdict) is at the end.
 
 - **The attacks are tests**: [`test/security/vault.test.ts`](../../../test/security/vault.test.ts), numbered as the points here. `pnpm test test/security/vault.test.ts`
-  runs them against the real store on a database file, the real web server, real commands and web requests. A test named "accepted"
-  shows a limit that stays, so that a change to it is noticed.
+  runs them against the real store on a database file, the real web server, real commands and web requests. A test named "a known limit"
+  shows what still works, so that a change to it is noticed.
 - **Severity**: *high*, an agent or thief gets a value or approves itself; *medium*, it gets around one of the person's decisions or
   prepares that; *low*, it learns or disturbs something, or only an accident is prevented.
 
@@ -15,7 +15,7 @@ misbehaving agent. All credentials were made up. The [verdict](#verdict) is at t
 | | Severity | What | How to repeat it | State |
 | --- | --- | --- | --- | --- |
 | F1 | High, on a server | **Entries could be changed without the passphrase.** A program could rename an entry just before the person reads a request for it, put its own SSH key or value in one, or delete it. It could also make the Vault first, with a passphrase it knows, and wait for real keys to go in | Take the session token from the page and send `vault.editEntry`, `replaceValue`, `addEntry` … to `/_oide/invoke` with a made-up tab id | Fixed: on a server these commands need [the tab's proof](vault.md#is-it-the-person). Tests: point 3 |
-| F2 | Medium | **A revoke could be undone in the database.** An agent runs as the same OS user as oIDE, so it could copy its row of `vault_grants` and write it back after the revoke. The same with an old row of an entry, and its old hosts or value | `INSERT` the copied row with any SQLite program while oIDE runs, or before the next start | Fixed: a blob that was replaced or removed reads as damaged, and access that the log says ended does not count, also after a restart. Left over: L1. Tests: point 1 |
+| F2 | Medium | **A revoke could be undone in the database.** An agent runs as the same OS user as oIDE, so it could copy its row of `vault_grants` and write it back after the revoke. The same with an old row of an entry, and its old hosts or value | `INSERT` the copied row with any SQLite program while oIDE runs, or before the next start | Fixed: a blob that was replaced or removed reads as damaged, and access that the log says ended, or an entry it says was removed, does not count after a restart either. Left over: L1. Tests: point 1 |
 | F3 | Low | **A Claude sign-in in what an agent asks was kept or sent** (hard rule 3): in its reason, command or address, in requests and the log; and in the headers or body of a web request, which oIDE would have sent | `vault_ask` with a made-up `sk-ant-oat…` in `reason`; `vault_fetch` with one in `body` | Fixed: `claude_sign_in`, also while locked. Tests: point 10 |
 | F4 | Low | **The card for a web request did not say what it leaves out**: the agent also chooses the headers and the body | `vault_fetch` with `POST` and a body | Fixed: the card says so. Test: `VaultCard.test.tsx` |
 
@@ -23,14 +23,15 @@ misbehaving agent. All credentials were made up. The [verdict](#verdict) is at t
 
 ## Known limits
 
-Accepted with the spec's words, or low and open. None lets an agent approve a request.
+None lets an agent approve a request. "The spec accepts" quotes the Vault spec. For the two of medium severity, L2 and L3, that is not enough: they are
+**open until the person accepts them in a comment on the card** "Security review of the Vault before real keys go in".
 
 | | Severity | What | State |
 | --- | --- | --- | --- |
-| L1 | Low | After a restart, an old row of an entry that was only changed counts again (its hosts or value of then). Whoever deletes the log, or puts back every table of the Vault, can also undo a revoke; the deleted log shows | Accepted: "Someone with access to the files can still delete the log or restore an older copy." |
-| L2 | Medium | An Always for `npm publish` also covers `npm publish --registry https://elsewhere`. A project's `.npmrc` and the scripts in its `package.json` can send the token away too, and a command can print it in hex. The log has the whole command | Accepted: "The third way protects against accidents, not a hostile agent: a command can encode the value or send it elsewhere, and other programs of the same user may read it while it runs." |
-| L3 | Medium | On a server an agent can start another agent with the page's token, which then counts as started by the person, and gets what the project's agents have without the tick for unattended ones. It can read another agent's MCP secret, or set `SSH_AUTH_SOCK` to another agent's socket and log in as that agent (`AgentSockets`: a process with that variable counts as the agent's) | Accepted: "Since all agents run as one OS user, a determined one may be able to pose as another agent and use its grants, or tamper with oIDE itself where that user can write to its files." |
-| L4 | Low | Values that were used stay in oIDE's memory as strings after a lock (measured, see point 2), and could be in a core dump or a crash's minidump | Accepted: "An unlocked vault, against someone with admin rights or control of your account: they can read memory or record the passphrase." |
+| L1 | Low | After a restart, an old row of an entry that was only changed counts again (its hosts or value of then). Whoever deletes the log too, or puts back every table of the Vault, can also undo a revoke and bring back a removed entry; a deleted log shows | The spec accepts: "Someone with access to the files can still delete the log or restore an older copy." |
+| L2 | Medium | An Always for `npm publish` also covers `npm publish --registry https://elsewhere`. A project's `.npmrc` and the scripts in its `package.json` can send the token away too, and a command can print it in hex. The log has the whole command | **Open, waits for the person.** The spec accepts: "The third way protects against accidents, not a hostile agent: a command can encode the value or send it elsewhere, and other programs of the same user may read it while it runs." |
+| L3 | Medium | On a server an agent can start another agent with the page's token, which then counts as started by the person, and gets what the project's agents have without the tick for unattended ones. It can read another agent's MCP secret, or set `SSH_AUTH_SOCK` to another agent's socket and log in as that agent (`AgentSockets`: a process with that variable counts as the agent's). All three have a test | **Open, waits for the person.** The spec accepts: "Since all agents run as one OS user, a determined one may be able to pose as another agent and use its grants, or tamper with oIDE itself where that user can write to its files." |
+| L4 | Low | Values that were used stay in oIDE's memory as strings after a lock (measured, see point 2), and could be in a core dump or a crash's minidump | The spec accepts: "An unlocked vault, against someone with admin rights or control of your account: they can read memory or record the passphrase." |
 | L5 | Low | Entry names, notes and hosts an agent was told are in its transcript, in plain text in `oide.db` and in the CLI's own files. The spec says a thief "sees only that a vault exists and its rough size" | Open. No value is there. Do not write anything secret in a name or note |
 | L6 | Low | On a server a program can, without the passphrase, read names, notes, hosts, requests, who has access and the log; it can deny, revoke and lock | Open. It can stop work, not start it |
 | L7 | Low | On a server a program can make the Vault before the person does. No entry goes in (F1), but the person cannot use it, and no command removes it | Open: a card is proposed |
@@ -126,4 +127,4 @@ Everything ran on Linux.
 
 ## Verdict
 
-**Passed: every finding of high or medium severity is fixed with a test or is a limit the Vault spec accepts in its own words, with the parts that only run on macOS and Windows not tested.**
+**Not passed: two limits of medium severity, L2 (an Always for a command also covers arguments that send the secret elsewhere) and L3 (an agent can pose as another one of the same OS user), are not fixed, and the person has not accepted them in a comment on the card.**

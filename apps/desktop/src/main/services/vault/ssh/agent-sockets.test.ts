@@ -227,10 +227,10 @@ describe('with a real sshd', () => {
   beforeEach((ctx) => ctx.skip(!!NO_SSHD, NO_SSHD));
 
   /** An agent with a socket, the Vault's only key authorized on both servers, and only the first server in the entry. */
-  async function agent() {
+  async function agent(over: Partial<AgentSocketsOptions> = {}) {
     const [first, second] = [servers[0]!, servers[1]!];
     // `known_hosts` of the person does not have them: the keys come from the servers.
-    const t = await setup([first.host], { hostKeys: (host) => findHostKeys(host, { files: [] }) });
+    const t = await setup([first.host], { hostKeys: (host) => findHostKeys(host, { files: [] }), ...over });
     writeFileSync(authorized, `${t.entry.publicKey}\n`, { mode: 0o600 });
     const ref = (await t.open('a'))!;
     const options = ['-F', '/dev/null', ...['BatchMode=yes', 'StrictHostKeyChecking=yes', `UserKnownHostsFile=${known}`, 'IdentityFile=/dev/null'].flatMap((o) => ['-o', o])];
@@ -302,6 +302,13 @@ describe('with a real sshd', () => {
     args[1] = mine;
     expect((await run(openssh.ssh!, args, { env: { SSH_AUTH_SOCK: other } })).code).toBe(255);
     expect(t.outcomes).toEqual(process.platform === 'linux' ? ['no_process'] : expect.anything());
+  });
+
+  it('a known limit (L3 of the security review): a program that sets SSH_AUTH_SOCK to the path counts as the agent', async () => {
+    // Its own process is known, and this ssh is not below it.
+    const t = await agent({ pid: () => 999_999_999 });
+    await t.allow('session');
+    expect((await t.ssh(t.first, 'echo in')).stdout).toBe('in\n');
   });
 
   /** An `ssh` that is logged in and stays so, and a promise of its end. */
