@@ -4,11 +4,11 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { FAKE_CLAUDE, launchApp, type LaunchedApp } from './app';
-import { giveAccess, invoker, makeRepo } from './vault-setup';
+import { addCommandToken, asking, expectAsksAndDeny, expectSaid, giveAccess, invoker, makePrograms, makeRepo, NPM, runWithToken, settleToasts } from './vault-setup';
 
 /**
  * The Vault on the desktop (wiki screen-vault.md), with the keyboard alone: made, its code saved, locked by a restart,
- * unlocked, locked by hand and recovered with the code. Then entries of each kind: added, opened, edited, replaced, shown, copied and removed. On a phone: phone-vault.spec.ts.
+ * unlocked, locked by hand and recovered with the code. Then entries of each kind: added, opened, edited, replaced, shown, copied, given to a project, revoked and removed. On a phone: phone-vault.spec.ts.
  */
 
 const PASSPHRASE = 'four quiet random words';
@@ -19,14 +19,16 @@ let ctx: LaunchedApp;
 let userData: string;
 let code: string;
 let project: { dir: string; repo: string };
+let path: string;
 
 test.describe.configure({ mode: 'serial', timeout: 120_000 });
 const start = async () => {
-  ctx = await launchApp({ OIDE_VAULT_PREVIEW: '1', OIDE_CLAUDE_PATH: FAKE_CLAUDE, OIDE_E2E_TRUST: 'trust', OIDE_E2E_OPEN_PATHS: project.repo }, { userData });
+  ctx = await launchApp({ OIDE_VAULT_PREVIEW: '1', OIDE_CLAUDE_PATH: FAKE_CLAUDE, OIDE_E2E_TRUST: 'trust', OIDE_E2E_OPEN_PATHS: project.repo, PATH: path }, { userData });
   await ctx.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setContentSize(1280, 800));
 };
 test.beforeAll(async () => {
   project = makeRepo();
+  path = makePrograms(project.dir);
   userData = mkdtempSync(join(tmpdir(), 'oide-e2e-vault-'));
   await start();
 });
@@ -279,7 +281,7 @@ test('makes an SSH key and copies its public half; each entry opens', async () =
   await page().keyboard.press('Enter');
   const line = await made.getByTestId('vault-public-key').innerText();
   expect(line).toMatch(/^ssh-ed25519 [A-Za-z0-9+/=]+( \S+)?$/);
-  expect(await ctx.app.evaluate(({ clipboard }) => clipboard.readText())).toBe(line);
+  await expect.poll(() => ctx.app.evaluate(({ clipboard }) => clipboard.readText())).toBe(line);
   await expect(page().getByRole('main')).not.toContainText('PRIVATE KEY');
 
   const seen = { 'Analytics service account': 'gcloud storage cp', 'GitHub deploy key': line, 'Sentry token': 'sentry.io', 'Staging login': 'staging.example.com' };
@@ -401,8 +403,89 @@ test('shows a value until the window loses the focus, and copies it', async () =
   await expectNoMarker();
 });
 
+/** The tab Access of the entry that is open. */
+const openAccess = async (entry: Locator) => {
+  await entry.getByRole('tab', { name: 'Details' }).focus();
+  await page().keyboard.press('ArrowRight');
+  await expect(entry.getByRole('tab', { name: 'Access' })).toHaveAttribute('aria-selected', 'true');
+};
+const holders = (entry: Locator) => entry.getByRole('list', { name: 'Who has access' }).getByRole('listitem');
+const projectIdOf = async () => ((await invoker(page())('projects.list', undefined)) as Array<{ id: string }>)[0]!.id;
+
+test('a project gets access in advance: its agent uses the entry without asking; once revoked, the next use asks', async () => {
+  await addCommandToken(page());
+  const projectId = await projectIdOf();
+  await openEntry(NPM);
+  const entry = panel(NPM);
+  await openAccess(entry);
+  await expect(entry.getByText('Nobody has access')).toBeVisible();
+  await settleToasts(page());
+  await shot('30-nobody-has-access');
+  await tabTo('Give access', 'button', entry);
+  await page().keyboard.press('Enter');
+  await expect(entry.getByRole('radio', { name: /^A project/ })).toBeFocused();
+  await expect(entry.getByLabel('Project', { exact: true })).toHaveValue(projectId);
+  await expect(entry.getByRole('checkbox', { name: /^Autopilot and scheduled agents too/ })).not.toBeChecked();
+  for (let i = 0; i < 10 && !(await entry.getByLabel('Passphrase', { exact: true }).evaluate((el) => el === document.activeElement)); i++) await page().keyboard.press('Tab');
+  await givePassphrase('31-give-a-project-access');
+  await expect(entry.getByText('Who has access · 1')).toBeFocused();
+  await expect(holders(entry)).toHaveText(/^All agents in oideSince \d\d:\d\d · not used yetRevokeAlways$/);
+  await expect(row(NPM)).toContainText('oide');
+
+  await expectSaid(page(), await runWithToken(page(), projectId, 'Publish version 1.14.2', 'publish'), 'published');
+  expect(await asking(page())).toEqual([]);
+  await expect(holders(entry)).toHaveText(/used today \d\d:\d\d/);
+
+  const watcher = await runWithToken(page(), projectId, 'Watch the release', 'watch');
+  await expect(holders(entry)).toHaveText(/in use now/, { timeout: 30_000 });
+  await settleToasts(page());
+  await shot('32-in-use-now');
+  await tabTo('Revoke access for All agents in oide', 'button', entry);
+  await page().keyboard.press('Enter');
+  await expect(entry.getByText('Nobody has access')).toBeFocused();
+  await expect(page().getByText(`All agents in oide can no longer use ${NPM}. 1 use under way was stopped.`)).toBeVisible();
+  await settleToasts(page(), 'can no longer use');
+  await shot('33-revoked');
+  await expect(row(NPM)).toContainText('No access given');
+  await expectSaid(page(), watcher, 'the user took the access back');
+
+  await expectAsksAndDeny(page(), await runWithToken(page(), projectId, 'Publish version 1.14.3', 'publish'));
+});
+
+test('shows an agent and a project that have access, and gives one agent access for its session', async () => {
+  await openEntry('GitHub deploy key');
+  const entry = panel('GitHub deploy key');
+  await expect(entry.getByRole('tab', { name: 'Access' })).toHaveAttribute('aria-selected', 'true');
+  await expect(holders(entry)).toHaveText([/^All agents in oide/, /^Publish version 1\.14\.1Agent in oide/]);
+  await settleToasts(page());
+  await shot('34-who-has-access');
+
+  await openEntry(NPM);
+  await tabTo('Give access', 'button', panel(NPM));
+  await page().keyboard.press('Enter');
+  await expect(panel(NPM).getByRole('radio', { name: /^A project/ })).toBeFocused();
+  await page().keyboard.press('ArrowLeft');
+  await expect(panel(NPM).getByRole('radio', { name: 'This session' })).toBeChecked();
+  await expect(panel(NPM).getByLabel('Passphrase')).toHaveCount(0);
+  await settleToasts(page());
+  await shot('35-give-one-agent-access');
+  const who = panel(NPM).getByLabel('Agent', { exact: true });
+  await who.selectOption({ label: 'Publish version 1.14.1 (oide)' });
+  await tabTo('Give access', 'button', panel(NPM));
+  await page().keyboard.press('Enter');
+  await expect(holders(panel(NPM))).toHaveText(/^Publish version 1\.14\.1Agent in oide · since \d\d:\d\d · not used yetRevokeThis session$/);
+  await expect(row(NPM)).toContainText('1 agent');
+  await settleToasts(page());
+  await shot('36-one-agent-has-access');
+  await tabTo('Revoke access for Publish version 1.14.1', 'button', panel(NPM));
+  await page().keyboard.press('Enter');
+  await expect(panel(NPM).getByText('Nobody has access')).toBeFocused();
+});
+
 test('removes an entry, and says who loses access', async () => {
   await openEntry('GitHub deploy key');
+  await panel('GitHub deploy key').getByRole('tab', { name: 'Access' }).focus();
+  await page().keyboard.press('ArrowLeft');
   await tabTo('Remove…', 'button', panel('GitHub deploy key'));
   await page().keyboard.press('Enter');
   const ask = dialog('Remove GitHub deploy key?');
@@ -412,7 +495,7 @@ test('removes an entry, and says who loses access', async () => {
   await tabTo('Remove entry', 'button', ask);
   await page().keyboard.press('Enter');
   await expect(page().getByTestId('vault-panel')).toHaveCount(0);
-  await expect(list().getByRole('listitem')).toHaveCount(3);
+  await expect(list().getByRole('listitem')).toHaveCount(4);
   await expect(row('GitHub deploy key')).toHaveCount(0);
   await expect(page().getByRole('button', { name: 'Add entry' })).toBeFocused();
   expect(ctx.consoleErrors).toEqual([]);

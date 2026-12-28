@@ -1,11 +1,11 @@
 # Vault screen
 
 The rail's key, directly under Source control (on a phone: the first row in More). Here the person makes the [Vault](vault.md), unlocks
-and locks it, replaces its recovery code, and sees, adds, edits, replaces, shows, copies and removes its entries. Who has access and
-the log have no screen yet. While the status is `off` (without
+and locks it, replaces its recovery code, and sees, adds, edits, replaces, shows, copies and removes its entries. On an entry they see who
+has [access](#access), give it in advance and revoke it. The log has no screen yet. While the status is `off` (without
 `OIDE_VAULT_PREVIEW=1`) the rail, More and the command bar do not offer it.
 
-Design: the oIDE design "Vault", `index.html`. Code: `apps/desktop/src/renderer/src/screens/Vault/`, `stores/vault.ts`. What the
+Design: the oIDE design "Vault", `index.html` and `access.html`. Code: `apps/desktop/src/renderer/src/screens/Vault/`, `stores/vault.ts`. What the
 commands do, the wait after wrong tries and the errors: [vault](vault.md#commands).
 
 ## What it shows
@@ -31,7 +31,8 @@ with this part of the screen.
 - **The panel** beside the list (`PANELS.vaultEntry`, on a phone a [sheet](phone.md#side-panels-are-sheets)) has one entry, the form for a new one, or the form to edit it.
 - **Details** (`EntryDetails.tsx`): the note, where it can be used, an SSH key's public half with Copy, the value as dots with Show… and
   Copy…, and the last use with a link to the agent. An agent that was deleted is named without a link.
-- Further tabs go in the two `Tabs` lists of `Unlocked.tsx`: Log on the screen, Access and Log on an entry.
+- **Its tabs**: Details and [Access](#access). The tab stays while the person goes from entry to entry, and starts at Details when the panel
+  opens. Further tabs go in the two `Tabs` lists of `Unlocked.tsx`: Log on the screen and on an entry.
 
 ## Adding an entry
 
@@ -83,6 +84,37 @@ Below the details: Remove…, Replace value… and Edit. Beside the value: Show�
   Otherwise the message says that the value stays. A clipboard history, such as that of Windows, keeps its own copy.
 - The browser gets the copy as a promise within the click: an iPhone refuses one that comes after the passphrase was checked.
 
+## Access
+
+The tab Access of an entry (`AccessTab.tsx`, words in `access.ts`). What access means and who is let in: [vault](vault.md#access).
+
+- **A row** for each access: "All agents in oide" or the agent with its project, since when, when it was last used **through this
+  access**, and the marks This session, Always, Once, and Autopilot and scheduled agents too. While a use is under way it says "connected now" (an
+  SSH key) or "in use now". No event tells when an `ssh` ends, so the list is then read again every 5 seconds (`OPEN_POLL_MS`).
+- Below: the hosts and commands the access covers, and what revoking does and does not undo.
+- **Nobody has access**: that agents can ask, with Give access.
+- Access whose stored row is damaged lets nobody in and is not listed.
+
+**Give access** (`GiveAccess.tsx`) takes the place of the list in the panel:
+
+| To | How long | Passphrase |
+| --- | --- | --- |
+| a project | always; the tick for Autopilot and scheduled agents is **off** at first | each time |
+| one agent | this session | none on the desktop; on a server once in each browser tab |
+| one agent | always | each time |
+
+- On a server main answers `needs_proof` for a session: only then the field comes, and the next send calls `vault.confirmTab` first.
+- Projects and agents that have access already say so in the list. Choosing such a project shows the tick as it is now, and giving again
+  changes it. Agents that never get the Vault's tools (reviewers, planners, research) are not offered.
+- A chosen agent or project that goes away while the form is open leaves the choice empty: no other takes its place.
+
+**Revoke** works at once, without a question. The message says who lost access and how many SSH connections were closed (for other kinds:
+uses stopped). It never says that an agent lost access while other access still lets it in: its other one, or that of its project. When it
+fails, the row stays and the message says that they can still use the entry. Each button names whose access it ends.
+
+These messages hold the name of an entry, so they go through `vaultToast` (`stores/vault.ts`): they go when the Vault locks, and a later one
+about the same access takes the place of the earlier one.
+
 ## The dialogs
 
 `VaultDialogs` (in `App.tsx`) is the one host, over every screen. **Another screen that needs the Vault open calls
@@ -119,6 +151,7 @@ event does not replace it. `refused` comes only from this page's own `vault.stat
 - The form opens with the focus on Kind (arrow keys choose). After saving, the words that say so get it. When the panel closes, the
   focus goes back to the entry's row or to Add entry. Edit starts at Name (on a phone at the form, so no keyboard opens), and Cancel goes
   back to Edit.
+- After giving or revoking access the words that say who has it now get the focus. Give access opens at the chosen one of its two cards.
 - The dialogs' fields have no `autoFocus`: `Dialog` focuses the first one, and can then give the focus back when it closes.
 
 ## On a phone
@@ -129,8 +162,8 @@ the form are full-width sheets.
 ## Telemetry
 
 The page view `/vault`, and `vault_created` and `vault_unlocked` from main ([telemetry](telemetry.md)). `vault_entry_added`, also from main,
-says which kinds go in and whether oIDE made the key, and `vault_entry_managed` what is done with them later. They answer whether people make a Vault, fill it and go on using it, so the
+says which kinds go in and whether oIDE made the key, and `vault_entry_managed` what is done with them later. `vault_access_given` and `vault_access_revoked` say whether people give access in advance and take it back. They answer whether people make a Vault, fill it and go on using it, so the
 screen has no event of its own.
 
-Tests: `screens/Vault/Vault.test.tsx`, `screens/Vault/Entries.test.tsx` (each kind; looks for a marker value in the page after saving), `screens/Vault/Manage.test.tsx` (each action, and when a shown value hides), `components/frame/Rail.test.tsx`, `e2e/vault.spec.ts` (keyboard only, with a restart) and
+Tests: `screens/Vault/Vault.test.tsx`, `screens/Vault/Entries.test.tsx` (each kind; looks for a marker value in the page after saving), `screens/Vault/Manage.test.tsx` (each action, and when a shown value hides), `screens/Vault/Access.test.tsx` (both kinds of access, giving and revoking), `components/frame/Rail.test.tsx`, `e2e/vault.spec.ts` (keyboard only, with a restart; an agent uses an entry its project was given, and asks once that is revoked) and
 `e2e/phone-vault.spec.ts` (touch, and a page over plain HTTP).

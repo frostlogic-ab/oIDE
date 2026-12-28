@@ -31,3 +31,6 @@ export function onceText({ use }: Pick<VaultAccessListed, 'use'>): string | unde
   if (!use) return undefined;
   return 'command' in use ? use.command : 'url' in use ? `${use.method} ${use.url}` : use.host;
 }
+
+/** What a message is about (`vaultToast`): the access of this agent or project to this entry. */
+export const aboutAccess = ({ entry, holder }: VaultAccessInfo): string => `${entry}|${holder.id}`;

@@ -199,6 +199,9 @@ describe('Give access', () => {
     await waitFor(() => expect(document.activeElement?.textContent).toBe('Who has access · 2'));
     expect(inList('GitHub deploy key')).toContain('2 projects');
     expect(document.body.innerHTML).not.toContain(PASS);
+    // The next message about this access takes the place of that one.
+    press('Revoke access for All agents in billing-api');
+    await waitFor(() => expect(toasts()).toEqual([['success', 'All agents in billing-api can no longer use GitHub deploy key.']]));
   });
 
   it('with the tick, also to Autopilot and scheduled agents; a project that has access starts with the mark it has', async () => {

@@ -24,8 +24,11 @@ interface VaultState {
 let events = 0;
 
 const TOAST = 'vault:';
-/** For a message with the name of an entry, which is secret while the Vault is locked: it goes at the lock. */
-export const vaultToast = (message: string, level: ToastLevel): void => void toast(message, level, { key: `${TOAST}${message}` });
+/**
+ * For a message with the name of an entry, which is secret while the Vault is locked: it goes at the lock. A later message
+ * `about` the same thing takes its place, so that "can now use" is not still there after "can no longer use".
+ */
+export const vaultToast = (about: string, message: string, level: ToastLevel): void => void toast(message, level, { key: `${TOAST}${about}` });
 
 function apply(next: VaultStatus): void {
   if (next.state === 'locked') for (const t of useUi.getState().toasts) if (t.key?.startsWith(TOAST)) useUi.getState().dismissToast(t.id);

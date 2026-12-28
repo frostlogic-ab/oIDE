@@ -4,7 +4,7 @@ import { Badge, Button, EmptyState, SectionLabel } from '@oide/ui';
 import { ipcErrorCode, ipcErrorMessage, oide } from '../../lib/bridge';
 import { useProjects } from '../../stores/projects';
 import { vaultToast } from '../../stores/vault';
-import { holderText, HOW_TEXT, onceText, revokedText } from './access';
+import { aboutAccess, holderText, HOW_TEXT, onceText, revokedText } from './access';
 import { GiveAccess } from './GiveAccess';
 import { Covers } from './parts';
 import { sinceDay, usedWhen } from './time';
@@ -48,14 +48,14 @@ export function AccessTab({ entry, access, reload, onGiven, onRevoked }: AccessT
     revoking.current.add(a.id);
     try {
       const { closed } = await oide.invoke('vault.revokeAccess', { id: a.id });
-      vaultToast(revokedText(entry, a, access, closed), 'success');
+      vaultToast(aboutAccess(a), revokedText(entry, a, access, closed), 'success');
     } catch (err) {
       if (ipcErrorCode(err) !== 'not_found') {
-        vaultToast(`${holderText(a)} can still use ${entry.name}. Access could not be revoked: ${ipcErrorMessage(err)}`, 'error');
+        vaultToast(aboutAccess(a), `${holderText(a)} can still use ${entry.name}. Access could not be revoked: ${ipcErrorMessage(err)}`, 'error');
         return;
       }
       // Revoked in another window, used up, or its agent is gone.
-      vaultToast(`This access of ${holderText(a)} to ${entry.name} had ended already.`, 'info');
+      vaultToast(aboutAccess(a), `This access of ${holderText(a)} to ${entry.name} had ended already.`, 'info');
     } finally {
       revoking.current.delete(a.id);
     }

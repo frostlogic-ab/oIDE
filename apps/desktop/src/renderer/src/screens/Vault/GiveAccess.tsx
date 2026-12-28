@@ -6,7 +6,7 @@ import { useAgents } from '../../stores/agents';
 import { projectName, useProjects } from '../../stores/projects';
 import { vaultToast } from '../../stores/vault';
 import { CardRadioGroup } from '../Spawn/components/CardRadioGroup';
-import { holderText } from './access';
+import { aboutAccess, holderText } from './access';
 import { Choice } from './fields';
 import { noPassphrase, useVaultForm } from './form';
 import { Covers, FormProblem } from './parts';
@@ -73,7 +73,7 @@ export function GiveAccess({ entry, access, onBack, onGiven }: { entry: VaultEnt
         }
       }
       setPassphrase('');
-      vaultToast(`${holderText(given)} can now use ${entry.name}.`, 'success');
+      vaultToast(aboutAccess(given), `${holderText(given)} can now use ${entry.name}.`, 'success');
       onGiven(given);
     },
   });

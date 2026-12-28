@@ -1,12 +1,12 @@
 import { rm } from 'node:fs/promises';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { expectFieldText, expectFingerSize, expectInReach, goToScreen, phoneShot } from './phone';
-import { giveAccess, invoker, makeRepo } from './vault-setup';
+import { addCommandToken, expectAsksAndDeny, expectSaid, giveAccess, invoker, makePrograms, makeRepo, NPM, runWithToken, settleToasts } from './vault-setup';
 import { launchWebApp, type LaunchedWebApp } from './web-app';
 
 /**
  * The Vault on a phone (wiki screen-vault.md › On a phone), on the built web server: found in More, made, locked and
- * unlocked with a finger, given a token and an SSH key, which are edited, replaced, shown, copied and removed, and closed to a page that came over plain HTTP.
+ * unlocked with a finger, given a token and an SSH key, which are edited, replaced, shown, copied, given to a project and an agent, revoked and removed, and closed to a page that came over plain HTTP.
  */
 
 const AREA = 'vault';
@@ -21,7 +21,7 @@ let project: { dir: string; repo: string };
 test.describe.configure({ mode: 'serial', timeout: 120_000 });
 test.beforeAll(async () => {
   project = makeRepo();
-  ctx = await launchWebApp({ OIDE_VAULT_PREVIEW: '1', OIDE_WEB_BROWSE_ROOT: project.repo, OIDE_WEB_START_PATH: project.repo }, { phone: true, hosts: [PLAIN_HOST], browserArgs: [`--host-resolver-rules=MAP ${PLAIN_HOST} 127.0.0.1`] });
+  ctx = await launchWebApp({ OIDE_VAULT_PREVIEW: '1', OIDE_WEB_BROWSE_ROOT: project.repo, OIDE_WEB_START_PATH: project.repo, PATH: makePrograms(project.dir) }, { phone: true, hosts: [PLAIN_HOST], browserArgs: [`--host-resolver-rules=MAP ${PLAIN_HOST} 127.0.0.1`] });
   page = ctx.page;
 });
 test.afterAll(async () => {
@@ -301,6 +301,66 @@ test('a value is shown until the page loses the focus, and copied', async () => 
   await entry.getByRole('button', { name: 'Close' }).tap();
 });
 
+const holders = (entry: Locator) => entry.getByRole('list', { name: 'Who has access' }).getByRole('listitem');
+
+test('a project gets access and loses it again with a tap, also while an agent uses the entry', async () => {
+  await addCommandToken(page);
+  const [{ id: projectId }] = (await invoker(page)('projects.list', undefined)) as [{ id: string }];
+  await main().getByRole('button', { name: new RegExp(`^${NPM}`) }).tap();
+  const entry = dialog(NPM);
+  await entry.getByRole('tab', { name: 'Access' }).tap();
+  await expect(entry.getByText('Nobody has access')).toBeVisible();
+  await settleToasts(page);
+  await checkSheet(entry, '30-nobody-has-access', false);
+  await entry.getByRole('button', { name: 'Give access' }).tap();
+  await checkSheet(entry, '31-give-a-project-access');
+  await entry.getByText('Autopilot and scheduled agents too', { exact: true }).tap();
+  await givePassphrase(entry, 'Give access');
+  await expect(holders(entry)).toHaveText(/^All agents in oide.*AlwaysAutopilot and scheduled agents too$/);
+
+  const watcher = await runWithToken(page, projectId, 'Watch the release', 'watch');
+  await expect(holders(entry)).toHaveText(/in use now/, { timeout: 30_000 });
+  await settleToasts(page);
+  await checkSheet(entry, '32-in-use-now', false);
+  await entry.getByRole('button', { name: 'Revoke access for All agents in oide' }).tap();
+  await expect(entry.getByText('Nobody has access')).toBeVisible();
+  await expect(page.getByText(`All agents in oide can no longer use ${NPM}. 1 use under way was stopped.`)).toBeVisible();
+  await settleToasts(page, 'can no longer use');
+  await phoneShot(page, AREA, '33-revoked');
+  await expectSaid(page, watcher, 'the user took the access back');
+
+  await expectAsksAndDeny(page, await runWithToken(page, projectId, 'Publish version 1.14.3', 'publish'));
+});
+
+test('one agent gets access for its session once this tab has the passphrase', async () => {
+  const entry = dialog(NPM);
+  await entry.getByRole('button', { name: 'Give access' }).tap();
+  await entry.getByRole('radio', { name: /^One agent/ }).tap();
+  await entry.getByLabel('Agent', { exact: true }).selectOption({ label: 'Publish version 1.14.1 (oide)' });
+  await expect(entry.getByLabel('Passphrase')).toHaveCount(0);
+  await settleToasts(page);
+  await checkSheet(entry, '34-give-one-agent-access');
+  await entry.getByRole('button', { name: 'Give access', exact: true }).tap();
+  await expect(entry.getByText(/^oIDE runs on a server, so this needs your passphrase/)).toBeVisible();
+  await settleToasts(page);
+  await checkSheet(entry, '35-confirm-this-tab');
+  await givePassphrase(entry, 'Give access');
+  await expect(holders(entry)).toHaveText(/^Publish version 1\.14\.1Agent in oide.*This session$/);
+  await settleToasts(page);
+  await checkSheet(entry, '36-one-agent-has-access', false);
+  await entry.getByRole('button', { name: 'Revoke access for Publish version 1.14.1' }).tap();
+  await expect(entry.getByText('Nobody has access')).toBeVisible();
+  await entry.getByRole('button', { name: 'Close' }).tap();
+
+  await main().getByRole('button', { name: /^GitHub deploy key/ }).tap();
+  const key = dialog('GitHub deploy key');
+  await key.getByRole('tab', { name: 'Access' }).tap();
+  await expect(holders(key)).toHaveCount(2);
+  await settleToasts(page);
+  await checkSheet(key, '37-who-has-access', false);
+  await key.getByRole('button', { name: 'Close' }).tap();
+});
+
 test('an entry is removed, and it says who loses access', async () => {
   await main().getByRole('button', { name: /^GitHub deploy key/ }).tap();
   await dialog('GitHub deploy key').getByRole('button', { name: 'Remove…' }).tap();
@@ -309,7 +369,7 @@ test('an entry is removed, and it says who loses access', async () => {
   await checkSheet(ask, '27-remove', false);
   await ask.getByRole('button', { name: 'Remove entry' }).tap();
   await expect(dialog('GitHub deploy key')).toBeHidden();
-  await expect(main().getByRole('listitem')).toHaveCount(1);
+  await expect(main().getByRole('listitem')).toHaveCount(2);
   expect(ctx.consoleErrors).toEqual([]);
 });
 

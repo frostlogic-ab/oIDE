@@ -5,7 +5,7 @@ An encrypted place in oIDE for credentials: tokens, logins, SSH keys and small f
 [ADR 0068](../../adr/0068-the-vault.md). Related: [storage](storage.md), [security](security.md).
 
 **Built so far: the storage, the audit log, the commands that make, unlock, lock and recover the Vault, those for its entries,
-the check that a command comes from the person, who may use an entry, the tools with which an agent sees the entries and asks, [web requests](#web-requests-vault_fetch) with a token or login, [commands with a secret](#commands-with-a-secret-vault_run), and SSH logins.** The person makes, unlocks, locks and recovers it on [its screen](screen-vault.md), sees the entries there and adds new ones. It does not show requests yet.
+the check that a command comes from the person, who may use an entry, the tools with which an agent sees the entries and asks, [web requests](#web-requests-vault_fetch) with a token or login, [commands with a secret](#commands-with-a-secret-vault_run), and SSH logins.** The person makes, unlocks, locks and recovers it on [its screen](screen-vault.md), sees and changes the entries there, and gives and revokes access. It does not show requests yet.
 An agent's own `git` and `ssh` log in with [SSH keys](#ssh-keys). **It is off** until its
 security review has passed: start oIDE with `OIDE_VAULT_PREVIEW=1` to try it, and put no real key in.
 
@@ -85,7 +85,7 @@ has at least one host or command and what those look like, and refusing Claude s
   started, written by the next unlock. Wrong tries are not logged. An unlock that cannot be logged leaves the Vault locked;
   a new recovery code is answered even if its row fails, since it is given only once.
 - **The orchestrator** is refused all of them, and its feature file `vault.md` says so.
-- **Telemetry**: `vault_created`, `vault_unlocked`, `vault_entry_added`, `vault_entry_managed`, `vault_request_decided`, `vault_ask_waited`, `vault_agent_told`, `vault_fetch_ended`, `vault_command_run` and `vault_ssh_login` ([telemetry](telemetry.md)).
+- **Telemetry**: `vault_created`, `vault_unlocked`, `vault_entry_added`, `vault_entry_managed`, `vault_request_decided`, `vault_access_given`, `vault_access_revoked`, `vault_ask_waited`, `vault_agent_told`, `vault_fetch_ended`, `vault_command_run` and `vault_ssh_login` ([telemetry](telemetry.md)).
 
 More on what is protected: [security](security.md#the-vault).
 
@@ -343,6 +343,7 @@ accidents, not against a hostile agent**: [what it does not protect against](#wh
 - **`ask(…)`**, for `vault_ask`: as `request`, but it uses nothing and has no `done`. It answers with the entry's name and kind too.
 - **`sshKeys(agent)`** and **`useSshKey({ agent, entry, hostKey })`** are for the [SSH agent](vault-ssh.md#one-for-each-agent-agent-socketsts): the keys it may offer, and one login. Neither opens a request.
 - **`onEnd(fn)`**: access ended before its time. Close the uses under way with it (`access` is its id; without one, all of the entry) and return how many. A `once` is used up when its use starts, so only removing the entry reaches that use.
+- **`countOpen(fn)`**: how many uses are under way with each access, for `listWithOpen`. Whoever adds a kind of use registers one, as `run.ts`, `fetch.ts` and the SSH sockets do.
 
 ### Answering
 
@@ -350,7 +351,7 @@ accidents, not against a hostile agent**: [what it does not protect against](#wh
 | --- | --- | --- |
 | `vault.listRequests` | | the open ones, oldest first: agent, project, card or schedule, who started it, `unattended`, entry, `use`, `outside`, `reason`, and `hostKeys` when the yes also covers a server's keys: show their fingerprints. Then answered ones whose agent [could not be woken](#no-answer-yet) (`untold`); they cannot be answered again |
 | `vault.answerRequest` | `id`, `decision` (`once`, `session`, `denied`, or `always` with `to` and `passphrase`) | `{ request, decision }` |
-| `vault.listAccess` | | `{ access, damaged }`; what is damaged lets nobody in and can only be revoked |
+| `vault.listAccess` | | `{ access, damaged }`; each access with `usedAt` (its last use, from the log, so also after a restart; missing for uses logged before 2026-12-28) and `open` (how many uses are under way with it; missing for none). What is damaged lets nobody in and can only be revoked |
 | `vault.giveAccess` | `how: 'session'`, `entry`, `agent`; or `how: 'always'`, `entry`, `to`, `passphrase` | the access |
 | `vault.revokeAccess` | `id` | `{ closed }`: how many uses under way were ended |
 | `vault.listUses` | | for each entry that was used: `at`, and the `agent` with its name of now and whether it still `exists` |
@@ -372,7 +373,7 @@ Schemas: `packages/protocol/src/vault.ts`. A row is `{ seq, at, event }`, and th
 
 | `kind` | Holds |
 | --- | --- |
-| `access` | an agent's request, a decision or a use: agent, project, `work` (card or schedule), `startedBy`, entry, `reason` (the agent's own words), `target` (host, with method and path for a web request, or command and `secretIn`), `decision` (`once`, `session`, `always`, `denied`, `no-answer`, `revoked`), `stillOpen` (with `no-answer`: it can still be answered), `decidedBy` (`person` or an earlier `grant`), `result` (`ok`, and an HTTP status or exit code or why it was `stopped`, and `signed` for an SSH login), `unattended` (with `always` for a project) |
+| `access` | an agent's request, a decision or a use: agent, project, `work` (card or schedule), `startedBy`, entry, `reason` (the agent's own words), `target` (host, with method and path for a web request, or command and `secretIn`), `decision` (`once`, `session`, `always`, `denied`, `no-answer`, `revoked`), `stillOpen` (with `no-answer`: it can still be answered), `decidedBy` (`person` or an earlier `grant`), `result` (`ok`, and an HTTP status or exit code or why it was `stopped`, and `signed` for an SSH login), `unattended` (with `always` for a project), `access` (of a use: the access that let the agent in, with its id, since when and whose) |
 | `person` | `create`, `unlock`, `lock`, `recovery-code-used`, `recovery-code-replaced`; with an entry `add`, `edit` (and `changed`, which parts), `replace`, `remove`, `show`, `copy` |
 | `oide` | `restarted`, which leaves the Vault locked; `host-keys-saved` with the entry, the host and the fingerprints |
 
