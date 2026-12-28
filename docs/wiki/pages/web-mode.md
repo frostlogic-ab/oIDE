@@ -222,7 +222,8 @@ subscription. No test reaches a real push service: after a change here, send a t
 - **The folder and file picker** is the only way to open a project from a phone. It fills the visible window, so the rows and
   Select this folder stay where they are from folder to folder, with the keyboard open too; only the list scrolls. Rows are 44px
   and long names wrap. The path field shows a part of a long path: the whole one stands under it. Each folder starts at the top of
-  its list (on the desktop too).
+  its list (on the desktop too). At every width the path row and the list stand 20px from the dialog's sides: a `position="top"`
+  `Dialog` has no padding in its body, so the picker brings its own.
 - **A question** (trust, accept checks, every `confirmNative`) scrolls as one text. While its end was not on screen yet, the
   button that says yes is disabled and **Read on** scrolls one window further; Cancel always works. A question that fits is
   answered at once. An `IntersectionObserver` on the end of the text decides (`useUnread`). This is there so the person sees what they accept;

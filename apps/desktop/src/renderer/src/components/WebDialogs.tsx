@@ -226,7 +226,7 @@ function PickerDialog({ request, answer }: DialogBodyProps) {
         </>
       }
     >
-      <div className="phone:flex phone:flex-col phone:h-full phone:box-border phone:px-5 phone:py-2.5">
+      <div className="phone:flex phone:flex-col phone:h-full phone:box-border px-5 py-2.5">
       <form className="flex gap-2 items-center shrink-0" onSubmit={go}>
         <Button
           variant="ghost"
