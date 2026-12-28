@@ -1,5 +1,6 @@
-import type { AgentSpec, AgentSummary, VaultEntryKind, VaultNotice, VaultNotWoken, VaultStatus, VaultUnlocked, VaultUse, VaultWait } from '@oide/protocol';
+import type { AgentSummary, VaultEntryKind, VaultHostKey, VaultNotice, VaultNotWoken, VaultStatus, VaultUnlocked, VaultUse, VaultWait } from '@oide/protocol';
 import { VAULT_ACCESS_LIMITS, VAULT_ANSWER_WAIT_MS } from '@oide/protocol';
+import { mayUseVault } from '@oide/agent-core';
 import type { VaultAskOutcome, VaultBackend, VaultListing } from '@oide/mcp-server';
 import type { VaultOpenRequest, VaultStore } from '@oide/store';
 import { IpcError, type Logger } from '../../ipc/router.js';
@@ -9,8 +10,10 @@ import type { VaultService } from './vault.js';
 export interface VaultAsksOptions {
   store: Pick<VaultStore, 'listEntries'>;
   vault: Pick<VaultService, 'status'>;
-  access: Pick<VaultAccess, 'ask' | 'askIfAllowed' | 'onClosed' | 'isOpen' | 'agentsAsking' | 'noAnswer' | 'noAnswerLocked' | 'keepUntold' | 'told' | 'unlocked'>;
+  access: Pick<VaultAccess, 'ask' | 'askIfAllowed' | 'isAllowed' | 'onClosed' | 'isOpen' | 'agentsAsking' | 'noAnswer' | 'noAnswerLocked' | 'keepUntold' | 'told' | 'unlocked'>;
   agent: (id: string) => VaultAgent | undefined;
+  /** For an SSH key (`AgentSockets.prepare`): the server's keys when the entry has none. Throws when git and ssh could not use it. */
+  prepareSsh?: (agent: string, entry: string, use: VaultUse) => Promise<VaultHostKey[] | undefined>;
   /** What the agent waits for; undefined: nothing any more. */
   setWait: (agent: string, wait: VaultWait | undefined) => void;
   /** Messages the agent, which wakes it. Answers why not when it may not be woken now; the agent then got nothing. */
@@ -37,6 +40,8 @@ interface Asked {
   check?: (entry: string) => void;
 }
 
+type NewHost = Extract<VaultAskOutcome, { outcome: 'allowed' }>['newHost'];
+
 /** One call that waits: for the Vault to be unlocked, or for the answer to `request`. */
 interface Call {
   agent: string;
@@ -44,7 +49,11 @@ interface Call {
   asked: Asked;
   /** The Vault was locked when the agent called. */
   locked: boolean;
-  request?: { id: string; name: string; kind: VaultEntryKind; use: VaultUse };
+  request?: { id: string; name: string; kind: VaultEntryKind; use: VaultUse; newHost?: NewHost };
+  /** `prepareSsh` is at work, for seconds. Until it is done there is nothing the person could answer. */
+  preparing?: boolean;
+  /** Its time was up meanwhile. */
+  overdue?: boolean;
   settle: (answer: Promise<VaultAskOutcome> | VaultAskOutcome) => void;
   cancelTimer: () => void;
 }
@@ -70,10 +79,6 @@ interface Untold {
   requests: string[];
   why: VaultNotWoken;
 }
-
-/** The orchestrator, reviewers, a board's planning agent and its triage agent never use the Vault. */
-export const mayUseVault = (spec: Pick<AgentSpec, 'kind' | 'reviewOf' | 'boardPlan' | 'boardTriage'>): boolean =>
-  spec.kind !== 'orchestrator' && spec.reviewOf === undefined && !spec.boardPlan && !spec.boardTriage;
 
 /**
  * Main's side of `vault_list` and `vault_ask` (wiki vault.md › Asking). A call waits here until the person answers its
@@ -216,11 +221,48 @@ export class VaultAsks implements Omit<VaultBackend, 'fetch'> {
 
   // ---------------------------------------------------------------- calls
 
-  /** Asks for what the call wants, now that the Vault is open. Undefined: it waits for the answer to its request. */
+  /** Asks for what the call wants, now that the Vault is open. Undefined: it waits, for the answer to its request or for `prepare`. */
   private lookUp(call: Call): VaultAskOutcome | undefined {
+    const entry = this.checkedEntry(call.asked);
+    const ssh = 'host' in call.asked.use && this.o.store.listEntries().entries.find((e) => e.id === entry)?.kind === 'ssh-key';
+    if (!ssh || !this.o.prepareSsh) return this.request(call, entry);
+    call.preparing = true;
+    void this.prepare(call, entry, this.o.prepareSsh);
+    return undefined;
+  }
+
+  /** The one step that takes time. What happened meanwhile counts: the call may be over, or the Vault locked. */
+  private async prepare(call: Call, entry: string, prepareSsh: NonNullable<VaultAsksOptions['prepareSsh']>): Promise<void> {
+    let ask: () => VaultAskOutcome | undefined;
+    try {
+      const hostKeys = await prepareSsh(call.agent, entry, call.asked.use);
+      ask = () => this.request(call, entry, hostKeys);
+    } catch (e) {
+      ask = () => {
+        throw e;
+      };
+    }
+    call.preparing = false;
+    if (!this.calls.has(call)) return;
+    // Locked: the next unlock looks it up again.
+    if (!this.locked()) {
+      try {
+        const answer = ask();
+        if (answer) return this.end(call, answer);
+        this.takeLeft(call.agent, (l) => l.request === call.request!.id);
+      } catch (e) {
+        return this.end(call, Promise.reject(e as Error));
+      }
+    }
+    if (call.overdue) this.noAnswer(call);
+    else this.show(call.agent);
+  }
+
+  private request(call: Call, entry: string, hostKeys?: VaultHostKey[]): VaultAskOutcome | undefined {
     const { use, reason } = call.asked;
-    const asked = this.o.access.ask({ agent: call.agent, entry: this.checkedEntry(call.asked), use, reason });
-    const about = { name: asked.name, kind: asked.kind, use: asked.use };
+    const asked = this.o.access.ask({ agent: call.agent, entry, use, reason }, hostKeys);
+    const newHost = asked.hostKeys?.some((k) => !k.known) ? { newHost: { fingerprints: asked.hostKeys.map((k) => k.fingerprint) } } : {};
+    const about = { name: asked.name, kind: asked.kind, use: asked.use, ...newHost };
     if (asked.state === 'allowed') return { outcome: 'allowed', how: asked.how, ...about };
     call.request = { id: asked.request, ...about };
     return undefined;
@@ -230,16 +272,19 @@ export class VaultAsks implements Omit<VaultBackend, 'fetch'> {
     if (!this.calls.delete(call)) return;
     call.cancelTimer();
     const outcome = answer instanceof Promise ? undefined : answer.outcome;
-    if (outcome === 'no-answer' || (outcome === 'dropped' && !this.o.stopped?.(call.agent))) {
+    // Dropped before there was a request, with the Vault open: no answer will come.
+    const nothing = call.preparing && !this.locked();
+    if (outcome === 'no-answer' || (outcome === 'dropped' && !nothing && !this.o.stopped?.(call.agent))) {
       this.keepLeft(call.agent, { since: call.since, ...(call.request ? { request: call.request.id } : { asked: call.asked }) });
     }
     this.show(call.agent);
-    if (outcome) this.o.waited?.(call.agent, { outcome, locked: call.locked, ms: this.now() - call.since });
+    if (outcome && (call.locked || call.request)) this.o.waited?.(call.agent, { outcome, locked: call.locked, ms: this.now() - call.since });
     call.settle(answer);
   }
 
   private noAnswer(call: Call): void {
     if (!this.calls.has(call)) return;
+    if (call.preparing) return void (call.overdue = true);
     if (call.request) this.o.access.noAnswer(call.request.id);
     else this.o.access.noAnswerLocked({ agent: call.agent, use: call.asked.use, reason: call.asked.reason });
     const name = call.request?.name;
@@ -282,9 +327,11 @@ export class VaultAsks implements Omit<VaultBackend, 'fetch'> {
 
     for (const call of [...this.calls].filter((c) => !c.request)) {
       try {
-        const answer = this.lookUp(call);
+        const answer = call.preparing ? undefined : this.lookUp(call);
         if (answer) this.end(call, answer);
-        else this.takeLeft(call.agent, (l) => l.request === call.request!.id);
+        else if (call.request) this.takeLeft(call.agent, (l) => l.request === call.request!.id);
+        // Its request comes in a moment.
+        else if (!this.o.access.isAllowed({ agent: call.agent, entry: this.checkedEntry(call.asked), use: call.asked.use, reason: call.asked.reason })) needAnswer.add(call.agent);
       } catch (e) {
         this.end(call, Promise.reject(e as Error));
       }
@@ -348,7 +395,7 @@ export class VaultAsks implements Omit<VaultBackend, 'fetch'> {
   /** A call that waits comes first, since the agent stands still for it. */
   private show(agent: string): void {
     const locked = this.locked();
-    const call = [...this.calls].find((c) => c.agent === agent);
+    const call = [...this.calls].find((c) => c.agent === agent && (locked || !c.preparing));
     const [left] = this.left.get(agent) ?? [];
     const [untold] = this.untold.get(agent) ?? [];
     const wait = ({ since }: { since: number }, requestId: string | undefined): VaultWait => ({ since, locked, ...(requestId ? { requestId } : {}) });
@@ -380,8 +427,8 @@ export class VaultAsks implements Omit<VaultBackend, 'fetch'> {
   }
 }
 
-const answered = ({ name, kind, use }: NonNullable<Call['request']>, end: VaultRequestEnd): VaultAskOutcome =>
-  end === 'denied' || end === 'gone' ? { outcome: end, name } : { outcome: 'allowed', how: end, name, kind, use };
+const answered = ({ id: _id, ...about }: NonNullable<Call['request']>, end: VaultRequestEnd): VaultAskOutcome =>
+  end === 'denied' || end === 'gone' ? { outcome: end, name: about.name } : { outcome: 'allowed', how: end, ...about };
 
 const sameAsk = (a: Asked, b: Asked): boolean => a.entry.toLowerCase() === b.entry.toLowerCase() && JSON.stringify(a.use) === JSON.stringify(b.use);
 

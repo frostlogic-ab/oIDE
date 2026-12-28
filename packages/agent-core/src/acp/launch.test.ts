@@ -38,6 +38,15 @@ describe('buildAntigravityLaunch', () => {
     expect(merged).toMatch(/mcp_oide_submit_for_review/);
   });
 
+  it('points git and ssh at its own SSH agent for keys in the Vault, but a reviewer never', () => {
+    const sshAgent = { socket: '/run/oide/a.sock', gitSshCommand: 'ssh -o ControlMaster=no' };
+    expect(buildAntigravityLaunch(spec(), { ...base(), sshAgent }).env).toMatchObject({ SSH_AUTH_SOCK: sshAgent.socket, GIT_SSH_COMMAND: sshAgent.gitSshCommand });
+    for (const env of [buildAntigravityLaunch(spec(), base()).env, buildAntigravityLaunch(spec({ reviewOf: 'agt-b' }), { ...base(), sshAgent }).env]) {
+      expect(env).not.toHaveProperty('SSH_AUTH_SOCK');
+      expect(env).not.toHaveProperty('GIT_SSH_COMMAND');
+    }
+  });
+
   it('keeps Claude Code and unknown variables out of the env, and passes Google’s sign-in variables', () => {
     const { env } = buildAntigravityLaunch(spec(), base());
     expect(env).toMatchObject({ PATH: '/bin', HOME: '/home/u', GEMINI_API_KEY: 'g', OIDE_AGENT_ID: 'agt-1' });

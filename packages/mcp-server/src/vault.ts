@@ -56,7 +56,7 @@ export const VAULT_TOOL_DEFS = [
   },
   {
     name: 'vault_ask',
-    description: `Ask the user to let you use one entry of oIDE's Vault, at one host or in one command. Call it when you are about to need it. Give host (a full host name such as github.com, with a port only when it is not the usual one) or command (the exact command on one line), not both. To run a command, call vault_run instead: it asks by itself. The user sees your reason (at most ${VAULT_ACCESS_LIMITS.reason} characters): say what you need it for. The call waits up to 10 minutes for the answer, in every permission mode, and also while the Vault is locked. Without an answer by then, go on with other work or end your turn: oIDE tells you when there is one, so do not ask again meanwhile. The answer never holds the value; it says whether you may use the entry and how. After a no, do not ask for the same thing again.`,
+    description: `Ask the user to let you use one entry of oIDE's Vault, at one host or in one command. Call it when you are about to need it. Give host (a full host name such as github.com, with a port only when it is not the usual one) or command (the exact command on one line), not both. To run a command, call vault_run instead: it asks by itself. The user sees your reason (at most ${VAULT_ACCESS_LIMITS.reason} characters): say what you need it for. The call waits up to 10 minutes for the answer, in every permission mode, and also while the Vault is locked. Without an answer by then, go on with other work or end your turn: oIDE tells you when there is one, so do not ask again meanwhile. The answer never holds the value; it says whether you may use the entry and how. After a no, do not ask for the same thing again. For an SSH key, ask before you run git or ssh; if ssh then says that the agent refused the operation, call this again for that host.`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -106,24 +106,25 @@ export function formatVaultList(list: VaultListing): string {
   });
 }
 
-/**
- * How an entry is used, which is never by the agent having the value. A way that is not built yet says so: the change
- * that adds it replaces its line.
- */
-const NOT_YET = 'This version of oIDE cannot do that yet: say what is blocked, and do not look for the value elsewhere.';
+/** How an entry is used, which is never by the agent having the value. */
 const HOW_TO_USE = {
-  ssh: `oIDE signs for git and ssh; the key stays in the Vault. ${NOT_YET}`,
+  ssh: 'oIDE signs for git and ssh, and the key stays in the Vault: git and ssh to that host now just work, with no key file or option.',
   web: 'oIDE sends the web request with the credential added: call vault_fetch. The value stays in the Vault.',
   command: 'oIDE runs the command with the secret and removes it from the output: call vault_run.',
 } as const;
+
+/** `ssh` stops at a host it does not know, and there is nobody at its prompt. */
+const newHostText = (fingerprints: string[]): string =>
+  ` ssh may not know this host yet. If it says that the host key verification failed, add -o StrictHostKeyChecking=accept-new to ssh, or to GIT_SSH_COMMAND for git: oIDE signs only for a server with this key (${fingerprints.join(', ')}).`;
 
 export function formatVaultAnswer(a: VaultAskOutcome): { text: string; isError: boolean } {
   switch (a.outcome) {
     case 'allowed': {
       const way = 'command' in a.use ? 'command' : a.kind === 'ssh-key' ? 'ssh' : 'web';
+      const ssh = way === 'ssh' ? `${a.how === 'once' ? ' Once is one login: ask again for the next.' : ''}${a.newHost ? newHostText(a.newHost.fingerprints) : ''}` : '';
       // "Once" is for exactly what the person read, and vault_run also shows them how the secret goes in.
       const again = way === 'command' && a.how === 'once' ? ' It asks the user again, since it also shows them how the command gets the secret; next time call it at once.' : '';
-      return { text: `You can use ${a.name} ${VAULT_WORDS.use(a.use)}, ${VAULT_WORDS.howLong[a.how]}. ${HOW_TO_USE[way]}${again}`, isError: false };
+      return { text: `You can use ${a.name} ${VAULT_WORDS.use(a.use)}, ${VAULT_WORDS.howLong[a.how]}. ${HOW_TO_USE[way]}${ssh}${again}`, isError: false };
     }
     case 'denied':
       return { text: VAULT_WORDS.denied(a.name), isError: true };

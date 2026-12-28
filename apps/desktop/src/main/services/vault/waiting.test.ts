@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { oideNoticeText, Supervisor, type SettingsProvider } from '@oide/agent-core';
 import { formatVaultAnswer, OideMcpServer } from '@oide/mcp-server';
-import { AgentSpec, AgentSummary, CliInfo, OideNoticeMessage, Settings, VAULT_ANSWER_WAIT_MS, VaultRequest, VaultUnlocked, VaultWait, type AgentEvent, type AgentSpecInput, type Project, type VaultLogEvent, type VaultNotice, type VaultNotWoken } from '@oide/protocol';
+import { AgentSpec, AgentSummary, CliInfo, OideNoticeMessage, Settings, VAULT_ANSWER_WAIT_MS, VaultRequest, VaultUnlocked, VaultWait, type AgentEvent, type AgentSpecInput, type Project, type VaultHostKey, type VaultLogEvent, type VaultUse, type VaultNotice, type VaultNotWoken } from '@oide/protocol';
 import { defaultSettings, openDatabase, openStore, VaultStore, type Database } from '@oide/store';
 import type { InvokeMeta } from '../../ipc/router.js';
 import { AgentsService } from '../agents.js';
@@ -55,6 +55,7 @@ interface Hooks {
   setWait: (id: string, wait: VaultWait | undefined) => void;
   wake: (id: string, msg: VaultNotice) => VaultNotWoken | undefined;
   stopped?: (id: string) => boolean;
+  prepareSsh?: (agent: string, entry: string, use: VaultUse) => Promise<VaultHostKey[] | undefined>;
 }
 
 /** The Vault as core.ts puts it together, on a database that outlives it. */
@@ -103,7 +104,7 @@ function vaultOn(d: Database, clock: ReturnType<typeof fakeClock>, hooks: Hooks)
 }
 
 /** Agents known by their spec only. `held`: why one may not be woken. */
-async function setup() {
+async function setup(more: Pick<Hooks, 'prepareSsh'> = {}) {
   const clock = fakeClock();
   const agents = new Map<string, VaultAgent>();
   const add = (id: string, projectId = 'p1') => agents.set(id, { title: `Agent ${id}`, live: true, spec: { projectId } });
@@ -120,6 +121,7 @@ async function setup() {
       return why;
     },
     stopped: (id) => held.get(id) === 'stopped',
+    ...more,
   };
   const d = openDatabase(':memory:');
   cleanups.push(() => d.close());
@@ -442,6 +444,90 @@ describe('after an unlock', () => {
     expect(await t.unlock()).toEqual({ carryOn: 1, needAnswer: 0 });
     expect(t.texts()).toEqual([expect.stringMatching(/^a: You can use .* for npm deprecate old\./)]);
     expect(t.rows()[0]).toMatchObject({ agent: { id: 'a' }, decision: 'always', decidedBy: 'grant' });
+  });
+});
+
+describe('an SSH key, while oIDE reads the host key of the server', () => {
+  const HOST = { host: 'git.example.com' };
+  const KEY: VaultHostKey = { host: HOST.host, type: 'ssh-ed25519', key: 'AAAA', fingerprint: 'SHA256:abc', known: false };
+  const tick = () => new Promise((r) => setImmediate(r));
+
+  async function ssh() {
+    const lookups: Array<(keys: VaultHostKey[]) => void> = [];
+    const t = await setup({ prepareSsh: () => new Promise((resolve) => void lookups.push(resolve)) });
+    t.entries.makeSshKey({ name: 'Deploy', note: '', hosts: [HOST.host] });
+    const ask = (signal?: AbortSignal) => t.asks.ask({ agentId: 'a' }, { entry: 'deploy', use: HOST, reason: REASON }, signal);
+    /** The server answers the oldest lookup. */
+    const found = async () => (lookups.shift()!([KEY]), tick());
+    return { ...t, ask, found, lookups };
+  }
+
+  it('there is nothing to answer yet; then the request shows it, also after a restart, and a yes is for that key', async () => {
+    const t = await ssh();
+    const asked = t.ask();
+    await tick();
+    expect([t.requests(), t.waits.size]).toEqual([[], 0]);
+    await t.found();
+    const [request] = t.requests();
+    expect(request).toMatchObject({ use: HOST, outside: false, hostKeys: [KEY] });
+    expect(t.waits.get('a')).toMatchObject({ requestId: request!.id });
+    t.clock.pass(VAULT_ANSWER_WAIT_MS);
+    expect(await asked).toEqual({ outcome: 'no-answer', name: 'Deploy' });
+
+    const next = t.restart();
+    await next.unlock();
+    expect(next.requests()).toEqual([request]);
+    await next.answer('a', 'session');
+    expect(next.store.listEntries().entries.find((e) => e.name === 'Deploy')!.hostKeys).toEqual([KEY]);
+  });
+
+  it('the answer tells the agent about a host that ssh may not know', async () => {
+    const t = await ssh();
+    const asked = t.ask();
+    await t.found();
+    await t.answer('a', 'session');
+    expect(await asked).toMatchObject({ outcome: 'allowed', how: 'session', newHost: { fingerprints: ['SHA256:abc'] } });
+  });
+
+  it('locked meanwhile: the unlock looks again, counts the agent, and opens one request', async () => {
+    const t = await ssh();
+    void t.ask();
+    t.vault.lock();
+    await t.found();
+    expect(t.waits.get('a')).toEqual({ since: START, locked: true });
+    expect(await t.unlock()).toEqual({ carryOn: 0, needAnswer: 1 });
+    expect(t.lookups).toHaveLength(1);
+    await t.found();
+    expect(t.requests()).toHaveLength(1);
+  });
+
+  it('locked and unlocked meanwhile: still one lookup and one request', async () => {
+    const t = await ssh();
+    void t.ask();
+    t.vault.lock();
+    expect(await t.unlock()).toEqual({ carryOn: 0, needAnswer: 1 });
+    expect(t.lookups).toHaveLength(1);
+    await t.found();
+    expect(t.requests()).toHaveLength(1);
+  });
+
+  it('its time is up meanwhile: the request opens and stays, and the call returns', async () => {
+    const t = await ssh();
+    const asked = t.ask();
+    t.clock.pass(VAULT_ANSWER_WAIT_MS);
+    await t.found();
+    expect(await asked).toEqual({ outcome: 'no-answer', name: 'Deploy' });
+    expect(t.waits.get('a')).toMatchObject({ requestId: t.requests()[0]!.id, noAnswer: true });
+  });
+
+  it('dropped meanwhile: no request, and nothing to wait for', async () => {
+    const t = await ssh();
+    const cli = new AbortController();
+    const asked = t.ask(cli.signal);
+    cli.abort();
+    await t.found();
+    expect(await asked).toEqual({ outcome: 'dropped' });
+    expect([t.requests(), t.waits.size, t.sent]).toEqual([[], 0, []]);
   });
 });
 
