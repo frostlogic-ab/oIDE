@@ -57,7 +57,7 @@ function StepHelp({ step, scope, fallback }: { step: TimedStep; scope: Scope; fa
   return known ? <span className={cn(known.late && 'text-review')}>{known.text}</span> : fallback;
 }
 
-/** A column's frame. Narrow: a block of the scrolling page, its heading on one line and its rows in two text columns. */
+/** A column's frame. Narrow: a block of the scrolling page, its heading on one line and its rows in two text columns, in one under 480px. */
 export function StepColumn({ step, help, children }: { step: LineStep; help?: ReactNode; children?: ReactNode }) {
   const { title } = COLUMNS[step];
   const working = step === 'working';
@@ -72,7 +72,7 @@ export function StepColumn({ step, help, children }: { step: LineStep; help?: Re
         )}
       </header>
       <div className="flex-1 min-h-0 overflow-x-hidden overflow-y-auto @max-[705px]/wall:flex-none @max-[705px]/wall:overflow-visible">
-        {Children.count(children) > 0 && <ul className={cn('list-none m-0 px-2 pt-0 pb-3 @max-[705px]/wall:px-2.5 @max-[705px]/wall:columns-2 @max-[705px]/wall:gap-x-2', working && 'columns-3 gap-x-2')}>{children}</ul>}
+        {Children.count(children) > 0 && <ul className={cn('list-none m-0 px-2 pt-0 pb-3 @max-[705px]/wall:px-2.5 @max-[705px]/wall:columns-2 @max-[705px]/wall:gap-x-2 max-[480px]:columns-1!', working && 'columns-3 gap-x-2')}>{children}</ul>}
       </div>
     </section>
   );

@@ -20,6 +20,12 @@ const MAX_SEQ = Number.MAX_SAFE_INTEGER;
 /** `prev` of the first row written after the head was lost. No hash is empty, so the check reports that place for good. */
 const NO_HASH = '';
 
+/** When an entry was used, and by which agent, with the name it had then. */
+export interface VaultUse {
+  at: number;
+  agent?: { id: string; name: string };
+}
+
 interface Keys {
   /** The vault key itself; never overwritten here. */
   vault: Buffer;
@@ -46,6 +52,8 @@ export interface VaultLogKey {
  */
 export class VaultLog {
   private waiting: Array<{ at: number; event: VaultLogEvent }> = [];
+  /** What `lastUses` read up to row `seq`. */
+  private uses: { seq: number; last: Map<string, VaultUse> } | undefined;
 
   constructor(
     private readonly d: Database,
@@ -95,6 +103,25 @@ export class VaultLog {
       rows.push({ seq, at: stored!.at, event: e });
     }
     return { rows, unreadable };
+  }
+
+  /** The newest use of each entry, by its id. Reads the whole log once after an unlock, then only the rows added since. */
+  lastUses(): ReadonlyMap<string, VaultUse> {
+    const vault = this.key.require();
+    const uses = (this.uses ??= { seq: HEAD_SEQ, last: new Map() });
+    const added = this.d.db.prepare('SELECT seq, data FROM vault_log WHERE seq > ? AND seq < ? ORDER BY seq').iterate(uses.seq, MAX_SEQ);
+    for (const r of added as Iterable<Row>) {
+      uses.seq = Number(r.seq);
+      const stored = openRow(vault, uses.seq, r.data);
+      const event = stored && VaultLogEvent.safeParse(stored.event).data;
+      if (event?.kind === 'access' && event.result && event.entry) uses.last.set(event.entry.id, { at: stored!.at, ...(event.agent ? { agent: event.agent } : {}) });
+    }
+    return uses.last;
+  }
+
+  /** For `VaultStore.lock`: what was read of the log is not kept while it is locked. */
+  forget(): void {
+    this.uses = undefined;
   }
 
   /** Every place where the log is not as it was written, oldest first; empty when nothing is wrong. */

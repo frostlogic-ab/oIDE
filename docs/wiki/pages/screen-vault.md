@@ -1,7 +1,8 @@
 # Vault screen
 
 The rail's key, directly under Source control (on a phone: the first row in More). Here the person makes the [Vault](vault.md), unlocks
-and locks it, and replaces its recovery code. It does not show the entries, grants or log yet. While the status is `off` (without
+and locks it, replaces its recovery code, sees its entries and adds new ones. Editing, showing and removing an entry, who has access,
+and the log have no screen yet. While the status is `off` (without
 `OIDE_VAULT_PREVIEW=1`) the rail, More and the command bar do not offer it.
 
 Design: the oIDE design "Vault", `index.html`. Code: `apps/desktop/src/renderer/src/screens/Vault/`, `stores/vault.ts`. What the
@@ -13,11 +14,47 @@ commands do, the wait after wrong tries and the errors: [vault](vault.md#command
 | --- | --- |
 | `none` | "No vault yet" and Create vault… |
 | `locked` | since when oIDE runs, the passphrase with Unlock, and "Forgot it? Use the recovery code" |
-| `unlocked` | since when, Lock now, and Recovery › Replace code… |
+| `unlocked` | the tab Entries: since when, Lock now, [the entries](#the-entries), and Recovery › Replace code… |
 | `refused: 'insecure'` | only "The vault needs HTTPS", whatever the state ([web mode](web-mode.md#https-or-localhost-for-the-vault)) |
 | `off` | that it is not available: only a link from elsewhere (`ui_open`) leads here then |
 
 "oIDE restarted at …" is left out when this window saw the Vault being locked: then a restart is not the reason.
+
+## The entries
+
+`Unlocked.tsx`, with `useEntries.ts`: the entries, who has access and the last uses, read together and again after `vault.entryChanged`,
+`vault.accessChanged` and a dropped event stream. **They are in no store**: the names are secret while the Vault is locked, and they go
+with this part of the screen.
+
+- **A row**: icon and name, the kind and "only" its hosts and commands, who has access ("oide and 1 agent", "2 projects", "No access
+  given") and when it was last used. Without entries it says what to do. Damaged entries are counted below the list.
+- **The panel** beside the list (`PANELS.vaultEntry`, on a phone a [sheet](phone.md#side-panels-are-sheets)) has one entry or the form.
+- **Details** (`EntryDetails.tsx`): the note, where it can be used, an SSH key's public half with Copy, the value as dots, and the last
+  use with a link to the agent. An agent that was deleted is named without a link.
+- Further tabs go in the two `Tabs` lists of `Unlocked.tsx`: Log on the screen, Access and Log on an entry.
+
+## Adding an entry
+
+`EntryForm.tsx`, one form for the four kinds. After saving, the panel shows the new entry.
+
+| Kind | Its value | Where it may be used |
+| --- | --- | --- |
+| Token | one hidden field | addresses, commands or both; the switch counts what is in the list that does not show |
+| Login | user name, and a hidden password | the same |
+| SSH key | **Generate a new key**, or paste a private key | addresses |
+| File | text, at most 64 KB | commands |
+
+- **A generated key is made when the entry is added** (`vault.makeSshKey`), so its public half is on the entry that opens then, not in
+  the form as the design draws it. No key is left over when the form is cancelled.
+- **Addresses and commands** are chips (`ChipsField`, [design system](design-system.md)). Text that is no chip yet is saved too.
+- **Errors are at their field**, also those from main: a host or command it does not take (it switches to that list), what is wrong with
+  a pasted key, and a Claude sign-in, at the field that holds one (`holdsClaudeSignIn` in the protocol, which main uses too).
+- **A half-filled form asks before it goes**: with Close, Cancel, Escape or Back on a phone, another entry, and Lock now. Going to another
+  screen or a lock from elsewhere drops it without asking, since what is typed may not be kept anywhere else.
+- While main works the form stays.
+
+**Values** are in the form's own state only, never in a store, a route, a toast or a log. The form is emptied when main has saved it, and
+is gone with the panel. Their fields turn off autofill, password managers, automatic capitals and spell checking (`VALUE_FIELD`).
 
 ## The dialogs
 
@@ -52,16 +89,20 @@ event does not replace it. `refused` comes only from this page's own `vault.stat
 - Enter sends a form. A problem is at its field: `aria-invalid`, a linked text with `role="alert"`, and the focus in the field. What is
   about no field (no connection) is an alert below. Typing takes the error away.
 - When the state changes and what had the focus is gone, the words that say the state get it ("Unlocked since 08:31").
+- The form opens with the focus on Kind (arrow keys choose). After saving, the words that say so get it. When the panel closes, the
+  focus goes back to the entry's row or to Add entry.
 - The dialogs' fields have no `autoFocus`: `Dialog` focuses the first one, and can then give the focus back when it closes.
 
 ## On a phone
 
-The same screen and dialogs at full width, with 44px targets and 16px fields ([phone](phone.md)). The header has the title.
+The same screen and dialogs at full width, with 44px targets and 16px fields ([phone](phone.md)). The header has the title. An entry and
+the form are full-width sheets.
 
 ## Telemetry
 
-The page view `/vault`, and `vault_created` and `vault_unlocked` from main ([telemetry](telemetry.md)). They answer whether people make
-one and go on using it, so the screen has no event of its own.
+The page view `/vault`, and `vault_created` and `vault_unlocked` from main ([telemetry](telemetry.md)). `vault_entry_added`, also from main,
+says which kinds go in and whether oIDE made the key. They answer whether people make a Vault, fill it and go on using it, so the
+screen has no event of its own.
 
-Tests: `screens/Vault/Vault.test.tsx`, `components/frame/Rail.test.tsx`, `e2e/vault.spec.ts` (keyboard only, with a restart) and
+Tests: `screens/Vault/Vault.test.tsx`, `screens/Vault/Entries.test.tsx` (each kind; looks for a marker value in the page after saving), `components/frame/Rail.test.tsx`, `e2e/vault.spec.ts` (keyboard only, with a restart) and
 `e2e/phone-vault.spec.ts` (touch, and a page over plain HTTP).

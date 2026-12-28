@@ -195,3 +195,47 @@ describe('River: status chips', () => {
     expect(validateTelemetryEvent('wall_line_chip_pinned', { chip: 'Coupon field' }, 'renderer')).toBeNull();
   });
 });
+
+describe('River: the chips by touch and on a phone', () => {
+  /** A device for which only this media query holds, as `matchMedia` tells it. */
+  const device = (query: string) => vi.stubGlobal('matchMedia', (q: string) => ({ matches: q.split(', ').includes(query), addEventListener: () => undefined, removeEventListener: () => undefined }));
+  const row = () => screen.getByTestId('river-chips');
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.each([['(pointer: coarse)'], ['(width < 480px)']])('%s: every status has its chip in a row under the river, in full words, running and checking too', async (query) => {
+    device(query);
+    await renderLine();
+    expect(chips()).toHaveLength(0);
+    const shown = within(row()).getAllByRole('button');
+    const expected = (['working', 'checking', 'ready'] as const).flatMap((step) => lineParts(step).filter((p) => titlesOf(p.mark).size > 0).map((p) => ({ mark: p.mark, name: `${titlesOf(p.mark).size} ${p.label(titlesOf(p.mark).size)}` })));
+    expect(shown.map((c) => ({ mark: c.dataset.chip, name: c.getAttribute('aria-label') }))).toEqual(expected);
+    for (const c of shown) {
+      expect(c.textContent!.replace(/^\d+/, '$& ')).toBe(c.getAttribute('aria-label'));
+      expect(c.className).not.toMatch(/(^|[:\s])hidden/);
+    }
+    expect(expected.map((e) => e.mark)).toEqual(expect.arrayContaining(['running', 'checks', 'review']));
+  });
+
+  it('a tap pins it there, and the next one unpins it', async () => {
+    device('(pointer: coarse)');
+    await renderLine();
+    const running = within(row()).getByRole('button', { name: /running/ });
+    fireEvent.click(running);
+    expect(running.getAttribute('aria-pressed')).toBe('true');
+    expect(document.querySelectorAll('[data-light=lit]')).toHaveLength(titlesOf('running').size);
+    fireEvent.click(running);
+    expect(document.querySelectorAll('[data-light=lit]')).toHaveLength(0);
+  });
+
+  it('there is no such row with a mouse in a wider window, nor without a chip', async () => {
+    device('(width < 700px)');
+    await renderLine();
+    expect(screen.queryByTestId('river-chips')).toBeNull();
+    expect(chips().length).toBeGreaterThan(0);
+    cleanup();
+    device('(pointer: coarse)');
+    seed(sample.filter((a) => lineMarkOf(a)?.mark === 'queued'));
+    await renderLine();
+    expect(screen.queryByTestId('river-chips')).toBeNull();
+  });
+});

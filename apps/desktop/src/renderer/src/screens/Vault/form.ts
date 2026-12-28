@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent, type RefObject } from 'rea
 import { VAULT_PASSPHRASE_LIMITS, VaultNewPassphrase } from '@oide/protocol';
 import { ipcErrorCode, ipcErrorMessage } from '../../lib/bridge';
 
-export type VaultFieldName = 'passphrase' | 'again' | 'code';
+export type VaultFieldName = 'passphrase' | 'again' | 'code' | 'name' | 'note' | 'value' | 'username' | 'password' | 'hosts' | 'commands';
 
 /** What stopped a form, at the field it is about; `form` when it is about none. */
 export interface Problem {
@@ -11,7 +11,7 @@ export interface Problem {
 }
 
 /** `secret`: the field main checked. */
-function problemOf(err: unknown, secret: VaultFieldName): Problem {
+function problemOf(err: unknown, secret: VaultFieldName | 'form'): Problem {
   switch (ipcErrorCode(err)) {
     case 'wrong_passphrase':
       return { at: 'passphrase', text: 'That is not the passphrase. Try again.' };
@@ -36,7 +36,7 @@ export interface VaultForm {
   busy: boolean;
   errorAt(at: Problem['at']): string | undefined;
   /** For a field's `onChange`: what was wrong with the text before no longer holds. */
-  typing(set: (value: string) => void): (value: string) => void;
+  typing<T = string>(set: (value: T) => void): (value: T) => void;
   submit(e: FormEvent): void;
 }
 
@@ -46,12 +46,16 @@ export interface VaultForm {
  */
 export function useVaultForm({
   fields,
-  secret,
+  secret = 'form',
+  problemFor,
   check,
   send,
 }: {
-  fields: Partial<Record<VaultFieldName, RefObject<HTMLInputElement | null>>>;
-  secret: VaultFieldName;
+  /** `form`: what gets the focus after a problem that is about no field; without it, the `secret` field. */
+  fields: Partial<Record<Problem['at'], RefObject<HTMLElement | null>>>;
+  secret?: VaultFieldName | 'form';
+  /** Where an error of this form's own command belongs, by its code. Undefined for one it does not know. */
+  problemFor?: (code: string | undefined, text: string) => Problem | undefined;
   check: () => Problem | undefined;
   send: () => Promise<void>;
 }): VaultForm {
@@ -66,9 +70,11 @@ export function useVaultForm({
   known.current = fields;
   useEffect(() => {
     if (!problem) return;
-    const field = known.current[problem.at === 'form' ? secret : problem.at]?.current;
+    const field = (known.current[problem.at] ?? known.current[secret])?.current;
     field?.focus();
-    field?.select();
+    if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) field.select();
+    // The browser shows the field; the text under it may still be out of sight.
+    document.getElementById(field?.getAttribute('aria-describedby') ?? '')?.scrollIntoView?.({ block: 'nearest' });
   }, [problem, secret]);
 
   const run = async () => {
@@ -83,7 +89,7 @@ export function useVaultForm({
     try {
       await send();
     } catch (err) {
-      if (live.current) setProblem(problemOf(err, secret));
+      if (live.current) setProblem(problemFor?.(ipcErrorCode(err), ipcErrorMessage(err)) ?? problemOf(err, secret));
     } finally {
       if (live.current) setBusy(false);
     }

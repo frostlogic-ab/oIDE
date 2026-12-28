@@ -77,7 +77,7 @@ export function AnswerStrip({ scope, query }: { scope: Scope; query: string }) {
           What clears
           <br className="@max-[705px]/wall:hidden" /> the most
         </h2>
-        <ol ref={list} id={listId} className="list-none m-0 p-0 min-w-0 flex overflow-x-auto @max-[705px]/wall:gap-2 @max-[705px]/wall:px-4 @max-[705px]/wall:pb-4">
+        <ol ref={list} id={listId} className="list-none m-0 p-0 min-w-0 flex overflow-x-auto @max-[705px]/wall:gap-2 @max-[705px]/wall:px-4 @max-[705px]/wall:pb-4 max-[480px]:snap-x max-[480px]:scroll-px-4">
           {shown.map((group, i) => (
             <Card
               key={group.key}
@@ -245,6 +245,8 @@ function Card({ group, project, settled, onMerge }: CardProps) {
         'basis-0 flex flex-col gap-[5px] px-3.5 pt-[15px] pb-3.5 border-l border-line motion-safe:transition-colors motion-safe:duration-[140ms]',
         // Narrow: cards side by side in a row that scrolls sideways.
         '@max-[705px]/wall:grow-0 @max-[705px]/wall:shrink-0 @max-[705px]/wall:basis-[210px] @max-[705px]/wall:border @max-[705px]/wall:border-line-2 @max-[705px]/wall:rounded-lg',
+        // A phone: one card to read, and the edge of the next.
+        'max-[480px]:basis-[84%]! max-[480px]:only:basis-full! max-[480px]:min-w-0! max-[480px]:snap-start',
         // More room for a command that needs it; one that is read in full pushes the other cards aside.
         whole ? 'min-w-[min(600px,100%)]' : 'min-w-[168px]',
         (target?.length ?? 0) > 60 ? 'grow-2' : 'grow',
