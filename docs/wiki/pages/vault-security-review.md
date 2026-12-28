@@ -23,14 +23,14 @@ misbehaving agent. All credentials were made up. The [verdict](#verdict) is at t
 
 ## Known limits
 
-None lets an agent approve a request. "The spec accepts" quotes the Vault spec. For the two of medium severity, L2 and L3, that is not enough: they are
-**open until the person accepts them in a comment on the card** "Security review of the Vault before real keys go in".
+None lets an agent approve a request. "The spec accepts" quotes the Vault spec. The two of medium severity, L2 and L3, were also
+accepted by the person on 2026-12-28, in answer to the reviewing agent; its comment on the card "Security review of the Vault before real keys go in" quotes the answer.
 
 | | Severity | What | State |
 | --- | --- | --- | --- |
 | L1 | Low | After a restart, an old row of an entry that was only changed counts again (its hosts or value of then). Whoever deletes the log too, or puts back every table of the Vault, can also undo a revoke and bring back a removed entry; a deleted log shows | The spec accepts: "Someone with access to the files can still delete the log or restore an older copy." |
-| L2 | Medium | An Always for `npm publish` also covers `npm publish --registry https://elsewhere`. A project's `.npmrc` and the scripts in its `package.json` can send the token away too, and a command can print it in hex. The log has the whole command | **Open, waits for the person.** The spec accepts: "The third way protects against accidents, not a hostile agent: a command can encode the value or send it elsewhere, and other programs of the same user may read it while it runs." |
-| L3 | Medium | On a server an agent can start another agent with the page's token, which then counts as started by the person, and gets what the project's agents have without the tick for unattended ones. It can read another agent's MCP secret, or set `SSH_AUTH_SOCK` to another agent's socket and log in as that agent (`AgentSockets`: a process with that variable counts as the agent's). All three have a test | **Open, waits for the person.** The spec accepts: "Since all agents run as one OS user, a determined one may be able to pose as another agent and use its grants, or tamper with oIDE itself where that user can write to its files." |
+| L2 | Medium | An Always for `npm publish` also covers `npm publish --registry https://elsewhere`. A project's `.npmrc` and the scripts in its `package.json` can send the token away too, and a command can print it in hex. The log has the whole command | **Accepted by the person.** The spec accepts: "The third way protects against accidents, not a hostile agent: a command can encode the value or send it elsewhere, and other programs of the same user may read it while it runs." |
+| L3 | Medium | On a server an agent can start another agent with the page's token, which then counts as started by the person, and gets what the project's agents have without the tick for unattended ones. It can read another agent's MCP secret, or set `SSH_AUTH_SOCK` to another agent's socket and log in as that agent (`AgentSockets`: a process with that variable counts as the agent's). All three have a test | **Accepted by the person.** The spec accepts: "Since all agents run as one OS user, a determined one may be able to pose as another agent and use its grants, or tamper with oIDE itself where that user can write to its files." |
 | L4 | Low | Values that were used stay in oIDE's memory as strings after a lock (measured, see point 2), and could be in a core dump or a crash's minidump | The spec accepts: "An unlocked vault, against someone with admin rights or control of your account: they can read memory or record the passphrase." |
 | L5 | Low | Entry names, notes and hosts an agent was told are in its transcript, in plain text in `oide.db` and in the CLI's own files. The spec says a thief "sees only that a vault exists and its rough size" | Open. No value is there. Do not write anything secret in a name or note |
 | L6 | Low | On a server a program can, without the passphrase, read names, notes, hosts, requests, who has access and the log; it can deny, revoke and lock | Open. It can stop work, not start it |
@@ -127,4 +127,4 @@ Everything ran on Linux.
 
 ## Verdict
 
-**Not passed: two limits of medium severity, L2 (an Always for a command also covers arguments that send the secret elsewhere) and L3 (an agent can pose as another one of the same OS user), are not fixed, and the person has not accepted them in a comment on the card.**
+**Passed on Linux: every finding of high or medium severity is fixed with a test, or is a limit the person accepted (L2 and L3); what only runs on macOS and Windows was not tested.**
