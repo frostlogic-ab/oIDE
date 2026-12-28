@@ -28,15 +28,21 @@ auto-update: [packaging](packaging.md).
 
 1. **Merge pull requests.** Every PR is squash-merged into `main`; its title becomes the commit
    message, so it must follow [Conventional Commits](https://www.conventionalcommits.org/) (below).
-2. **release-please opens a release PR.** On every push to `main`,
+2. **release-please opens a release PR.** Every hour (and when run by hand),
    [release-please](https://github.com/googleapis/release-please) (`release-please.yml`) reads the
    commits since the last release. If any of them is releasable (`feat`, `fix`, `perf`, `security`,
    `deps`, `revert` or a breaking change), it opens or updates one PR titled `chore: release X.Y.Z`.
    That PR bumps `version` in the root `package.json` and `apps/desktop/package.json` (the version
    electron-builder ships and the updater compares), updates `.release-please-manifest.json` and adds
-   a section to `CHANGELOG.md`. Later merges update the same PR, so it always shows what the next
-   release would contain.
-3. **Merge the release PR to ship.** release-please then creates a **draft** GitHub Release `vX.Y.Z`
+   a section to `CHANGELOG.md`. Later runs update the same PR, so it shows what the next
+   release would contain, at most about an hour behind `main`. It does not run on every push: it asks the
+   GitHub API for the files of each commit since the last release, one request per commit (up to 500 a
+   run), and many merges an hour used up the hourly quota all workflows of the repository share
+   (2026-12-28; CodeQL failed with it). **Run the workflow by hand before merging the release PR**
+   when `main` moved since its last update: commits merged after it still ship, but get no changelog line, in this
+   release or the next.
+3. **Merge the release PR to ship.** That push changes `.release-please-manifest.json`, which starts
+   the workflow at once; release-please then creates a **draft** GitHub Release `vX.Y.Z`
    with the changelog section as its notes, and the tag `vX.Y.Z` on the merge commit
    (`force-tag-creation`, because GitHub does not create tags for drafts and release-please needs
    the tag to find the previous release). In the same run the `release` job calls `release.yml`:
@@ -141,7 +147,7 @@ GitHub pull request.
 | --- | --- |
 | `release-please-config.json` | Root package `.`, `release-type: node`, `draft` + `force-tag-creation`, `bump-minor-pre-major`, changelog sections, `extra-files` → `apps/desktop/package.json` `$.version` |
 | `.release-please-manifest.json` | Last released version (release-please updates it in the release PR) |
-| `.github/workflows/release-please.yml` | Push to `main`: release PR or draft release; calls `release.yml` when a release was created |
+| `.github/workflows/release-please.yml` | Hourly, by hand, and on a push to `main` that changes the manifest, the config or this workflow: release PR or draft release; calls `release.yml` when a release was created |
 | `.github/workflows/release.yml` | Reusable (`workflow_call` with `tag`) and manual (`workflow_dispatch`): verify, build per OS, finalize and publish |
 | `.github/workflows/pr-title.yml` | Conventional Commit check on PR titles |
 | `CHANGELOG.md` | Written by release-please; do not edit by hand. Bundled into each build and shown in What's new after an update ([whats-new](whats-new.md)) |
