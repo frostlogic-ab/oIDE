@@ -48,9 +48,10 @@ export async function launchApp(extraEnv: Record<string, string> = {}, opts: { u
   if (process.env.OIDE_E2E_HEADED !== '1') env.OIDE_E2E_HIDDEN = '1';
   Object.assign(env, extraEnv);
   // A server with no X or Wayland display: Chromium's own headless display, so no Xvfb is needed. Headed keeps the error.
+  // It has no mouse, so `(hover: hover)` is false and no `hover:` class applies: say there is one, as Xvfb does.
   const noDisplay = process.platform === 'linux' && !env.DISPLAY && !env.WAYLAND_DISPLAY && process.env.OIDE_E2E_HEADED !== '1';
   const app = await electron.launch({
-    args: [join(appDir, 'out/main/index.js'), ...(process.platform === 'linux' ? ['--no-sandbox'] : []), ...(noDisplay ? ['--ozone-platform=headless'] : []), ...(opts.args ?? [])],
+    args: [join(appDir, 'out/main/index.js'), ...(process.platform === 'linux' ? ['--no-sandbox'] : []), ...(noDisplay ? ['--ozone-platform=headless', '--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4'] : []), ...(opts.args ?? [])],
     cwd: appDir,
     env,
   });

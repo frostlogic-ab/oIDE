@@ -77,6 +77,8 @@ test.describe('on a phone', () => {
 
     // Its own scrolling, under a title that stays.
     await page.setViewportSize({ width: 390, height: 260 });
+    // The app takes the new height a moment after the window has it; until then nothing overflows.
+    await expect.poll(async () => { const b = await box(sheet(page)); return b.y + b.height; }).toBeLessThan(260);
     const scrolled = await sheet(page).evaluate((el) => {
       const body = el.lastElementChild!;
       body.scrollTop = body.scrollHeight;

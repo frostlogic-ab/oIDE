@@ -35,12 +35,26 @@ async function launch(phone: boolean): Promise<LaunchedWebApp> {
   await ctx.page.getByRole('button', { name: 'Select this folder' }).click();
   await ctx.page.getByRole('button', { name: 'Trust project' }).click();
   expect(await opened).toMatchObject({ trusted: true });
-  await expect(projectRow(ctx.page)).toBeVisible();
+  await expect(phone ? projectsButton(ctx.page) : projectRow(ctx.page)).toBeVisible();
   return ctx;
 }
 
 const projectRow = (page: Page) => page.getByRole('group', { name: /^oide-e2e-phone-/ }).getByRole('button', { name: /^oide-e2e-phone-/ });
 const projectMenu = (page: Page) => page.getByRole('menu', { name: /^Actions for oide-e2e-phone-/ });
+
+/** On a phone the projects are a sheet that this button opens (screen-wall.md, On a phone). */
+const projectsButton = (page: Page) => page.getByRole('main', { name: 'Agents' }).getByRole('button', { name: /^Projects: / });
+const projectsSheet = (page: Page) => page.getByRole('dialog', { name: 'Projects', exact: true });
+
+async function openProjects(page: Page): Promise<void> {
+  await projectsButton(page).tap();
+  await expect(projectsSheet(page).getByRole('group', { name: /^oide-e2e-phone-/ })).toBeVisible();
+}
+
+async function closeProjects(page: Page): Promise<void> {
+  await projectsSheet(page).getByRole('button', { name: 'Close' }).tap();
+  await expect(projectsSheet(page)).toHaveCount(0);
+}
 
 async function newArtifact(page: Page): Promise<Locator> {
   await goToScreen(page, 'Artifacts');
@@ -92,6 +106,7 @@ test.describe('by touch', () => {
     await spawn.getByRole('button', { name: 'Close' }).tap();
 
     // So has the message of the Commit dialog, which gets the focus as the dialog opens.
+    await openProjects(page);
     await touch(page, await middleOf(projectRow(page)), { holdMs: 700 });
     await projectMenu(page).getByRole('menuitem', { name: 'Commit…' }).tap();
     const commit = page.getByRole('dialog', { name: /^Commit to / });
@@ -100,6 +115,7 @@ test.describe('by touch', () => {
     await expectFingerSize(commit.getByLabel('Commit message'));
     for (const file of await commit.getByRole('checkbox').all()) await expectFingerSize(file);
     await commit.getByRole('button', { name: 'Cancel' }).tap();
+    await closeProjects(page);
 
     // Fields outside the kit too.
     await openSettings(page, 'Orchestrator');
@@ -166,6 +182,7 @@ test.describe('by touch', () => {
   });
 
   test('a long press opens the right-click menu once; a tap and a scroll do not', async () => {
+    await openProjects(page);
     const row = projectRow(page);
     const at = await middleOf(row);
     await page.evaluate(() => {
@@ -198,11 +215,15 @@ test.describe('by touch', () => {
     await touch(page, EMPTY);
     await expect(projectMenu(page)).toHaveCount(0);
 
+    // A tap chooses the project, which closes the sheet.
     await touch(page, at);
-    await expect(row).toHaveAttribute('aria-pressed', 'true');
+    await expect(projectsSheet(page)).toHaveCount(0);
     await expect(projectMenu(page)).toHaveCount(0);
-    await touch(page, at);
-    await expect(row).toHaveAttribute('aria-pressed', 'false');
+    await expect(projectsButton(page)).toHaveAccessibleName(/^Projects: oide-e2e-phone-/);
+    await openProjects(page);
+    await expect(row).toHaveAttribute('aria-pressed', 'true');
+    await projectsSheet(page).getByRole('button', { name: /^All projects/ }).tap();
+    await expect(projectsButton(page)).toHaveAccessibleName('Projects: All projects');
   });
 
   test('a tap leaves no tooltip behind; an info button shows its own until the next tap', async () => {
@@ -224,10 +245,13 @@ test.describe('by touch', () => {
     for (const size of [PHONE, SMALL_PHONE]) {
       await page.setViewportSize(size);
       await goToScreen(page, 'Agents');
+      await openProjects(page);
       await touch(page, await middleOf(projectRow(page)), { holdMs: 700 });
       await expect(projectMenu(page)).toBeVisible();
       await phoneShot(page, AREA, 'menu');
       await page.keyboard.press('Escape');
+      await expect(projectMenu(page)).toHaveCount(0);
+      await closeProjects(page);
 
       const dialog = await newArtifact(page);
       await phoneShot(page, AREA, 'dialog');

@@ -34,7 +34,7 @@ describe('StepTracker', () => {
     const working = [...done('Queued'), '> Working', ...later('Checking', 'Finished', 'Landed')];
     expect(steps({ status: 'running', verification: gate('fixing') })).toEqual(working);
     expect(steps({ status: 'ready-for-review', verification: gate('failed') })).toEqual(working);
-    expect(screen.getByText('Working').closest('li')!.style.borderColor).toBe('var(--color-bad)');
+    expect(screen.getByText('Working').closest('li')!.style.borderColor).toBe('var(--color-warn)');
   });
 
   it('a done step has a check, so it is not told apart by colour alone', () => {
