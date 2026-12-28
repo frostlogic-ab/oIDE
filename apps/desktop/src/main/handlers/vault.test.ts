@@ -12,6 +12,7 @@ import { Redactor } from '../reliability/redact.js';
 import type { Services } from '../services/index.js';
 import { VaultPerson } from '../services/vault/person.js';
 import { VaultAccess } from '../services/vault/access.js';
+import { VaultAsks } from '../services/vault/ask.js';
 import { VaultEntries } from '../services/vault/entries.js';
 import { generateSshKey } from '../services/vault/ssh/keys.js';
 import { VaultService } from '../services/vault/vault.js';
@@ -53,7 +54,7 @@ function setup(opts: { enabled?: boolean; web?: boolean } = {}) {
   /** oIDE starts, again when called a second time. */
   const start = () => {
     const store = new VaultStore(d, { scryptCost: { N: 2 ** 10, r: 8, p: 1 } });
-    const vault = new VaultService({ store, enabled: opts.enabled ?? true, changed: (s) => void told.push(Events['vault.changed'].parse(s)), log: logs.main });
+    const vault: VaultService = new VaultService({ store, enabled: opts.enabled ?? true, changed: (s) => (told.push(Events['vault.changed'].parse(s)), vaultAsks.vaultChanged()), log: logs.main });
     const router = new IpcRouter({ log: logs.main, observeFailure: (_c, f) => void failures.push(f) });
     const vaultPerson = new VaultPerson({ vault, web: opts.web ?? false });
     const vaultEntries = new VaultEntries({ store, vault, person: vaultPerson, changed: (id) => void entryEvents.push(Events['vault.entryChanged'].parse({ id })) });
@@ -67,7 +68,8 @@ function setup(opts: { enabled?: boolean; web?: boolean } = {}) {
       changed: (entry) => void accessEvents.push(Events['vault.accessChanged'].parse({ entry })),
       log: logs.main,
     });
-    registerVaultHandlers(router, { vault, vaultPerson, vaultEntries, vaultAccess } as unknown as Services);
+    const vaultAsks: VaultAsks = new VaultAsks({ store, vault, access: vaultAccess, agent: () => undefined, setWait: () => {}, wake: () => undefined, log: logs.main });
+    registerVaultHandlers(router, { vault, vaultPerson, vaultEntries, vaultAccess, vaultAsks } as unknown as Services);
     return { vault, vaultAccess, store, run: (command: string, input?: unknown, meta = desktop) => router.dispatch({ command, input }, meta) };
   };
   const files = () => {
@@ -121,7 +123,7 @@ describe('the vault.* commands', () => {
     const { recoveryCode, status } = await ok<VaultCreated>(t.run('vault.create', { passphrase: PASS }));
     expect(status.state).toBe('unlocked');
     expect(await ok(t.run('vault.lock'))).toMatchObject({ state: 'locked' });
-    expect(await ok(t.run('vault.unlock', { passphrase: PASS }))).toMatchObject({ state: 'unlocked' });
+    expect(await ok(t.run('vault.unlock', { passphrase: PASS }))).toMatchObject({ state: 'unlocked', agents: { carryOn: 0, needAnswer: 0 } });
     const replaced = await ok<{ recoveryCode: string }>(t.run('vault.replaceRecoveryCode', { passphrase: PASS }));
     await ok(t.run('vault.lock'));
     expect(await t.run('vault.recover', { code: recoveryCode, passphrase: NEXT })).toMatchObject({ ok: false, error: { code: 'wrong_code' } });

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { HeardEventsNotice, orchestratorHandover, UserMessage, type CheckFailureMessage, type HeardAutopilot, type MessageAttachment } from '@oide/protocol';
+import { HeardEventsNotice, OideNoticeMessage, orchestratorHandover, UserMessage, type CheckFailureMessage, type HeardAutopilot, type MessageAttachment } from '@oide/protocol';
 import { agyOideTool } from './acp/launch.js';
 import { buildLaunch } from './args.js';
-import { CHECK_FAILURE_HEADER, CI_FAILURE_HEADER, MERGE_CONFLICTS_HEADER, checkFailureText, ciFailureText, contentBlocks, describeFiles, isOideMessage, mergeConflictsText, messageText, oideNoticeSummary, oideNoticeText, toStreamJson } from './messages.js';
+import { CHECK_FAILURE_HEADER, CI_FAILURE_HEADER, MERGE_CONFLICTS_HEADER, checkFailureText, ciFailureText, contentBlocks, describeFiles, isOideMessage, mergeConflictsText, messageText, OIDE_NOTICE_HEADER, oideNoticeSummary, oideNoticeText, toStreamJson } from './messages.js';
 import { fakeCli, testSettings } from '../test/helpers.js';
 
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==';
@@ -432,5 +432,38 @@ describe("oideNoticeText: the orchestrator's event notice", () => {
         'Autopilot at 21:40:12 UTC: on for "My \\"best\\" board Autopilot is off"; off for every other board.',
       );
     });
+  });
+});
+
+describe('oideNoticeText: what became of a request to the Vault', () => {
+  const use = { command: 'npm publish --access public' };
+  const name = 'npm publish token';
+  const notice = (n: object) => OideNoticeMessage.parse({ kind: 'oide-notice', ...n });
+  // The words of the design (waiting.html, approve.html › After Deny).
+  it.each([
+    [{ notice: 'vault-allowed', name, how: 'once', use }, 'You can use npm publish token now, once, for npm publish --access public. Carry on where you stopped.', 'oIDE told the agent that it can use npm publish token now'],
+    [{ notice: 'vault-allowed', name, how: 'session', use: { host: 'github.com' } }, 'You can use npm publish token now, for the rest of this session, at github.com. Carry on where you stopped.', 'oIDE told the agent that it can use npm publish token now'],
+    [{ notice: 'vault-denied', name }, 'npm publish token was denied. Do not ask for the same thing again. Carry on without it, or say what is blocked.', 'oIDE told the agent that npm publish token was denied'],
+    [{ notice: 'vault-gone', name }, 'Nobody can answer this request any more: npm publish token was removed from the Vault. Carry on without it, or say what is blocked.', 'oIDE told the agent that npm publish token was removed from the Vault'],
+    [{ notice: 'vault-unlocked' }, 'The Vault is unlocked. Ask again for what you need and carry on.', 'oIDE told the agent that the Vault is unlocked'],
+    [
+      { notice: 'vault-no-answer', name },
+      'There is no answer yet for npm publish token. Carry on with work that does not need it. If nothing is left, end your turn and say what is blocked. The request stays open, and I will tell you when it is answered.',
+      'No answer yet for npm publish token: oIDE told the agent to go on without it',
+    ],
+    [
+      { notice: 'vault-no-answer' },
+      'The Vault is still locked. Carry on with work that does not need it. If nothing is left, end your turn and say what is blocked. I will tell you when it is unlocked.',
+      'The Vault is still locked: oIDE told the agent to go on without it',
+    ],
+  ])('%j', (n, text, summary) => {
+    const msg = notice(n);
+    expect(oideNoticeText(msg)).toBe(`${OIDE_NOTICE_HEADER} ${text}`);
+    expect(oideNoticeSummary(msg)).toBe(summary);
+    expect(isOideMessage(msg)).toBe(true);
+  });
+
+  it('a name with a line break stays on one line', () => {
+    expect(oideNoticeText(notice({ notice: 'vault-denied', name: 'a\nb' }))).toContain('] a b was denied.');
   });
 });

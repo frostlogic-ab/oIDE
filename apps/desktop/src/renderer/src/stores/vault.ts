@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { CommandInput, CommandName, CommandOutput, VaultStatus } from '@oide/protocol';
+import type { CommandInput, CommandName, CommandOutput, VaultStatus, VaultUnlocked } from '@oide/protocol';
 import { invokeOr, oide } from '../lib/bridge';
 import { onWebResumed } from '../lib/web/bridge';
 
@@ -62,12 +62,14 @@ async function change<K extends CommandName>(command: K, input: CommandInput<K>,
   return output;
 }
 
+const statusAlone = ({ agents: _agents, ...status }: VaultUnlocked): VaultStatus => status;
+
 /** Resolves to the recovery code, which is given this one time: the caller shows it and keeps it nowhere else. */
 export const createVault = async (passphrase: string): Promise<string> => (await change('vault.create', { passphrase }, (o) => o.status)).recoveryCode;
-export const unlockVault = async (passphrase: string): Promise<void> => void (await change('vault.unlock', { passphrase }, (o) => o));
+export const unlockVault = async (passphrase: string): Promise<void> => void (await change('vault.unlock', { passphrase }, statusAlone));
 export const lockVault = async (): Promise<void> => void (await change('vault.lock', undefined, (o) => o));
 /** Opens it with the code and sets a new passphrase. */
-export const recoverVault = async (code: string, passphrase: string): Promise<void> => void (await change('vault.recover', { code, passphrase }, (o) => o));
+export const recoverVault = async (code: string, passphrase: string): Promise<void> => void (await change('vault.recover', { code, passphrase }, statusAlone));
 /** Resolves to the new code, also given once. */
 export const replaceRecoveryCode = async (passphrase: string): Promise<string> => (await oide.invoke('vault.replaceRecoveryCode', { passphrase })).recoveryCode;
 
