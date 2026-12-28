@@ -34,14 +34,14 @@ export function valueRemover(secrets: readonly string[]): (text: string, cut?: b
     plain(text, (from, to) => hide.push([from, to]));
     const through = (view: View, find: Finder, wider = 0) =>
       find(view.text, (from, to) => {
-        // The characters at both ends of a piece of Base64 hold some bits of the value too.
+        // The characters at both ends of a piece of Base64 hold some bits of the value too, and `==` can follow.
         for (let i = 0; i < wider && BASE64_CHAR.test(view.text[from - 1] ?? ''); i++) from--;
         for (let i = 0; i < wider && BASE64_CHAR.test(view.text[to] ?? ''); i++) to++;
         hide.push([view.start[from]!, view.end[to - 1]!]);
       });
     if (text.includes('%') || text.includes('+')) through(view(text, /%[0-9a-f]{2}/gi, readPercent), url);
     if (text.includes('\\')) through(view(text, /\\(?:u[0-9a-f]{4}|["\\/bfnrt])/gi, readEscape), plain);
-    through(view(text, /[\r\n_-]/g, readBase64), base64, 2);
+    through(view(text, /[\r\n_-]/g, readBase64), base64, 3);
     return without(text, hide);
   };
 }
@@ -57,7 +57,7 @@ function partsOf(secret: string): string[] {
     for (const line of text.split(/[\r\n]+/)) {
       long(line);
       // `NAME=value` and `name: value`: the value alone.
-      const [, value] = /^[^=\s]*?(?:=|:\s)\s*(.+)$/.exec(line.trim()) ?? [];
+      const [, value] = /^(?:export\s+)?[^=\s]*?(?:=|:\s)\s*(.+)$/.exec(line.trim()) ?? [];
       if (value) long(value.replace(/^(["'])(.*)\1[,;]?$/, '$2'));
     }
   };
