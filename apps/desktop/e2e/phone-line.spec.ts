@@ -261,11 +261,7 @@ test('the checks are accepted from the banner once their commands were read, and
   await held().getByRole('button', { name: 'Accept', exact: true }).tap();
   const yes = question().getByRole('button', { name: 'Accept checks' });
   await expect(question()).toContainText("fs.existsSync('fixed.txt')");
-  const readOn = question().getByRole('button', { name: 'Read on' });
-  while (await readOn.isVisible()) {
-    await readOn.tap();
-    await page.waitForTimeout(400);
-  }
+  // Disabled until the question is read to its end; this one fits the screen.
   await yes.tap();
   await expect(question()).toHaveCount(0);
   await expect(held()).toHaveCount(0, { timeout: 20_000 });
