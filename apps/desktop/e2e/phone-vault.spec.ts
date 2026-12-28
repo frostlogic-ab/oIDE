@@ -4,12 +4,12 @@ import { join } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { expectFieldText, expectFingerSize, expectInReach, goToScreen, phoneShot } from './phone';
 import { askAs, KEY, knownServer, makeEntries, press, saidBy, SHORT_WAIT_ENV, TOKEN, type Asked } from './vault-ask';
-import { giveAccess, invoker, makeRepo } from './vault-setup';
+import { damageLog, giveAccess, invoker, makeRepo, startService, useEntry } from './vault-setup';
 import { launchWebApp, type LaunchedWebApp } from './web-app';
 
 /**
  * The Vault on a phone (wiki screen-vault.md › On a phone), on the built web server: found in More, made, locked and
- * unlocked with a finger, given a token and an SSH key, which are edited, replaced, shown, copied and removed, and closed to a page that came over plain HTTP.
+ * unlocked with a finger, given a token and an SSH key, which are edited, replaced, shown, copied and removed, its log read, and closed to a page that came over plain HTTP.
  */
 
 const AREA = 'vault';
@@ -142,6 +142,7 @@ const checkSheet = async (sheet: Locator, name: string, fields = true) => {
     await page.setViewportSize(size);
     await expectForFinger(sheet, fields);
     await expectNoSidewaysScroll();
+    for (const close of await page.getByRole('button', { name: /^Dismiss: / }).all()) await close.dispatchEvent('click', undefined, { timeout: 1000 }).catch(() => undefined);
     await phoneShot(page, AREA, name);
   }
 };
@@ -314,6 +315,55 @@ test('an entry is removed, and it says who loses access', async () => {
   await expect(dialog('GitHub deploy key')).toBeHidden();
   await expect(main().getByRole('listitem')).toHaveCount(1);
   expect(ctx.consoleErrors).toEqual([]);
+});
+
+test('the log of an entry and of the whole Vault: a row opens, and filters', async () => {
+  const service = await startService();
+  try {
+    const invoke = invoker(page);
+    // Only a tab that gave the passphrase may answer an agent.
+    await invoke('vault.confirmTab', { passphrase: PASSPHRASE });
+    const [{ id: projectId }] = (await invoke('projects.list', undefined)) as [{ id: string }];
+    await invoke('vault.addEntry', { name: 'npm publish token', note: 'For releases', hosts: [service.host], commands: [], value: { kind: 'token', token: MARKER } });
+    const use = { projectId, entry: 'npm publish token', host: service.host };
+    await useEntry(page, { ...use, title: 'Tidy the changelog', reason: 'I want to look at the last version.', decision: 'denied' });
+    await useEntry(page, { ...use, title: 'Publish version 1.14.1', reason: 'Version 1.14.1 is tagged and all checks passed. Publishing it is the last step.', decision: 'session' });
+    const logRow = (scope: Locator, name: string) => scope.locator('[data-log-row]').filter({ hasText: name });
+
+    await main().getByRole('button', { name: /^npm publish token/ }).tap();
+    const entry = dialog('npm publish token');
+    await entry.getByRole('tab', { name: 'Log' }).tap();
+    await expect(logRow(entry, 'Publishing it is the last step.')).toContainText('Answered 200');
+    await checkSheet(entry, '28-log-of-an-entry', false);
+    await entry.getByRole('button', { name: 'Close' }).tap();
+
+    await main().getByRole('tab', { name: 'Log' }).tap();
+    await expect(main().getByText('Checked: no row was changed or is missing.')).toBeVisible();
+    await checkSheet(main(), '29-log-of-the-vault');
+    await main().getByLabel('Agent', { exact: true }).selectOption({ label: 'Tidy the changelog' });
+    await expect(main().locator('[data-log-row]')).toHaveCount(1);
+    await checkSheet(main(), '30-filtered');
+    await main().getByLabel('Agent', { exact: true }).selectOption({ label: 'All agents' });
+
+    const row = logRow(main(), 'Publishing it is the last step.');
+    await row.getByRole('button').tap();
+    const open = main().locator('[data-log-row][data-open]');
+    await expect(open).toContainText('Answered 200. oIDE added the credential to the request.');
+    await checkSheet(main(), '31-an-open-row');
+    await open.getByRole('button', { name: 'Revoke access for this agent' }).tap();
+    await expect(open.getByRole('button', { name: /^Revoke access/ })).toHaveCount(0);
+    await expect(logRow(main(), 'Revoked').first()).toContainText('by you, for Publish version 1.14.1');
+
+    damageLog(ctx.userData);
+    await main().getByRole('tab', { name: 'Entries' }).tap();
+    await main().getByRole('tab', { name: 'Log' }).tap();
+    await expect(main().getByRole('alert')).toContainText(/At least one row (at|between) .+ was changed or removed outside oIDE\./);
+    await checkSheet(main(), '32-a-damaged-log');
+    expect(await page.evaluate(() => document.documentElement.outerHTML)).not.toContain('MARKER');
+    expect(ctx.consoleErrors).toEqual([]);
+  } finally {
+    service.close();
+  }
 });
 
 test('over plain HTTP it does not open, and says what to do', async () => {

@@ -24,6 +24,18 @@ function dayName(d: Date, now: number): string {
   return d.toLocaleDateString([], { day: 'numeric', month: 'short', ...(d.getFullYear() === today.getFullYear() ? {} : { year: 'numeric' }) });
 }
 
+/** The heading of a day in the log. */
+export const dayHeading = (ts: number, now = Date.now()): string => dayName(new Date(ts), now);
+/** "13:48". */
+export const clockTime = (ts: number): string => clock(new Date(ts));
+
+/** "at 13:48", "yesterday at 09:02" or "on 9 Dec 2025 at 16:20". */
+export function whenText(ts: number, now = Date.now()): string {
+  const d = new Date(ts);
+  const day = dayName(d, now);
+  return `${day === 'Today' ? '' : day === 'Yesterday' ? 'yesterday ' : `on ${day} `}at ${clock(d)}`;
+}
+
 /** In the list: "Used 13:48", "Used yesterday", "Used 9 Dec" or "Never used". */
 export function usedText(ts: number | undefined, now = Date.now()): string {
   if (ts === undefined) return 'Never used';

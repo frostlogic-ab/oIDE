@@ -13,6 +13,7 @@ import { RemoveDialog, ReplaceDialog, RevealDialog, type EntryDialogId } from '.
 import { EntryForm } from './EntryForm';
 import { KINDS, StateText, VaultPage } from './parts';
 import { sinceTime, usedText } from './time';
+import { EntryLog, WholeLog } from './VaultLog';
 import { accessText, useEntries, type VaultEntries } from './useEntries';
 import { useShown } from './useShown';
 
@@ -20,11 +21,15 @@ type Panel = { show: 'add' } | { show: 'entry'; id: string; done?: JustDone } | 
 
 const TABS = 'vault';
 const ENTRY_TABS = 'vault-entry';
+const LOG_TAB = { id: 'log', label: 'Log' } as const;
 
 /** The unlocked Vault: its entries, with one of them or a form in the panel beside them. */
 export function Unlocked({ since, stateRef }: { since: number; stateRef: Ref<HTMLElement> }) {
   const data = useEntries();
   const [panel, setPanel] = useState<Panel>();
+  const [view, setView] = useState<'entries' | 'log'>('entries');
+  /** Of the entry in the panel; it stays when another one is opened. */
+  const [tab, setTab] = useState<'details' | 'log'>('details');
   const form = useRef<FormState>({ dirty: false, busy: false });
   /** What the person asked for while the form was half filled: it happens once they say that it may go. */
   const [asked, setAsked] = useState<{ then: () => void }>();
@@ -36,10 +41,11 @@ export function Unlocked({ since, stateRef }: { since: number; stateRef: Ref<HTM
   const [dialog, setDialog] = useState<{ id: string; do: EntryDialogId }>();
   const asks = !editing && entry && dialog?.id === entry.id ? dialog.do : undefined;
   const closeDialog = () => setDialog(undefined);
-  const shown = useShown(editing ? undefined : entry);
+  const shown = useShown(editing || tab !== 'details' ? undefined : entry);
   const access = data.access.filter((a) => a.entry === entry?.id);
   const finish = (changed: VaultEntrySummary, what: JustDone['what']) => {
     data.put(changed);
+    setTab('details');
     setPanel({ show: 'entry', id: changed.id, done: { what } });
     closeDialog();
   };
@@ -88,19 +94,45 @@ export function Unlocked({ since, stateRef }: { since: number; stateRef: Ref<HTM
             ) : (
               <SidePanel title={entry.name} icon={KINDS[entry.kind].icon} onClose={close}>
                 <div className="shrink-0 px-3 pt-1 border-b border-line">
-                  <Tabs tabs={[{ id: 'details', label: 'Details' }]} value="details" onChange={() => undefined} label="Entry" idPrefix={ENTRY_TABS} />
+                  <Tabs tabs={[{ id: 'details', label: 'Details' }, LOG_TAB]} value={tab} onChange={setTab} label="Entry" idPrefix={ENTRY_TABS} />
                 </div>
-                <div {...tabPanelProps(ENTRY_TABS, 'details')} className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-4 px-4 py-4">
-                  <EntryDetails key={entry.id} entry={entry} use={data.uses.get(entry.id)} done={panel?.show === 'entry' ? panel.done : undefined} shown={shown} onAsk={(what) => setDialog({ id: entry.id, do: what })} />
-                </div>
-                <EntryActions editRef={editRef} onEdit={() => setPanel({ show: 'edit', id: entry.id })} onAsk={(what) => setDialog({ id: entry.id, do: what })} />
+                {tab === 'details' ? (
+                  <>
+                    <div {...tabPanelProps(ENTRY_TABS, 'details')} className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-4 px-4 py-4">
+                      <EntryDetails key={entry.id} entry={entry} use={data.uses.get(entry.id)} done={panel?.show === 'entry' ? panel.done : undefined} shown={shown} onAsk={(what) => setDialog({ id: entry.id, do: what })} />
+                    </div>
+                    <EntryActions editRef={editRef} onEdit={() => setPanel({ show: 'edit', id: entry.id })} onAsk={(what) => setDialog({ id: entry.id, do: what })} />
+                  </>
+                ) : (
+                  <div {...tabPanelProps(ENTRY_TABS, 'log')} className="flex-1 min-h-0 overflow-y-auto px-4 py-4">
+                    <EntryLog key={entry.id} entryId={entry.id} data={data} />
+                  </div>
+                )}
               </SidePanel>
             ))
           )
         }
       >
-        <Tabs tabs={[{ id: 'entries', label: 'Entries' }]} value="entries" onChange={() => undefined} label="Vault" idPrefix={TABS} className="mt-3 border-b border-line" />
-        <div {...tabPanelProps(TABS, 'entries')} className="flex flex-col outline-none">
+        <Tabs
+          tabs={[{ id: 'entries', label: 'Entries' }, LOG_TAB]}
+          value={view}
+          onChange={(next) =>
+            leave(() => {
+              setView(next);
+              // An entry has its own log beside the list.
+              if (next === 'log') setPanel(undefined);
+            })
+          }
+          label="Vault"
+          idPrefix={TABS}
+          className="mt-3 border-b border-line"
+        />
+        {view === 'log' && (
+          <div {...tabPanelProps(TABS, 'log')} className="flex flex-col outline-none">
+            <WholeLog data={data} />
+          </div>
+        )}
+        <div {...tabPanelProps(TABS, 'entries')} hidden={view !== 'entries'} className={view === 'entries' ? 'flex flex-col outline-none' : undefined}>
           <div className="mt-4 flex items-center gap-3 px-3.5 py-3 rounded-xl border border-ok-line bg-ok-bg-2">
             <span aria-hidden="true" className="w-2 h-2 rounded-full bg-ok shrink-0" />
             <span className="flex-1 min-w-0 flex flex-col gap-0.5">

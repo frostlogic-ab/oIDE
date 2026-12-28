@@ -709,6 +709,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     changed: (entry) => void ctx.emit('vault.accessChanged', { entry }),
     log: ctx.log,
   });
+  store.vault.log.onAdded = () => void ctx.emit('vault.logChanged', {});
   vaultEntries.onRemoved((id) => vaultAccess.entryRemoved(id));
   // Each agent's own SSH agent, for the Vault's SSH keys.
   const vaultSockets = new AgentSockets({

@@ -1,11 +1,10 @@
 # Vault screen
 
 The rail's key, directly under Source control (on a phone: the first row in More). Here the person makes the [Vault](vault.md), unlocks
-and locks it, replaces its recovery code, and sees, adds, edits, replaces, shows, copies and removes its entries. Who has access and
-the log have no screen yet. While the status is `off` (without
+and locks it, replaces its recovery code, and sees, adds, edits, replaces, shows, copies and removes its entries, and reads [the log](#the-log). Who has access has no tab of its own yet. While the status is `off` (without
 `OIDE_VAULT_PREVIEW=1`) the rail, More and the command bar do not offer it.
 
-Design: the oIDE design "Vault", `index.html`. Code: `apps/desktop/src/renderer/src/screens/Vault/`, `stores/vault.ts`. What the
+Design: the oIDE design "Vault", `index.html` and `log.html`. Code: `apps/desktop/src/renderer/src/screens/Vault/`, `stores/vault.ts`. What the
 commands do, the wait after wrong tries and the errors: [vault](vault.md#commands).
 
 ## What it shows
@@ -14,7 +13,7 @@ commands do, the wait after wrong tries and the errors: [vault](vault.md#command
 | --- | --- |
 | `none` | "No vault yet" and Create vault… |
 | `locked` | since when oIDE runs, the passphrase with Unlock, and "Forgot it? Use the recovery code" |
-| `unlocked` | the tab Entries: since when, Lock now, [the entries](#the-entries), and Recovery › Replace code… |
+| `unlocked` | the tab Entries: since when, Lock now, [the entries](#the-entries), and Recovery › Replace code…; the tab Log: [every row](#the-log) |
 | `refused: 'insecure'` | only "The vault needs HTTPS", whatever the state ([web mode](web-mode.md#https-or-localhost-for-the-vault)) |
 | `off` | that it is not available: only a link from elsewhere (`ui_open`) leads here then |
 
@@ -31,7 +30,7 @@ with this part of the screen.
 - **The panel** beside the list (`PANELS.vaultEntry`, on a phone a [sheet](phone.md#side-panels-are-sheets)) has one entry, the form for a new one, or the form to edit it.
 - **Details** (`EntryDetails.tsx`): the note, where it can be used, an SSH key's public half with Copy, the value as dots with Show… and
   Copy…, and the last use with a link to the agent. An agent that was deleted is named without a link.
-- Further tabs go in the two `Tabs` lists of `Unlocked.tsx`: Log on the screen, Access and Log on an entry.
+- The tabs are in the two `Tabs` lists of `Unlocked.tsx`: Entries and Log on the screen, Details and Log on an entry. Access on an entry goes there too. What can be done with an entry is on Details only.
 
 ## Adding an entry
 
@@ -83,6 +82,29 @@ Below the details: Remove…, Replace value… and Edit. Beside the value: Show�
   Otherwise the message says that the value stays. A clipboard history, such as that of Windows, keeps its own copy.
 - The browser gets the copy as a promise within the click: an iPhone refuses one that comes after the passphrase was checked.
 
+## The log
+
+`VaultLog.tsx`: `EntryLog` is the tab Log of an entry, `WholeLog` that of the screen. Both show `LogRow.tsx`, by day, the newest first. Where
+the rows come from: [vault](vault.md#the-audit-log-storevaultlog-vaultlogts).
+
+- **One ask is one row** (`toItems` in `log.ts`): that it was asked, that nobody answered in time, the decision and the result are rows of
+  their own in the log, joined by their `ask`. The row stands where the newest of them is.
+- **A closed row**: time, agent, project, in the whole log the entry, the reason in quotes, the host or command, the decision, who made it
+  ("by you", "from the access you gave") and the result. **Open**: who started the agent, its card or schedule, the whole reason and command,
+  the decision with its date, the result, Open agent when the agent is still there, and Revoke access while the access that let it in still exists.
+- **What the person or oIDE did** is a plain row: the Vault itself, an entry, access given in advance or revoked. An entry that is gone says "(removed)".
+- **The agent's words and names are plain text** (`lib/visibleText.tsx`): control and direction characters show as marks, so a reason cannot
+  look like something else.
+- **Filters** for agent and project, in the whole log only. They offer everyone who is in the log, by the last name.
+- **The check** (`vault.checkLog`) runs when a log opens: "Checked: no row was changed or is missing", or a warning with the times of up
+  to three places. An entry's log says something only when there is a problem.
+- **Pages** of 100 rows (`useLog.ts`), older ones with Show older. After `vault.logChanged` it reads the newest rows down to the ones it has.
+- **New rows do not move what is read** (`keepPlace.ts`): the open row, the one with the focus or the first in view stays where it is. Only at
+  the very top, with nothing open, do they push the list down.
+- **The date of a decision** is that of the person's answer: from their own row, or, when that is on an older page or belongs to another ask, from
+  the row's `access`.
+- The focus stays in its row, also when the row moves to another day. After Revoke it goes to the row, since the button goes with the access.
+
 ## The dialogs
 
 `VaultDialogs` (in `App.tsx`) is the one host, over every screen. **Another screen that needs the Vault open calls
@@ -128,9 +150,9 @@ the form are full-width sheets.
 
 ## Telemetry
 
-The page view `/vault`, and `vault_created` and `vault_unlocked` from main ([telemetry](telemetry.md)). `vault_entry_added`, also from main,
+The page view `/vault`, `vault_log_checked` when a log is opened, and `vault_created` and `vault_unlocked` from main ([telemetry](telemetry.md)). `vault_entry_added`, also from main,
 says which kinds go in and whether oIDE made the key, and `vault_entry_managed` what is done with them later. They answer whether people make a Vault, fill it and go on using it, so the
 screen has no event of its own.
 
-Tests: `screens/Vault/Vault.test.tsx`, `screens/Vault/Entries.test.tsx` (each kind; looks for a marker value in the page after saving), `screens/Vault/Manage.test.tsx` (each action, and when a shown value hides), `components/frame/Rail.test.tsx`, `e2e/vault.spec.ts` (keyboard only, with a restart) and
+Tests: `screens/Vault/Vault.test.tsx`, `screens/Vault/Entries.test.tsx` (each kind; looks for a marker value in the page after saving), `screens/Vault/Manage.test.tsx` (each action, and when a shown value hides), `screens/Vault/Log.test.tsx` (both logs: each decision, filters, pages, damage), `components/frame/Rail.test.tsx`, `e2e/vault.spec.ts` (keyboard only, with a restart) and
 `e2e/phone-vault.spec.ts` (touch, and a page over plain HTTP).
