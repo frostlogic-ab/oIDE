@@ -139,31 +139,33 @@ and the Vault stays closed** until the line in `docker/nginx/default.conf.templa
 ## Notifications
 
 Settings › Notifications, in web mode only ([ADR 0069](../../adr/0069-push-notifications-from-the-web-server-with-node.md)): a phone or
-computer gets notifications from the server also while oIDE is closed. **For now the test is the only message**; `platform.notify`
+computer gets notifications from the server also while oIDE is closed: [alerts about the Vault](vault.md#on-your-phone) and a test. `platform.notify`
 still does nothing here.
 
-- **Sending**: `server/push.ts` (`PushService`). `send(kind)` goes to every device, `test(id)` to one. A kind is an entry of `PUSH_MESSAGES`
-  (`packages/protocol/src/push.ts`): title, words and the screen a tap opens, all fixed. **A new notification** is a new entry
-  there, a `PushScreen` when it opens another screen, and a call of `send`; never pass it a title or a name.
+- **Sending**: `server/push.ts` (`PushService`). `send(kind, agents?)` goes to every device that wants the kind, `test(id)` to one. A kind is an entry of `PUSH_MESSAGES`
+  (`packages/protocol/src/push.ts`): title, words, the screen a tap opens and a `tag`, all fixed; only a number of agents is filled in. **A new
+  notification** is a new entry there, a `PushScreen` when it opens another screen, and a call of `send`; never pass it a title or a name.
+- **Taken away**: `clear(tag)` closes the notification with that tag, except on Apple's devices, whose rules forbid it ([why](vault.md#on-your-phone)).
+  A device shows one per tag; a newer one takes its place and makes itself heard (`renotify`).
 - **The way**: encrypted for one device (RFC 8291) and signed with the server's key (`push:vapid` in `SecretStore`), through the
-  push service of the browser's maker. Kept there for an hour when the device is off; a newer message of a kind replaces the older.
+  push service of the browser's maker. Kept there for an hour when the device is off; a newer message with the same tag replaces the older.
 - **Held**: nothing goes out during [Do not disturb](desktop-shell.md) (`notificationsPausedUntil`), nor afterwards, and at most 10 of a kind
   an hour (`PUSH_PER_HOUR`; the times are in `ui_state`, `push:sent`). The test is held too, and Settings says why.
 - **The address** comes from the page, so the server calls only port 443 of a host name whose addresses are all public, checks that at
   each send, and connects to the addresses it checked. No redirects, 10 s, one try. An address is never shown or logged.
-- **Devices** (`push_devices`, at most 20): name, turned on, last sent. An answer of 404 or 410 removes the device; other failures
+- **Devices** (`push_devices`, at most 20): name, turned on, last sent, Vault alerts on or off (`push.setVaultAlerts`). An answer of 404 or 410 removes the device; other failures
   keep it. If the key can no longer be read (`web-secrets.key` was replaced), a new one is made and every device must be turned on again.
 - **In the browser**: `renderer/src/lib/web/push.ts`. `pushSupport()` says what is missing: HTTPS, a refused permission, the home screen
   (iPhone, iPad), or push itself. Turn on asks for the permission, registers the worker and subscribes; Turn off undoes it.
 - **The web app**: `server/web-app.ts` has the manifest, icons and `push-worker.js`, bundled into the server only; `webIndexHtml` adds
   the links to the page. The worker has no `fetch` listener and keeps nothing. A tap brings the page used last forward
-  (`postMessage`), or opens `/#open=<screen>`; both take only a `PushScreen`.
-- **Commands**: `push.status`, `push.subscribe`, `push.remove`, `push.test`. The desktop app registers none of them. The orchestrator can
-  read the list, send a test and remove a device (countdown), but not turn one on.
+  (`postMessage`), or opens `/#open=<screen>`; both take only a `PushScreen`. A page from before a server restart offers a reload that keeps the screen ([why](vault.md#on-your-phone)).
+- **Commands**: `push.status`, `push.subscribe`, `push.remove`, `push.setVaultAlerts`, `push.test`. The desktop app registers none of them. The
+  orchestrator can read the list, send a test, and remove a device or switch its Vault alerts (countdown), but not turn one on.
 - **Telemetry**: none, as in all of web mode.
 
 Tests: `server/push.test.ts` (the RFC's example, a message read with the device's key from a stand-in push service, addresses, limits),
-`server/web-app.test.ts` (the worker), and `e2e/phone-push.spec.ts` with the real worker and a stand-in for the browser's own
+`server/web-app.test.ts` (the worker), `renderer/src/lib/web/pushAlerts.test.ts` (where a tap leads, alerts that are over), and `e2e/phone-push.spec.ts` with the real worker and a stand-in for the browser's own
 subscription. No test reaches a real push service: after a change here, send a test to a real phone.
 
 ## How it works

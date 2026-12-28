@@ -18,6 +18,7 @@ import { useRouter } from './stores/router';
 import { useUi } from './stores/ui';
 import { useShortcutsOverlay } from './stores/shortcutsOverlay';
 import { openNewWindow } from './lib/windows';
+import { PushReload } from './components/PushReload';
 import { WebDialogs } from './components/WebDialogs';
 import { WebConnectionBanner } from './components/WebConnectionBanner';
 import { isWebMode } from './lib/web/bridge';
@@ -52,6 +53,7 @@ export function App() {
       <DivergedDialog />
       <VaultDialogs />
       {isWebMode() && <WebDialogs />}
+      {isWebMode() && <PushReload />}
       <BottomLines>
         <ApprovalPillHost />
         <VoicePillHost />

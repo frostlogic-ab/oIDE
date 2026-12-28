@@ -15,7 +15,7 @@ const asked: string[] = [];
 const bridge: OideBridge = {
   invoke: (async (command: string) => {
     asked.push(command);
-    if (command === 'push.status') return { publicKey: 'B'.repeat(87), devices: [{ id: 'push-1', name: 'My phone', createdAt: 1 }] };
+    if (command === 'push.status') return { publicKey: 'B'.repeat(87), devices: [{ id: 'push-1', name: 'My phone', createdAt: 1, vaultAlerts: false }] };
     if (command === 'settings.builtIns') return { presets: [], techniques: [] };
     if (command === 'settings.loadErrors') return [];
     throw new Error(`[not_implemented] ${command}`);
@@ -46,7 +46,7 @@ describe('Settings › Notifications', () => {
     web.on = true;
     render(<SettingsScreen />);
     expect(screen.getByRole('button', { name: 'Notifications' }).getAttribute('aria-current')).toBe('page');
-    expect((await screen.findByRole('listitem')).textContent).toContain('My phone');
+    expect((await screen.findByRole('listitem')).textContent).toMatch(/^My phone.*Vault alerts are off\./);
     expect(screen.getByRole('note').textContent).toContain('Notifications need HTTPS');
   });
 

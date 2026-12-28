@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { PUSH_MESSAGES } from '@oide/protocol';
+import { pushMessage } from '@oide/protocol';
 import { WEB_APP_FILES } from './web-app.js';
 
 /** The service worker's source with a stand-in for its global scope. */
@@ -9,7 +9,7 @@ function worker(pages: Array<{ focused?: boolean; frameType?: string }> = []) {
   const self = {
     addEventListener: (type: string, fn: (event: unknown) => void) => listeners.set(type, fn),
     skipWaiting: vi.fn(),
-    registration: { showNotification: vi.fn(async () => undefined) },
+    registration: { showNotification: vi.fn(async () => undefined), getNotifications: vi.fn(async (_: { tag: string }) => [] as Array<{ close(): void }>) },
     clients: { matchAll: vi.fn(async () => windows), openWindow: vi.fn(async () => undefined) },
   };
   new Function('self', String(WEB_APP_FILES['/push-worker.js']!.body))(self);
@@ -28,10 +28,20 @@ describe('the service worker', () => {
 
   it('shows what the server sent, and something for a message it cannot read', async () => {
     const { self, fire } = worker();
-    await fire('push', { data: { json: () => ({ kind: 'test', ...PUSH_MESSAGES.test }) } });
-    expect(self.registration.showNotification).toHaveBeenLastCalledWith('oIDE', { body: PUSH_MESSAGES.test.body, icon: '/icon-256.png', tag: 'test', data: { open: 'notifications' } });
+    await fire('push', { data: { json: () => (pushMessage('test')) } });
+    expect(self.registration.showNotification).toHaveBeenLastCalledWith('oIDE', { body: pushMessage('test').body, icon: '/icon-256.png', tag: 'test', renotify: true, data: { open: 'notifications' } });
     await fire('push', { data: null });
     expect(self.registration.showNotification).toHaveBeenLastCalledWith('oIDE', expect.objectContaining({ body: 'Open oIDE to see what is new.' }));
+  });
+
+  it('takes away the notifications the server says are over, and shows nothing for that', async () => {
+    const { self, fire } = worker();
+    const close = vi.fn();
+    self.registration.getNotifications.mockResolvedValue([{ close }]);
+    await fire('push', { data: { json: () => ({ clear: 'vault-locked' }) } });
+    expect(self.registration.getNotifications).toHaveBeenCalledWith({ tag: 'vault-locked' });
+    expect(close).toHaveBeenCalledOnce();
+    expect(self.registration.showNotification).not.toHaveBeenCalled();
   });
 
   const tap = () => ({ notification: { close: vi.fn(), data: { open: 'notifications' } } });

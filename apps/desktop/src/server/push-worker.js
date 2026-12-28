@@ -1,6 +1,6 @@
 /* global self */
-// oIDE's service worker (web mode, ADR 0069): it shows notifications and opens the right screen on a tap. It keeps
-// nothing and has no `fetch` listener, so it never stands between the page and the server.
+// oIDE's service worker (web mode, ADR 0069): it shows notifications, takes them away and opens the right screen on a tap.
+// It keeps nothing and has no `fetch` listener, so it never stands between the page and the server.
 // Served as it is at /push-worker.js (server/web-app.ts); registered when a person turns notifications on.
 
 self.addEventListener('install', () => self.skipWaiting());
@@ -12,11 +12,18 @@ self.addEventListener('push', (event) => {
   } catch {
     // Browsers want something shown for every message, so an unreadable one gets the words below.
   }
+  // What the notification was about is over: answered, or unlocked elsewhere.
+  if (message.clear) {
+    event.waitUntil(self.registration.getNotifications({ tag: String(message.clear) }).then((shown) => shown.forEach((n) => n.close())));
+    return;
+  }
   event.waitUntil(
     self.registration.showNotification(message.title || 'oIDE', {
       body: message.body || 'Open oIDE to see what is new.',
       icon: '/icon-256.png',
-      tag: message.kind || 'oide',
+      tag: message.tag || 'oide',
+      // One that takes the place of an older one makes itself heard too.
+      renotify: true,
       data: { open: message.open },
     }),
   );

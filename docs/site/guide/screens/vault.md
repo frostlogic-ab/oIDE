@@ -124,6 +124,19 @@ The vault locks whenever oIDE stops: when you quit, after an update, after a reb
 - **Forgot the passphrase?** Choose **Forgot it? Use the recovery code**, and set a new passphrase.
 - **After three wrong tries** you wait 5 seconds, then longer each time, up to 5 minutes.
 
+### Alerts on your phone
+
+When oIDE runs on a server, your phone can tell you, so agents need not wait until you look. [Turn notifications on](/guide/run-on-a-server#get-notifications-on-your-phone)
+on the phone once. You then get:
+
+- **The vault is locked**: once after a restart, and once when the first agent waits for it. Tap it to unlock.
+- **An agent asks for access**: about a minute after the request, unless you answered it by then. Several in that minute are one alert. Tap it to see the request.
+
+The alert never says which entry, agent or project it is about, and you cannot allow anything from it. It goes away once you unlocked or answered elsewhere. On an
+iPhone it stays until you tap it or open oIDE there: Apple does not let a website take it away.
+
+Turn them off for a device under **Settings > Notifications > Vault alerts**, on that device.
+
 On a server the vault opens only over HTTPS or on localhost, and asks for the passphrase once in each browser tab:
 [Open the Vault over HTTPS](/guide/run-on-a-server#open-the-vault-over-https).
 
