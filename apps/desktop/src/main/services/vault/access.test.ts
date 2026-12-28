@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { VAULT_ACCESS_LIMITS, VAULT_LOG_LIMITS, VaultAccessInfo, VaultAccessList, VaultRequest, VaultRequestAnswered, type VaultAnswerRequestInput, type VaultGiveAccessInput, type VaultLogEvent, type VaultLogTarget } from '@oide/protocol';
+import { VAULT_ACCESS_LIMITS, VAULT_LOG_LIMITS, VaultAccessInfo, VaultAccessList, VaultLastUse, VaultRequest, VaultRequestAnswered, type VaultAnswerRequestInput, type VaultGiveAccessInput, type VaultLogEvent, type VaultLogTarget } from '@oide/protocol';
 import { openDatabase, VaultStore, type Database } from '@oide/store';
 import { ORCHESTRATOR_SENDER, type InvokeMeta } from '../../ipc/router.js';
 import { VaultAccess, type VaultAccessEnd, type VaultAgent, type VaultRequestEnd } from './access.js';
@@ -476,7 +476,7 @@ describe('only the person', () => {
     for (const decision of ['once', 'session', 'denied'] as const) await refused(a.answer({ id, decision }, ORCHESTRATOR_SENDER), 'forbidden');
     await refused(a.answer({ id, decision: 'always', to: { kind: 'agent' }, passphrase: PASS }, ORCHESTRATOR_SENDER), 'forbidden');
     await refused(a.give({ how: 'session', entry: t.entry, agent: 'a' }, ORCHESTRATOR_SENDER), 'forbidden');
-    for (const look of [() => a.list(ORCHESTRATOR_SENDER), () => a.listRequests(ORCHESTRATOR_SENDER), () => a.revoke(access, ORCHESTRATOR_SENDER)]) expect(codeOf(look)).toBe('forbidden');
+    for (const look of [() => a.list(ORCHESTRATOR_SENDER), () => a.listRequests(ORCHESTRATOR_SENDER), () => a.lastUses(ORCHESTRATOR_SENDER), () => a.revoke(access, ORCHESTRATOR_SENDER)]) expect(codeOf(look)).toBe('forbidden');
     expect(t.requests().map((r) => r.id)).toEqual([id]);
     expect(t.list().map((x) => x.id)).toEqual([access]);
   });
@@ -510,6 +510,21 @@ describe('the audit log', () => {
       { kind: 'access', agent: facts.agent, project: facts.project, entry: entryOf(t), decision: 'revoked', decidedBy: 'person' },
     ]);
     expect(t.store.log.check()).toEqual([]);
+  });
+
+  it('gives the last use with the name the agent has now, tells the windows, and says when the agent is gone', async () => {
+    const t = await setup();
+    const uses = () => t.access.lastUses(desktop).map((u) => VaultLastUse.parse(u));
+    await t.give({ how: 'session', entry: t.entry, agent: 'a' });
+    const r = t.access.request({ agent: 'a', entry: t.entry, use: GITHUB, reason: 'To push' });
+    expect(uses()).toEqual([]);
+    t.changed.length = 0;
+    if (r.state === 'allowed') r.done({ ok: true });
+    expect(t.changed).toEqual([t.entry]);
+    t.agents.set('a', { ...t.agents.get('a')!, title: 'Renamed' });
+    expect(uses()).toEqual([{ entry: t.entry, at: expect.any(Number), agent: { id: 'a', name: 'Renamed', exists: true } }]);
+    t.agents.delete('a');
+    expect(uses()).toMatchObject([{ agent: { id: 'a', exists: false } }]);
   });
 
   it('says of access for a project whether it holds for unattended agents', async () => {

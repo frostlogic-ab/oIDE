@@ -34,7 +34,7 @@ export function fieldClass(size: FieldSize = 34, surface: Surface = 'card', inva
   );
 }
 
-interface LabelledProps {
+export interface LabelledProps {
   label: ReactNode;
   hideLabel?: boolean;
   hint?: ReactNode;
@@ -43,7 +43,8 @@ interface LabelledProps {
   containerClassName?: string;
 }
 
-function FieldShell({
+/** Label, field and the line below it: the error, or else the hint. For the fields of this package. */
+export function FieldShell({
   id,
   label,
   hideLabel,
@@ -59,7 +60,7 @@ function FieldShell({
       </label>
       {children}
       {error ? (
-        <span id={`${id}-err`} className="text-[12px] text-bad">
+        <span id={`${id}-err`} className="text-[12px] text-bad leading-[1.45]">
           {error}
         </span>
       ) : hint ? (
@@ -71,7 +72,7 @@ function FieldShell({
   );
 }
 
-function describedBy(id: string, hint: unknown, error: unknown): string | undefined {
+export function describedBy(id: string, hint: unknown, error: unknown): string | undefined {
   return error ? `${id}-err` : hint ? `${id}-hint` : undefined;
 }
 

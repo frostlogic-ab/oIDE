@@ -673,3 +673,19 @@ it('the usage event for what the strip left out takes which of the two and a cou
   for (const what of ['cards', 'rows']) expect(validateTelemetryEvent('wall_line_rest_shown', { what, count: '2-5' }, 'renderer')).toEqual({ name: 'wall_line_rest_shown', props: { what, count: '2-5' } });
   expect(validateTelemetryEvent('wall_line_rest_shown', { what: 'Coupon field', count: '1' }, 'renderer')).toBeNull();
 });
+
+it('by touch, three cards are all there, and each is answered by its own button', async () => {
+  vi.stubGlobal('matchMedia', (q: string) => ({ matches: q.split(', ').includes('(pointer: coarse)'), addEventListener: () => undefined, removeEventListener: () => undefined }));
+  try {
+    seed(asks('Cart', 'pnpm install'), asks('Search', 'pnpm build'), asks('Login', 'rm -rf dist'));
+    await show();
+    const of = (command: string) => within(within(strip()).getAllByRole('listitem').find((li) => li.textContent!.includes(command))!);
+    expect(cards()).toHaveLength(3);
+    await act(async () => void fireEvent.click(of('pnpm build').getByRole('button', labelled('Allow')), { detail: 0 }));
+    await act(async () => void fireEvent.click(of('rm -rf dist').getByRole('button', labelled('Deny')), { detail: 0 }));
+    await act(async () => void fireEvent.click(of('pnpm install').getByRole('button', labelled('Allow')), { detail: 0 }));
+    expect(answers()).toEqual([once('Search'), denied('Login'), once('Cart')]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

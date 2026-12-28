@@ -5,7 +5,7 @@ An encrypted place in oIDE for credentials: tokens, logins, SSH keys and small f
 [ADR 0068](../../adr/0068-the-vault.md). Related: [storage](storage.md), [security](security.md).
 
 **Built so far: the storage, the audit log, the commands that make, unlock, lock and recover the Vault, those for its entries,
-the check that a command comes from the person, who may use an entry, and the tools with which an agent sees the entries and asks.** The person makes, unlocks, locks and recovers it on [its screen](screen-vault.md), which does not show the entries or requests yet.
+the check that a command comes from the person, who may use an entry, and the tools with which an agent sees the entries and asks.** The person makes, unlocks, locks and recovers it on [its screen](screen-vault.md), sees the entries there and adds new ones. It does not show requests yet.
 An agent that got a yes cannot use the entry yet: the ways to do that are still to come. **It is off** until its
 security review has passed: start oIDE with `OIDE_VAULT_PREVIEW=1` to try it, and put no real key in.
 
@@ -225,6 +225,7 @@ Two tools of [oIDE's MCP server](mcp-server.md). `VaultAsks` (`services/vault/as
 | `vault.listAccess` | | `{ access, damaged }`; what is damaged lets nobody in and can only be revoked |
 | `vault.giveAccess` | `how: 'session'`, `entry`, `agent`; or `how: 'always'`, `entry`, `to`, `passphrase` | the access |
 | `vault.revokeAccess` | `id` | `{ closed }`: how many uses under way were ended |
+| `vault.listUses` | | for each entry that was used: `at`, and the `agent` with its name of now and whether it still `exists` |
 
 - **Who may** ([`requirePerson`](#is-it-the-person)): `once` and `session` are `approve`, `always` is `always`. Denying, revoking
   and looking need no passphrase; the orchestrator is refused those too.
@@ -233,7 +234,7 @@ Two tools of [oIDE's MCP server](mcp-server.md). `VaultAsks` (`services/vault/as
 - Other open requests that new access covers are closed with it.
 - **One `always` per holder**: giving a project another mark replaces the old access and ends the uses under way with it.
 - An agent can have session and always access at once. Each is revoked on its own.
-- **Event** `vault.accessChanged`: `{ entry }`. Read both lists again.
+- **Event** `vault.accessChanged`: `{ entry }`, also after a use. Read the lists again.
 - **Logged**: each request, decision, use and result, and `no-answer` for a request that nobody can answer any more. What cannot be
   logged is not allowed; a revoke works all the same.
 
@@ -251,6 +252,7 @@ Schemas: `packages/protocol/src/vault.ts`. A row is `{ seq, at, event }`, and th
 | --- | --- |
 | `append(event)` | adds a row with the time of now. In the caller's `transaction`, the row and its change are written together or not at all |
 | `list({ entryId, agentId, projectId, before, limit })` | newest first, 50 a page (at most 200); `next` is the `before` of the next page. `unreadable` counts rows passed that cannot be read |
+| `lastUses()` | the newest row with a `result` for each entry. Reads the whole log once after an unlock, then only new rows; a lock forgets it |
 | `check()` | the places where something is wrong, each `{ from, to }`: the good rows before and after it, or the time of a cut-off newest row. Empty when nothing is |
 
 - **The callers write to it**, today `VaultService`, `VaultEntries` and `VaultAccess`. `VaultStore` logs nothing itself: it does not know who asked, or why.

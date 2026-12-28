@@ -841,3 +841,58 @@ describe('The line: notices and empty states', () => {
     expect(within(screen.getByRole('complementary', { name: 'Projects' })).getByRole('button', { name: 'New project' })).toBeTruthy();
   });
 });
+
+describe('The line by touch and on a phone', () => {
+  /** A device for which only this media query holds, as `matchMedia` tells it. */
+  const device = (query: string) => vi.stubGlobal('matchMedia', (q: string) => ({ matches: q.split(', ').includes(query), addEventListener: () => undefined, removeEventListener: () => undefined }));
+  const title = (name: string) => new RegExp(`^${name}: `);
+  const text = (name: string) => row(name).textContent;
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.each([['(pointer: coarse)'], ['(width < 480px)']])('%s: the row says what it waits for and since when, without its tooltip', (query) => {
+    device(query);
+    render(<WallScreen />);
+    expect(text('Partition the events table')).toBe('Partition the events tableNeeds permission · 13mWants to run: pnpm db:migrate --env test');
+    expect(text('Coupon field')).toBe('Coupon fieldHas a questionShow it open or folded?');
+    expect(text('Idempotency keys')).toContain('The process exited');
+    expect(text('Rewrite the slow report')).toContain('Waits for the plan limit · resets ');
+    expect(text('Update the pool settings')).toContain('The checks still fail after 3 rounds: Tests.');
+    expect(text('Focus ring on lanes')).toContain("The project's checks did not run, so this work is not Verified.");
+    // Work that goes on: its status and time, not its latest activity.
+    expect(text('Apple Pay button')).toBe('Apple Pay buttonRunning · 6m');
+  });
+
+  it('a landed row says when it merged', async () => {
+    device('(pointer: coarse)');
+    // Merged just now: the sample's times can be yesterday's early in the day.
+    past = { landed: lineLanded().slice(0, 2).map((a) => ({ ...a, archived: { ...a.archived!, at: Date.now() } })) };
+    render(<WallScreen />);
+    const landed = await within(column('Landed today')).findAllByRole('button');
+    expect(landed).toHaveLength(2);
+    for (const r of landed) expect(r.textContent).toMatch(/Merged · .+ ago$/);
+  });
+
+  it('the visible "…" opens the entries of the right-click menu and does not open the agent', () => {
+    device('(pointer: coarse)');
+    render(<WallScreen />);
+    const entries = () => within(screen.getByRole('menu', { name: 'Actions for Apple Pay button' })).getAllByRole('menuitem').map((i) => i.textContent);
+    fireEvent.contextMenu(row('Apple Pay button'));
+    const rightClick = entries();
+    press('Escape');
+    const more = within(column('Working')).getByRole('button', { name: 'Actions for Apple Pay button' });
+    fireEvent.click(more);
+    expect(more.getAttribute('aria-expanded')).toBe('true');
+    expect(entries()).toEqual(rightClick);
+    expect(rightClick).toContain('Stop');
+    expect(useRouter.getState().route.screen).toBe('wall');
+    expect(trackContextMenuOpened).toHaveBeenLastCalledWith('wall_line', 'touch');
+  });
+
+  it('with a mouse in a wider window a row is its title alone, and has no "…"', () => {
+    device('(width < 700px)');
+    render(<WallScreen />);
+    expect(text('Partition the events table')).toBe('Partition the events table');
+    expect(within(column('Working')).queryByRole('button', { name: /^Actions for/ })).toBeNull();
+    expect(within(column('Working')).getAllByRole('button', { name: title('Coupon field') })).toHaveLength(1);
+  });
+});
