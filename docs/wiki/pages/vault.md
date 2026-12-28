@@ -5,7 +5,8 @@ grant, and never see its value where oIDE can use it for them. Decisions and the
 [ADR 0068](../../adr/0068-the-vault.md). Related: [storage](storage.md), [security](security.md).
 
 **Built so far: the storage, the audit log, the commands that make, unlock, lock and recover the Vault, those for its entries,
-and the check that a command comes from the person.** There is no screen, grant or use by agents yet. **It is off** until its
+and the check that a command comes from the person.** The person makes, unlocks, locks and recovers it on [its screen](screen-vault.md), which does not show the entries yet.
+There is no grant or use by agents yet. **It is off** until its
 security review has passed: start oIDE with `OIDE_VAULT_PREVIEW=1` to try it, and put no real key in.
 
 ## Why not `SecretStore`
