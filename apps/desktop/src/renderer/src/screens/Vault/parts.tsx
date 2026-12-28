@@ -67,6 +67,28 @@ export function PublicKey({ line }: { line: string }) {
   );
 }
 
+/** "github.com", or "npm publish and npm view": the hosts and commands of an entry, or some of them, in a sentence. */
+export function Places({ places }: { places: readonly string[] }) {
+  return places.map((p, i) => (
+    <span key={p}>
+      {i > 0 && (i === places.length - 1 ? ' and ' : ', ')}
+      <span className="font-mono text-[12px] wrap-anywhere">{p}</span>
+    </span>
+  ));
+}
+
+/** What access to the entry covers. `children`: the words before its hosts and commands. */
+export function Covers({ entry, children }: { entry: VaultEntrySummary; children: string }) {
+  return (
+    <div className="flex items-start gap-2 text-[12.5px] leading-[1.45] text-ink-2">
+      <Icon name="info" size={15} className="text-ink-3 shrink-0 mt-px" />
+      <span className="min-w-0">
+        {children} <Places places={[...entry.hosts, ...entry.commands]} />.
+      </span>
+    </div>
+  );
+}
+
 /** What went wrong with a form as a whole: no connection, or the Vault was locked meanwhile. */
 export function FormProblem({ text }: { text: string | undefined }) {
   if (!text) return null;

@@ -1,7 +1,7 @@
-import type { VaultCreated, VaultEntrySummary, VaultLogCheck, VaultRequestAnswered, VaultRevealInput, VaultStatus } from '@oide/protocol';
+import type { VaultAccessRevoked, VaultCreated, VaultEntrySummary, VaultGiveAccessInput, VaultLogCheck, VaultRequestAnswered, VaultRevealInput, VaultStatus } from '@oide/protocol';
 import type { ObserverContext, ObserverSection } from './state.js';
 
-/** The Vault: made, opened with what, which kinds of entries it gets and what is done with them, how requests for them are answered, and whether its log was looked at and is whole. A command's input (but whether a value was shown or copied), a recovery code and an entry's or a request's text are never read here. */
+/** The Vault: made, opened with what, which kinds of entries it gets and what is done with them, how requests for them are answered, access given in advance and revoked, and whether its log was looked at and is whole. Of a command's input only whether a value was shown or copied, and to whom in kind access was given, is read here; never a recovery code or an entry's or a request's text. */
 
 /** True when `status` is an opening of the Vault not seen before. */
 function openedNow({ state }: ObserverContext, status: VaultStatus): boolean {
@@ -36,5 +36,11 @@ export const vault: ObserverSection = {
       const { request, decision } = output as VaultRequestAnswered;
       ctx.emit('vault_request_decided', { kind: request.entry.kind, decision, attended: !request.unattended });
     },
+    'vault.giveAccess': (ctx, { input }) => {
+      const given = input as VaultGiveAccessInput;
+      const to = given.how === 'always' ? given.to : { kind: 'agent' as const };
+      ctx.emit('vault_access_given', { to: to.kind, how: given.how, unattended: to.kind === 'project' && to.unattended });
+    },
+    'vault.revokeAccess': (ctx, { output }) => ctx.emit('vault_access_revoked', { inUse: (output as VaultAccessRevoked).closed > 0 }),
   },
 };

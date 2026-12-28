@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import type { CommandInput, CommandName, CommandOutput, VaultStatus, VaultUnlocked } from '@oide/protocol';
 import { invokeOr, oide } from '../lib/bridge';
 import { onWebResumed } from '../lib/web/bridge';
+import { toast, useUi, type ToastLevel } from './ui';
 
 /** What is open over the window (screens/Vault/VaultDialogs.tsx, one host for the whole app). */
 export type VaultDialogId = 'create' | 'unlock' | 'recover' | 'replace';
@@ -22,7 +23,15 @@ interface VaultState {
 /** Counts `vault.changed`, so that an answer that took longer does not undo what an event has said since. */
 let events = 0;
 
+const TOAST = 'vault:';
+/**
+ * For a message with the name of an entry, which is secret while the Vault is locked: it goes at the lock. A later message
+ * `about` the same thing takes its place, so that "can now use" is not still there after "can no longer use".
+ */
+export const vaultToast = (about: string, message: string, level: ToastLevel): void => void toast(message, level, { key: `${TOAST}${about}` });
+
 function apply(next: VaultStatus): void {
+  if (next.state === 'locked') for (const t of useUi.getState().toasts) if (t.key?.startsWith(TOAST)) useUi.getState().dismissToast(t.id);
   useVault.setState((s) => {
     // `refused` is about this page: only its own `vault.status` says it, never an event (packages/protocol/src/vault.ts).
     const refused = next.refused ?? s.status?.refused;

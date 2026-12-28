@@ -531,6 +531,30 @@ describe('the audit log', () => {
     expect(uses()).toMatchObject([{ agent: { id: 'a', exists: false } }]);
   });
 
+  it('gives the last use of each access, also after a restart, and which are in use now', async () => {
+    const t = await setup();
+    const session = await t.give({ how: 'session', entry: t.entry, agent: 'other' });
+    const project = await t.give({ how: 'always', entry: t.entry, to: { kind: 'project', id: 'p1', unattended: false }, passphrase: PASS });
+    const seen = async (from: Pick<Setup, 'access'> = t) => VaultAccessList.parse(await from.access.listWithOpen(desktop)).access.map(({ id, usedAt, open }) => ({ id, used: usedAt !== undefined, open }));
+    expect(await seen()).toEqual([{ id: session.id, used: false }, { id: project.id, used: false }]);
+
+    t.changed.length = 0;
+    const r = t.access.request({ agent: 'same', entry: t.entry, use: GITHUB, reason: 'To push' });
+    // The windows read the list again when a use begins, not only when it is over.
+    expect(t.changed).toEqual([t.entry]);
+    if (r.state === 'allowed') r.done({ ok: true });
+    t.access.countOpen(() => [session.id]);
+    t.access.countOpen(async () => [session.id, 'one-that-ended']);
+    t.access.countOpen(() => Promise.reject(new Error('broken')));
+    expect(await seen()).toEqual([{ id: session.id, used: false, open: 2 }, { id: project.id, used: true }]);
+    await expect(t.access.listWithOpen(ORCHESTRATOR_SENDER)).rejects.toMatchObject({ code: 'forbidden' });
+
+    t.vault.dispose();
+    const again = t.start();
+    await again.vault.unlock(PASS);
+    expect(await seen(again)).toEqual([{ id: project.id, used: true }]);
+  });
+
   it('says of access for a project whether it holds for unattended agents', async () => {
     const t = await setup();
     await t.answer({ id: t.ask('sched', t.entry), decision: 'always', to: { kind: 'project', unattended: true }, passphrase: PASS });

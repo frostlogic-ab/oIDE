@@ -118,6 +118,14 @@ export class AgentSockets {
     return this.endLogins(with_, (l) => l.entry === entry && (access === undefined || l.access === access));
   }
 
+  /** For `VaultAccess.countOpen`: each `ssh` that is logged in, as the access it used. */
+  async openUses(): Promise<string[]> {
+    const logins = [...this.sockets.values()].flatMap((s) => s.logins);
+    if (!logins.length) return [];
+    const running = await this.processes.list();
+    return logins.flatMap((l) => running.filter((p) => l.ssh.some((s) => sameSsh(s, p))).map(() => l.access));
+  }
+
   /** Its connections: one that is about to get a signature gets none. */
   private drop(sockets: AgentSocket[]): void {
     for (const s of sockets) s.agent?.closeConnections();

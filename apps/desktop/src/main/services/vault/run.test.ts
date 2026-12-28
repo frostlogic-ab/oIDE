@@ -404,7 +404,8 @@ describe('stopping', () => {
 
   it('revoke ends the command and its child processes, and says how many', async () => {
     const t = await running();
-    const access = t.access.list(desktop).access[0]!;
+    const access = (await t.access.listWithOpen(desktop)).access[0]!;
+    expect(access.open).toBe(1);
     expect(t.access.revoke(access.id, desktop)).toEqual({ closed: 1 });
     expect(await t.run).toMatchObject({ outcome: 'ran', stopped: 'revoked' });
     await t.gone();

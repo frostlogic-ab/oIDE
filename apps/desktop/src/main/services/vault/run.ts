@@ -19,7 +19,7 @@ export const VAULT_RUN_LIMITS = { timeMs: 10 * 60_000, graceMs: 2000, pipesMs: 1
 export interface VaultRunsOptions {
   store: Pick<VaultStore, 'readEntry'>;
   vault: Pick<VaultService, 'status' | 'onLock'>;
-  access: Pick<VaultAccess, 'request' | 'onEnd'>;
+  access: Pick<VaultAccess, 'request' | 'onEnd' | 'countOpen'>;
   asks: Pick<VaultAsks, 'ask' | 'entryId'>;
   /** The agent's worktree or project folder. */
   cwd: (agent: string) => string | undefined;
@@ -63,6 +63,7 @@ export class VaultRuns implements VaultRunBackend {
   constructor(private readonly o: VaultRunsOptions) {
     // Left by a crash: nothing uses them any more.
     this.remove(o.dir);
+    o.access.countOpen(() => [...this.runs].map((r) => r.access));
     o.access.onEnd(({ entry, access }) => this.stop((r) => r.entry === entry && (access === undefined || r.access === access), access === undefined ? 'removed' : 'revoked'));
     o.vault.onLock(() => this.stop(() => true, 'locked'));
   }
