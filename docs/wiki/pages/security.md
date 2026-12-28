@@ -833,7 +833,7 @@ on, text from agents, cards and files that steers the orchestrator meets no coun
 ## The Vault
 
 [The Vault](vault.md) keeps credentials from agents that can read oIDE's files. Its commands (`handlers/vault.ts`,
-`services/vault/vault.ts`, `services/vault/entries.ts`):
+`services/vault/vault.ts`, `services/vault/entries.ts`, `services/vault/access.ts`):
 
 - **Off until its security review has passed**: without `OIDE_VAULT_PREVIEW=1` in oIDE's own environment, `vault.status` says
   `off` and every other command is refused.
@@ -844,6 +844,9 @@ on, text from agents, cards and files that steers the orchestrator meets no coun
 - **Values** leave main only in the answer to `vault.reveal`, which takes the passphrase each time and is logged. No other
   answer, event, log or error holds one, and errors never quote what was typed. More hosts or commands for an entry take the
   passphrase too. Claude sign-ins are refused in every field ([rules](vault.md#entries)).
+- **Who may use an entry** ([access](vault.md#access)) is apart from the permission prompts: no mode, rule, "Allow all" or
+  Bypass answers a request, and nothing about it is in `.oide/permissions.json`. An answer counts for one open request id. A use
+  outside the entry's hosts and commands always asks. Agents that work with nobody watching need a mark of their own.
 - **Guessing**: after 3 wrong passphrases or codes there is a wait of 5 seconds, doubled by each further one up to 5 minutes,
   counted for all windows, tabs and commands together. A restart starts the count over. It does not slow down guessing on a
   copy of the files; only a strong passphrase does (at least 12 characters are asked for). Whoever can send commands can also

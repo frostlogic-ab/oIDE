@@ -18,6 +18,21 @@ describe('vault observers', () => {
     ]);
   });
 
+  it('reports how a request was answered: the kind of entry, the decision and whether someone was watching the agent', () => {
+    const { o, events } = make();
+    const MARK = { id: 'MARKER', name: 'MARKER' };
+    const answered = (kind: string, decision: string, unattended: boolean) => ({
+      request: { id: 'MARKER', at: 1, agent: MARK, project: MARK, startedBy: { kind: 'person' }, unattended, entry: { ...MARK, kind }, use: { host: 'MARKER' }, outside: false, reason: 'MARKER' },
+      decision,
+    });
+    o.command('vault.answerRequest', { id: 'MARKER', decision: 'once' }, answered('token', 'once', false));
+    o.command('vault.answerRequest', { id: 'MARKER', decision: 'denied' }, answered('ssh-key', 'denied', true));
+    expect(events).toEqual([
+      { name: 'vault_request_decided', props: { kind: 'token', decision: 'once', attended: true } },
+      { name: 'vault_request_decided', props: { kind: 'ssh-key', decision: 'denied', attended: false } },
+    ]);
+  });
+
   it('reports a new Vault and each opening with how, and nothing else', () => {
     const { o, events } = make();
     o.command('vault.create', { passphrase: 'MARKER-PASS' }, { recoveryCode: 'MARKER-CODE', status: unlocked(10) });

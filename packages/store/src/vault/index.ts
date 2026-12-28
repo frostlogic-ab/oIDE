@@ -6,5 +6,6 @@ export {
   type VaultEntryInput,
   type VaultEntryPatch,
 } from './entries.js';
+export { type VaultGrant } from './grants.js';
 export { VaultLog } from './log.js';
 export { VaultStore, type VaultState } from './vault-store.js';

@@ -35,7 +35,14 @@ export interface VaultEntriesOptions {
  * Only `reveal` gives a value. No error quotes what was typed, not even a host: a value may have been pasted there.
  */
 export class VaultEntries {
+  private readonly removedListeners: Array<(id: string) => void> = [];
+
   constructor(private readonly o: VaultEntriesOptions) {}
+
+  /** Runs `fn` after an entry was removed. */
+  onRemoved(fn: (id: string) => void): void {
+    this.removedListeners.push(fn);
+  }
 
   list(): VaultEntryList {
     this.o.vault.requireOn();
@@ -93,13 +100,14 @@ export class VaultEntries {
     );
   }
 
-  /** Access is always to an entry's id, which no other entry gets, so it ends here. The log keeps its rows. */
+  /** All access to it ends: what lasts goes with the entry, the rest through `onRemoved`. The log keeps its rows. */
   remove(id: string): void {
     const name = this.nameOf(id);
     this.o.store.change(() => {
       this.o.store.removeEntry(id);
       this.o.store.log.append({ kind: 'person', action: 'remove', entry: { id, ...(name !== undefined ? { name } : {}) } });
     });
+    for (const fn of this.removedListeners) fn(id);
     this.o.changed(id);
   }
 
