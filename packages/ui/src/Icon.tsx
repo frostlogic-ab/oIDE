@@ -209,6 +209,8 @@ const P = {
       <path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" />
     </>
   ),
+  /** Extra: a Filter button (Artifacts on a phone): lines that get shorter. */
+  filter: <path d="M4 7h16M7 12h10M10 17h4" />,
   more: <path d="M5 12h.01M12 12h.01M19 12h.01" />,
   copy: (
     <>

@@ -24,6 +24,11 @@ const card = (page: Page, title: string) => grid(page).locator('button[aria-pres
 const more = (page: Page, title: string) => grid(page).getByRole('button', { name: `Actions for ${title}`, exact: true });
 const item = (page: Page, name: string) => page.getByRole('menuitem', { name, exact: true });
 const bar = (page: Page) => main(page).getByRole('group', { name: 'Selection' });
+/** Picks from the "…" beside the search field. */
+async function fromMore(page: Page, name: string): Promise<void> {
+  await main(page).getByRole('button', { name: 'More actions', exact: true }).tap();
+  await page.getByRole('menu', { name: 'More actions' }).getByRole('menuitem', { name, exact: true }).tap();
+}
 const heading = (page: Page) => main(page).getByRole('heading', { name: 'Artifacts', level: 1 });
 
 /** The library: a doc, a design, a board, two more docs, and two folders. */
@@ -80,14 +85,34 @@ for (const size of SIZES) {
     test('everything is in reach and finger-sized, and one tap opens a doc, a design, a board and a folder', async () => {
       await expectInReach(main(page));
       await expectFieldText(main(page));
+      // The first artifact starts in the upper half of the screen, the folders above it aside.
+      const folders = (await grid(page).getByRole('group', { name: 'Folders' }).boundingBox())!;
+      const first = (await grid(page).locator('button[aria-pressed]').filter({ hasText: 'A document with a title' }).boundingBox())!;
+      expect(first.y).toBeGreaterThan(folders.y + folders.height);
+      expect(first.y - folders.height, 'where the first artifact starts').toBeLessThan(size.height / 2);
+
+      const filter = main(page).getByRole('button', { name: 'Filter', exact: true });
+      await expect(main(page).getByLabel('Project')).toHaveCount(0);
+      await filter.tap();
+      await expectInReach(main(page));
+      await expectFieldText(main(page));
+      for (const name of ['Project', 'Sort']) await expectFingerSize(main(page).getByLabel(name));
+      await phoneShot(page, AREA, '1-filter');
+      await filter.tap();
+      await expect(main(page).getByLabel('Project')).toHaveCount(0);
+
+      await main(page).getByRole('button', { name: 'More actions', exact: true }).tap();
+      const actions = page.getByRole('menu', { name: 'More actions' });
+      for (const name of ['New folder', 'Research…', 'Select']) await expectFingerSize(actions.getByRole('menuitem', { name, exact: true }));
+      await expectInReach(actions);
+      await phoneShot(page, AREA, '1-more');
+      await page.keyboard.press('Escape');
       const controls: Locator[] = [
         main(page).getByRole('tab', { name: /^All/ }),
         main(page).getByRole('tab', { name: /^Boards/ }),
-        main(page).getByLabel('Project'),
-        main(page).getByLabel('Sort'),
+        filter,
         main(page).getByLabel('Search artifacts'),
-        main(page).getByRole('button', { name: 'Select', exact: true }),
-        main(page).getByRole('button', { name: 'New folder' }),
+        main(page).getByRole('button', { name: 'More actions', exact: true }),
         main(page).getByRole('button', { name: '+ New artifact' }),
         more(page, 'Release notes'),
         more(page, 'the folder Clients'),
@@ -170,8 +195,7 @@ for (const size of SIZES) {
 
     test('Select picks three by tapping and moves them; Back and Done end it', async () => {
       const long = 'A document with a title that is much too long for the width of a phone';
-      const select = main(page).getByRole('button', { name: 'Select', exact: true });
-      await select.tap();
+      await fromMore(page, 'Select');
       await expect(bar(page).getByRole('button', { name: 'Move to folder…' })).toBeDisabled();
       const names = ['Release notes', 'Pricing page', long];
       for (const [i, name] of names.entries()) {
@@ -202,13 +226,13 @@ for (const size of SIZES) {
       for (const name of names) expect(await folderOf(page, name)).toBe('Archive');
       await expect(bar(page)).toHaveCount(0);
 
-      await select.tap();
+      await fromMore(page, 'Select');
       await expect(bar(page)).toBeVisible();
       // The entry Back takes away is added just after the bar shows (lib/backStep.ts); no finger is that quick.
       await expect.poll(() => page.evaluate(() => (window.history.state as { oideBackSteps?: number } | null)?.oideBackSteps)).toBe(1);
       await page.goBack();
       await expect(bar(page)).toHaveCount(0);
-      await select.tap();
+      await fromMore(page, 'Select');
       await bar(page).getByRole('button', { name: 'Done' }).tap();
       await expect(bar(page)).toHaveCount(0);
 
@@ -216,7 +240,7 @@ for (const size of SIZES) {
       const search = main(page).getByLabel('Search artifacts');
       await search.fill('notes');
       await expect(card(page, 'Weekly notes')).toBeVisible();
-      await select.tap();
+      await fromMore(page, 'Select');
       for (const name of ['Release notes', 'Weekly notes']) await card(page, name).tap();
       await expect(bar(page).getByRole('status')).toHaveText('2 artifacts selected');
       await bar(page).getByRole('button', { name: 'Move to folder…' }).tap();
