@@ -2858,6 +2858,11 @@ describe('Folders (screen-artifacts.md › Folders)', () => {
     const more = (name: string) => screen.findByRole('button', { name: `Actions for ${name}` });
     const menuItem = (name: RegExp) => within(screen.getByRole('menu')).getByRole('menuitem', { name });
     const bar = () => screen.getByRole('group', { name: 'Selection' });
+    /** Picks from the "…" beside the search field. */
+    const fromMore = (name: string) => {
+      fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
+      fireEvent.click(within(screen.getByRole('menu', { name: 'More actions' })).getByRole('menuitem', { name }));
+    };
     beforeEach(() => {
       phone = finger = true;
       placement = {};
@@ -2906,7 +2911,7 @@ describe('Folders (screen-artifacts.md › Folders)', () => {
     it('Select picks by tapping, and its bar moves them all in one call; Done ends it', async () => {
       render(<ArtifactsScreen />);
       await cardOf(/^Main window v2/);
-      fireEvent.click(screen.getByRole('button', { name: 'Select' }));
+      fromMore('Select');
       const move = () => within(bar()).getByRole('button', { name: 'Move to folder…' }) as HTMLButtonElement;
       expect(move().disabled).toBe(true);
       expect(screen.queryByRole('button', { name: /^Actions for/ })).toBeNull();
@@ -2927,7 +2932,7 @@ describe('Folders (screen-artifacts.md › Folders)', () => {
       await waitFor(() => expect(screen.queryByRole('group', { name: 'Selection' })).toBeNull());
       expect(calls('artifacts.place')).toEqual([{ ids: ['a-design', 'a-doc', 'a-board'], folderId: 'f-s2', via: 'menu' }]);
 
-      fireEvent.click(screen.getByRole('button', { name: 'Select' }));
+      fromMore('Select');
       fireEvent.click(await tile('Clients'));
       // Toasts keep clear of the bar while it is there.
       expect(document.documentElement.style.getPropertyValue('--toast-lift')).toMatch(/px$/);
@@ -2944,7 +2949,7 @@ describe('Folders (screen-artifacts.md › Folders)', () => {
       // Not the "…" of each card, which has no name in `tiles`.
       fireEvent.change(screen.getByLabelText('Search artifacts'), { target: { value: 'e' } });
       await waitFor(() => expect(tiles().filter(Boolean)).toEqual(['Main window v2', 'Webhook retry design', 'Session lifecycle']));
-      fireEvent.click(screen.getByRole('button', { name: 'Select' }));
+      fromMore('Select');
       for (const [i, t] of [/^Session lifecycle/, /^Webhook retry design/].entries()) {
         fireEvent.click(await cardOf(t));
         expect(within(bar()).getByRole('status').textContent).toBe(`${i + 1} artifact${i ? 's' : ''} selected`);
@@ -2964,12 +2969,34 @@ describe('Folders (screen-artifacts.md › Folders)', () => {
     it('what is picked stays picked when another card becomes the first', async () => {
       render(<ArtifactsScreen />);
       await cardOf(/^Main window v2/);
-      fireEvent.click(screen.getByRole('button', { name: 'Select' }));
+      fromMore('Select');
       fireEvent.click(await cardOf(/^Session lifecycle/));
       removed.add('a-design');
       emit('artifacts.changed', { id: 'a-design', change: 'deleted' });
       await waitFor(() => expect(tiles()).toEqual(['folder:Clients', 'folder:Sprint 2', 'Webhook retry design', 'Session lifecycle']));
       expect(within(bar()).getByRole('status').textContent).toBe('1 artifact selected');
+    });
+
+    it('New folder, Research and Select are in "…", the project and the order behind Filter, which says when it leaves some out', async () => {
+      render(<ArtifactsScreen />);
+      await cardOf(/^Main window v2/);
+      for (const name of ['Select', 'New folder', 'Research…']) expect(screen.queryByRole('button', { name })).toBeNull();
+      expect(screen.getByRole('button', { name: '+ New artifact' })).toBeTruthy();
+      fromMore('Research…');
+      const research = await screen.findByRole('dialog', { name: /Research/ });
+      fireEvent.click(within(research).getByRole('button', { name: 'Cancel' }));
+      fromMore('New folder');
+      expect(invoke).toHaveBeenCalledWith('artifacts.folderCreate', { name: 'New folder' });
+
+      expect(screen.queryByLabelText('Project')).toBeNull();
+      const filter = () => screen.getByRole('button', { name: /^Filter/ });
+      fireEvent.click(filter());
+      expect(filter().getAttribute('aria-expanded')).toBe('true');
+      expect(screen.getByLabelText('Sort')).toBeTruthy();
+      fireEvent.change(screen.getByLabelText('Project'), { target: { value: 'oide' } });
+      fireEvent.click(filter());
+      expect(screen.queryByLabelText('Project')).toBeNull();
+      expect(filter().getAttribute('aria-label')).toBe('Filter, on: oide');
     });
 
     it('on a tablet the details beside the grid make way for the bar while selecting', async () => {
