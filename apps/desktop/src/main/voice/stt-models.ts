@@ -104,9 +104,13 @@ export class SttModelStore {
   /** Delete the model's files from this computer (Settings › Orchestrator › Remove). Refused while it downloads. */
   async remove(id: OrchestratorSttModel): Promise<void> {
     if (this.running?.model === id) throw new Error('The speech model is downloading; cancel the download first.');
-    this.installed.delete(id);
     this.errors.delete(id);
-    await rm(join(this.d.dir, id), { recursive: true, force: true });
+    try {
+      await rm(join(this.d.dir, id), { recursive: true, force: true });
+    } finally {
+      // After the files: a check that was under way (a progress event's) may have remembered them just now.
+      this.installed.delete(id);
+    }
     await this.emitStatus(id);
   }
 

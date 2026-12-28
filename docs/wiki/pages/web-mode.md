@@ -254,8 +254,9 @@ pnpm exec playwright test e2e/web-voice.spec.ts
 - **Stopping**: SIGTERM, and an error if the server has not ended after 20 s. Windows cannot send it, so there the
   server and its children are ended at once: a restart there also covers a crash.
 - **Options**: extra environment for the server, `phone` (390 × 844 with touch, [phone](phone.md#testing-at-phone-size)), `browserArgs`, `hosts` (more names the server answers to) and `openTab()` (a second tab).
-- Of the desktop app's `OIDE_E2E_*` switches only `OIDE_E2E_STT` works here (the scripted transcript, read only from a source
-  checkout and on loopback, `server/config.ts`). The teaching tips are marked seen through
+- Of the desktop app's `OIDE_E2E_*` switches only `OIDE_E2E_STT` (the scripted transcript) and `OIDE_E2E_CPU_LOAD` work here,
+  read only from a source checkout and on loopback (`server/config.ts`). `launchWebApp` sets the load to 0, as `launchApp`
+  does, so a check run never sits in "waiting for the machine" on a busy one. The teaching tips are marked seen through
   `settings.update` before the tab opens, and a test answers the server's dialogs in the page. To open a project, set
   `OIDE_WEB_BROWSE_ROOT` and `OIDE_WEB_START_PATH` to its folder, call `projects.open` and click through the folder
   picker and "Trust project".

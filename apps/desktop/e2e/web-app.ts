@@ -122,6 +122,8 @@ function serverEnv(userData: string, extra: Record<string, string>): Record<stri
     OIDE_AGY_PATH: join(appDir, 'e2e', 'no-agy'),
     OIDE_CODEX_PATH: join(appDir, 'e2e', 'no-codex'),
     OIDE_TELEMETRY: '0',
+    // As launchApp: a check run never waits on the load of the machine the tests run on.
+    OIDE_E2E_CPU_LOAD: '0',
     OIDE_NPM_REGISTRY: 'off',
     OIDE_WEB_HOST: '127.0.0.1',
     // The pickers never leave the profile, and no design export starts a second browser.

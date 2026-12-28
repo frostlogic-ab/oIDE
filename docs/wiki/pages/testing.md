@@ -346,6 +346,8 @@ windows again, for watching or debugging a test. On Linux without a display see
 
 With no `DISPLAY` or `WAYLAND_DISPLAY`, `launchApp` starts Electron with `--ozone-platform=headless`, Chromium's own
 headless display, so e2e specs and `page.screenshot()` work over SSH and for agents on a server **without Xvfb**.
+That display has no mouse, so `launchApp` also tells Chromium that there is one (`--blink-settings`, hover and a fine pointer):
+else `(hover: hover)` is false and no `hover:` style or CSS tooltip shows.
 To look at your work, from `apps/desktop`: `pnpm run build:web`, then a spec by its path (`pnpm exec playwright test
 e2e/smoke.spec.ts` writes `test-results/wall-frame.png`), or a spec of your own that calls `launchApp()` and
 `page.screenshot({ path })`; read the PNG. Save it inside the worktree (`apps/desktop/test-results/` is git-ignored),
