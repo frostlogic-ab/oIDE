@@ -215,4 +215,8 @@ them from Source control.
 Commits made from inside oIDE carry an `Oide-Agent: <name>` trailer, so Source control and Files can
 say which agent made them.
 
+If your project uses [Conventional Commits](https://www.conventionalcommits.org/) (oIDE looks for commitlint,
+release-please or semantic-release, then at your recent commits), agents are asked to write their commits that way. A
+merged branch keeps its own commits, so your release notes can be made from them.
+
 Internals: [git-worktrees](https://github.com/frostlogic-ab/oIDE/blob/main/docs/wiki/pages/git-worktrees.md).

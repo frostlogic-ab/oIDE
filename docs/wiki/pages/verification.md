@@ -1901,6 +1901,8 @@ What happens after Verified is measured too when the landing queue merges the wo
   on its own." for such work).
 - **Builders' prompt.** Under Merge into main a builder is not asked for a pull request draft (`prContract` left out,
   `SettingsProvider.prDraft`, [agent-supervisor](agent-supervisor.md)); a change of mode reaches an agent at its next launch.
+  In every mode it is told to write Conventional Commits when the project uses them (`conventionalCommits`): a merge puts
+  its own commits on main.
 - **Telemetry.** `landing_mode_changed { mode }` and the setting key `agents.landing.mode` ([telemetry](telemetry.md)).
 - **Tests.** `settings.test.ts` (mode, migration), `test/security/landing-mode.test.ts`,
   `ProjectLanding.test.tsx`, `readiness.test.ts`, `SummaryPanel.test.tsx`, `local-landing.test.ts`.
