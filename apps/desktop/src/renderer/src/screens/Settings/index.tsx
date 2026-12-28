@@ -276,7 +276,7 @@ export default function SettingsScreen() {
           onKeyDown={(e) => {
             if (e.key === 'Enter' && visible[0]) choose(visible[0].id);
           }}
-          className="h-[34px] touch:min-h-11 px-2.5 mb-2.5 rounded-md border border-line-3 bg-card text-ink text-[13px] outline-none focus:border-accent placeholder:text-ink-3"
+          className="h-[34px] shrink-0 touch:min-h-11 px-2.5 mb-2.5 rounded-md border border-line-3 bg-card text-ink text-[13px] outline-none focus:border-accent placeholder:text-ink-3"
         />
         <nav ref={navRef} aria-label="Settings" className="flex flex-col gap-0.5">
           {SECTION_GROUPS.map((g) => {

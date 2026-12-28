@@ -28,7 +28,8 @@ function depth(): number {
 /** Makes the history match what is open: an entry per open step, and none for a closed one. */
 function settle(): void {
   queued = false;
-  if (undoing) return;
+  // The timer can outlive the page: a test file that ends takes `window` away.
+  if (typeof window === 'undefined' || undoing) return;
   const at = depth();
   for (let n = at + 1; n <= steps.length; n++) window.history.pushState({ ...window.history.state, [KEY]: n }, '');
   if (at > steps.length) {

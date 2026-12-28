@@ -336,7 +336,11 @@ export class VaultStore {
 
   private inTurn<T>(work: () => Promise<T>): Promise<T> {
     const run = this.queue.then(work);
-    this.queue = run.catch(() => undefined);
+    // Without its result: a new recovery code would stay in memory after `lock`.
+    this.queue = run.then(
+      () => undefined,
+      () => undefined,
+    );
     return run;
   }
 

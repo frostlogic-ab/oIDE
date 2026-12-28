@@ -137,6 +137,7 @@ With Monaco in it, also `opacity: 0` and `inert`: parts of it set their own visi
 `close`, and closing it another way takes the entry away. A sheet has it already. Use it for other things that cover a phone's
 screen ([a section of Settings](screen-settings.md#on-a-phone), an open card), and never call `history.pushState` yourself. A `Dialog` is no back step: Back
 closes the sheet under it. [Spawn](screen-spawn.md#on-a-phone) is one, because it covers the whole phone and holds typed text.
+The history follows in a timer of its own, which does nothing once the page is gone, so a test needs no wait for it at its end.
 
 Focus is the exception: its agent list and Inspector have their own overlays ([screen-focus](screen-focus.md)).
 
