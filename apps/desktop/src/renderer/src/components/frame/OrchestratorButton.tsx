@@ -1,10 +1,11 @@
 import { useEffect, useRef } from 'react';
-import { Tooltip, cn } from '@oide/ui';
+import { Tooltip, cn, isPhone } from '@oide/ui';
 import { activePlan, planProgressLine } from '@oide/protocol';
 import { OrchestratorOrb } from '../orchestrator/OrchestratorOrb';
 import { OrchestratorPanel } from '../orchestrator/OrchestratorPanel';
 import { orchestratorLook, useOrchestrator, type OrchestratorLook } from '../../stores/orchestrator';
 import { useSetting } from '../../stores/settings';
+import { useTouch } from '../../lib/phone';
 import { ORCHESTRATOR_UI } from '../../lib/drive';
 import { useVoiceAvailable } from '../../lib/voice/voiceSetup';
 
@@ -40,16 +41,19 @@ export function OrchestratorButton() {
   const plan = useOrchestrator((s) => activePlan(s.plans));
   const shortcut = useSetting((s) => s.orchestrator.pushToTalk, 'Ctrl+Space');
   const voice = useVoiceAvailable();
+  const touch = useTouch();
   const wrapRef = useRef<HTMLDivElement>(null);
   const holdTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const holding = useRef(false);
   const swallowClick = useRef(false);
 
   // Click outside closes the panel under the button (a pinned sidebar stays). Not a press on the countdown pill or the
-  // drive banner: the pill stands left of the open panel, and would move away before the click lands on Cancel.
+  // drive banner: the pill stands left of the open panel, and would move away before the click lands on Cancel. On a phone
+  // it covers the screen: only the top bar and the bottom bar are outside it, not a toast or a dialog over it.
   useEffect(() => {
     if (panel !== 'open') return;
     const onDown = (e: PointerEvent) => {
+      if (isPhone() && !(e.target instanceof Element && e.target.closest('header.h-header, nav'))) return;
       if (wrapRef.current && e.target instanceof Element && !wrapRef.current.contains(e.target) && !e.target.closest(ORCHESTRATOR_UI)) useOrchestrator.getState().closePanel();
     };
     document.addEventListener('pointerdown', onDown);
@@ -77,7 +81,7 @@ export function OrchestratorButton() {
   const lookLabel = look === 'error' && limited ? "stopped by your plan's limit" : LOOK_LABEL[look];
   const label = `Orchestrator, ${lookLabel}`;
   // The active plan and its step (wiki orchestrator.md › Plans).
-  const tip = `Orchestrator (${lookLabel}).${plan ? ` Plan: ${planProgressLine(plan)}.` : ''} Click for its chat${voice ? `; hold to talk, or hold ${shortcut}` : ''}.`;
+  const tip = `Orchestrator (${lookLabel}).${plan ? ` Plan: ${planProgressLine(plan)}.` : ''} Click for its chat${voice ? `; hold to talk${touch ? '' : `, or hold ${shortcut}`}` : ''}.`;
 
   return (
     <div ref={wrapRef} data-orchestrator-ui="" className="relative shrink-0">

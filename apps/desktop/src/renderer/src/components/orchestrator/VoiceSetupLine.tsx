@@ -36,6 +36,10 @@ export interface VoiceSetupLineProps {
   className?: string;
 }
 
+/** A line beside a text button or two: on a phone they go under it. The basis is the row without the icon and its gap. */
+const LONG = 'min-w-0 flex-1 phone:basis-[calc(100%-24px)]';
+const WRAPS = 'phone:flex-wrap phone:justify-end';
+
 const PART_LABEL = { stt: 'speech recognition', tts: 'speech' } as const;
 
 /** What the line shows (null: nothing), pure for tests. */
@@ -78,9 +82,9 @@ export function VoiceSetupLine({
       const d = status.download!;
       const pct = d.total ? Math.floor((d.received / d.total) * 100) : 0;
       return (
-        <div role="status" aria-label="Voice setup" className={cn(box, 'border-line-2 bg-card')}>
+        <div role="status" aria-label="Voice setup" className={cn(box, WRAPS, 'border-line-2 bg-card')}>
           <Icon name="download" size={14} className="shrink-0 text-ink-3" />
-          <span className="min-w-0 flex-1">
+          <span className={LONG}>
             Setting up voice: {PART_LABEL[d.part]} · {formatModelSize(d.received)} of{' '}
             {formatModelSize(d.total)} ({pct}%). Typing works now.
             <span className="mt-1 block h-1 w-full overflow-hidden rounded-full bg-line-3" aria-hidden="true">
@@ -95,9 +99,9 @@ export function VoiceSetupLine({
     }
     case 'error':
       return (
-        <div role="alert" className={cn(box, 'border-bad-line bg-card')}>
+        <div role="alert" className={cn(box, WRAPS, 'border-bad-line bg-card')}>
           <Icon name="alert-circle" size={14} className="shrink-0 text-bad" />
-          <span className="min-w-0 flex-1">{status.error}</span>
+          <span className={LONG}>{status.error}</span>
           <Button variant="secondary" onClick={onSetUp}>
             Retry
           </Button>
@@ -114,7 +118,7 @@ export function VoiceSetupLine({
       return (
         <div role="status" aria-label="Voice setup" className={cn(box, 'border-line-2 bg-card')}>
           <Icon name="check" size={14} className="shrink-0 text-ok" />
-          <span className="min-w-0 flex-1">Voice is ready. {needsHttps ? VOICE_PRESS_LINES['mic-needs-https'] : touch ? 'Press the microphone button to talk.' : `Hold ${shortcut} to talk.`}</span>
+          <span className="min-w-0 flex-1">Voice is ready. {needsHttps ? VOICE_PRESS_LINES['mic-needs-https'] : touch ? 'Tap the microphone to talk.' : `Hold ${shortcut} to talk.`}</span>
           <IconButton
             icon="close"
             size={28}
@@ -126,9 +130,9 @@ export function VoiceSetupLine({
       );
     case 'offer':
       return (
-        <div role="group" aria-label="Set up voice" className={cn(box, 'border-line-2 bg-card')}>
+        <div role="group" aria-label="Set up voice" className={cn(box, WRAPS, 'border-line-2 bg-card')}>
           <Icon name="orchestrator" size={14} className="shrink-0 text-accent" />
-          <span className="min-w-0 flex-1">
+          <span className={LONG}>
             Set up voice:{' '}
             {status.stt.installed
               ? 'speech'
