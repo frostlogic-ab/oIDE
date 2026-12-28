@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ComponentPropsWithoutRef, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react';
+import { useEffect, useId, useRef, useState, type ComponentPropsWithoutRef, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 import { IconButton, cn } from '@oide/ui';
 import { MAIN_MIN_WIDTH, clampPanelWidth, dragPanelWidth, keyPanelWidth, type PanelSpec } from '../lib/panels';
 import { usePhone } from '../lib/phone';
@@ -259,6 +259,8 @@ export interface PanelSheet {
   onClose(): void;
   /** In the sheet's header, and its accessible name. */
   title: string;
+  /** Icon buttons before Close, for a panel whose own header a phone hides. */
+  actions?: ReactNode;
 }
 
 type AsideProps = Omit<ComponentPropsWithoutRef<'aside'>, 'style' | 'part'> & {
@@ -314,6 +316,7 @@ export function ResizableAside({ panel: spec, style, handleClassName, id, childr
           <h2 id={titleId} className="m-0 flex-1 min-w-0 truncate text-[15px] font-semibold">
             {sheet.title}
           </h2>
+          {sheet.actions}
           <IconButton icon="close" aria-label="Close" title="Close (Esc)" className="min-w-11 min-h-11" onClick={sheet.onClose} />
         </div>
       )}

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { AGENT_PROVIDER_LABELS, gateProducedByLine, needsPerson, type AgentSummary, type AgentVerification, type GateProducedBy } from '@oide/protocol';
 import { Button, EmptyState, Icon } from '@oide/ui';
 import { invokeOr } from '../../lib/bridge';
+import { openProjectSettings } from '../../lib/projectSettings';
 import { OnceTip } from '../../components/OnceTip';
 import { useProjects } from '../../stores/projects';
 import { navigate } from '../../stores/router';
@@ -68,7 +69,7 @@ export function VerificationSection({ agent, changed }: { agent: AgentSummary; /
   const steps = useSettings((s) => s.settings?.agents.verification);
   if (!v) {
     const why = gateNotApplying(agent, project, steps);
-    return why ? <GateOff why={why} /> : null;
+    return why ? <GateOff why={why} projectId={agent.projectId} /> : null;
   }
   const head = headline(v);
   // Gate failed or Checks did not run on work that touches paths that always need a person (ADR 0035):
@@ -119,7 +120,7 @@ export function VerificationSection({ agent, changed }: { agent: AgentSummary; /
 }
 
 /** Review › Verification when the gate does not check this agent: the reason, and its fix when there is one. */
-function GateOff({ why }: { why: GateNotApplying }) {
+function GateOff({ why, projectId }: { why: GateNotApplying; projectId: string }) {
   return (
     <div className="flex flex-col gap-2" role="group" aria-label="Verification">
       <h2 className={`m-0 ${SECTION_LABEL}`}>Verification</h2>
@@ -129,7 +130,7 @@ function GateOff({ why }: { why: GateNotApplying }) {
         description={why.reason}
         action={
           why.fix === 'trust' ? (
-            <Button size={28} variant="secondary" onClick={() => navigate('settings', { section: 'projects' })}>
+            <Button size={28} variant="secondary" onClick={() => openProjectSettings(projectId, 'project')}>
               Trust this project…
             </Button>
           ) : why.fix === 'settings' ? (

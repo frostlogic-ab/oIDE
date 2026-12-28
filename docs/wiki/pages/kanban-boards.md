@@ -765,7 +765,8 @@ as an image, not a description of one).
   (ADR 0037) covers the pictures: an image cannot change under an approved card without the text changing.
 - **Card panel** (`CardPanel.tsx`, `Board/cardImages.ts`): while editing the description, paste or drop an
   image (or **Add image**, a file picker) and its Markdown goes in at the cursor on a line of its own
-  (`insertImageMarkdown`); a larger one is re-encoded as WebP first (`readCardImage`), else refused with a
+  (`insertImageMarkdown`); a larger one (a phone's photo often is) is re-encoded as WebP first, at 16 megapixels at
+  most, the limit of an iPhone's canvas, and as JPEG in Safari, which writes no WebP (`readCardImage`), else refused with a
   toast. Thumbnails show under the text box; "Paste or drop a screenshot to show it to the agent". Pasted
   images stay in memory until **Save**. The rendered description shows them framed (at most 480 px high);
   click one for a dialog with it large. Saved images are read with `artifacts.readFile` and shown as
@@ -867,6 +868,32 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/Board/`.
 Search cards (`boardModel.ts` `filterCards`) matches every word of the query in any order across a card's
 title, description and property values ("gate flaky" finds "Flaky checks: … the gate"), through the shared
 `lib/search.ts` the Wall, Settings and the Marketplace use.
+
+### On a phone
+
+A narrow window (`phone:`) and a finger (`touch:`) are two questions ([phone](phone.md#two-questions-two-variants)): the
+layout below follows the first, what is pressed the second. With a mouse in a wide window nothing differs.
+
+- **Columns.** A column takes the width but for 40px, so 28px of the next one shows, and snaps to the left edge. The row above
+  (`ColumnNames`, "Go to column") has every column by name with its count (its matches while searching) and marks the one in
+  view. A tap goes to it; a collapsed one expands first. Add column comes after the last one.
+- **An open card is a sheet** over the whole screen area, the board's header too: Delete and Close at the top, then all the card
+  panel has. Close and the browser's Back return to the board, scrolled where it was. A title or a property being typed is
+  saved (`guard` in `BoardViewer.tsx` takes the focus from it first); for a description or a comment not saved both ask. The readiness panel is a sheet too, and a card opened from it closes back to it. Both are the same `ResizableAside`
+  with its `sheet` prop, so a draft survives turning the phone. While one is open, the box around the board gives up its
+  `phone:relative` (`BoardViewer.tsx`), or the sheet would fill only that box.
+- **Nothing drags by touch** (`draggable` is off), so scrolling never moves a card. The `···` of every card and column always
+  shows, 44px; a long press opens the same menu. **Move up**, **Move down** and **Move to …** move a card. After a move to
+  another column the board stays where it is and the focus goes to the next card, so several cards can go one after another.
+- **Approving** is what it is everywhere ([Approval by a person](#approval-by-a-person)): the person's own move to the queue or
+  their tap on Approve, for the card as the screen shows it. What the tooltip of **Move to Approved** says is text there
+  ("Moving it there approves it for an agent.").
+- **A tap on a chip explains it** (a status, a property as "Priority: P1", an agent's state) and does not open the card. Why
+  Start triage is off stands under it.
+- **Writing.** The description and comment boxes take at most 45% of the visible height and scroll into view with their button,
+  above the keyboard. **Add image** opens the phone's photos ([Images](#images)). Delete comment always shows.
+- Tests: "On a phone" in `Board.test.tsx`, and `apps/desktop/e2e/phone-board.spec.ts` (by finger at 390 × 844 and 360 × 800, and
+  with a mouse).
 
 ### What the agent is doing
 

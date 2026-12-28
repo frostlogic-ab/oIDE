@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CARD_IMAGE_LIMITS, cardImagePath } from '@oide/protocol';
 import { renderMarkdown } from '../../../lib/markdown';
 import { bytesToBase64, imageFiles, insertImageMarkdown, readCardImage } from './cardImages';
@@ -39,5 +39,33 @@ describe('card images in the renderer (kanban-boards.md › Images)', () => {
     expect(missing.querySelector('.oide-md-image-missing')?.textContent).toBe('Login <b>form</b>');
     // Without card images (a doc artifact) nothing changes.
     expect(renderMarkdown(`![x](${path})`)).toContain(`src="${path}"`);
+  });
+});
+
+describe('a photo over the size limit', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('is drawn at 16 megapixels at most, and becomes a JPEG on white where the browser writes no WebP (Safari)', async () => {
+    const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 9]);
+    const photo = new Uint8Array(CARD_IMAGE_LIMITS.bytes + 1);
+    photo.set(jpeg);
+    vi.stubGlobal('createImageBitmap', async () => ({ width: 8000, height: 6000, close: () => undefined }));
+    const fillRect = vi.fn();
+    let size: number[] = [];
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage: (_: unknown, __: number, ___: number, w: number, h: number) => (size = [w, h]), fillRect } as unknown as null);
+    const asked: string[] = [];
+    vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation((done, type) => {
+      asked.push(type!);
+      done(type === 'image/jpeg' ? new Blob([jpeg], { type }) : new Blob([photo], { type: 'image/png' }));
+    });
+    const img = await readCardImage(new Blob([photo], { type: 'image/jpeg' }));
+    expect(img).toMatchObject({ path: expect.stringMatching(/\.jpg$/) });
+    expect(asked).toEqual(['image/webp', 'image/jpeg']);
+    expect(size[0]! * size[1]!).toBeLessThanOrEqual(16_000_000);
+    expect(size[0]! / size[1]!).toBeCloseTo(4 / 3, 2);
+    expect(fillRect).toHaveBeenCalledTimes(1);
   });
 });

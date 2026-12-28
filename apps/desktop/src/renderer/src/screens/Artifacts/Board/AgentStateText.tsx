@@ -12,8 +12,9 @@ export function AgentStateText({ state, className }: { state: CardAgentState; cl
     );
   }
   return (
-    <Tooltip content={<TipLines lines={state.tip} />} placement="bottom-start" portal anchorClassName="shrink-0">
-      <span tabIndex={0} className={cn(TIP_TRIGGER, 'rounded-[4px]', className)} style={{ color: state.color }}>
+    <Tooltip content={<TipLines lines={state.tip} />} placement="bottom-start" portal showOnTap anchorClassName="shrink-0">
+      {/* `data-chip`: on a tile a tap explains it and does not open the card. */}
+      <span tabIndex={0} data-chip className={cn(TIP_TRIGGER, 'rounded-[4px]', className)} style={{ color: state.color }}>
         {state.label}
       </span>
     </Tooltip>

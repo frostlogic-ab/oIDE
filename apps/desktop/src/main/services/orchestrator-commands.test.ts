@@ -241,6 +241,18 @@ describe('oide_invoke with Bypass all permissions on', () => {
     }
   });
 
+  it('refuses every vault.* command, in drive mode too', async () => {
+    const t = setup();
+    t.db.settings.update({ orchestrator: { bypassApprovals: true } });
+    const vault = Object.keys(Commands).filter((c) => c.startsWith('vault.'));
+    expect(vault.length).toBeGreaterThan(5);
+    for (const command of vault) {
+      for (const mode of ['background', 'drive'] as const) {
+        expect(await t.svc.invoke(ORCH, { command, input: {}, mode }), command).toMatchObject({ ok: false, error: { message: expect.stringContaining("The Vault is the person's alone") } });
+      }
+    }
+  });
+
   it('oide_commands marks no command with a countdown while it is on', () => {
     const { svc, db } = setup();
     const marked = () => {
