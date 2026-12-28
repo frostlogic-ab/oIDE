@@ -1775,7 +1775,7 @@ export class Supervisor {
     this.publishSummary(rec);
   }
 
-  /** A `vault_ask` call of the agent waits for the person; undefined: none does any more. */
+  /** What the agent waits for in the Vault (`AgentSummary.vaultWait`); undefined: nothing any more. */
   setVaultWait(agentId: string, wait: AgentSummary['vaultWait']): void {
     const rec = this.agents.get(agentId);
     if (!rec) return;
@@ -2199,7 +2199,11 @@ export class Supervisor {
       const started = !wasQueued && Boolean(summary.sessionId);
       const s: AgentSummary = { ...summary };
       delete s.pendingPermission;
-      delete s.vaultWait;
+      // Its call ended with the last run, and every start finds the Vault locked. Main says when it need not wait any more.
+      if (s.vaultWait) {
+        const { since, requestId } = s.vaultWait;
+        s.vaultWait = { since, locked: true, ...(requestId ? { requestId } : {}), noAnswer: true };
+      }
       // It was working when oIDE went away (a live status, or the caller knows it was): "Interrupted"
       // on the Wall until it runs again. A clean quit already saved these as stopped.
       if (ACTIVE.has(s.status) || interruption) s.interrupted = { at: now, reason: interruption ?? 'restart' };

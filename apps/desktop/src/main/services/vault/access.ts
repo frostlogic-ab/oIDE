@@ -17,11 +17,12 @@ import {
   type VaultLogResult,
   type VaultLogStarter,
   type VaultLogWork,
+  type VaultNotWoken,
   type VaultRequest,
   type VaultRequestAnswered,
   type VaultUse,
 } from '@oide/protocol';
-import { VaultError, vaultEntrySummary, type VaultStore } from '@oide/store';
+import { VaultError, vaultEntrySummary, type VaultOpenRequest, type VaultStore } from '@oide/store';
 import { IpcError, type InvokeMeta, type Logger } from '../../ipc/router.js';
 import type { VaultPerson } from './person.js';
 import { allowsUse, logTarget, readUse } from './places.js';
@@ -66,14 +67,17 @@ export interface VaultAccessEnd {
   access?: string;
 }
 
-interface OpenRequest {
-  id: string;
-  at: number;
-  agent: string;
-  project: string;
-  entry: string;
-  use: VaultUse;
-  reason: string;
+/** `tell`: the agent does not know yet, and is still there to be told. `request.name` is the entry's name of now. */
+export interface VaultRequestClosed {
+  request: VaultOpenRequest;
+  tell: boolean;
+}
+
+/** Answered, but oIDE may not wake the agent yet to say so. */
+interface Untold {
+  request: VaultOpenRequest;
+  decision: VaultRequestAnswered['decision'];
+  why: VaultNotWoken;
 }
 
 /** One ask, checked: `same` is the open request for exactly this, `access` what allows it. */
@@ -83,7 +87,7 @@ interface Asked {
   entry: VaultEntrySummary;
   use: VaultUse;
   reason: string;
-  same: OpenRequest | undefined;
+  same: VaultOpenRequest | undefined;
   access: VaultAccessInfo | undefined;
 }
 
@@ -95,19 +99,24 @@ type AccessRow = Omit<Extract<VaultLogEvent, { kind: 'access' }>, 'kind' | 'entr
  * not name, a request waits for the person.
  *
  * It shares nothing with the permission prompts, which the orchestrator, "Allow all" and Bypass can answer: requests are
- * only here, and only `answer` ends them with a yes. Once and session access are in memory, so a restart ends them; what
- * lasts is encrypted in the Vault, so nothing is allowed while that is locked.
+ * only here, and only `answer`, or access given before, ends them with a yes. Once and session access are in memory, so a
+ * restart ends them; what lasts is encrypted in the Vault, so nothing is allowed while that is locked. Open requests are
+ * there too, so a restart loses none.
  *
  * `request` is synchronous from the check to the use of the access, so two uses at one moment cannot share one "once".
  */
 export class VaultAccess {
   private readonly now: () => number;
   /** By id, oldest first. */
-  private readonly requests = new Map<string, OpenRequest>();
+  private readonly requests = new Map<string, VaultOpenRequest>();
+  /** Not open any more. By id, oldest first. */
+  private readonly untold = new Map<string, Untold>();
+  /** Open requests that the log already says had no answer in time. */
+  private readonly unanswered = new Set<string>();
   /** Once and session access, by id, oldest first. */
   private readonly inMemory = new Map<string, VaultAccessInfo>();
   private readonly endListeners: Array<(end: VaultAccessEnd) => number> = [];
-  private readonly closedListeners: Array<(request: string, end: VaultRequestEnd) => void> = [];
+  private readonly closedListeners: Array<(request: string, end: VaultRequestEnd, about: VaultRequestClosed) => void> = [];
 
   constructor(private readonly o: VaultAccessOptions) {
     this.now = o.now ?? Date.now;
@@ -123,7 +132,7 @@ export class VaultAccess {
     const facts = { ...this.agentFacts(agentId, agent), reason, target: logTarget(use), decision: access.how, decidedBy: 'grant' as const };
     this.log(entry.id, facts);
     if (access.how === 'once') this.inMemory.delete(access.id);
-    if (same) this.close(same, access.how);
+    if (same) this.close(same, access.how, false);
     if (same || access.how === 'once') this.o.changed(entry.id);
     return { state: 'allowed', access, done: (result) => this.used(entry.id, { ...facts, result }) };
   }
@@ -136,10 +145,16 @@ export class VaultAccess {
     if (!access) return { ...this.open(asked), ...about };
     this.log(entry.id, { ...this.agentFacts(agentId, agent), reason, target: logTarget(use), decision: access.how, decidedBy: 'grant' });
     if (same) {
-      this.close(same, access.how);
+      this.close(same, access.how, false);
       this.o.changed(entry.id);
     }
     return { state: 'allowed', how: access.how, ...about };
+  }
+
+  /** As `ask`, but without access it opens no request: undefined. For what was asked while the Vault was locked. */
+  askIfAllowed(ask: VaultAsk): Extract<VaultAheadResult, { state: 'allowed' }> | undefined {
+    const answer = this.read(ask).access && this.ask(ask);
+    return answer?.state === 'allowed' ? answer : undefined;
   }
 
   /** What is asked, checked, with the access and the open request there are for exactly that. */
@@ -161,16 +176,81 @@ export class VaultAccess {
     if ([...this.requests.values()].filter((r) => r.agent === agentId).length >= VAULT_ACCESS_LIMITS.openRequests) {
       throw new IpcError(`${VAULT_ACCESS_LIMITS.openRequests} of your requests wait for the person already. Wait for an answer to one of them.`, 'too_many');
     }
-    this.log(entry.id, { ...this.agentFacts(agentId, agent), reason, target: logTarget(use) });
-    const request: OpenRequest = { id: randomUUID(), at: this.now(), agent: agentId, project: agent.spec.projectId, entry: entry.id, use, reason };
+    const request: VaultOpenRequest = { id: randomUUID(), at: this.now(), agent: agentId, project: agent.spec.projectId, entry: entry.id, name: entry.name, use, reason };
+    this.o.store.change(() => {
+      this.log(entry.id, { ...this.agentFacts(agentId, agent), reason, target: logTarget(use) });
+      this.o.store.addRequest(request);
+    });
     this.requests.set(request.id, request);
     this.o.changed(entry.id);
     return { state: 'waiting', request: request.id };
   }
 
   /** Runs `fn` when a request is not open any more. After a yes the agent's side asks again, which uses the access. */
-  onClosed(fn: (request: string, end: VaultRequestEnd) => void): void {
+  onClosed(fn: (request: string, end: VaultRequestEnd, about: VaultRequestClosed) => void): void {
     this.closedListeners.push(fn);
+  }
+
+  isOpen(request: string): boolean {
+    return this.requests.has(request);
+  }
+
+  /** The agents with an open request. */
+  agentsAsking(): Set<string> {
+    return new Set([...this.requests.values()].map((r) => r.agent));
+  }
+
+  /** The agent was told to go on without an answer. The request stays open; the log says so once. */
+  noAnswer(request: string): void {
+    const r = this.requests.get(request);
+    if (!r || this.unanswered.has(request)) return;
+    this.unanswered.add(request);
+    this.tryLog(r.entry, { ...this.agentFactsOf(r.agent), reason: r.reason, target: logTarget(r.use), decision: 'no-answer', stillOpen: true });
+  }
+
+  /** The same for a call made while the Vault was locked. The log does not name the entry: what the agent called it was not looked up. */
+  noAnswerLocked({ agent, use, reason }: Omit<VaultAsk, 'entry'>): void {
+    try {
+      this.o.store.log.append({ kind: 'access', ...this.agentFactsOf(agent), reason, target: logTarget(use), decision: 'no-answer', stillOpen: true });
+    } catch (e) {
+      this.o.log.warn('[vault] could not log a call without an answer', codeOf(e));
+    }
+  }
+
+  /** An answered request stays in the person's list, with why its agent was not woken, until `told`. */
+  keepUntold(request: VaultOpenRequest, decision: Untold['decision'], why: VaultNotWoken): void {
+    this.untold.set(request.id, { request, decision, why });
+    this.o.changed(request.entry);
+  }
+
+  told(request: string): void {
+    const u = this.untold.get(request);
+    if (!u) return;
+    this.untold.delete(request);
+    this.o.changed(u.request.entry);
+  }
+
+  /**
+   * After an unlock: the requests that were open when oIDE stopped are open again, without those that nobody can answer any
+   * more, and what access given before covers is closed with a yes.
+   */
+  unlocked(): void {
+    const { requests, damaged } = this.o.store.listRequests();
+    for (const id of damaged) {
+      this.o.log.warn('[vault] left out a request that cannot be read', id);
+      this.forgetRow(id);
+    }
+    for (const r of requests) if (!this.requests.has(r.id)) this.requests.set(r.id, r);
+    this.closeGone((r) => !this.o.agent(r.agent)?.live || this.o.projectName(r.project) === undefined);
+    for (const entry of new Set([...this.requests.values()].map((r) => r.entry))) {
+      try {
+        this.closeCovered(entry, true);
+      } catch (e) {
+        // An entry that cannot be read: its requests stay, and the person can deny them.
+        this.o.log.warn('[vault] could not look at the requests for an entry', codeOf(e));
+      }
+      this.o.changed(entry);
+    }
   }
 
   /** Runs `fn` when access ends before its time. It closes the uses under way with that access and returns how many. */
@@ -180,13 +260,15 @@ export class VaultAccess {
 
   // ---------------------------------------------------------------- the person
 
+  /** The open ones, then those with an answer that their agent does not know yet (`untold`). */
   listRequests(meta: InvokeMeta): VaultRequest[] {
     this.requireLook(meta);
     const { entries } = this.o.store.listEntries();
-    return [...this.requests.values()].flatMap((r) => {
+    const view = (r: VaultOpenRequest): VaultRequest[] => {
       const entry = entries.find((e) => e.id === r.entry);
       return entry ? [this.view(r, entry)] : [];
-    });
+    };
+    return [...[...this.requests.values()].flatMap(view), ...[...this.untold.values()].flatMap((u) => view(u.request))];
   }
 
   async answer(input: VaultAnswerRequestInput, meta: InvokeMeta): Promise<VaultRequestAnswered> {
@@ -224,7 +306,7 @@ export class VaultAccess {
     this.close(open, decision);
     this.closeCovered(open.entry);
     this.o.changed(open.entry);
-    return { request, decision };
+    return { request: { ...request, ...this.untoldOf(open.id) }, decision };
   }
 
   /** Oldest first. */
@@ -287,6 +369,7 @@ export class VaultAccess {
   agentArchived(id: string): void {
     this.endMemory((a) => a.holder.id === id);
     this.closeGone((r) => r.agent === id);
+    for (const u of this.untold.values()) if (u.request.agent === id) this.told(u.request.id);
   }
 
   agentRemoved(id: string): void {
@@ -304,7 +387,7 @@ export class VaultAccess {
   /** What lasts went with the entry, in the store. */
   entryRemoved(id: string): void {
     for (const a of this.inMemory.values()) if (a.entry === id) this.inMemory.delete(a.id);
-    this.closeGone((r) => r.entry === id);
+    this.closeGone((r) => r.entry === id, true);
     this.tellEnd({ entry: id });
     this.o.changed(id);
   }
@@ -415,37 +498,51 @@ export class VaultAccess {
 
   // ---------------------------------------------------------------- requests
 
-  private close(r: OpenRequest, end: VaultRequestEnd): void {
+  private close(r: VaultOpenRequest, end: VaultRequestEnd, tell = true): void {
     if (!this.requests.delete(r.id)) return;
+    this.unanswered.delete(r.id);
+    this.forgetRow(r.id);
+    const about = { request: { ...r, name: this.entryRef(r.entry).name ?? r.name }, tell };
     for (const fn of this.closedListeners) {
       try {
-        fn(r.id, end);
+        fn(r.id, end, about);
       } catch (e) {
         this.o.log.warn('[vault] could not tell that a request is closed', codeOf(e));
       }
     }
   }
 
-  /** Other open requests that the access given just now allows: there is nothing left to answer. */
-  private closeCovered(entryId: string): void {
+  /** Left behind, it would be open again after a restart: then its agent is told once more, and nothing is allowed by it. */
+  private forgetRow(id: string): void {
+    try {
+      this.o.store.change(() => this.o.store.removeRequest(id));
+    } catch (e) {
+      this.o.log.warn('[vault] could not remove a closed request', codeOf(e));
+    }
+  }
+
+  /** Open requests that access now allows: there is nothing left to answer. `log`: no row says so yet. */
+  private closeCovered(entryId: string, log = false): void {
     const entry = this.entry(entryId);
     for (const r of [...this.requests.values()].filter((x) => x.entry === entryId && allowsUse(entry, x.use))) {
       const agent = this.o.agent(r.agent);
       const access = agent && this.standing(r.agent, agent, entryId);
-      if (access) this.close(r, access.how);
+      if (!access) continue;
+      if (log) this.log(entryId, { ...this.agentFacts(r.agent, agent), reason: r.reason, target: logTarget(r.use), decision: access.how, decidedBy: 'grant' });
+      this.close(r, access.how);
     }
   }
 
-  private closeGone(which: (r: OpenRequest) => boolean): void {
+  /** `tell`: the agent is still there; only what it asked for is not. */
+  private closeGone(which: (r: VaultOpenRequest) => boolean, tell = false): void {
     for (const r of [...this.requests.values()].filter(which)) {
-      const agent = this.o.agent(r.agent);
-      this.tryLog(r.entry, { ...(agent ? this.agentFacts(r.agent, agent) : { agent: { id: r.agent, name: r.agent } }), reason: r.reason, target: logTarget(r.use), decision: 'no-answer' });
-      this.close(r, 'gone');
+      this.tryLog(r.entry, { ...this.agentFactsOf(r.agent), reason: r.reason, target: logTarget(r.use), decision: 'no-answer' });
+      this.close(r, 'gone', tell);
       this.o.changed(r.entry);
     }
   }
 
-  private view(r: OpenRequest, entry: VaultEntrySummary): VaultRequest {
+  private view(r: VaultOpenRequest, entry: VaultEntrySummary): VaultRequest {
     const agent = this.o.agent(r.agent);
     if (!agent) throw noAgent();
     return {
@@ -457,7 +554,13 @@ export class VaultAccess {
       use: r.use,
       outside: !allowsUse(entry, r.use),
       reason: r.reason,
+      ...this.untoldOf(r.id),
     };
+  }
+
+  private untoldOf(request: string): Pick<VaultRequest, 'untold'> {
+    const u = this.untold.get(request);
+    return u ? { untold: { decision: u.decision, why: u.why } } : {};
   }
 
   // ---------------------------------------------------------------- lookups
@@ -502,6 +605,11 @@ export class VaultAccess {
 
   private projectNamed(id: string): string {
     return this.o.projectName(id) || id;
+  }
+
+  private agentFactsOf(id: string): Pick<AccessRow, 'agent' | 'project' | 'work' | 'startedBy'> {
+    const agent = this.o.agent(id);
+    return agent ? this.agentFacts(id, agent) : { agent: { id, name: id } };
   }
 
   private agentFacts(id: string, { title, spec }: VaultAgent): { agent: { id: string; name: string }; project: { id: string; name: string }; work?: VaultLogWork; startedBy: VaultLogStarter } {

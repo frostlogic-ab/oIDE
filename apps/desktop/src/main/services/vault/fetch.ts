@@ -1,11 +1,11 @@
 import { Agent as HttpAgent, request as httpRequest, type ClientRequest, type IncomingMessage, type RequestOptions } from 'node:http';
 import { Agent as HttpsAgent, request as httpsRequest } from 'node:https';
-import type { VaultAccessInfo, VaultEntryKind, VaultEntrySummary, VaultFetchFailed, VaultUse, VaultUseStopped } from '@oide/protocol';
+import type { VaultAccessInfo, VaultEntryKind, VaultEntrySummary, VaultFetchFailed, VaultLogResult, VaultUse, VaultUseStopped } from '@oide/protocol';
 import { VAULT_FETCH_LIMITS, type VaultFetchInput, type VaultFetchOutcome } from '@oide/mcp-server';
-import type { VaultEntry, VaultStore } from '@oide/store';
+import { vaultEntrySummary, type VaultEntry, type VaultStore } from '@oide/store';
 import { IpcError } from '../../ipc/router.js';
 import type { VaultAccess } from './access.js';
-import type { VaultAllowed, VaultAsks } from './ask.js';
+import type { VaultAsks } from './ask.js';
 import { allowsHost, readHost } from './places.js';
 import { valueRemover } from './redact.js';
 import type { VaultService } from './vault.js';
@@ -19,9 +19,9 @@ export type VaultFetchConnection = Pick<RequestOptions, 'lookup'> & { ca?: strin
 
 export interface VaultFetchesOptions {
   store: Pick<VaultStore, 'readEntry'>;
-  vault: Pick<VaultService, 'onLock'>;
-  access: Pick<VaultAccess, 'onEnd'>;
-  asks: Pick<VaultAsks, 'use'>;
+  vault: Pick<VaultService, 'status' | 'onLock'>;
+  access: Pick<VaultAccess, 'request' | 'onEnd'>;
+  asks: Pick<VaultAsks, 'ask' | 'entryId'>;
   /** Each request that was allowed, once it is over (telemetry). */
   sent?: (agent: string, s: { kind: VaultEntryKind; as: Credential['as']; result: 'ok' | 'redirect' | 'refused' | 'server-error' | Why; ms: number }) => void;
   connection?: VaultFetchConnection;
@@ -39,6 +39,13 @@ export interface PlannedFetch {
   headers: Array<[name: string, value: string]>;
   body?: string;
   credential?: Credential;
+}
+
+/** One use that may go ahead now. `done` logs how it went. */
+interface Allowed {
+  entry: VaultEntrySummary;
+  access: VaultAccessInfo;
+  done: (result: VaultLogResult) => void;
 }
 
 interface Running {
@@ -66,6 +73,7 @@ class NoAnswer extends Error {
  */
 export class VaultFetches {
   private readonly running = new Set<Running>();
+  private disposed = false;
 
   constructor(private readonly o: VaultFetchesOptions) {
     o.access.onEnd(({ entry, access }) => this.stop((r) => r.entry === entry && (access === undefined || r.access === access), access === undefined ? 'removed' : 'revoked'));
@@ -74,11 +82,28 @@ export class VaultFetches {
 
   async fetch({ agentId }: { agentId: string }, input: VaultFetchInput, signal?: AbortSignal): Promise<VaultFetchOutcome> {
     const plan = readFetch(input);
-    const check = (entry: VaultEntrySummary) => {
+    const { use } = plan;
+    const { reason } = input;
+    const check = (id: string): VaultEntrySummary => {
+      const entry = vaultEntrySummary(this.o.store.readEntry(id));
       credentialFor(entry.kind, plan.credential);
       refusePlainHttp(plan, entry);
+      return entry;
     };
-    return this.o.asks.use(agentId, { entry: input.entry, use: plan.use, reason: input.reason, check }, (allowed) => this.send(agentId, plan, allowed, signal), signal);
+    // Its id once it is known: the person may rename it during the wait.
+    let wanted = input.entry;
+    // As `VaultRuns.run`: the access is used in the step that starts the request, so a lock or a revoke cannot come between.
+    for (;;) {
+      if (signal?.aborted || this.disposed) return { outcome: 'dropped' };
+      if (this.o.vault.status().state !== 'locked') {
+        const entry = check(this.o.asks.entryId(wanted));
+        wanted = entry.id;
+        const asked = this.o.access.request({ agent: agentId, entry: entry.id, use, reason });
+        if (asked.state === 'allowed') return this.send(agentId, plan, { entry, access: asked.access, done: asked.done }, signal);
+      }
+      const answer = await this.o.asks.ask({ agentId }, { entry: wanted, use, reason, check }, signal);
+      if (answer.outcome !== 'allowed') return answer;
+    }
   }
 
   /** Archived or removed. Access given to it always stays, so `onEnd` does not say it. */
@@ -88,6 +113,7 @@ export class VaultFetches {
 
   /** At quit, before the Vault closes. */
   dispose(): void {
+    this.disposed = true;
     this.stop(() => true, 'quit');
   }
 
@@ -98,7 +124,7 @@ export class VaultFetches {
   }
 
   /** Up to its first wait this runs in the step that used the access. */
-  private async send(agent: string, plan: PlannedFetch, { entry, access, done }: VaultAllowed, signal?: AbortSignal): Promise<VaultFetchOutcome> {
+  private async send(agent: string, plan: PlannedFetch, { entry, access, done }: Allowed, signal?: AbortSignal): Promise<VaultFetchOutcome> {
     const began = Date.now();
     const as = credentialFor(entry.kind, plan.credential);
     const abort = new AbortController();

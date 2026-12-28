@@ -7,11 +7,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { formatVaultRun, OideMcpServer, type VaultRunOutcome } from '@oide/mcp-server';
-import type { VaultAddEntryInput, VaultSecretIn } from '@oide/protocol';
+import type { VaultAddEntryInput, VaultNotice, VaultSecretIn } from '@oide/protocol';
 import { openDatabase, VaultStore } from '@oide/store';
 import type { InvokeMeta } from '../../ipc/router.js';
 import { VaultAccess, type VaultAgent } from './access.js';
-import { VaultAsks } from './ask.js';
+import { VaultAsks, type VaultAsksOptions } from './ask.js';
 import { VaultEntries } from './entries.js';
 import { VaultPerson } from './person.js';
 import { CMD_READS, commandText, isForbiddenVariable, runEnv, startOf, VaultRuns, type VaultRunsOptions } from './run.js';
@@ -62,7 +62,7 @@ const token: VaultAddEntryInput = { name: 'npm', note: '', hosts: [], commands: 
 const login: VaultAddEntryInput = { name: 'registry', note: '', hosts: [], commands: ['node'], value: { kind: 'login', username: 'robot-user', password: VALUE } };
 
 /** The Vault as core.ts puts it together, one agent in its worktree, and real processes. */
-async function setup(over: Partial<VaultRunsOptions> = {}) {
+async function setup(over: Partial<VaultRunsOptions> = {}, waiting: Partial<VaultAsksOptions> = {}) {
   const [work, data, scripts] = [folder(), folder(), folder()];
   const db = openDatabase(':memory:');
   cleanups.push(() => db.close());
@@ -75,7 +75,7 @@ async function setup(over: Partial<VaultRunsOptions> = {}) {
   const access = new VaultAccess({ store, vault, person, agent, projectName: () => 'Project one', scheduleName: () => undefined, changed: () => {}, log });
   const entries = new VaultEntries({ store, vault, person, changed: () => {} });
   entries.onRemoved((id) => access.entryRemoved(id));
-  const asks: VaultAsks = new VaultAsks({ store, vault, access, agent, setWait: () => {} });
+  const asks: VaultAsks = new VaultAsks({ store, vault, access, agent, setWait: () => {}, wake: () => undefined, log, ...waiting });
   const dir = join(data, 'vault-run');
   const ran: unknown[] = [];
   const env = { ...process.env, PATH: [dirname(process.execPath), process.env.PATH].join(delimiter), NOT_FOR_AGENTS: 'x' };
@@ -103,6 +103,27 @@ const ranWith = (r: VaultRunOutcome) => {
   if (r.outcome !== 'ran') throw new Error(`It did not run: ${r.outcome}`);
   return r;
 };
+
+describe('without an answer in time', () => {
+  it('the agent goes on, hears the late yes once, and the same call then runs the command', async () => {
+    let timeUp = () => {};
+    const sent: VaultNotice[] = [];
+    const t = await setup({}, { after: (_ms, fn) => ((timeUp = fn), () => {}), wake: (_id, msg) => void sent.push(msg) });
+    t.entries.add(token);
+    const input = { entry: 'npm', program: 'node', args: ['-e', 'console.log(process.env.MY_TOKEN.length)'], secretIn: ENV, reason: 'To test' };
+    const call = t.runs.run({ agentId: 'a' }, input);
+    timeUp();
+    expect(await call).toEqual({ outcome: 'no-answer', name: 'npm' });
+    expect(sent).toEqual([]);
+
+    const [request, ...more] = t.access.listRequests(desktop);
+    expect(more).toEqual([]);
+    await t.access.answer({ id: request!.id, decision: 'once' }, desktop);
+    expect(sent).toEqual([{ kind: 'oide-notice', notice: 'vault-allowed', name: 'npm', how: 'once', use: request!.use }]);
+    expect(ranWith(await t.runs.run({ agentId: 'a' }, input)).stdout.text.trim()).toBe(String(VALUE.length));
+    expect(sent).toHaveLength(1);
+  });
+});
 
 describe('how the secret goes in', () => {
   it('on standard input, in a variable, or in two for a login; nothing else of oIDE\'s environment', async () => {

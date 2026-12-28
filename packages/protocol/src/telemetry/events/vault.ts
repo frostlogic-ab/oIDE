@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { AgentProvider } from '../../agent.js';
-import { VaultEntryKind, VaultFetchFailed, VaultUseStopped } from '../../vault.js';
+import { VaultEntryKind, VaultFetchFailed, VaultNotWoken, VaultUseStopped } from '../../vault.js';
 import { DurationBucket } from '../buckets.js';
 import { def } from '../define.js';
 
@@ -29,8 +29,19 @@ export const VAULT_EVENTS = {
   vault_ask_waited: def({
     from: 'main',
     question:
-      'How long does an agent that asks for an entry wait, is a locked Vault the reason, and do the agent CLIs hold the call until the answer or drop it? One per call that had to wait; none when access given before allows it.',
-    props: z.object({ provider: AgentProvider, outcome: z.enum(['allowed', 'denied', 'gone', 'dropped']), locked: z.boolean(), waited: DurationBucket }),
+      'How long does an agent that asks for an entry wait, is a locked Vault the reason, how often is there no answer in time, and do the agent CLIs hold the call until then or drop it? One per call that had to wait; none when access given before allows it.',
+    props: z.object({ provider: AgentProvider, outcome: z.enum(['allowed', 'denied', 'gone', 'dropped', 'no-answer']), locked: z.boolean(), waited: DurationBucket }),
+  }),
+  vault_agent_told: def({
+    from: 'main',
+    question:
+      'How long after its request does an agent whose call was over hear the answer, or that the Vault is unlocked, and what keeps oIDE from waking it? One per message sent, and one more, with the reason, when it could not be sent at first.',
+    props: z.object({
+      provider: AgentProvider,
+      what: z.enum(['vault-allowed', 'vault-denied', 'vault-gone', 'vault-unlocked']),
+      woken: z.enum(['yes', ...VaultNotWoken.options]),
+      waited: DurationBucket,
+    }),
   }),
   vault_fetch_ended: def({
     from: 'main',

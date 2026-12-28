@@ -5,7 +5,7 @@ import type { Services } from '../services/index.js';
  * The `vault.*` commands (ADR 0068, wiki vault.md). The router never logs an input or an answer, and the errors of the
  * Vault hold no passphrase, code or value. The orchestrator is refused all of them (`ORCHESTRATOR_LEFT_OUT`).
  */
-export function registerVaultHandlers(router: IpcRouter, { vault, vaultPerson: person, vaultEntries: entries, vaultAccess: access }: Services): void {
+export function registerVaultHandlers(router: IpcRouter, { vault, vaultPerson: person, vaultEntries: entries, vaultAccess: access, vaultAsks: asks }: Services): void {
   /** Every command but the status: refused for a page that came over plain HTTP, before anything is looked at. */
   const secure =
     <I, O>(run: (input: I, meta: InvokeMeta) => O) =>
@@ -15,9 +15,9 @@ export function registerVaultHandlers(router: IpcRouter, { vault, vaultPerson: p
     };
   router.register('vault.status', (_input, meta) => ({ ...vault.status(), ...(person.isSecure(meta) ? {} : { refused: 'insecure' as const }) }));
   router.register('vault.create', secure(({ passphrase }) => vault.create(passphrase)));
-  router.register('vault.unlock', secure(({ passphrase }) => vault.unlock(passphrase)));
+  router.register('vault.unlock', secure(async ({ passphrase }) => asks.unlocked(await vault.unlock(passphrase))));
   router.register('vault.lock', secure(() => vault.lock()));
-  router.register('vault.recover', secure(({ code, passphrase }) => vault.recover(code, passphrase)));
+  router.register('vault.recover', secure(async ({ code, passphrase }) => asks.unlocked(await vault.recover(code, passphrase))));
   router.register('vault.replaceRecoveryCode', secure(({ passphrase }) => vault.replaceRecoveryCode(passphrase)));
   router.register('vault.confirmTab', secure(({ passphrase }, meta) => person.confirmTab(meta, passphrase)));
   router.register('vault.listEntries', secure(() => entries.list()));

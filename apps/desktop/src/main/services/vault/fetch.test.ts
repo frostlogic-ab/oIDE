@@ -9,13 +9,13 @@ import { inspect } from 'node:util';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Supervisor, type SettingsProvider } from '@oide/agent-core';
 import { formatVaultFetch, OideMcpServer, VAULT_FETCH_LIMITS, VaultFetchInput, type VaultFetchOutcome } from '@oide/mcp-server';
-import { CliInfo, Settings, type AgentEvent, type VaultAddEntryInput, type VaultLogRow } from '@oide/protocol';
+import { CliInfo, Settings, type AgentEvent, type VaultAddEntryInput, type VaultLogRow, type VaultNotice } from '@oide/protocol';
 import { openDatabase, VaultStore } from '@oide/store';
 import type { InvokeMeta } from '../../ipc/router.js';
 import { LogManager } from '../../reliability/logger.js';
 import { Redactor } from '../../reliability/redact.js';
 import { VaultAccess, type VaultAgent } from './access.js';
-import { VaultAsks } from './ask.js';
+import { VaultAsks, type VaultAsksOptions } from './ask.js';
 import { VaultEntries } from './entries.js';
 import { readFetch, refuseOtherHost, VaultFetches, type VaultFetchesOptions } from './fetch.js';
 import { VaultPerson } from './person.js';
@@ -98,7 +98,7 @@ const ok = (_got: Got, res: ServerResponse) => void res.setHeader('Content-Type'
 type Entry = Partial<Pick<VaultAddEntryInput, 'hosts' | 'commands' | 'value'>>;
 
 /** The Vault as core.ts puts it together, with one entry; its log is a real file without a redactor. */
-async function vaultWith(entry: Entry, o: Pick<VaultFetchesOptions, 'connection' | 'timeoutMs'> = {}, agent?: (id: string) => VaultAgent | undefined) {
+async function vaultWith(entry: Entry, o: Pick<VaultFetchesOptions, 'connection' | 'timeoutMs'> = {}, agent?: (id: string) => VaultAgent | undefined, waiting: Partial<VaultAsksOptions> = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'oide-vault-'));
   cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
   class NoRedaction extends Redactor {
@@ -116,7 +116,7 @@ async function vaultWith(entry: Entry, o: Pick<VaultFetchesOptions, 'connection'
   const access = new VaultAccess({ store, vault, person, agent: known, projectName: () => 'Project one', scheduleName: () => undefined, changed: () => {}, log });
   const entries = new VaultEntries({ store, vault, person, changed: () => {} });
   entries.onRemoved((id) => access.entryRemoved(id));
-  const asks: VaultAsks = new VaultAsks({ store, vault, access, agent: known, setWait: () => {} });
+  const asks: VaultAsks = new VaultAsks({ store, vault, access, agent: known, setWait: () => {}, wake: () => undefined, log, ...waiting });
   const sent: unknown[] = [];
   const fetches = new VaultFetches({ store, vault, access, asks, sent: (_id, { as, result }) => void sent.push([as, result]), ...o });
   await vault.create(PASS);
@@ -357,6 +357,16 @@ describe('asking', () => {
     expect(server.requests.map((r) => r.method)).toEqual(['DELETE', 'DELETE']);
   });
 
+  it('a yes still counts when the entry was renamed during the wait', async () => {
+    const server = await serve(ok);
+    const t = await vaultWith({ hosts: [`127.0.0.1:${server.port}`] });
+    const asked = t.fetch({ url: `http://127.0.0.1:${server.port}/` });
+    await until(() => t.requests().length, 'the request');
+    await t.entries.edit({ id: t.id, name: 'another name' }, desktop);
+    await t.answer('once');
+    expect(await asked).toMatchObject({ outcome: 'answered', status: 200 });
+  });
+
   it('a once from vault_ask for the host is for one request there', async () => {
     const server = await serve(ok);
     const t = await vaultWith({ hosts: [`127.0.0.1:${server.port}`] });
@@ -377,6 +387,84 @@ describe('asking', () => {
     expect(t.results()).toEqual([{ target: { host: `127.0.0.1:${t.server.port}`, method: 'PUT', path: '/a/b' }, result: { ok: false, code: 404 } }]);
     expect(JSON.stringify(t.rows())).not.toContain('private');
     expect(t.sent).toEqual([['bearer', 'refused']]);
+  });
+});
+
+describe('without an answer in time', () => {
+  async function late() {
+    let timeUp = () => {};
+    const told: VaultNotice[] = [];
+    const server = await serve(ok);
+    const host = `127.0.0.1:${server.port}`;
+    const t = await vaultWith({ hosts: [host] }, {}, undefined, { after: (_ms, fn) => ((timeUp = fn), () => {}), wake: (_id, msg) => void told.push(msg) });
+    return { ...t, server, told, use: { host, method: 'GET' as const, url: `http://${host}/a?private=1` }, timeUp: () => timeUp() };
+  }
+
+  it('the agent goes on, hears the late yes once, and the same call then sends the request', async () => {
+    const t = await late();
+    const call = t.fetch({ url: t.use.url });
+    t.timeUp();
+    const answer = await call;
+    expect(answer).toEqual({ outcome: 'no-answer', name: 'api' });
+    expect(formatVaultFetch(answer)).toEqual({ text: expect.stringMatching(/^There is no answer yet for api\. /), isError: true });
+    // Kept whole for a restart, encrypted: the person has to see it all then too.
+    expect(t.store.listRequests()).toMatchObject({ requests: [{ use: t.use }], damaged: [] });
+
+    await t.answer('once');
+    expect(t.told).toEqual([{ kind: 'oide-notice', notice: 'vault-allowed', name: 'api', how: 'once', use: t.use }]);
+    expect(t.server.connections()).toBe(0);
+    expect(await t.fetch({ url: t.use.url })).toMatchObject({ outcome: 'answered', status: 200 });
+    expect(t.told).toHaveLength(1);
+    expect(t.server.requests).toHaveLength(1);
+    // The query is in no row, also not in the one that says there was no answer.
+    expect(t.rows().some(({ event }) => event.kind === 'access' && event.decision === 'no-answer' && event.stillOpen)).toBe(true);
+    expect(JSON.stringify(t.rows())).not.toContain('private');
+  });
+
+  it('also while the Vault is locked; after the unlock the agent is told to ask again', async () => {
+    const t = await late();
+    t.vault.lock();
+    const call = t.fetch({ url: t.use.url });
+    t.timeUp();
+    const answer = await call;
+    expect(answer).toEqual({ outcome: 'no-answer' });
+    expect(formatVaultFetch(answer)).toEqual({ text: expect.stringMatching(/^The Vault is still locked\. /), isError: true });
+    await t.vault.unlock(PASS);
+    expect(t.told).toEqual([{ kind: 'oide-notice', notice: 'vault-unlocked' }]);
+    expect(t.server.connections()).toBe(0);
+    expect(t.rows().find(({ event }) => event.kind === 'access' && event.decision === 'no-answer')?.event).toMatchObject({ target: { host: t.use.host, method: 'GET', path: '/a' } });
+    expect(JSON.stringify(t.rows())).not.toContain('private');
+  });
+
+  it('a call that waits for the unlock is sent after it when there is access already', async () => {
+    const t = await late();
+    await t.access.give({ how: 'always', entry: t.id, to: { kind: 'agent', id: 'a' }, passphrase: PASS }, desktop);
+    t.vault.lock();
+    const call = t.fetch({ url: t.use.url });
+    expect(t.server.connections()).toBe(0);
+    await t.vault.unlock(PASS);
+    expect(await call).toMatchObject({ outcome: 'answered', status: 200 });
+    expect(t.told).toEqual([]);
+  });
+
+  it('a request nobody can answer any more, and one covered by access after an unlock, are logged without the query too', async () => {
+    const t = await late();
+    const call = t.fetch({ url: t.use.url });
+    t.timeUp();
+    await call;
+    t.entries.remove(t.id);
+    expect(t.told).toEqual([{ kind: 'oide-notice', notice: 'vault-gone', name: 'api' }]);
+    expect(JSON.stringify(t.rows())).not.toContain('private');
+
+    const u = await late();
+    await u.access.give({ how: 'always', entry: u.id, to: { kind: 'agent', id: 'a' }, passphrase: PASS }, desktop);
+    // As a crash can leave it.
+    u.store.addRequest({ id: 'left', at: 1, agent: 'a', project: 'p1', entry: u.id, name: 'api', use: u.use, reason: 'Left behind' });
+    u.vault.lock();
+    await u.vault.unlock(PASS);
+    expect(u.told).toMatchObject([{ notice: 'vault-allowed', how: 'always', use: u.use }]);
+    expect(u.rows().find(({ event }) => event.kind === 'access' && event.reason === 'Left behind')?.event).toMatchObject({ decision: 'always', target: { path: '/a' } });
+    expect(JSON.stringify(u.rows())).not.toContain('private');
   });
 });
 

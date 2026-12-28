@@ -59,6 +59,9 @@ function clip(s: string, n = MAX_LINE): string {
   return one.length > n ? `${one.slice(0, n - 1)}…` : one;
 }
 
+/** A `vault_ask` call of the agent is under way: its turn stands still until the call returns. */
+const vaultCallWaits = (s: Pick<AgentSummary, 'vaultWait'>): boolean => s.vaultWait !== undefined && !s.vaultWait.noAnswer;
+
 const QUESTION_MARK = /\?(?=$|[\s"')\]*_.,:;!])/m;
 const ASKS_USER =
   /\b(?:let me know|please (?:confirm|choose|decide|advise|tell me|reply|answer)|tell me (?:which|whether|if|what|how)|(?:waiting|wait) for your|your call|up to you|i need (?:you|your)|need your (?:input|answer|decision|go-ahead|approval))\b/i;
@@ -521,7 +524,7 @@ export class AgentReducer {
             s.interruptedPermission = { toolName: p.toolName, ...(p.summary ? { summary: p.summary } : {}), at: e.ts };
           }
           delete s.pendingPermission;
-          if (s.status === 'needs-permission' && !s.vaultWait) s.status = this.reviewSinceSend ? 'ready-for-review' : 'running';
+          if (s.status === 'needs-permission' && !vaultCallWaits(s)) s.status = this.reviewSinceSend ? 'ready-for-review' : 'running';
           if (subId) {
             const sub = this.tracker.setNeedsPermission(subId, false);
             if (sub) subChanges.push(sub);
@@ -572,7 +575,8 @@ export class AgentReducer {
       case 'exit':
         s.exitCode = e.code;
         delete s.pendingPermission;
-        delete s.vaultWait;
+        // One whose call is over (`noAnswer`) waits on without a process: the answer starts it again.
+        if (vaultCallWaits(s)) delete s.vaultWait;
         s.backgroundTasks = 0;
         if (s.workingBackgroundTasks !== undefined) s.workingBackgroundTasks = 0;
         if (s.status === 'stopped' || s.status === 'paused') {
@@ -625,7 +629,7 @@ export class AgentReducer {
     }
 
     // A message to the agent or an answered prompt would show it as running while its `vault_ask` call still waits.
-    if (s.vaultWait && s.status === 'running') s.status = 'needs-permission';
+    if (vaultCallWaits(s) && s.status === 'running') s.status = 'needs-permission';
 
     // The reset time belongs to one wait, which ends when a turn runs again (not while it is queued, starting or paused): a
     // later limit without a time must not show it.
@@ -649,17 +653,18 @@ export class AgentReducer {
 
   /**
    * A `vault_ask` call waits for the person, or none does any more. Not an event: the transcript has the tool call
-   * itself. The status follows as for a permission prompt. False when nothing changed.
+   * itself. The status follows as for a permission prompt, but not for a wait whose call is over (`noAnswer`): that
+   * agent works on, or its turn ended. False when nothing changed.
    */
   setVaultWait(wait: VaultWait | undefined, at: number): boolean {
     const before = this.summary;
     const s: AgentSummary = { ...before };
-    if (wait) {
-      s.vaultWait = wait;
+    if (wait) s.vaultWait = wait;
+    else delete s.vaultWait;
+    if (vaultCallWaits(s)) {
       if (s.status === 'running' || s.status === 'starting' || WOKEN.has(s.status)) s.status = 'needs-permission';
-    } else {
-      delete s.vaultWait;
-      if (before.vaultWait && s.status === 'needs-permission' && !s.pendingPermission) s.status = this.reviewSinceSend ? 'ready-for-review' : 'running';
+    } else if (vaultCallWaits(before) && s.status === 'needs-permission' && !s.pendingPermission) {
+      s.status = this.reviewSinceSend ? 'ready-for-review' : 'running';
     }
     if (s.status !== 'waiting-on-job') delete s.jobWaitSince;
     if (s.status !== 'running') delete s.runningSince;
