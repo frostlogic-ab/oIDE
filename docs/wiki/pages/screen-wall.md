@@ -586,7 +586,8 @@ true by touch, where nothing hovers, and in a window under 480px. With a mouse f
 - **Answer cards** are 84% of the row wide under 480px, so the edge of the next one shows; a card alone has the whole row.
 - **An alarm's** button stands under its text (`phone:flex-wrap` in `LineAlarms.tsx`).
 - **A new agent stays in view** by touch. Spawn scrolls to its row in Queued; a moment later it starts and has a new row at the end of
-  Working, often below the window, so the page scrolls to that one too (`Wall/index.tsx`). It stops when the person touches the page, or
+  Working, often below the window, so the page scrolls to that one too (`Wall/index.tsx`). It goes to the middle of the page
+  where it can: toasts lie over the lower edge. It stops when the person touches the page, or
   after the 6 s of the highlight. One that waits in the queue is shown there. With several attempts it is the first one.
 - **A tablet with the wide line** (a box from 705px) has narrow columns: its rows are 44px high with the title in two lines, without
   status text and "…"; the menu opens by a long press, and the river is 84px high to leave the columns room for the chips' row.

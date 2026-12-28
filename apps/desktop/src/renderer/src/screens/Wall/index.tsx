@@ -53,6 +53,9 @@ import { seenOf, useWall, type WallFilter, type WallView } from './wallState';
 /** Wait this long after the last keystroke before counting a search as used. */
 const SEARCH_TRACK_MS = 1500;
 
+/** Goes to a new agent; by touch to the middle of the page, because at the lower edge a toast lies over it. */
+const showNew = (id: string) => requestAnimationFrame(() => focusTile(id, isTouch() ? 'center' : 'nearest'));
+
 const FILTERS: Array<{ id: WallFilter; label: string; tone?: 'warn' }> = [
   { id: 'all', label: 'All' },
   { id: 'needs', label: 'Needs you', tone: 'warn' },
@@ -126,7 +129,7 @@ export default function WallScreen() {
   const firstHighlighted = useWall((s) => (s.highlightTakesFocus ? Object.keys(s.highlighted)[0] : undefined));
 
   useEffect(() => {
-    if (firstHighlighted) requestAnimationFrame(() => focusTile(firstHighlighted));
+    if (firstHighlighted) showNew(firstHighlighted);
   }, [firstHighlighted]);
 
   // A new agent soon leaves Queued, and its row is then a new one further down the page. By touch the page goes there too,
@@ -142,7 +145,7 @@ export default function WallScreen() {
       const next = stepIn(s);
       if (next === step) return;
       step = next;
-      requestAnimationFrame(() => focusTile(firstHighlighted));
+      showNew(firstHighlighted);
     });
     window.addEventListener('pointerdown', stop, { capture: true, once: true });
     return () => {
