@@ -4,7 +4,7 @@ import { TextField, type TextFieldProps } from '@oide/ui';
 /** An error a screen reader reads out when it comes: `role="alert"` beside the field's own `aria-invalid` and link. */
 export const alertText = (text: string | undefined): ReactNode => text && <span role="alert">{text}</span>;
 
-export interface PassphraseFieldProps extends Pick<TextFieldProps, 'hint' | 'trailing' | 'surface' | 'autoFocus' | 'readOnly'> {
+export interface PassphraseFieldProps extends Pick<TextFieldProps, 'hint' | 'trailing' | 'surface' | 'readOnly'> {
   label?: string;
   value: string;
   onChange: (value: string) => void;

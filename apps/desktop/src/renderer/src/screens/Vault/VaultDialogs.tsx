@@ -39,7 +39,10 @@ export function VaultDialogs() {
   return <UnlockDialog />;
 }
 
-/** `busy`: the dialog stays until main has answered, since the answer may hold a recovery code that is given only once. */
+/**
+ * `busy`: the dialog stays until main has answered, since the answer may hold a recovery code that is given only once.
+ * Its fields take no `autoFocus`: `Dialog` focuses the first one, and can then give the focus back to what had it before.
+ */
 function FormDialog({ title, description, submit, formId, busy, children }: { title: string; description?: string; submit: string; formId: string; busy: boolean; children: ReactNode }) {
   const close = () => {
     if (!busy) closeVaultDialog();
@@ -72,7 +75,7 @@ function UnlockDialog() {
   const [busy, setBusy] = useState(false);
   return (
     <FormDialog title="Unlock the vault" submit="Unlock" formId={id} busy={busy}>
-      <UnlockForm id={id} className={FORM} autoFocus onBusy={setBusy} />
+      <UnlockForm id={id} className={FORM} onBusy={setBusy} />
     </FormDialog>
   );
 }
@@ -104,7 +107,6 @@ function CreateDialog({ onCode }: { onCode: (code: string) => void }) {
       <form id={id} onSubmit={form.submit} className={FORM}>
         <PassphraseField
           ref={passphraseRef}
-          autoFocus
           value={passphrase}
           onChange={setPassphrase}
           readOnly={form.busy}
@@ -142,7 +144,6 @@ function RecoverDialog() {
       <form id={id} onSubmit={form.submit} className={FORM}>
         <TextField
           ref={codeRef}
-          autoFocus
           mono
           label="Recovery code"
           placeholder="XXXX-XXXX-XXXX-XXXX-…"
@@ -178,7 +179,7 @@ function ReplaceCodeDialog({ onCode }: { onCode: (code: string) => void }) {
   return (
     <FormDialog title="Replace the recovery code" description="You get a new code. The old one stops working at once." submit="Replace" formId={id} busy={form.busy}>
       <form id={id} onSubmit={form.submit} className={FORM}>
-        <PassphraseField ref={ref} autoFocus value={passphrase} onChange={setPassphrase} readOnly={form.busy} error={form.errorAt('passphrase')} />
+        <PassphraseField ref={ref} value={passphrase} onChange={setPassphrase} readOnly={form.busy} error={form.errorAt('passphrase')} />
         <FormProblem text={form.errorAt('form')} />
       </form>
     </FormDialog>

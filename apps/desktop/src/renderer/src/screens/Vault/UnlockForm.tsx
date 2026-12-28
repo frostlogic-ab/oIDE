@@ -20,7 +20,7 @@ export function UnlockForm({
   /** What is beside the field, given whether the passphrase is being checked. */
   trailing?: (busy: boolean) => ReactNode;
   onBusy?: (busy: boolean) => void;
-} & Pick<TextFieldProps, 'hint' | 'surface' | 'autoFocus'>) {
+} & Pick<TextFieldProps, 'hint' | 'surface'>) {
   const [passphrase, setPassphrase] = useState('');
   const ref = useRef<HTMLInputElement>(null);
   const form = useVaultForm({
