@@ -55,7 +55,24 @@ In a window narrower than 700px ([phone](phone.md)) Settings shows one of its tw
 - `InfoTip`: a tap opens the text, a second one or one elsewhere closes it; the hit area is 44px. The text stays inside the window.
 - `inp`, `outlineBtn` and `Pills` are 44px high on touch, and pills wrap. The tabs are the kit's `Tabs`: 44px, they scroll or wrap.
 
-Forms and tables inside the sections that need more width than a phone has are a card of their own. With a mouse at 1280px nothing differs.
+### Forms on a phone
+
+A section never scrolls sideways: nobody would look for what is there. With a mouse at 1280px nothing differs.
+
+- **A field with a width of its own** (240px for a key, 282px for flags) takes the whole row: `fullOnPhone` in `ui.tsx`. Its button
+  stands below or beside it. `primaryBtn` there is the filled Save button.
+- **Model presets**: the preset picked is one block. The three ways to pick models stand below each other, then each agent with its
+  name, its model pills and its effort. Add a model has one column.
+- **Checks**: name and command have a line each, then the timeout with Move and Remove; the rerun's labels stand above their fields.
+- **[Agent branches and worktrees](#agent-branches-and-worktrees)**: a card for each row in place of the table (`LeftoverCard`, picked with
+  `usePhone()`), with the size beside the name and the deletes below. Why a row cannot be deleted is written out, not in a tooltip.
+- **Paths, commands, rules and environment values** wrap inside their box; a schedule shows its whole goal line and rule.
+- **`<main>` is `relative`**, because it holds `sr-only` text ([phone](phone.md#side-panels-are-sheets)); without it the top bar scrolls away.
+
+**The shortcut recorder** (`ComboRecorder.tsx`, for Keyboard shortcuts and Push to talk) needs keys, and a button opens no on-screen
+keyboard. On touch it says "Needs a hardware keyboard", and until a key came Cancel or a tap anywhere else leaves it (a scroll does not).
+A tablet's keyboard records as ever, and what it recorded stays until Save or Cancel. Reset needs no keyboard. Push to talk also names
+[the microphone button](voice-in.md#the-microphone-button).
 
 ## Sections and data
 
@@ -338,7 +355,7 @@ a cloud mode without a key shows the key field and switches only after Save key,
 Remove deletes the key and goes back to local, and the announce switch on its own.
 
 `KeysSection.test.tsx`: records and saves a rebind, resets it, warns on a conflict and takes the combo from the
-other action, Esc cancels, Tab is not recorded (Shift+Tab is), Esc on Save still cancels, focus returns to Change after Save / Cancel / Esc, follows `settings.changed`, moves old browser-storage rebinds into Settings once.
+other action, Esc cancels, Tab is not recorded (Shift+Tab is), Esc on Save still cancels, focus returns to Change after Save / Cancel / Esc, follows `settings.changed`, moves old browser-storage rebinds into Settings once. By touch: what the recorder says, leaving it by a tap, a hardware keyboard, and Reset.
 
 `Settings.test.tsx` (jsdom): Allow Bypass sends `{ claude: { allowBypass: false } }`; max running sends
 `{ agents: { maxRunning: 5 } }` and refuses 99 with `aria-invalid`; adding a custom model sends the key
@@ -347,8 +364,11 @@ does not save. On a phone: the list alone, a section and Back (the button and th
 a saved change, a field in use saved by Back, and turning the phone both ways. `AgentsSection.test.tsx` taps a help text open and closed.
 
 `e2e/phone-settings.spec.ts` (the built web app, touch): at 390 and 360px every section opens and is left, every help text of Settings
-opens inside the window, a search result, the orchestrator's "Bypass on" link and a saved setting; at 1280px the two columns with
-the list's saved width. Its pictures go to `test-results/phone/settings`.
+opens inside the window, a search result, the orchestrator's "Bypass on" link and a saved setting. Then, on Settings filled with long
+names (`e2e/settings-setup.ts`), every section, tab and project panel with its forms open: no control outside the window, nothing to
+scroll to sideways, the top bar in place; and a model preset, an API key, a check and a schedule saved by touch, a leftover's Delete
+that asks first, and the recorder. At 1280px the two columns with the list's saved width, and the sizes and places of the forms. Its
+pictures go to `test-results/phone/settings`. A new form in a section belongs in its `FORMS`.
 
 `ProjectLeftovers.test.tsx` (jsdom, mock bridge): nothing is read until Show; rows show agent, last commit, merged state and size; live-agent and open-PR rows have no buttons; an unmerged delete names its commits and sends the tip it showed; a merged clean branch goes on the click; bulk actions confirm and skip blocked and dirty rows; unmounting stops the size loop (an in-flight load or delete sets no state once the block is gone, so no `window is not defined` after jsdom teardown).
 

@@ -254,6 +254,15 @@ test.describe('the forms inside the sections, on a phone', () => {
     await expectInReach(page);
     // A wide box may scroll inside itself; the section must not.
     expect(await main().evaluate((el) => el.scrollWidth - el.clientWidth), `${what} is wider than the phone`).toBeLessThanOrEqual(0);
+    // At its end too, only the section has scrolled: hidden text outside its box would let the app itself slide away.
+    const top = await main().evaluate((el) => {
+      const at = el.scrollTop;
+      el.firstElementChild!.lastElementChild!.scrollIntoView({ block: 'end' });
+      const y = document.querySelector('header')!.getBoundingClientRect().top;
+      el.scrollTop = at;
+      return y;
+    });
+    expect(top, `the top bar in ${what}`).toBe(0);
   }
 
   /** What a section opens on request: the widest forms are not there before. */
@@ -287,7 +296,10 @@ test.describe('the forms inside the sections, on a phone', () => {
   for (const size of [PHONE, SMALL_PHONE]) {
     test(`every section, tab and project panel fits, with its forms open, at ${size.width}px`, async () => {
       await page.setViewportSize(size);
-      const shot = (name: string) => phoneShot(page, AREA, `section-${name.toLowerCase().replace(/[^a-z]+/g, '-')}`);
+      const shot = async (name: string) => {
+        expect((await box(page.getByRole('banner'))).y, `the top bar in ${name}`).toBe(0);
+        await phoneShot(page, AREA, `section-${name.toLowerCase().replace(/[^a-z]+/g, '-')}`);
+      };
       for (const name of SECTIONS) {
         await openSection(page, name);
         // What a section draws after a load.
