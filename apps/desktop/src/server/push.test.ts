@@ -1,32 +1,12 @@
-import { createDecipheriv, createECDH, createPublicKey, hkdfSync, randomBytes, verify } from 'node:crypto';
+import { createPublicKey, verify } from 'node:crypto';
 import { createServer, type IncomingHttpHeaders, type Server } from 'node:http';
 import { connect, type AddressInfo } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { PUSH_DEVICES_MAX, PUSH_MESSAGES, type PushSubscriptionInput } from '@oide/protocol';
+import { PUSH_DEVICES_MAX, pushMessage } from '@oide/protocol';
 import { MemorySecretStore, openStore, secretKeys, type Store } from '@oide/store';
 import type { ResolvedAddress } from '../main/security/research-proxy.js';
 import { encryptPush, PUSH_PER_HOUR, pushAddress, PushService } from './push.js';
-
-/** A browser that subscribed: its push address and keys, and what it reads in a message only it can decrypt. */
-function browser(endpoint = `https://push.example.com/send/${randomBytes(6).toString('hex')}`) {
-  const ecdh = createECDH('prime256v1');
-  ecdh.generateKeys();
-  const auth = randomBytes(16);
-  const subscription: PushSubscriptionInput = { endpoint, keys: { p256dh: ecdh.getPublicKey('base64url'), auth: auth.toString('base64url') } };
-  const read = (body: Buffer): string => {
-    const [salt, keyLength] = [body.subarray(0, 16), body.readUInt8(20)];
-    const sender = body.subarray(21, 21 + keyLength);
-    const sealed = body.subarray(21 + keyLength);
-    const hkdf = (ikm: Uint8Array, s: Uint8Array, info: string | Buffer, n: number) => Buffer.from(hkdfSync('sha256', ikm, s, info, n));
-    const ikm = hkdf(ecdh.computeSecret(sender), auth, Buffer.concat([Buffer.from('WebPush: info\0'), ecdh.getPublicKey(), sender]), 32);
-    const d = createDecipheriv('aes-128-gcm', hkdf(ikm, salt, 'Content-Encoding: aes128gcm\0', 16), hkdf(ikm, salt, 'Content-Encoding: nonce\0', 12));
-    d.setAuthTag(sealed.subarray(-16));
-    const plain = Buffer.concat([d.update(sealed.subarray(0, -16)), d.final()]);
-    expect(plain.at(-1)).toBe(2);
-    return plain.subarray(0, -1).toString('utf8');
-  };
-  return { subscription, read };
-}
+import { browser } from './push-test-browser.js';
 
 interface Received {
   path: string;
@@ -105,7 +85,7 @@ describe('devices', () => {
     const push = make();
     const phone = browser();
     const device = await push.subscribe('My phone', phone.subscription);
-    expect(device).toEqual({ id: expect.any(String), name: 'My phone', createdAt: NOW });
+    expect(device).toEqual({ id: expect.any(String), name: 'My phone', createdAt: NOW, vaultAlerts: true });
     expect(push.status()).toEqual({ publicKey: expect.stringMatching(/^B[\w-]{86}$/), devices: [device] });
     expect(push.status(phone.subscription.endpoint).thisDevice).toBe(device.id);
     push.remove(device.id);
@@ -190,7 +170,7 @@ describe('sending', () => {
     const [m] = received;
     expect(m!.path).toBe(new URL(phone.subscription.endpoint).pathname);
     expect(m!.headers).toMatchObject({ host: 'push.example.com', 'content-encoding': 'aes128gcm', ttl: '3600', urgency: 'high', topic: 'test' });
-    expect(JSON.parse(phone.read(m!.body))).toEqual({ kind: 'test', ...PUSH_MESSAGES.test });
+    expect(JSON.parse(phone.read(m!.body))).toEqual(pushMessage('test'));
     expect(() => browser().read(m!.body)).toThrow();
 
     const { publicKey, devices } = push.status();
@@ -238,6 +218,32 @@ describe('sending', () => {
     await push.subscribe('B', b.subscription);
     expect(await push.send('test')).toEqual({ outcomes: ['sent', 'sent'] });
     expect(received).toHaveLength(2);
+  });
+
+  it('sends an alert about the Vault only to devices that want them, and says how many agents wait', async () => {
+    const push = make();
+    const [a, b] = [browser(), browser()];
+    const { id } = await push.subscribe('A', a.subscription);
+    await push.subscribe('B', b.subscription);
+    push.setVaultAlerts(id, false);
+    // Turned on once more in the same browser: what was chosen stays.
+    expect((await push.subscribe('A', a.subscription)).vaultAlerts).toBe(false);
+    expect(await push.send('vault-waiting', 3)).toEqual({ outcomes: ['sent'] });
+    expect(JSON.parse(b.read(received[0]!.body))).toEqual({ tag: 'vault-locked', title: 'The vault is locked', body: '3 agents wait until you unlock it.', open: 'vault-unlock' });
+    expect((await push.test(id)).outcome).toBe('sent');
+    expect(() => push.setVaultAlerts('push-none', true)).toThrow('not in the list any more');
+  });
+
+  it('takes an alert away again, but not from Apple, which forbids messages that show nothing, nor during Do not disturb', async () => {
+    const push = make();
+    const [android, iphone] = [browser(), browser('https://web.push.apple.com/abc')];
+    await push.subscribe('Android', android.subscription);
+    await push.subscribe('iPhone', iphone.subscription);
+    await push.clear('vault-locked');
+    expect(received.map((m) => [m.headers.host, m.headers.topic, JSON.parse(android.read(m.body)) as unknown])).toEqual([['push.example.com', 'vault-locked', { clear: 'vault-locked' }]]);
+    snoozedUntil = NOW + 60_000;
+    await push.clear('vault-locked');
+    expect(received).toHaveLength(1);
   });
 
   it('sends nothing during Do not disturb, not later either, and does not count it', async () => {

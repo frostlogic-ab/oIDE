@@ -201,6 +201,7 @@ this holds for each of them. All of it is by touch only: with a mouse there is n
 A phone gets them from the server ([web mode › Notifications](web-mode.md#notifications)), turned on in Settings › Notifications on the
 phone itself. It needs HTTPS. An iPhone or iPad also needs oIDE on its home screen: Safari has no push in a tab. There oIDE runs in a
 window of its own (`display: standalone` in the manifest), without the browser's bars and with a sign-in of its own.
+What it is told, and when an alert goes away again: [the Vault › On your phone](vault.md#on-your-phone).
 
 ## Testing at phone size
 

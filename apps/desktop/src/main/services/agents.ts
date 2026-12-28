@@ -31,6 +31,7 @@ import type { GitService } from './git.js';
 import { JobEndHold } from './job-end-hold.js';
 import type { Platform } from './platform.js';
 import type { ProjectsService } from './projects.js';
+import type { VaultPush } from './vault/push.js';
 import { VaultWaitNotices, whoWaits } from './vault/wait-notices.js';
 import { UNKNOWN_SETUP_KEY, isBuilder, type WorktreePool } from './worktree-pool.js';
 
@@ -349,6 +350,8 @@ export class AgentsService {
   private vaultRestoring = false;
   /** Told with the notice of a locked Vault that agents wait for (the orchestrator): set by core. */
   vaultLockedNotice: ((agents: readonly AgentSummary[]) => void) | undefined;
+  /** The alerts on a phone (`followVaultWaits`). */
+  private vaultPush: VaultPush | undefined;
   /** Agents whose summary failed the contract (logged once each; repaired or left out of `agents.list`). */
   private readonly contractWarned = new Set<string>();
   /** Agents restore() did not resume because the MCP server was down: still resumed on the next start. */
@@ -423,14 +426,14 @@ export class AgentsService {
       this.lastStatus.delete(id);
       this.jobEnds.cancel(id);
       this.autoBlockTold.delete(id);
-      this.vaultWaiting.delete(id);
+      if (this.vaultWaiting.delete(id)) this.vaultWaitsChanged();
       this.editing.clear(id);
       this.extensions?.revokeAgent(id);
       o.ctx.emit('agents.removed', { agentId: id });
       this.updateAttention();
     });
     this.supervisor.on('archived', (s) => {
-      this.vaultWaiting.delete(s.id);
+      if (this.vaultWaiting.delete(s.id)) this.vaultWaitsChanged();
       // Flow (Usage › Flow): a merge carries the agent's tokens then, so tokens per merged change
       // survive the 90-day sample retention.
       if (s.archived?.reason === 'merged') this.noteFlow(s.id, 'merged', { at: s.archived.at, value: o.store.usage.totals({ agentId: s.id }).total });
@@ -1196,6 +1199,13 @@ export class AgentsService {
   /** Before the agents hear of it (`VaultAsks.vaultChanged`). */
   vaultChanged(locked: boolean): void {
     this.vaultNotices.changed(locked);
+    this.vaultPush?.changed(locked);
+  }
+
+  /** On the web server, once oIDE has started: alerts on a phone, whatever Settings › Agents says about notices. */
+  followVaultWaits(push: VaultPush, locked: boolean): void {
+    this.vaultPush = push;
+    push.start(locked, [...this.vaultWaiting.values()]);
   }
 
   /** oIDE started, and the Vault knows which agents of the last run still wait for it. */
@@ -1211,7 +1221,9 @@ export class AgentsService {
   private vaultWaitsChanged(): void {
     if (this.vaultRestoring) return;
     this.updateAttention();
-    const { locked, requests } = this.vaultNotices.news([...this.vaultWaiting.values()]);
+    const all = [...this.vaultWaiting.values()];
+    this.vaultPush?.waits(all);
+    const { locked, requests } = this.vaultNotices.news(all);
     if (locked) this.vaultLockedNotice?.(locked);
     const n = this.o.settings.get().agents.notifications;
     if (!n.needsPermission) return;

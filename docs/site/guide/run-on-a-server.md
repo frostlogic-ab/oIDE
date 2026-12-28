@@ -194,8 +194,8 @@ On a server you also enter the passphrase once in each browser tab before you ca
 
 ## Get notifications on your phone
 
-The server can send notifications to a phone or computer, also while oIDE is closed there. For now the only one is a test you send
-yourself.
+The server can send notifications to a phone or computer, also while oIDE is closed there: that
+[the Vault is locked, or an agent asks for access](/guide/screens/vault#alerts-on-your-phone).
 
 1. **Open oIDE at an https:// address** on the phone. Browsers allow notifications only there or on localhost: see
    [HTTPS](#use-the-microphone-https).
@@ -207,10 +207,10 @@ yourself.
 What to know:
 
 - **They travel through the push service of your browser's maker**, such as Google or Apple. Messages are encrypted, so it cannot read
-  them; it sees when one is sent and to which device. They never name an agent or a project.
+  them; it sees when one is sent and to which device. They never name an agent, a project or an entry.
 - **The server needs outgoing internet access** to that service.
-- **The list of devices belongs to the server.** Everyone who signs in sees it and can remove a device, and a notification goes to every
-  device in it.
+- **The list of devices belongs to the server.** Everyone who signs in sees it and can remove a device, and an alert goes to every
+  device in it that has **Vault alerts** on.
 - **While notifications are paused** (the bell in the status bar; on a phone, **More > Status**) nothing is sent, and nothing is made up
   for later. At most 10 of one kind go out in an hour.
 - **If you refused them**, allow them again: on an iPhone in the Settings app under **Notifications > oIDE**, in Chrome on Android with

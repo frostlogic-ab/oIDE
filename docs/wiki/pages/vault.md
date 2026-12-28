@@ -232,6 +232,34 @@ Two tools of [oIDE's MCP server](mcp-server.md); a third, [`vault_fetch`](#web-r
 - Settings › Agents › Notifications › Needs permission switches both off. Do not disturb keeps them off the desktop; the toast still shows.
 - The orchestrator hears of a locked Vault once, as `vault-locked` ([what it hears](orchestrator.md#what-the-orchestrator-hears-mainservicesorchestrator-heardts)). It may say so and open the screen. It cannot unlock or answer.
 
+### On your phone
+
+On a server the person also gets alerts through [push notifications](web-mode.md#notifications), so that a Vault locked by a reboot at night does not wait for the morning.
+`VaultPush` (`services/vault/push.ts`) decides when, `PushService` (`server/push.ts`) sends. `server/index.ts` puts it on `AgentsService.followVaultWaits`; the desktop app has none.
+It has a `VaultWaitNotices` of its own, so Settings › Agents › Notifications does not touch it.
+
+| Alert | When | A tap opens |
+| --- | --- | --- |
+| "The vault is locked", "oIDE restarted. …" | once at a start that finds a locked Vault, when no agent waits yet | the unlock dialog |
+| "The vault is locked", "3 agents wait until you unlock it." | once, with the first agent that waits; at a start where some wait already it is the only one | the unlock dialog |
+| "An agent asks for access" | a minute after a new request, one for all that came in that minute ("3 agents ask for access") | the request in Focus, the newest one when several are open |
+
+- **What it says** is a fixed list (`PUSH_MESSAGES`) and a number of agents: never the entry, the agent, the project, the reason or the command. It passes through another company's service and shows on a locked
+  phone. `PushSender` takes only a kind and a number, and the notification does not know which agent it is about: the window looks that up after the tap (`renderer/src/lib/web/push.ts`).
+- **A tap only opens.** Nothing can be allowed or unlocked from the notification. When the request was answered or the Vault unlocked meanwhile, it opens the Vault screen.
+- **The minute** (`REQUESTS_TOGETHER_MS`) also means that a request answered within it is never an alert. A lock within it drops the request: the locked Vault is told instead.
+- **Off**: Settings › Notifications › Vault alerts, for each device, on when the device is turned on. During Do not disturb nothing is sent, nor later. No Vault, no alerts.
+- **It goes away** when the Vault is unlocked, or the last request it was about is answered (`PushService.clear`, a message the service worker shows nothing for).
+
+What a phone does not allow:
+
+- **iPhone, iPad and Safari on a Mac** end the push subscription of a site whose messages show nothing ([WebKit](https://webkit.org/blog/12945/meet-web-push/)), so oIDE sends them none of those. There an alert stays until the person
+  taps or dismisses it, or opens oIDE on that device: an open page takes away what is over (`connectPushAlerts`).
+- **Android and other browsers** allow it now and then: a browser that finds there were too many may show a notification of its own instead. oIDE sends at most one for each alert.
+- **During Do not disturb** the alert is not taken away either, because of that. Opening oIDE on the phone does it.
+- **A phone that is off** for more than an hour gets no alert at all. One that comes back sooner gets only the newest of its kind, and none that is over (on an iPhone it may still get that one).
+- Nothing says whether an alert was seen.
+
 Where it shows until then: [the Line](screen-wall.md#what-clears-the-most), [the status bar](desktop-shell.md) and [the Vault screen](screen-vault.md#who-waits).
 
 ### No answer yet
@@ -457,5 +485,5 @@ Revoke, archive and lock also end the `ssh` that logged in with the key. It need
 
 Tests: `packages/store/test/vault-log.test.ts` for the log, and `packages/store/test/vault.test.ts`, which also searches the raw bytes of the database, its WAL file and a
 `VACUUM INTO` copy for texts, passphrases, codes and the key. For the commands: `services/vault/vault.test.ts`,
-`services/vault/entries.test.ts`, `services/vault/access.test.ts` (who is let in, as a table), `services/vault/ask.test.ts` (`vault_list` and `vault_ask` over HTTP, with a real supervisor and the fake CLI), `services/vault/waiting.test.ts` (no answer in time, late answers, unlock, restart, Max running, with a fake clock), `services/vault/fetch.test.ts` (against servers on this computer that echo the credential), `services/vault/run.test.ts` (real processes) and `services/vault/redact.test.ts`, `services/vault/ssh/*.test.ts` (real `git`, `ssh` and `sshd`), `services/vault/person.test.ts`, `server/http.test.ts`, `handlers/vault.test.ts` (which searches the
+`services/vault/entries.test.ts`, `services/vault/access.test.ts` (who is let in, as a table), `services/vault/ask.test.ts` (`vault_list` and `vault_ask` over HTTP, with a real supervisor and the fake CLI), `services/vault/waiting.test.ts` (no answer in time, late answers, unlock, restart, Max running, with a fake clock), `services/vault/push.test.ts` (the alerts on a phone, through the real sender), `services/vault/fetch.test.ts` (against servers on this computer that echo the credential), `services/vault/run.test.ts` (real processes) and `services/vault/redact.test.ts`, `services/vault/ssh/*.test.ts` (real `git`, `ssh` and `sshd`), `services/vault/person.test.ts`, `server/http.test.ts`, `handlers/vault.test.ts` (which searches the
 answers, events, logs and errors for passphrases, codes and values) and `test/integration/vault.test.ts`.

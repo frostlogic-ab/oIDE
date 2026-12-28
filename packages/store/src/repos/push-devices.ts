@@ -13,6 +13,7 @@ function toRecord(r: Row): PushDeviceRecord {
     endpoint: String(r.endpoint),
     keys: { p256dh: String(r.p256dh), auth: String(r.auth) },
     createdAt: num(r.created_at) ?? 0,
+    vaultAlerts: num(r.vault_alerts) !== 0,
     ...(last !== undefined ? { lastSuccessAt: last } : {}),
   };
 }
@@ -48,6 +49,10 @@ export class PushDevicesRepo {
 
   succeeded(id: string, at: number): void {
     this.d.db.prepare('UPDATE push_devices SET last_success_at = ? WHERE id = ?').run(at, id);
+  }
+
+  setVaultAlerts(id: string, on: boolean): boolean {
+    return this.d.db.prepare('UPDATE push_devices SET vault_alerts = ? WHERE id = ?').run(on ? 1 : 0, id).changes > 0;
   }
 
   remove(id: string): boolean {

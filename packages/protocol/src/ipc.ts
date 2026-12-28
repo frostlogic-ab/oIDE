@@ -1774,6 +1774,8 @@ export const Commands = {
   'push.subscribe': cmd(z.object({ name: z.string().trim().min(1).max(PUSH_NAME_MAX), subscription: PushSubscriptionInput }), PushDevice),
   /** Web mode only: stop notifications to a device and remove it from the list. */
   'push.remove': cmd(z.object({ id: z.string().min(1).max(64) }), Ok),
+  /** Web mode only: whether a device is told that the Vault is locked and that an agent asks for access. */
+  'push.setVaultAlerts': cmd(z.object({ id: z.string().min(1).max(64), on: z.boolean() }), Ok),
   /** Web mode only: send a test notification to one device. Not sent while notifications are paused, and only a few an hour. */
   'push.test': cmd(z.object({ id: z.string().min(1).max(64) }), PushTestResult),
 

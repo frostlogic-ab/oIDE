@@ -4,7 +4,7 @@ import { request } from 'node:https';
 import { isIP } from 'node:net';
 import type { Duplex } from 'node:stream';
 import { connect as tlsConnect } from 'node:tls';
-import { notificationsPausedUntil, PUSH_DEVICES_MAX, PUSH_MESSAGES, type PushDevice, type PushKind, type PushOutcome, type PushStatus, type PushSubscriptionInput, type PushTestResult } from '@oide/protocol';
+import { notificationsPausedUntil, PUSH_DEVICES_MAX, pushMessage, type PushDevice, type PushKind, type PushMessage, type PushOutcome, type PushStatus, type PushSubscriptionInput, type PushTag, type PushTestResult } from '@oide/protocol';
 import { secretKeys, type KvRepo, type PushDeviceRecord, type PushDevicesRepo, type SecretStore } from '@oide/store';
 import { z } from 'zod';
 import { IpcError, type Logger } from '../main/ipc/router.js';
@@ -109,7 +109,13 @@ function tlsTo(host: string, addresses: ResolvedAddress[]): Duplex {
   });
 }
 
-const forList = ({ id, name, createdAt, lastSuccessAt }: PushDeviceRecord): PushDevice => ({ id, name, createdAt, ...(lastSuccessAt !== undefined ? { lastSuccessAt } : {}) });
+/** Safari on every Apple device: it ends the subscription of a site whose messages show nothing, so none may only take an alert away. */
+const showsEveryMessage = (d: PushDeviceRecord): boolean => pushAddress(d.endpoint)?.hostname.endsWith('.push.apple.com') ?? false;
+
+/** Every kind but the test is about the Vault, which each device can turn off. */
+const wants = (d: PushDeviceRecord, kind: PushKind): boolean => kind === 'test' || d.vaultAlerts;
+
+const forList = ({ id, name, createdAt, vaultAlerts, lastSuccessAt }: PushDeviceRecord): PushDevice => ({ id, name, createdAt, vaultAlerts, ...(lastSuccessAt !== undefined ? { lastSuccessAt } : {}) });
 
 export class PushService {
   constructor(private readonly o: PushServiceOptions) {}
@@ -144,21 +150,40 @@ export class PushService {
     this.o.devices.remove(id);
   }
 
+  setVaultAlerts(id: string, on: boolean): void {
+    if (!this.o.devices.setVaultAlerts(id, on)) throw new IpcError('That device is not in the list any more.', 'not_found');
+  }
+
   /** The test of Settings › Notifications, to one device. */
   async test(id: string): Promise<PushTestResult> {
     const device = this.o.devices.get(id);
     if (!device) throw new IpcError('That device is not in the list any more.', 'not_found');
     const held = this.hold('test');
-    return held ?? { outcome: await this.deliver(device, 'test') };
+    return held ?? { outcome: await this.deliver(device, 'test', pushMessage('test')) };
   }
 
-  /** One message to every device. `held`: not sent, because of Do not disturb or the hourly limit; it is not sent later either. */
-  async send(kind: PushKind): Promise<{ held?: 'paused' | 'limited'; outcomes: PushOutcome[] }> {
-    const devices = this.o.devices.list();
+  /**
+   * One message to every device that wants its kind. `agents`: how many it is about, the only thing a caller can fill in.
+   * `held`: not sent, because of Do not disturb or the hourly limit; it is not sent later either.
+   */
+  async send(kind: PushKind, agents?: number): Promise<{ held?: 'paused' | 'limited'; outcomes: PushOutcome[] }> {
+    const devices = this.o.devices.list().filter((d) => wants(d, kind));
     if (!devices.length) return { outcomes: [] };
     const held = this.hold(kind);
     if (held) return { held: held.outcome, outcomes: [] };
-    return { outcomes: await Promise.all(devices.map((d) => this.deliver(d, kind))) };
+    const message = pushMessage(kind, agents);
+    return { outcomes: await Promise.all(devices.map((d) => this.deliver(d, message.tag, message))) };
+  }
+
+  /**
+   * Takes the notification with this tag off the devices, and out of the push service when it is still there. Not on Apple's
+   * (`showsEveryMessage`), and not during Do not disturb, as another browser may show something for it. Call it once for an
+   * alert that was sent: it is not counted.
+   */
+  async clear(tag: PushTag): Promise<void> {
+    if (notificationsPausedUntil(this.o.notifications(), this.now()) !== undefined) return;
+    const devices = this.o.devices.list().filter((d) => d.vaultAlerts && !showsEveryMessage(d));
+    await Promise.all(devices.map((d) => this.deliver(d, tag, { clear: tag })));
   }
 
   /** Why a message of this kind must not go out now; else it is counted. */
@@ -174,10 +199,10 @@ export class PushService {
     return undefined;
   }
 
-  private async deliver(device: PushDeviceRecord, kind: PushKind): Promise<PushOutcome> {
+  private async deliver(device: PushDeviceRecord, tag: PushTag, message: PushMessage | { clear: PushTag }): Promise<PushOutcome> {
     let status: number | 'refused';
     try {
-      status = await this.post(device, kind);
+      status = await this.post(device, tag, message);
     } catch (err) {
       // Only the kind of error: its text can name the address, which is private to the device.
       this.o.log.warn('[push] the push service could not be reached', { device: device.id, code: (err as NodeJS.ErrnoException).code ?? (err as Error).name });
@@ -200,14 +225,13 @@ export class PushService {
     return 'sent';
   }
 
-  private async post(device: PushDeviceRecord, kind: PushKind): Promise<number | 'refused'> {
+  private async post(device: PushDeviceRecord, tag: PushTag, message: PushMessage | { clear: PushTag }): Promise<number | 'refused'> {
     const url = pushAddress(device.endpoint);
     if (!url) return 'refused';
     const addresses = await this.resolve(url.hostname);
     if (!addresses.length) throw new Error('No address');
     if (!addresses.every((a) => isPublicAddress(a.address))) return 'refused';
-    const { title, body: text, open } = PUSH_MESSAGES[kind];
-    const body = encryptPush(Buffer.from(JSON.stringify({ kind, title, body: text, open })), device.keys);
+    const body = encryptPush(Buffer.from(JSON.stringify(message)), device.keys);
     const headers = {
       authorization: vapidHeader(this.key(), url.origin, this.now()),
       'content-encoding': 'aes128gcm',
@@ -215,8 +239,8 @@ export class PushService {
       'content-length': body.length,
       ttl: TTL_SECONDS,
       urgency: 'high',
-      // A device that was off gets only the newest message of a kind.
-      topic: kind,
+      // A device that was off gets only the newest message with a tag.
+      topic: tag,
     };
     return new Promise((resolve, reject) => {
       // `defaultPort`: with a connection of our own Node would write `:80` into the Host header.
