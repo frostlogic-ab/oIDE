@@ -109,6 +109,18 @@ export type VaultReplaceValueInput = z.infer<typeof VaultReplaceValueInput>;
 export const VaultRevealInput = z.object({ id: Id, how: z.enum(['show', 'copy']), passphrase: VaultPassphrase });
 export type VaultRevealInput = z.infer<typeof VaultRevealInput>;
 
+/** The tokens of a Claude sign-in (access, refresh, web session). An API key has `api` or `admin` in that place. */
+const CLAUDE_TOKEN = /sk-ant-(?:oat|ort|sid)\d/i;
+/** The sign-in as JSON, by its fields, also when its tokens look different one day: a token, and what only Claude's has. */
+const TOKEN_FIELD = /\b(?:access|refresh)Token\\?["']?:/;
+const CLAUDE_FIELD = /\buser:inference\b|\b(?:subscriptionType|rateLimitTier)\\?["']?:/;
+
+/** Whether a text holds a Claude sign-in, also when a paste broke its lines. Main refuses one; a form finds with it which field held it. */
+export function holdsClaudeSignIn(text: string): boolean {
+  const bare = text.replace(/[\s\p{Cf}]/gu, '');
+  return CLAUDE_TOKEN.test(bare) || (TOKEN_FIELD.test(bare) && CLAUDE_FIELD.test(bare));
+}
+
 /** An entry without its value; an SSH key's public half is not secret. */
 export const VaultEntrySummary = z.strictObject({
   id: Id,
@@ -336,5 +348,8 @@ export const VaultRevokeAccessInput = z.strictObject({ id: Id });
 /** `closed`: how many uses under way were ended. */
 export const VaultAccessRevoked = z.strictObject({ closed: z.number().int().nonnegative() });
 export type VaultAccessRevoked = z.infer<typeof VaultAccessRevoked>;
-/** A request for this entry was opened or closed, or access to it given or ended: read both lists again. */
+/** The last use of an entry. `exists`: the agent is on the Wall or in the archive, so it can be opened. */
+export const VaultLastUse = z.strictObject({ entry: Id, at: z.number().int(), agent: Named.extend({ exists: z.boolean() }).optional() });
+export type VaultLastUse = z.infer<typeof VaultLastUse>;
+/** A request for this entry was opened or closed, access to it given or ended, or it was used: read the lists again. */
 export const VaultAccessChanged = z.strictObject({ entry: Id });

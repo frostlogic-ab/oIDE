@@ -39,4 +39,5 @@ export function registerVaultHandlers(router: IpcRouter, { vault, vaultPerson: p
   router.register('vault.listAccess', secure((_input, meta) => access.list(meta)));
   router.register('vault.giveAccess', secure((input, meta) => access.give(input, meta)));
   router.register('vault.revokeAccess', secure(({ id }, meta) => access.revoke(id, meta)));
+  router.register('vault.listUses', secure((_input, meta) => access.lastUses(meta)));
 }

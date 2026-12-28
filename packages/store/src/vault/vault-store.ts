@@ -99,6 +99,7 @@ export class VaultStore {
     this.key?.fill(0);
     this.key = undefined;
     this.openedWith = undefined;
+    this.log.forget();
   }
 
   /** A new passphrase after opening with the recovery code; the old one stops working, the code stays. */

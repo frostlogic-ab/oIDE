@@ -10,6 +10,7 @@ import {
   type VaultAnswerRequestInput,
   type VaultEntrySummary,
   type VaultGiveAccessInput,
+  type VaultLastUse,
   type VaultLogEntryRef,
   type VaultLogEvent,
   type VaultLogResult,
@@ -117,7 +118,7 @@ export class VaultAccess {
       if (access.how === 'once') this.inMemory.delete(access.id);
       if (same) this.close(same, access.how);
       if (same || access.how === 'once') this.o.changed(entry.id);
-      return { state: 'allowed', access, done: (result) => this.tryLog(entry.id, { ...facts, result }) };
+      return { state: 'allowed', access, done: (result) => this.used(entry.id, { ...facts, result }) };
     }
 
     if (same) return { state: 'waiting', request: same.id };
@@ -195,6 +196,15 @@ export class VaultAccess {
     this.requireLook(meta);
     const { access, damaged } = this.lasting();
     return { access: [...this.inMemory.values(), ...access].map((a) => this.named(a)).sort((a, b) => a.at - b.at), damaged };
+  }
+
+  /** With the agent's name of now, like the list of access. */
+  lastUses(meta: InvokeMeta): VaultLastUse[] {
+    this.requireLook(meta);
+    return [...this.o.store.log.lastUses()].map(([entry, { at, agent }]) => {
+      const known = agent && this.o.agent(agent.id);
+      return { entry, at, ...(agent ? { agent: { id: agent.id, name: known?.title || agent.name, exists: known !== undefined } } : {}) };
+    });
   }
 
   async give(input: VaultGiveAccessInput, meta: InvokeMeta): Promise<VaultAccessInfo> {
@@ -484,6 +494,12 @@ export class VaultAccess {
   }
 
   /** For what has happened already, or must happen all the same. */
+  /** A use is over: the windows show when the entry was last used. */
+  private used(entry: string, row: AccessRow): void {
+    this.tryLog(entry, row);
+    this.o.changed(entry);
+  }
+
   private tryLog(entry: string, row: AccessRow): void {
     try {
       this.log(entry, row);

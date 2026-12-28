@@ -91,6 +91,7 @@ export const ORCHESTRATOR_LEFT_OUT: Readonly<Record<string, string>> = {
   'vault.listAccess': VAULT_REASON,
   'vault.giveAccess': VAULT_REASON,
   'vault.revokeAccess': VAULT_REASON,
+  'vault.listUses': VAULT_REASON,
 };
 
 /**
