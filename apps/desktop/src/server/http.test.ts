@@ -498,13 +498,12 @@ describe('web server: the Vault', () => {
     const clock = { now: 1_800_000_000_000 };
     const now = () => clock.now;
     const store = new VaultStore(d, { scryptCost: { N: 2 ** 10, r: 8, p: 1 }, now });
-    const vault = new VaultService({ store, enabled: true, changed: () => {}, log: silent, now });
+    const vault = new VaultService({ store, changed: () => {}, log: silent, now });
     const person = new VaultPerson({ vault, web: true, now });
     const router = makeRouter();
-    const entries = new VaultEntries({ store, vault, person, changed: () => {} });
+    const entries = new VaultEntries({ store, person, changed: () => {} });
     const access = new VaultAccess({
       store,
-      vault,
       person,
       agent: () => ({ title: 'Agent', live: true, spec: { projectId: 'p1' } }),
       projectName: () => 'Project',

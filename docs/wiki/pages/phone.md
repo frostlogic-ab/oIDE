@@ -22,7 +22,7 @@ On a phone `AppFrame` has no rail and no status bar. From top to bottom: the top
 (`renderer/src/components/frame/PhoneNav.tsx`).
 
 - **The bottom bar**: Agents, Artifacts (with its count of waiting artifact agents), Source control, Autopilot and **More**, 56px high.
-  More opens a sheet with the [Vault](screen-vault.md#on-a-phone) (unless it is off), Files, Marketplace, Settings and every full-screen extension panel by name, then Status. The current
+  More opens a sheet with the [Vault](screen-vault.md#on-a-phone), Files, Marketplace, Settings and every full-screen extension panel by name, then Status. The current
   screen has `aria-current="page"`, on the bar or in More; More itself then has `aria-current="true"`. A new item of the rail
   (`RAIL_TOP`, `RAIL_BOTTOM` in `screens/registry.tsx`) is on the bar unless `IN_MORE` (`PhoneNav.tsx`) lists it, in the order it has in More: there is no room for a sixth.
 - **Status** (`StatusSheet.tsx`) is the status bar: the same parts from the same hooks (`useStatusData`, `useCliEntries`,
@@ -299,7 +299,6 @@ of the orchestrator are below the window, and Merge in Review is cut off. This i
 | Files (`files`) | `files`, `files-editor`, `files-markdown`, `files-menu`, `files-row-menu`, `files-tab-menu`, `files-new-file`, `files-delete`, `files-unsaved`, `files-activity`, `files-search`, `files-terminal`, `files-editor/image`, `files-editor/diff` | Works | Project names are cut to a few letters; search leaves no room for results with the keyboard open (c_vlc0twcpus) | medium |
 | Artifacts (`artifacts`), the grid | `artifacts`, `-new`, `-import`, `-research`, `-select`, `-details`, `-item-menu`, `-folder-menu`, `-new-folder`, `-move-folder`, `-move-repository`, `-delete` | Works | Six rows of controls before the first artifact (c_2w4hx57q4v) | low |
 | Artifacts, a doc, design or whiteboard | `doc`, `doc-outline`, `doc-more`, `doc-comment`, `doc-code`, `doc-history`, `doc-compare`, `doc-agent`, `design`, `design-files`, `design-commenting`, `design-canvas`, `design-more`, `design-frame-menu`, `design-variants`, `whiteboard` | Works | Four rows of controls above it (c_2w4hx57q4v) | low |
-| | | | The source editor has 12.5px text, so an iPhone zooms (c_oe08yl48o6) | medium |
 | Artifacts, a board | `board`, `board-search`, `board-card`, `board-card-edit`, `board-card-menu`, `board-card-delete`, `board-column-menu`, `board-more`, `board-plan`, `board-settings`, `board-settings-columns`, `board-sources`, `board-readiness` | Good | Nothing | |
 | Marketplace (`marketplace`) | `marketplace`, `-details`, `-consent`, `-custom-*`, `marketplace/05-details-installed`, `marketplace/07-consent-update` | Good | Nothing | |
 | Settings (`settings`) | `settings`, one `settings-<section>` for each of the 17 sections, `settings/schedule-edit`, `settings/leftover-delete`, `settings/recorder`, `settings/section-models-add-a-model`, an open project `settings-project` to `-p6` | Works | Checkbox labels in Agents may be too small for a finger (c_vvbujs1hni) | low |

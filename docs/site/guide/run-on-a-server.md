@@ -161,9 +161,13 @@ What to know:
 
 ## Open the Vault over HTTPS
 
-The Vault, oIDE's encrypted place for credentials, is not finished and is off in a normal oIDE. On a server it will open only over
-HTTPS or on localhost, because your passphrase travels from your browser. On plain HTTP it refuses everything and says why. An SSH
-tunnel to `http://localhost:8080`, as above, works as it is.
+[The Vault](/guide/screens/vault) is oIDE's encrypted place for credentials. On a server it opens only over HTTPS or on localhost, because
+your passphrase travels from your browser. On plain HTTP it refuses everything and says why. An SSH tunnel to
+`http://localhost:8080`, as above, works as it is.
+
+**It stays locked after each update, restart or reboot** until someone enters the passphrase. No setting unlocks it by itself, since what the server
+can read, its agents can read. So unlock it right after an update: until then agents that need it wait, those of Autopilot
+and schedules included.
 
 **If another proxy ends HTTPS in front of the `web` service, pass the protocol on.** The nginx in `web` is then reached over plain
 HTTP, and that is what it tells oIDE. In `docker/nginx/default.conf.template`, change
@@ -185,8 +189,8 @@ and run `docker compose up -d --build`. Then:
 - **Keep `OIDE_WEB_BIND=127.0.0.1`**, so that nobody gets past that proxy to the plain HTTP port.
 - **Without Docker**, your proxy sends the header straight to oIDE. Without the header, oIDE takes the page for plain HTTP.
 
-On a server you will also enter the passphrase once in each browser tab before you can approve there. It counts for 12 hours,
-until you close or reload the tab, or until the Vault is locked.
+On a server you also enter the passphrase once in each browser tab before you can allow a request or change an entry there. It counts for
+12 hours, until you close or reload the tab, or until the Vault is locked. Everyone who uses this oIDE shares the one Vault.
 
 ## Get notifications on your phone
 

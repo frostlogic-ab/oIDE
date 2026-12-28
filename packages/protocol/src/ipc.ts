@@ -1868,7 +1868,7 @@ export const Commands = {
    */
   'orchestrator.drive': cmd(OrchestratorDriveInput, Ok),
   // The Vault (ADR 0068, wiki vault.md): the person's alone. Every `vault.*` command is in `ORCHESTRATOR_LEFT_OUT`.
-  /** Whether there is a Vault, whether it is unlocked and since when, and since when oIDE runs. `off`: not available here. */
+  /** Whether there is a Vault, whether it is unlocked and since when, and since when oIDE runs. */
   'vault.status': cmd(Void, VaultStatus),
   /** Make the Vault with a passphrase and leave it unlocked. The answer holds the recovery code, this one time. */
   'vault.create': cmd(VaultCreateInput, VaultCreated),

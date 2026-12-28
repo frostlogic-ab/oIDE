@@ -2,8 +2,8 @@
 
 The rail's key, directly under Source control (on a phone: the first row in More). Here the person makes the [Vault](vault.md), unlocks
 and locks it, replaces its recovery code, and sees, adds, edits, replaces, shows, copies and removes its entries. On an entry they see who
-has [access](#access), give it in advance and revoke it, and they read [the log](#the-log). While the status is `off` (without
-`OIDE_VAULT_PREVIEW=1`) the rail, More and the command bar do not offer it.
+has [access](#access), give it in advance and revoke it, and they read [the log](#the-log). The rail, More and the command bar
+always offer it, also before there is a vault. For the person: [the guide](../../site/guide/screens/vault.md).
 
 Design: the oIDE design "Vault", `index.html`, `access.html` and `log.html`. Code: `apps/desktop/src/renderer/src/screens/Vault/`, `stores/vault.ts`. What the
 commands do, the wait after wrong tries and the errors: [vault](vault.md#commands).
@@ -16,7 +16,6 @@ commands do, the wait after wrong tries and the errors: [vault](vault.md#command
 | `locked` | since when oIDE runs, the passphrase with Unlock, and "Forgot it? Use the recovery code"; below it [who waits](#who-waits) |
 | `unlocked` | the tab Entries: since when, Lock now, [the open requests](#who-waits), [the entries](#the-entries), and Recovery › Replace code…; the tab Log: [every row](#the-log) |
 | `refused: 'insecure'` | only "The vault needs HTTPS", whatever the state ([web mode](web-mode.md#https-or-localhost-for-the-vault)) |
-| `off` | that it is not available: only a link from elsewhere (`ui_open`) leads here then |
 
 "oIDE restarted at …" is left out when this window saw the Vault being locked: then a restart is not the reason.
 
@@ -189,7 +188,7 @@ event does not replace it. `refused` comes only from this page's own `vault.stat
   focus goes back to the entry's row or to Add entry. Edit starts at Name (on a phone at the form, so no keyboard opens), and Cancel goes
   back to Edit.
 - After giving or revoking access the words that say who has it now get the focus. Give access opens at the chosen one of its two cards.
-- The dialogs' fields have no `autoFocus`: `Dialog` focuses the first one, and can then give the focus back when it closes.
+- The dialogs' fields need no `autoFocus`: `Dialog` focuses the first one, and gives the focus back when it closes.
 
 ## On a phone
 

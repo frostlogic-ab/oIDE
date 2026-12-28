@@ -19,6 +19,7 @@ pause Autopilot, landing and notifications. A dot on More says that something th
 | [Focus](/guide/screens/focus) | One agent in depth: transcript, subagents, composer, inspector |
 | [Spawn](/guide/screens/spawn) | Start agents: goal, context, project, worktree, mode, models, techniques, tools |
 | [Source control](/guide/screens/source-control) | Projects, agent worktrees, overlaps, sync, commits |
+| [Vault](/guide/screens/vault) | Tokens, logins and SSH keys that agents can use, but only when you allow it |
 | [Review](/guide/screens/review) | An agent's diff with inline comments, PR and local merge |
 | [Files](/guide/screens/files) | Browse main or any agent's worktree, edit with Monaco, see who is changing what |
 | [Artifacts](/guide/screens/artifacts) | Local designs, docs and whiteboards that you and agents read and write |
