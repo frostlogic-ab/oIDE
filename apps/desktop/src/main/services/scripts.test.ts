@@ -30,6 +30,13 @@ describe('detectScripts', () => {
     expect(list[0]).toMatchObject({ id: 'pnpm:package.json:build', runner: 'pnpm', file: 'package.json' });
   });
 
+  it('skips the placeholder "test" script npm init writes, not a real one', async () => {
+    const found = async (test: string) =>
+      (await detectScripts(repo({ 'package.json': JSON.stringify({ scripts: { test, build: 'tsc' } }) }), { platform: 'linux' })).map((s) => s.name);
+    expect(await found('echo "Error: no test specified" && exit 1')).toEqual(['build']);
+    expect(await found('vitest run')).toEqual(['test', 'build']);
+  });
+
   it('uses the .cmd shim on Windows when it is on PATH', async () => {
     const root = repo({ 'package.json': JSON.stringify({ scripts: { test: 'vitest' } }) });
     expect((await detectScripts(root, { platform: 'win32', hasCmdShim: () => true }))[0]!.command).toBe('npm.cmd run test');

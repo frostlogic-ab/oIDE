@@ -1018,7 +1018,7 @@ longer matched the one accepted on this machine, and the oIDE build running then
   project's checks list changed…", `GateEnd.held.raised`); the others raise none. Under Needs you the
   held agents of a project count once (`heldForChecksList`, `firstOfLine` in `stores/agents.ts`), and the
   Wall shows one banner per project above the tiles (`ChecksListHeldBanners`) naming the held agents with
-  the list and its **Accept** button.
+  the list and its **Accept** button; [on a phone](screen-wall.md#on-a-phone) two lines and that button.
 - **Accepting re-runs every held gate** (`checksAccepted`: `not-accepted` and `unreadable`, plus
   `recheckUnchecked`), on the same worktree, with no new submit. The next change raises its notice again.
 - **Runs again on its own.** Like Verified work ([below](#re-verify-on-its-own-when-verified-work-changes)):
@@ -1043,6 +1043,7 @@ Accepting is the same for both: `checks.accept` and its native confirmation with
 | Gate's reason and notice | This project has checks that nobody accepted on this computer yet: accept them… | The checks list changed: accept it… |
 | Desktop notification | Checks to accept | The checks list changed |
 | Wall's banner for held agents | &lt;project&gt; has checks nobody accepted yet. | The checks list of &lt;project&gt; changed. |
+| The same on a phone, under the project's name | 2 agents held: accept checks | 2 agents held: checks changed |
 | Waiting run: tile line | Checks not accepted yet: accept them | Checks changed: accept them |
 | Waiting run: the gate's step | Not accepted yet, accept them | Changed, accept them |
 

@@ -778,6 +778,8 @@ export type ProjectExtensions = z.infer<typeof ProjectExtensions>;
 export const PROJECT_CHECK_LIMITS = {
   maxChecks: 20,
   maxCommand: 2000,
+  /** The question before an accept cuts a longer command in its middle: show it in full before that. */
+  maxCommandAsked: 300,
   maxName: 100,
   defaultTimeoutSec: 900,
   maxTimeoutSec: 3600,
