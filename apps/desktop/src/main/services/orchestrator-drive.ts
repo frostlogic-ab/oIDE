@@ -57,6 +57,13 @@ export const PICKER_WINDOW_TAKEN_REFUSAL = {
     'It did not run: it opens a file or folder dialog, and the person is using the window. Do the rest of their request, then say what they need to choose. It can open once they press Show me again or make a new request.',
 } as const;
 
+/** What an export that asks where to save (`exportOpensDialog`) is told in background mode. */
+export const EXPORT_BACKGROUND_REFUSAL = {
+  code: 'forbidden',
+  message:
+    'It did not run: it opens a file or folder dialog, and you work in the background for this request. Ask the person to export it from the artifact in the window (Export), or say what they need to choose and run it again with mode "drive".',
+} as const;
+
 /** What `ui_open` answers while the person has the window. */
 export const WINDOW_TAKEN_UI_OPEN_REASON =
   'The person is using the window, so it stays where they are until they press Show me again or make a new request. Finish their request in the background, without showing anything.';

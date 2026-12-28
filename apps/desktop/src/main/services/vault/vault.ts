@@ -125,7 +125,7 @@ export class VaultService {
     this.close();
   }
 
-  private requireOn(): void {
+  requireOn(): void {
     if (!this.o.enabled) throw new IpcError('The Vault is not available in this version of oIDE yet.', 'unavailable');
   }
 

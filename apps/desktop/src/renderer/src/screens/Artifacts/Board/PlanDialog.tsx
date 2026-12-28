@@ -42,6 +42,8 @@ import { Button, Dialog, TextArea } from '@oide/ui';
 import { AttachFileButton, AttachmentTray, SketchButton, useAttachments } from '../../../components/Attachments';
 import { ModelPickers } from '../../../components/ModelPickers';
 import { invokeOr, ipcErrorMessage, modEnterLabel, oide } from '../../../lib/bridge';
+import { useTouch } from '../../../lib/phone';
+import { useKeyboardOpen } from '../../../lib/viewport';
 import { useSettings } from '../../../stores/settings';
 import { defaultLeadSlot, useArtifactAgent } from '../AgentPanel';
 import { conversationTabs, conversationToEnd } from '../model';
@@ -105,6 +107,8 @@ function useProjectPresetId(projectId: string | undefined): string | undefined {
 }
 
 export function PlanDialog({ meta, board, source = 'header', initialGoal = '', initialContext = [], boardField, boardLoading = false, designGoal, notice, covered, onClose, onStarted }: PlanDialogProps) {
+  const touch = useTouch();
+  const keyboard = useKeyboardOpen();
   const [typed, setTyped] = useState<string | null>(null);
   const [context, setContext] = useState<ContextChip[]>(() => [...initialContext]);
   // Changes since: the person's pick per design (missing: the default, which follows the board).
@@ -174,12 +178,16 @@ export function PlanDialog({ meta, board, source = 'header', initialGoal = '', i
       title="Plan with an agent"
       width={560}
       position="top"
-      initialFocus={goalRef}
+      // By touch the focus would open the keyboard over the rest of the form.
+      initialFocus={touch ? undefined : goalRef}
+      // With the keyboard open the goal needs its room.
       description={
+        keyboard ? undefined : (
         <>
           An agent reads the project and this board, then adds cards to {where}: why, what to build, acceptance criteria, priority, effort and what
           each one waits for. {queue ? <>Nothing reaches {queue.name} or starts until you move it there.</> : 'It never moves cards or starts agents.'}
         </>
+        )
       }
       footer={
         <>
@@ -209,7 +217,7 @@ export function PlanDialog({ meta, board, source = 'header', initialGoal = '', i
             value={goal}
             maxLength={BOARD_PLAN_LIMITS.goal}
             placeholder={atts.dragging ? 'Drop to attach' : "Add single sign-on with the company's identity provider"}
-            hint={`What you want, in a few sentences. Paste a screenshot to show it. ${modEnterLabel()} starts.`}
+            hint={touch ? 'What you want, in a few sentences.' : `What you want, in a few sentences. Paste a screenshot to show it. ${modEnterLabel()} starts.`}
             onChange={(e) => setTyped(e.target.value)}
             onPaste={atts.onPaste}
             onKeyDown={(e) => {

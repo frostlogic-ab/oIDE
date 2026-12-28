@@ -344,6 +344,8 @@ bottom bar, in one column with the connection banner and the voice lines ([phone
 `AppFrame` = 44px `Header`, 56px `Rail`, the screen, 26px `StatusBar`, plus `CommandBar`; `App` adds `Toasts` with the other
 lines at the bottom (`BottomLines`). In a window under 700 px a bar at the bottom takes the place of the rail and the status bar, whose parts are in
 More › Status ([phone](phone.md#the-frame)).
+The rail's top group is `RAIL_TOP` in `screens/registry.tsx`: Agents, Artifacts, Files, Source control, [Vault](screen-vault.md), Autopilot. `useRailTop()`
+(`Rail.tsx`) leaves the Vault out while its status is `off`, for the rail and for More on a phone.
 On first launch (and only then) the rail's Settings button gets a one-time teaching tip, `OnceTip`
 `settings.intro` ("Make oIDE yours": go to Settings to configure your coding CLI and customize oIDE),
 1.5 s after the window settles, after any first-run dialog, never while Settings is open (on a phone it points at More); see

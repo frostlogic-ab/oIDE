@@ -23,6 +23,7 @@
  * - the design Preview's Select tool: select, measure, Copy CSS, Copy as Tailwind (which only);
  * - a board column collapsed to a strip (its role and a card count bucket);
  * - a past run opened on the Autopilot screen (how it ended, its send-backs as a bucket);
+ * - the terminal key bar on touch: which button (each once per window), and whether copy and paste had direct clipboard access;
  * - a sketch attached or discarded (where, an element count bucket, whether it was edited again);
  * - the Auto-mode block banner answered (Retry and ask me or Dismiss, in Focus or an artifact's Agent panel);
  * - the install help of a missing agent CLI used in Settings (which CLI, command copied or page opened);
@@ -30,6 +31,7 @@
  * - uncaught errors and unhandled rejections (main scrubs them before anything leaves).
  *   Screen error boundaries already report through `app.reportError`.
  */
+import type { BarKey } from '../components/terminal/touchKeys';
 import {
   BUILTIN_COMMAND_IDS,
   countBucket,
@@ -37,6 +39,8 @@ import {
   TELEMETRY_SCREENS,
   type AgentProvider,
   type ArtifactKind,
+  type AutopilotHoldReason,
+  type AutopilotPersonWait,
   type ContextMenuSurface,
   type DesignCheckRule,
   type LineNode,
@@ -373,6 +377,18 @@ export function trackReadinessAction(station: 'project' | 'board' | 'cards' | 'c
   send({ type: 'event', name: 'autopilot_readiness_action', props: { station } });
 }
 
+/** The action beside a board's Autopilot line was used: which hold it answers only. */
+export function trackHoldAction(reason: AutopilotHoldReason): void {
+  if (!usageOn()) return;
+  send({ type: 'event', name: 'autopilot_hold_action', props: { reason } });
+}
+
+/** The list behind the review limit's "Show them": opened, or an agent opened from it and what that one waits for. Never which agent. */
+export function trackWaitingList(props: { action: 'opened' } | { action: 'open_agent'; wait: AutopilotPersonWait }): void {
+  if (!usageOn()) return;
+  send({ type: 'event', name: 'autopilot_waiting_list', props });
+}
+
 /** A setting changed from the Autopilot screen's inspector: the part and the setting's name, never its value. */
 export function trackLineSetting(node: LineSettingPart, setting: LineSettingKey): void {
   if (!usageOn()) return;
@@ -559,6 +575,17 @@ export function trackShortcutsOverlay(via: 'key' | 'command'): void {
 export function trackContextMenuOpened(surface: ContextMenuSurface, via: 'pointer' | 'touch' | 'key'): void {
   if (!usageOn()) return;
   send({ type: 'event', name: 'context_menu_opened', props: { surface, via } });
+}
+
+type TerminalBarAction = BarKey | 'ctrl' | 'copy' | 'paste' | 'copy_link' | 'open_link';
+const terminalBarSent = new Set<string>();
+
+/** The terminal's key bar on touch: each button once per window, never what was typed, copied or pasted. `direct`: copy and paste without the box. */
+export function trackTerminalBar(action: TerminalBarAction, direct?: boolean): void {
+  const key = `${action} ${direct}`;
+  if (!usageOn() || terminalBarSent.has(key)) return;
+  terminalBarSent.add(key);
+  send({ type: 'event', name: 'terminal_bar_used', props: { action, ...(direct === undefined ? {} : { direct }) } });
 }
 
 /** Spawn › Minimize, and the status bar dock tab: restore or discard. Never the goal. */

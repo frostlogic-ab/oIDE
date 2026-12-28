@@ -1,6 +1,6 @@
 # ADR 0068: The Vault
 
-- Status: accepted (the storage, the log and the commands to open and lock it are built; entries, screens, grants and use by agents follow)
+- Status: accepted (the storage, the log and the commands to open and lock it and for its entries are built; screens, grants and use by agents follow)
 - Date: 2026-12-27
 - Departs from: the build brief, which keeps secrets only in the OS keychain through `safeStorage`
 
@@ -51,6 +51,11 @@ The web server has no login of its own, so a program on it, an agent included, c
 - **Once and This session** need a random proof, given to one browser tab for the passphrase. It ends after 12 hours, when the
   tab is gone or when the Vault locks. The tab id is no proof: the page chooses it.
 - **Always** needs the passphrase each time, also on the desktop, where the other two are one click.
+
+### Access apart from the permission prompts
+The orchestrator, "Allow all" and Bypass can answer permission prompts, and a rule for them is in a project file. So requests for
+an entry are their own (`VaultAccess`), with their own commands, which the orchestrator is refused. What lasts is encrypted in
+`vault_grants`; once and This session are only in memory.
 
 ## Consequences
 - A stolen disk or a copied database gives away that a Vault exists, how many rows it has and about how long each is.

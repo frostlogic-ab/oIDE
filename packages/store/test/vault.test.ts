@@ -289,6 +289,36 @@ describe('entries', () => {
   });
 });
 
+describe('grants', () => {
+  const agent = { kind: 'agent', id: 'agt-1', name: 'MARKED agent', projectId: 'p1' } as const;
+  const project = { kind: 'project', id: 'p1', name: 'MARKED project', unattended: true } as const;
+
+  it('are kept over a restart, encrypted, until they are removed', async () => {
+    const { d, vault } = await made();
+    const { id: entry } = vault.addEntry(token());
+    const [one, two] = [agent, project].map((holder) => vault.addGrant({ entry, holder }));
+    const again = vaultOn(d);
+    expect(errorOf(() => again.listGrants()).code).toBe('locked');
+    await again.unlock(PASS);
+    expect(again.listGrants()).toEqual({ grants: [one, two], damaged: [] });
+    for (const r of d.db.prepare('SELECT data FROM vault_grants').all()) {
+      for (const text of ['MARKED', 'agt-1', entry]) expect(Buffer.from(r.data as Uint8Array).includes(text)).toBe(false);
+    }
+    expect([again.removeGrant(one!.id), again.removeGrant(one!.id)]).toEqual([true, false]);
+    expect(again.listGrants().grants).toEqual([two]);
+  });
+
+  it('go with their entry, and one that was changed or moved is only listed as damaged', async () => {
+    const { d, vault } = await made();
+    const [first, second] = [vault.addEntry(token()).id, vault.addEntry(token()).id];
+    const [a, b] = [first, second].map((entry) => vault.addGrant({ entry, holder: agent }));
+    vault.removeEntry(first);
+    expect(vault.listGrants().grants).toEqual([b]);
+    d.db.prepare('INSERT INTO vault_grants (id, data) SELECT ?, data FROM vault_grants').run(a!.id);
+    expect(vault.listGrants()).toEqual({ grants: [b], damaged: [a!.id] });
+  });
+});
+
 describe('what is on disk', () => {
   const MARK = { name: 'MARKNAMEq7', note: 'MARKNOTEq7', host: 'markhostq7.example', command: 'markcommandq7 run', value: 'MARKVALUEq7' };
   const marked = token({ name: MARK.name, note: MARK.note, hosts: [MARK.host], commands: [MARK.command], secret: { value: MARK.value } });
@@ -326,6 +356,47 @@ describe('what is on disk', () => {
         expect(bytes.includes(Buffer.from(s, 'utf16le')), `${s} (UTF-16) in ${place}`).toBe(false);
       }
     }
+  });
+
+  it.each([['small', 'x'], ['64 KB', 'x'.repeat(VAULT_VALUE_MAX_BYTES)]])('overwrites a %s entry that is removed, and what an edit replaces', async (_size, value) => {
+    const file = join(tempDir(), 'oide.db');
+    const d = database(file);
+    const vault = vaultOn(d);
+    await vault.create(PASS);
+    const keep = vault.addEntry(token());
+    const { id } = vault.addEntry(token({ secret: { value } }));
+    // Not the whole blob: a long one is split over pages. Its first and last bytes are enough to find it.
+    const pieces = () => [blobOf(d, id).subarray(1, 60), blobOf(d, id).subarray(-60)];
+    const onDisk = (piece: Buffer) => readFileSync(file).includes(piece) || readFileSync(`${file}-wal`).includes(piece);
+    const first = pieces();
+    expect(first.map(onDisk)).toEqual([true, true]);
+
+    vault.change(() => vault.updateEntry(id, { secret: { value: 'short' } }));
+    expect(first.map(onDisk)).toEqual([false, false]);
+    const second = pieces();
+    expect(second.map(onDisk)).toEqual([true, true]);
+    vault.change(() => vault.removeEntry(id));
+    expect(second.map(onDisk)).toEqual([false, false]);
+    expect(readFileSync(file).includes(id)).toBe(false);
+
+    expect(vault.listEntries().entries.map((e) => e.id)).toEqual([keep.id]);
+    // As before for everything else in the database.
+    expect(Object.values(d.db.prepare('PRAGMA secure_delete').get()!)).toEqual([0]);
+    expect(Object.values(d.db.prepare('PRAGMA busy_timeout').get()!)).toEqual([5000]);
+  });
+
+  it('a change that fails leaves the entry and the log as they were', async () => {
+    const { vault } = await made();
+    const { id } = vault.addEntry(token());
+    expect(() =>
+      vault.change(() => {
+        vault.removeEntry(id);
+        vault.log.append({ kind: 'person', action: 'remove', entry: { id, name: 'x' } });
+        throw new Error('no');
+      }),
+    ).toThrow('no');
+    expect(vault.readEntry(id).name).toBe('Stripe test key');
+    expect(vault.log.list().rows).toEqual([]);
   });
 
   it('keeps only an id or a number and a blob in each row besides the header', () => {

@@ -8,6 +8,7 @@ import { NewProjectDialog } from './components/NewProjectDialog';
 import { NewArtifactDialogHost } from './screens/Artifacts/NewArtifactDialogHost';
 import { ResearchDialogHost } from './screens/Artifacts/Research/ResearchDialog';
 import { ShortcutsOverlay } from './components/ShortcutsOverlay';
+import { VaultDialogs } from './screens/Vault/VaultDialogs';
 import { DivergedDialog } from './screens/SourceControl/DivergedDialog';
 import { startStores } from './lib/boot';
 import { useKeymapScope } from './lib/useKeymap';
@@ -49,6 +50,7 @@ export function App() {
       <ResearchDialogHost />
       <ShortcutsOverlay />
       <DivergedDialog />
+      <VaultDialogs />
       {isWebMode() && <WebDialogs />}
       <BottomLines>
         <ApprovalPillHost />

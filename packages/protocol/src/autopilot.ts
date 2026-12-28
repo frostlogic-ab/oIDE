@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { AccountKey } from './accounts.js';
 import { AGENT_PROVIDER_LABELS, AgentProvider } from './agent.js';
 import { AUTOPILOT_HOLD_REASONS, AutopilotHoldReason } from './autopilot-holds.js';
 
@@ -92,6 +93,16 @@ export const AutopilotNextAccount = z.object({
 });
 export type AutopilotNextAccount = z.infer<typeof AutopilotNextAccount>;
 
+/**
+ * The CLI (and Claude Code account) that is signed out while a board holds with `signed_out`: what the hold's text names
+ * and what Sign in beside the board's line signs in to. Shown on this machine only, never sent.
+ */
+export const AutopilotSignedOut = AutopilotNextAccount.extend({
+  /** The Claude Code account; unset for a CLI with one sign-in (Codex, Antigravity). */
+  account: AccountKey.optional(),
+});
+export type AutopilotSignedOut = z.infer<typeof AutopilotSignedOut>;
+
 /** "Work (Claude Code)", "Codex", "Antigravity". */
 export function autopilotAccountText(a: AutopilotNextAccount): string {
   const cli = AGENT_PROVIDER_LABELS[a.provider];
@@ -154,6 +165,33 @@ export function mainFixText(fix: MainFixStatus | undefined): string {
 /** The card panel's approval line for oIDE's fixer card (approved by the person's setting, not a move). */
 export const MAIN_FIX_APPROVAL_TEXT = 'Approved by setting: Fix main on its own';
 
+/**
+ * What an Autopilot agent that counts toward the review limit waits for (main's `personWaitOf`):
+ *
+ * - `review`: submitted work that is not Verified; `needs_person`: the gate passed it on, as it changes paths that always need a person;
+ * - `question`, `permission`: an answer; `error`: it ended in an error; `turn_ended`: its turn ended without a submit or a question;
+ * - `budget`: over its budget per card, paused until the person's Continue;
+ * - `job`: more than an hour on a command it left running;
+ * - `gate_failed`: the verification gate gave up on it; `checks_missing`: the project's checks did not run on it;
+ * - `checks_list`: its checks wait until a person accepts the project's new or changed list.
+ */
+export const AUTOPILOT_PERSON_WAITS = ['review', 'needs_person', 'question', 'permission', 'error', 'turn_ended', 'budget', 'job', 'gate_failed', 'checks_missing', 'checks_list'] as const;
+export const AutopilotPersonWait = z.enum(AUTOPILOT_PERSON_WAITS);
+export type AutopilotPersonWait = z.infer<typeof AutopilotPersonWait>;
+
+/** How many of the agents that wait for the person a board's status names. */
+export const AUTOPILOT_WAITING_AGENTS_MAX = 20;
+
+/** The agents behind a `review_wip` hold: Autopilot's, over every board and project. */
+export const AutopilotWaitingForYou = z.object({
+  /** All of them, also those `agents` leaves out. */
+  count: z.number().int().nonnegative(),
+  /** `agents.autopilot.reviewWip` when they were counted. */
+  limit: z.number().int().positive(),
+  agents: z.array(z.object({ id: z.string().min(1).max(128), wait: AutopilotPersonWait })).max(AUTOPILOT_WAITING_AGENTS_MAX),
+});
+export type AutopilotWaitingForYou = z.infer<typeof AutopilotWaitingForYou>;
+
 /** One board's Autopilot state, for its header, its queue column and the status bar. */
 export const AutopilotBoardStatus = z.object({
   boardId: z.string().min(1).max(128),
@@ -181,6 +219,15 @@ export const AutopilotBoardStatus = z.object({
   holding: AutopilotHoldReason.optional(),
   /** With `holding: 'usage_ceiling'`: the account's tightest plan window (0..1), for "Plan usage 84%, ceiling 80%". */
   usage: z.number().min(0).max(1).optional(),
+  /**
+   * With `holding: 'rate_limited'` or `'usage_ceiling'`: when the hold is known to end by itself (the rate limit's margin
+   * is over, the plan window resets), rounded up to the minute; with a pool, for the first of its members.
+   */
+  holdUntil: z.number().int().nonnegative().optional(),
+  /** With `holding: 'signed_out'`: the CLI to sign in to; with a pool, the first of its members that is signed out. */
+  signedOut: AutopilotSignedOut.optional(),
+  /** With `holding: 'review_wip'`: how many agents wait for the person, the limit, and the first of them (unset: an older main). */
+  waitingForYou: AutopilotWaitingForYou.optional(),
   /** With `holding: 'main_failing'`: the name of a declared check that fails on main ("Test"). */
   mainFailing: z.string().max(100).optional(),
   /**
@@ -265,9 +312,13 @@ const ACCOUNT_HOLDS: ReadonlySet<AutopilotHoldReason> = new Set(['no_slot', 'rat
 /**
  * What the board header says about a hold, in plain words. With `pool` (more than one CLI or account Autopilot
  * may use), an account hold says it is the whole pool: the pool reports the first hold any member has, in the
- * order no slot, rate limit, usage ceiling, signed out (`chooseAccount`).
+ * order no slot, rate limit, usage ceiling, signed out (`chooseAccount`). `signedOut` names the CLI that is signed out;
+ * without it no CLI is named. `waiting`: how many agents wait for the person, and the limit; they are not all reviews.
  */
-export function autopilotHoldText(reason: AutopilotHoldReason, opts: { usageCeiling?: number; mainFailing?: string; pool?: number } = {}): string {
+export function autopilotHoldText(
+  reason: AutopilotHoldReason,
+  opts: { usageCeiling?: number; mainFailing?: string; pool?: number; signedOut?: AutopilotNextAccount; waiting?: Pick<AutopilotWaitingForYou, 'count' | 'limit'> } = {},
+): string {
   if ((opts.pool ?? 0) > 1 && ACCOUNT_HOLDS.has(reason)) {
     switch (reason) {
       case 'no_slot':
@@ -290,7 +341,8 @@ export function autopilotHoldText(reason: AutopilotHoldReason, opts: { usageCeil
     case 'daily_cap':
       return 'the starts for today are used up';
     case 'review_wip':
-      return 'too many agents wait for your review';
+      if (!opts.waiting) return 'too many agents wait for you';
+      return `${opts.waiting.count} ${opts.waiting.count === 1 ? 'agent waits' : 'agents wait'} for you (limit ${opts.waiting.limit})`;
     case 'paused':
       return 'Autopilot is paused';
     case 'nothing_eligible':
@@ -298,7 +350,7 @@ export function autopilotHoldText(reason: AutopilotHoldReason, opts: { usageCeil
     case 'untrusted':
       return 'the project is not trusted';
     case 'signed_out':
-      return 'the Claude Code CLI is not signed in (sign in from Settings › Claude Code)';
+      return `${opts.signedOut ? autopilotAccountText(opts.signedOut) : 'the agent CLI'} is not signed in`;
     case 'main_failing':
       return opts.mainFailing ? `main fails ${opts.mainFailing}` : 'main fails a check';
     case 'gate_reserve':
@@ -347,12 +399,14 @@ export function autopilotLongWaitText(wait: AutopilotLongWait, opts: HoldTextOpt
 }
 
 /** `autopilotLongWaitText` of a board's status, with the names and numbers the status carries. Undefined: no long wait. */
-export function boardLongWaitText(status: Pick<AutopilotBoardStatus, 'longWait' | 'title' | 'mainFailing' | 'poolSize'>, usageCeiling?: number): string | undefined {
+export function boardLongWaitText(status: Pick<AutopilotBoardStatus, 'longWait' | 'title' | 'mainFailing' | 'poolSize' | 'signedOut' | 'waitingForYou'>, usageCeiling?: number): string | undefined {
   if (!status.longWait) return undefined;
   return autopilotLongWaitText(status.longWait, {
     ...(status.title ? { board: status.title } : {}),
     ...(usageCeiling !== undefined ? { usageCeiling } : {}),
     ...(status.mainFailing ? { mainFailing: status.mainFailing } : {}),
     ...(status.poolSize !== undefined ? { pool: status.poolSize } : {}),
+    ...(status.signedOut ? { signedOut: status.signedOut } : {}),
+    ...(status.waitingForYou ? { waiting: status.waitingForYou } : {}),
   });
 }

@@ -2154,6 +2154,10 @@ export const HeardAutopilotBoard = z.object({
       mainFailing: z.string().max(100).optional(),
       usageCeiling: z.number().min(0).max(1).optional(),
       pool: z.number().int().min(2).max(64).optional(),
+      /** With `signed_out`: the CLI that is signed out (never the account's label). */
+      signedOut: AgentProvider.optional(),
+      /** With `review_wip`: how many agents wait for the person, and the limit. */
+      waiting: z.object({ count: z.number().int().nonnegative(), limit: z.number().int().positive() }).optional(),
     })
     .optional(),
 });

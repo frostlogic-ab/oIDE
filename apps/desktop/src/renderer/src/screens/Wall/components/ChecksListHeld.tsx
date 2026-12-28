@@ -56,7 +56,7 @@ function HeldProject({ projectId, agents }: { projectId: string; agents: AgentSu
         </span>
         <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px]">
           {agents.map((a) => (
-            <button key={a.id} type="button" className="bg-transparent border-0 p-0 cursor-pointer text-link hover:text-link-hover hover:underline truncate max-w-[240px]" onClick={() => showTile(a.id)}>
+            <button key={a.id} type="button" className="bg-transparent border-0 p-0 cursor-pointer text-link hover:text-link-hover hover:underline truncate max-w-[240px] touch:min-h-11" onClick={() => showTile(a.id)}>
               {a.title}
             </button>
           ))}

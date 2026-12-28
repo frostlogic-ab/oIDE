@@ -7,7 +7,8 @@
  * A tooltip is a list of lines: first the specifics of this badge (round, reason, file count, blockers,
  * a number), then the fixed sentence. Pure: no React, no stores.
  */
-import { AGENT_PROVIDER_LABELS, budgetSpendText, followUpLine, resolutionLine, reviewedByLine, type AgentBudget, type AgentProvider, type AgentVerification, type AutopilotHoldReason, type AutopilotTriageProblem, type MainUnknownWhy, type ReviewVerdict, mainUnknownText } from '@oide/protocol';
+import { AGENT_PROVIDER_LABELS, autopilotAccountText, budgetSpendText, followUpLine, resolutionLine, reviewedByLine, type AgentBudget, type AgentProvider, type AgentVerification, type AutopilotHoldReason, type AutopilotNextAccount, type AutopilotTriageProblem, type MainUnknownWhy, type ReviewVerdict, mainUnknownText } from '@oide/protocol';
+import { formatResetWhen } from './format';
 import { roundText } from '../screens/Review/verification';
 
 /** A one-time tip's title and the fixed sentence it shares with the badge's tooltip. */
@@ -160,9 +161,16 @@ export interface HoldNumbers {
   maxRunning?: number;
   /** A check main fails (only with `main_failing`). */
   mainFailing?: string;
+  /** When the hold is known to end by itself (only with `rate_limited` and `usage_ceiling`). */
+  until?: number;
+  /** The CLI that is signed out (only with `signed_out`; unset from an older main). */
+  signedOut?: AutopilotNextAccount;
   /** With `main_failing`: oIDE could not run that check on main's tip twice in a row, and why. */
   mainUnknown?: MainUnknownWhy;
 }
+
+/** " at 4:02 PM (in 2 h 10 min)" while the time a hold is known to end is ahead; else nothing. */
+const atEnd = (until: number | undefined): string => (until !== undefined && until > Date.now() ? ` at ${formatResetWhen(until)}` : '');
 
 const pct = (n: number) => `${Math.round(n * 100)}%`;
 
@@ -170,7 +178,7 @@ const pct = (n: number) => `${Math.round(n * 100)}%`;
 export const AUTOPILOT_HOLD_TIPS: Record<AutopilotHoldReason, (n: HoldNumbers) => string[]> = {
   no_slot: (n) => [
     n.maxRunning !== undefined ? `Every running slot is in use (Max running ${n.maxRunning}), an agent is queued, or Autopilot started one less than a minute ago.` : 'Every running slot is in use, an agent is queued, or Autopilot started one less than a minute ago.',
-    'It starts the next card when a slot frees up.',
+    'It starts the next card on its own when a slot frees up.',
   ],
   gate_reserve: (n) => [
     n.maxRunning !== undefined
@@ -178,24 +186,27 @@ export const AUTOPILOT_HOLD_TIPS: Record<AutopilotHoldReason, (n: HoldNumbers) =
       : 'A running slot is kept free for work whose checks are running, so its reviewer or its fix starts at once instead of waiting behind a new card.',
     'Autopilot starts the next card once that work is verified or sent back (Settings › Agents › Autopilot).',
   ],
-  rate_limited: () => ['The plan is rate-limited.', 'Autopilot waits until two minutes after the reset; it never retries in a loop.'],
+  rate_limited: (n) => ['The plan is rate-limited.', `Autopilot starts again on its own${atEnd(n.until) && `${atEnd(n.until)},`} two minutes after the reset; it never retries in a loop.`],
   usage_ceiling: (n) => {
     const ceiling = pct(n.usageCeiling ?? 0.8);
-    return [n.usage !== undefined ? `Plan usage ${pct(n.usage)}, ceiling ${ceiling}.` : `Plan usage is at or above the ceiling of ${ceiling}.`, 'Autopilot starts again once usage drops below it (Settings › Agents › Autopilot).'];
+    return [n.usage !== undefined ? `Plan usage ${pct(n.usage)}, ceiling ${ceiling}.` : `Plan usage is at or above the ceiling of ${ceiling}.`, 'Autopilot starts again once usage drops below it (Settings › Agents › Autopilot).', ...(atEnd(n.until) ? [`The plan window resets${atEnd(n.until)}, and it starts again on its own then.`] : [])];
   },
   daily_cap: (n) => [
     n.startsToday !== undefined && n.startsPerDay !== undefined ? `${n.startsToday} of ${n.startsPerDay} starts used today.` : "Today's starts for this board are used up.",
-    'Autopilot starts again tomorrow (Settings › Agents › Autopilot).',
+    'Autopilot starts again on its own after midnight (Settings › Agents › Autopilot).',
   ],
   review_wip: (n) => [
     n.reviewWip !== undefined ? `${n.reviewWip} or more Autopilot agents wait for you.` : 'Too many Autopilot agents wait for you.',
-    'Each waits for your review, a permission, an answer, or after an error or a failed gate. Deal with one to let Autopilot start the next card.',
+    'They count over every board and project. Each waits for your review, a permission, an answer, or after an error or a failed gate. Deal with one to let Autopilot start the next card.',
   ],
-  paused: () => ['Autopilot is paused from the status bar.', 'Agents already running keep running. Resume it there.'],
-  nothing_eligible: () => ['No card in the queue is approved, unchanged, unblocked and without a live agent.'],
-  triaging: () => ["Approved cards wait for the board's triage agent to check them before a builder starts.", 'Turn triage off in Settings › Agents › Autopilot.'],
+  paused: () => ['Autopilot is paused on every board.', 'Agents already running keep running. Nothing new starts until you resume it.'],
+  nothing_eligible: () => ['No card in the queue is approved, unchanged, unblocked and without a live agent.', 'Autopilot starts one on its own as soon as there is one.'],
+  triaging: () => ["Approved cards wait for the board's triage agent to check them before a builder starts. Those it finds ready start on their own.", 'Turn triage off in Settings › Agents › Autopilot.'],
   untrusted: () => ["The board's project is not trusted, or not open, so nothing starts."],
-  signed_out: () => ['The Claude Code CLI is not signed in, so every start would fail.', 'Sign in from Settings › Claude Code.'],
+  signed_out: ({ signedOut }) => [
+    `${signedOut ? autopilotAccountText(signedOut) : 'The CLI Autopilot starts agents on'} is not signed in, so every start would fail.`,
+    signedOut ? `Sign in from Settings › ${AGENT_PROVIDER_LABELS[signedOut.provider]}.` : "Sign in from that CLI's own section in Settings.",
+  ],
   main_failing: (n) =>
     n.mainUnknown
       ? [

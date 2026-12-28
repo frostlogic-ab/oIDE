@@ -76,25 +76,41 @@ function describedBy(id: string, hint: unknown, error: unknown): string | undefi
 }
 
 export type TextFieldProps = LabelledProps &
-  Omit<InputHTMLAttributes<HTMLInputElement>, 'size'> & { size?: FieldSize; surface?: Surface; mono?: boolean };
+  Omit<InputHTMLAttributes<HTMLInputElement>, 'size'> & {
+    size?: FieldSize;
+    surface?: Surface;
+    mono?: boolean;
+    /** Beside the input, in its row: a button that acts on what was typed. */
+    trailing?: ReactNode;
+  };
 
 export const TextField = forwardRef<HTMLInputElement, TextFieldProps>(function TextField(
-  { label, hideLabel, hint, error, containerClassName, size = 34, surface = 'card', mono, className, id, type = 'text', ...rest },
+  { label, hideLabel, hint, error, containerClassName, size = 34, surface = 'card', mono, trailing, className, id, type = 'text', ...rest },
   ref,
 ) {
   const auto = useId();
   const inputId = id ?? auto;
+  const input = (
+    <input
+      ref={ref}
+      id={inputId}
+      type={type}
+      aria-invalid={error ? true : undefined}
+      aria-describedby={describedBy(inputId, hint, error)}
+      className={fieldClass(size, surface, Boolean(error), cn(mono && 'font-mono', trailing && 'flex-1', className))}
+      {...rest}
+    />
+  );
   return (
     <FieldShell id={inputId} label={label} hideLabel={hideLabel} hint={hint} error={error} containerClassName={containerClassName}>
-      <input
-        ref={ref}
-        id={inputId}
-        type={type}
-        aria-invalid={error ? true : undefined}
-        aria-describedby={describedBy(inputId, hint, error)}
-        className={fieldClass(size, surface, Boolean(error), cn(mono && 'font-mono', className))}
-        {...rest}
-      />
+      {trailing ? (
+        <div className="flex gap-2">
+          {input}
+          {trailing}
+        </div>
+      ) : (
+        input
+      )}
     </FieldShell>
   );
 });

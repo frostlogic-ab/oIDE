@@ -292,6 +292,8 @@ Under 700px ([phone](phone.md)) and by touch; at 1280px with a mouse nothing dif
   the selection has rested for 250ms. It is a bar at the lower edge of the panel, because the phone puts its own menu
   (Copy, Share) at the selection.
 - **The agent list and the Inspector** fill the session, with 44px rows and buttons and no key hints.
+- **The Inspector's Terminal** has a [bar with the keys a phone's keyboard lacks](phone.md#terminals) above the keyboard, opens and
+  copies links, and keeps the cursor's line in view. Every tab's Close shows, 44px.
 - **Wide content**: code blocks and tables scroll inside themselves; long paths and check names wrap. Chat markdown has a
   class of its own, `oide-md-chat`, because `.oide-md` is the class of artifact documents too, and their padding applies
   wherever both stylesheets are loaded. A take's buttons wrap under its line.
@@ -617,6 +619,7 @@ permission with a long command and a question with four options and Other. `Comp
 keyboard open, a message's `···` (the real clipboard), a plan comment that reaches the agent, the agent list, the Inspector
 and wide content. By unit: `SessionHeader.test.tsx` (the action and the items of More per state), `Find.test.tsx`,
 `Transcript.test.tsx`, `PlanComments.test.tsx`, `TakePlayer.test.tsx`, `Inspector.test.tsx`, `SidePanels.test.tsx`.
+`e2e/phone-terminal.spec.ts`: the Inspector's Terminal by touch; by unit `components/terminal/*.test.ts(x)`.
 
 The Details tab: `components/Inspector.test.tsx` (sections and tabs in order, an agent with and without a card, the
 Board row opening the card, a board that cannot be read or is deleted, the other CLIs' names, unknown context, to-do

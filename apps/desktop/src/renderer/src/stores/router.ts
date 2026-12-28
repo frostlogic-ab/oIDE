@@ -16,6 +16,7 @@ export interface ScreenParams {
    */
   spawn: { projectId?: string; goal?: string; context?: ContextChip[]; card?: { boardId: string; cardId: string } };
   'source-control': Record<string, never>;
+  vault: Record<string, never>;
   /**
    * The Autopilot line as a graph: `node` the selected stage (the inspector shows it), `edge` a selected send-back
    * edge (`checks-build`) instead of a stage, `tab` the inspector's tab, `range` past runs' range (7 days when
@@ -52,8 +53,8 @@ export interface ScreenParams {
 
 export type ScreenId = keyof ScreenParams;
 
-/** Blocks of Settings another screen can open on (the Autopilot readiness panel's actions, the orchestrator panel's "Bypass on", a queued agent's "Change the limit"). */
-export type SettingsAnchor = 'project' | 'checks' | 'setup' | 'landing' | 'keep-both' | 'leftovers' | 'verify' | 'autopilot' | 'human-paths' | 'agent-landing' | 'max-running' | 'orchestrator-approvals';
+/** Blocks of Settings another screen can open on (the Autopilot readiness panel's actions, the orchestrator panel's "Bypass on", a queued agent's and an Autopilot hold's "Change the limit"). */
+export type SettingsAnchor = 'project' | 'checks' | 'setup' | 'landing' | 'keep-both' | 'leftovers' | 'verify' | 'autopilot' | 'human-paths' | 'agent-landing' | 'max-running' | 'usage-ceiling' | 'starts-per-day' | 'review-wip' | 'gate-reserve' | 'orchestrator-approvals';
 
 /** Blocks Settings shows once per project (Settings › Projects); the others are once per screen. */
 const PER_PROJECT_ANCHORS: ReadonlySet<SettingsAnchor> = new Set(['project', 'checks', 'setup', 'landing', 'keep-both', 'leftovers']);
@@ -68,7 +69,7 @@ export const extensionSettingsId = (extension: string): string => `settings-ext-
 
 export type Route = { [K in ScreenId]: { screen: K; params: ScreenParams[K] } }[ScreenId];
 
-export const SCREEN_IDS: ScreenId[] = ['wall', 'focus', 'spawn', 'source-control', 'autopilot', 'review', 'files', 'artifacts', 'marketplace', 'settings', 'usage', 'extension'];
+export const SCREEN_IDS: ScreenId[] = ['wall', 'focus', 'spawn', 'source-control', 'vault', 'autopilot', 'review', 'files', 'artifacts', 'marketplace', 'settings', 'usage', 'extension'];
 
 interface RouterState {
   route: Route;

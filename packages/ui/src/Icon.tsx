@@ -55,6 +55,29 @@ const P = {
       <path d="M18 10c0 4-6 3-12 7" />
     </>
   ),
+  /** Rail: Vault (extra); also an SSH key in it. */
+  key: (
+    <>
+      <circle cx="8" cy="15.5" r="4.5" />
+      <path d="M11.3 12.2L20 3.5M16 7.5l3 3M13.3 10.2l2 2" />
+    </>
+  ),
+  /** Extra: the locked Vault. */
+  lock: (
+    <>
+      <rect x="5" y="11" width="14" height="9.5" rx="2" />
+      <path d="M8 11V8a4 4 0 0 1 8 0v3" />
+    </>
+  ),
+  /** Extra: a login in the Vault. */
+  person: (
+    <>
+      <circle cx="12" cy="8" r="4" />
+      <path d="M4.5 20.5a7.5 7.5 0 0 1 15 0" />
+    </>
+  ),
+  /** Extra: a token in the Vault. */
+  asterisk: <path d="M12 5v14M6 8.5l12 7M18 8.5l-12 7" />,
   /** Rail: Autopilot (extra): two stages, the way forward and the loop back. */
   autopilot: (
     <>

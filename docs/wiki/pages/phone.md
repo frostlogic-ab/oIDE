@@ -22,9 +22,9 @@ On a phone `AppFrame` has no rail and no status bar. From top to bottom: the top
 (`renderer/src/components/frame/PhoneNav.tsx`).
 
 - **The bottom bar**: Agents, Artifacts (with its count of waiting artifact agents), Source control, Autopilot and **More**, 56px high.
-  More opens a sheet with Files, Marketplace, Settings and every full-screen extension panel by name, then Status. The current
+  More opens a sheet with the [Vault](screen-vault.md#on-a-phone) (unless it is off), Files, Marketplace, Settings and every full-screen extension panel by name, then Status. The current
   screen has `aria-current="page"`, on the bar or in More; More itself then has `aria-current="true"`. A new item of the rail
-  (`RAIL_TOP`, `RAIL_BOTTOM` in `screens/registry.tsx`) is on the bar unless `IN_MORE` lists it: there is no room for a sixth.
+  (`RAIL_TOP`, `RAIL_BOTTOM` in `screens/registry.tsx`) is on the bar unless `IN_MORE` (`PhoneNav.tsx`) lists it, in the order it has in More: there is no room for a sixth.
 - **Status** (`StatusSheet.tsx`) is the status bar: the same parts from the same hooks (`useStatusData`, `useCliEntries`,
   `useAutopilotLine`, `useLandingLine`, `useGateBatchLine`), with what the bar keeps in tooltips and popovers as text. Something
   new in the status bar goes into both. `useStatusNeeds()` says what there needs the person (a CLI signed out or at its limit, a
@@ -161,6 +161,35 @@ and the other is dropped.
 A button that has nothing else to do passes `showOnTap` (with `portal`), as Settings' info buttons do. Hover styles do not
 apply on touch either (Tailwind's `hover:` needs a pointer that hovers): what `group-hover:` reveals needs a `touch:` way too.
 
+## Terminals
+
+Every terminal (Focus's Inspector, Files, the sign-in dialog) is `TerminalView` (`renderer/src/components/terminal/`), so all of
+this holds for each of them. All of it is by touch only: with a mouse there is no bar and nothing differs.
+
+- **The key bar** (`KeyBar.tsx`) stands under the terminal, so right above the keyboard: Esc, Tab, Ctrl, the arrows, Enter, Ctrl+C,
+  Copy, Paste and, while a link is in view, Copy link. It scrolls sideways. A press moves no focus (`mousedown` is prevented): the
+  keyboard stays open or closed. The bytes are those of a real key (`touchKeys.ts`): arrows follow the program's application cursor
+  mode, Ctrl with an arrow is `ESC [1;5A`.
+- **Ctrl** stays on for one key, of the keyboard or of the bar. Android's keyboards compose words and xterm sends a word only when
+  it ends, so `TerminalView` follows the composition itself: the letter after Ctrl goes out at once, and a bar key lets the word
+  so far go first.
+- **Copy** takes the selection, else the visible text. The browser gives a page the clipboard only over HTTPS or on localhost;
+  without it, or when it is refused, `ClipboardBox.tsx` opens: a box to paste into, or the text selected with a Copy button.
+- **Links** (`terminalLinks.ts`): a tap opens the whole link, also where it goes on over several rows, through `shell.openLink`
+  ([security](security.md#window-hardening)); a long press has Open link and Copy link. A row that xterm wrapped says so. `claude`
+  breaks its sign-in link at the terminal's width itself: there, full rows of unbroken link text are joined.
+- **Size**: the terminal refits when its box changes (the keyboard, turning the phone) and goes to the cursor's line, unless the
+  person reads further up. `.oide-term` clips (`overflow: clip`): xterm's own field stays at the cursor's old row, and bringing
+  it into view would scroll the whole app.
+- **Tabs**: Close shows on every tab, 44px. **The sign-in dialog** is as high as the visible window, and its terminal takes the
+  room that is left.
+- **One write at a time**: in web mode each `terminal.write` is a request of its own, and requests overtake each other. What is typed
+  meanwhile goes out together in the next.
+- The rules for sign-in hold: the CLI's own flow in the terminal; the bar and the boxes keep and log nothing. Telemetry:
+  `terminal_bar_used`, the button only.
+- A swipe does not scroll a terminal back: xterm 6 has no touch scrolling. Not checked on a real phone: Safari's paste question, its
+  popup blocker on a tapped link, and Android keyboards other than through Chromium's composition events.
+
 ## Notifications
 
 A phone gets them from the server ([web mode › Notifications](web-mode.md#notifications)), turned on in Settings › Notifications on the
@@ -197,6 +226,7 @@ need their own `--output`.
 `phone-frame.spec.ts` covers the frame: the bottom bar, More, Status, the top bar with long names, the command bar, the Spawn chip,
 toasts and the banner.
 `phone-sheets.spec.ts` covers sheets and Back on the Marketplace's details, and that panel at 1280px.
+`phone-agents.spec.ts` covers [Agents](screen-wall.md#on-a-phone): the Projects sheet, Tiles and Archived.
 `phone-source-control.spec.ts` covers [Source control](screen-source-control.md#on-a-phone), `phone-review.spec.ts`
 [Review](screen-review.md#on-a-phone).
 `phone-spawn.spec.ts` covers [Spawn and Save as schedule](screen-spawn.md#on-a-phone).
@@ -204,14 +234,18 @@ toasts and the banner.
 `phone-artifacts.spec.ts` covers the Artifacts grid ([screen-artifacts](screen-artifacts.md#on-a-phone)), `phone-artifact-viewer.spec.ts`
 [an open artifact and its agent](screen-artifacts.md#an-open-artifact-on-a-phone), `phone-design.spec.ts`
 [a design](screen-artifacts.md#a-design-on-a-phone): comments, the Design and Layers sheets, the canvas with one and two fingers.
-`phone-board.spec.ts` covers [a kanban board](kanban-boards.md#on-a-phone).
+`phone-vault.spec.ts` covers the [Vault](screen-vault.md#on-a-phone).
+`phone-board.spec.ts` covers [a kanban board](kanban-boards.md#on-a-phone), `phone-board-header.spec.ts` its header, status rows and settings.
 `phone-orchestrator.spec.ts` covers [the orchestrator](orchestrator.md#on-a-phone): its panel, countdown, driving banner and voice lines.
 `phone-settings.spec.ts` covers [Settings](screen-settings.md#on-a-phone).
 `phone-push.spec.ts` covers [Settings › Notifications](web-mode.md#notifications).
 `phone-files.spec.ts` covers the tree, search, tabs and activity of [Files](screen-files.md#on-a-phone), `phone-files-editor.spec.ts`
 [an open file](screen-files.md#an-open-file-on-a-phone).
 `phone-autopilot.spec.ts` covers [Autopilot](screen-autopilot.md#on-a-phone).
+`phone-usage.spec.ts` covers [Usage](screen-usage.md#on-a-phone).
 `phone-dialogs.spec.ts` covers [New project](new-project.md#on-a-phone), [web mode's picker and questions](web-mode.md#dialogs-on-a-phone),
 Research, What's new, the shortcuts and the [teaching tips](design-system.md#teaching-tips).
 `phone-focus.spec.ts` and `phone-focus-read.spec.ts` cover Focus: [writing and answering](screen-focus.md#writing-and-answering-on-a-phone),
 [reading and steering](screen-focus.md#reading-and-steering-on-a-phone).
+`phone-terminal.spec.ts` covers [terminals](#terminals): the bytes a real program gets, the clipboard and its box (on a plain HTTP host
+name), the size at 420px, the tabs, and a whole sign-in with a fake CLI.

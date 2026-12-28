@@ -3,6 +3,7 @@ import {
   DEFAULT_ACCOUNT,
   providerOf,
   takesRunningSlot,
+  liveWindows,
   tightestWindow,
   type AccountUsage,
   type AgentProvider,
@@ -54,10 +55,19 @@ export function codexUtilization(info: Pick<CliInfo, 'usage'> | undefined, now: 
   return Math.max(...live.map((u) => u.usedPercent)) / 100;
 }
 
+/**
+ * When the usage ceiling lets go by itself: once every window at or above it has reset. Undefined while one of those did
+ * not say when it resets.
+ */
+function ceilingEnds(windows: ReadonlyArray<{ share: number | undefined; resetsAt?: number | undefined }>, ceiling: number): { retryAt?: number } {
+  const ends = windows.filter((w) => w.share !== undefined && w.share >= ceiling).map((w) => w.resetsAt);
+  return ends.length && ends.every((t) => t !== undefined) ? { retryAt: Math.max(...ends) } : {};
+}
+
 export interface GovernorVerdict {
   /** The line that holds a start back; unset when a start may go ahead. */
   hold?: GovernorHold;
-  /** When the hold is known to end (the end of a rate-limit margin): look again then. */
+  /** When the hold is known to end (the end of a rate-limit margin, the reset of the plan windows at the ceiling): look again then. */
   retryAt?: number;
   /** `usage_ceiling`: the tightest window's usage, in whole percents (0-1), so a small drift is not a change. */
   usage?: number;
@@ -90,15 +100,21 @@ export class AccountGovernor {
       const info = this.d.providerCli?.('codex');
       if (info?.signedIn === 'no') return { hold: 'signed_out' };
       const used = codexUtilization(info, now);
-      if (used !== undefined && used >= s.agents.autopilot.usageCeiling) return { hold: 'usage_ceiling', usage: Math.round(Math.min(1, Math.max(0, used)) * 100) / 100 };
+      if (used !== undefined && used >= s.agents.autopilot.usageCeiling) {
+        const live = (info?.usage ?? []).filter((u) => u.resetsAt === undefined || u.resetsAt > now);
+        const ends = ceilingEnds(live.map((u) => ({ share: u.usedPercent / 100, resetsAt: u.resetsAt })), s.agents.autopilot.usageCeiling);
+        return { hold: 'usage_ceiling', usage: Math.round(Math.min(1, Math.max(0, used)) * 100) / 100, ...ends };
+      }
     }
     // Claude Code accounts report plan windows.
     if (provider === 'claude') {
       const usage = this.d.accounts().find((u) => u.accountId === account);
       if (usage?.signedIn === 'no') return { hold: 'signed_out' };
       const w = usage ? tightestWindow(usage.windows, now) : undefined;
-      if (w?.utilization !== undefined && w.utilization >= s.agents.autopilot.usageCeiling)
-        return { hold: 'usage_ceiling', usage: Math.round(Math.min(1, Math.max(0, w.utilization)) * 100) / 100 };
+      if (w?.utilization !== undefined && w.utilization >= s.agents.autopilot.usageCeiling) {
+        const ends = ceilingEnds(liveWindows(usage?.windows ?? [], now).map((x) => ({ share: x.utilization, resetsAt: x.resetsAt })), s.agents.autopilot.usageCeiling);
+        return { hold: 'usage_ceiling', usage: Math.round(Math.min(1, Math.max(0, w.utilization)) * 100) / 100, ...ends };
+      }
     }
     // Max running counts every account and CLI together, and the supervisor's queue is first come, first served.
     if (this.d.runningCount() >= s.agents.maxRunning) return { hold: 'no_slot' };

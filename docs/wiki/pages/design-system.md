@@ -162,7 +162,7 @@ colours come from `agentStatusMeta(status)` / `subagentStatusMeta(status)` (`lab
 
 | Component | Canvas source | Notes |
 | --- | --- | --- |
-| `Icon` | every `.ico` SVG | `name` from `ICON_NAMES`: agents, artifacts, file, source-control, marketplace, settings, search, chevron-left/right, terminal, pause, info, alert-circle, exclamation (the "!" alone, for a filled circle), warning, arrow-up, check, plus, close, projects, folder, subagents; extras in the same style: chevron-down/up, stop, play, refresh, external-link, more, copy, trash, link, branch, whiteboard (two shapes joined by a line). `size` default 18; `title` makes it announced |
+| `Icon` | every `.ico` SVG | `name` from `ICON_NAMES`: agents, artifacts, file, source-control, marketplace, settings, search, chevron-left/right, terminal, pause, info, alert-circle, exclamation (the "!" alone, for a filled circle), warning, arrow-up, check, plus, close, projects, folder, subagents; extras in the same style: chevron-down/up, stop, play, refresh, external-link, more, copy, trash, link, branch, whiteboard (two shapes joined by a line), key, lock, person, asterisk (the [Vault](screen-vault.md)). `size` default 18; `title` makes it announced |
 | `Button`, `LinkButton` | Spawn agent, Open, Allow once, Review diff, Stop | variants `primary`/`accent`, `secondary`/`outline`, `ghost`, `warn`, `warn-outline`, `danger`, `review`, `review-outline`; sizes 28 / 32 / 36; `icon`, `kbd` (e.g. "Y"), `loading` (`Button` only) |
 | `IconButton` | Open project (+), dialog close | `aria-label` required; sizes 28 / 32 / 40 |
 | `StatusDot` | 6–8px dots | from `status`, `subagentStatus` or `color` |
@@ -177,7 +177,7 @@ colours come from `agentStatusMeta(status)` / `subagentStatusMeta(status)` (`lab
 | `Tabs` | Focus inspector, Add custom, Settings presets | WAI-ARIA tabs; variants `underline`, `pill`; `tabPanelProps(idPrefix, id)` for panels |
 | `Toggle` | technique "On by default" | `role="switch"`, 34×20 track |
 | `Checkbox` | notifications, extension tools | native input with `accent-color`; `description`; variant `pill` |
-| `TextField`, `TextArea`, `Select` | `.inp` fields, Spawn goal | real `<label>` (visible or `hideLabel`), `hint`, `error`; sizes 28 / 34 / 36; surfaces `card`, `chrome`; `TextArea` takes `resizable` (drag the bottom edge taller, never below `rows` lines; the Spawn goal uses it) |
+| `TextField`, `TextArea`, `Select` | `.inp` fields, Spawn goal | real `<label>` (visible or `hideLabel`), `hint`, `error`; sizes 28 / 34 / 36; surfaces `card`, `chrome`; `TextField` takes `trailing` (a button in the input's row); `TextArea` takes `resizable` (drag the bottom edge taller, never below `rows` lines; the Spawn goal uses it) |
 | `SectionLabel` | "PROJECTS", "AGENT TOOLS" | 11px uppercase 0.08em |
 | `Card` | tiles, panels | tones `default`, `needs` (amber), `review` (blue), `error` (red); radius 10 / 12 |
 | `Badge` | "not reviewed", "Bypass", "read only", "asks first", "edited" | tones `neutral`, `warn`, `ok`, `bad`, `review`, `accent`, `violet`, `pink`, `brown`; `icon` draws one before the label at 12px |
@@ -275,7 +275,7 @@ Each points at a spot that is easy to miss or to misread, the first time it matt
 | `status.notifications` | status bar bell | an agent exists | pause desktop notifications and the orchestrator's voice |
 | `status.autopilot` | status bar › Autopilot › Pause | Autopilot is on for a board, not paused | Pause stops every Autopilot start at once; running agents keep going; pressing Pause closes it (`acted`) ([autopilot](autopilot.md#ui)) |
 | `wall.keyboard` | Line / Tiles / Archived switch | 2+ agents, on the Line or Tiles | J / K, N, Y / D, Enter, ? (the user's labels); never by touch |
-| `wall.project-scope` | first project row in the sidebar | it has an agent | click scopes Wall, Files, Source control; right-click for actions |
+| `wall.project-scope` | first project row in the sidebar | it has an agent | click scopes Wall, Files, Source control; right-click (by touch its ···) for actions |
 | `wall.archived` | Line / Tiles / Archived switch | something is archived | where merged, discarded and archived agents went; Unarchive |
 | `wall.permission` | a tile's permission buttons | an agent asks | Allow once vs Always in the project (a saved rule); Y / D |
 | `wall.review` | a tile's Review diff | an agent is ready for review | comment and send back, open a PR, or merge |

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { PHONE_QUERY, TOUCH_QUERY } from '@oide/ui';
 import { ExtensionManifest, InstalledExtension, type ExtensionStatus } from '@oide/protocol';
 import { connectExtensions, useExtensions } from '../../../extensions/store';
 import { statusKey, useExtensionStatuses } from '../../../extensions/statuses';
@@ -11,7 +12,10 @@ import { setupMockApp } from '../../SourceControl/testing';
 import { LINE_MARKS, MARK_PHRASE, lineMarkOf } from '../../../lib/line';
 import { lineAgents } from '../../../lib/mock/wall';
 import { useAgents } from '../../../stores/agents';
-import { useWall } from '../wallState';
+import { useScope } from '../../../stores/scope';
+import WallScreen from '../index';
+import { useWall, type LiveView } from '../wallState';
+import { tileDomId } from './AgentTile';
 import { ProjectSidebar } from './ProjectSidebar';
 
 afterEach(cleanup);
@@ -108,6 +112,76 @@ describe('Projects sidebar agent rows: the agent menu', () => {
     const menu = screen.getByRole('menu', { name: 'Actions for Draft the extension manifest schema' });
     fireEvent.click(within(menu).getByRole('menuitem', { name: 'Compact…' }));
     expect(useWall.getState().compactFor).toBe('a-manifest');
+  });
+});
+
+describe('Projects sidebar agent rows: a click in Archived', () => {
+  const initial = { view: 'line', lastLive: 'line', filter: 'all', query: '', focusedId: null } as const;
+  afterEach(() => {
+    cleanup();
+    useWall.setState(initial);
+    useScope.setState({ scope: 'all' });
+    useAgents.setState({ byId: {}, order: [] });
+  });
+
+  /** The Agents screen on Archived, with `lastLive` as the live view before it. */
+  async function openArchived(lastLive: LiveView, state: Partial<ReturnType<typeof useWall.getState>> = {}, scope = 'all') {
+    const app = await setupMockApp();
+    useWall.setState({ ...initial, view: 'archived', lastLive, ...state });
+    useScope.setState({ scope });
+    render(<WallScreen />);
+    await act(async () => {});
+    return app;
+  }
+  const click = (title: string) => fireEvent.click(within(screen.getByRole('complementary', { name: 'Projects' })).getByRole('button', { name: title }));
+  const selected = async (id: string) => {
+    await waitFor(() => expect(document.activeElement?.id).toBe(tileDomId(id)));
+    expect(useWall.getState().focusedId).toBe(id);
+  };
+
+  it.each(['line', 'active'] as const)('goes to the live view used last (%s) and selects the agent there; the scope it is in and a search it matches stay', async (lastLive) => {
+    const { invoke } = await openArchived(lastLive, { query: 'shell' }, 'oide');
+    click('Build the window shell layout');
+    await selected('a-shell');
+    expect(useWall.getState()).toMatchObject({ view: lastLive, query: 'shell' });
+    expect(useScope.getState().scope).toBe('oide');
+    expect(invoke).not.toHaveBeenCalledWith('scope.set', expect.anything());
+  });
+
+  it.each(['line', 'active'] as const)('an agent outside the scope: All projects (%s), and a search it matches stays', async (lastLive) => {
+    await openArchived(lastLive, { query: 'stripe' }, 'oide');
+    click('Retry failed Stripe webhooks');
+    await selected('a-webhook');
+    expect(useScope.getState().scope).toBe('all');
+    expect(useWall.getState()).toMatchObject({ view: lastLive, query: 'stripe' });
+  });
+
+  it('clears a search or a chip that hides the agent, and nothing else', async () => {
+    await openArchived('active', { query: 'zzz', filter: 'running' }, 'oide');
+    click('Build the window shell layout'); // running
+    await selected('a-shell');
+    expect(useWall.getState()).toMatchObject({ query: '', filter: 'running' });
+    act(() => useWall.setState({ view: 'archived', query: 'shell', filter: 'review' }));
+    click('Build the window shell layout');
+    await selected('a-shell');
+    expect(useWall.getState()).toMatchObject({ query: 'shell', filter: 'all' });
+    expect(useScope.getState().scope).toBe('oide');
+  });
+
+  it('on the Line the chip picked in Tiles hides nothing, so it stays', async () => {
+    await openArchived('line', { filter: 'review' });
+    click('Build the window shell layout');
+    await selected('a-shell');
+    expect(useWall.getState().filter).toBe('review');
+  });
+
+  it.each([['line', 'a-shell'], ['active', 'reviewer']] as const)("a reviewer (%s): its builder's row on the Line, its own tile on Tiles", async (lastLive, id) => {
+    await openArchived(lastLive);
+    const { byId, order } = useAgents.getState();
+    act(() => useAgents.setState({ byId: { ...byId, reviewer: { ...byId['a-shell']!, id: 'reviewer', title: 'Review: shell', reviewOf: 'a-shell' } }, order: [...order, 'reviewer'] }));
+    click('Review: shell');
+    await selected(id);
+    expect(useWall.getState().view).toBe(lastLive);
   });
 });
 
@@ -320,6 +394,90 @@ describe('Projects sidebar right-click menu', () => {
     expect(invoke).toHaveBeenCalledWith('projects.delete', { projectId: 'oide', confirmName: 'oide' });
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(screen.queryByRole('group', { name: 'oide' })).toBeNull();
+  });
+});
+
+describe('Projects sidebar on a phone', () => {
+  const matches = (...queries: string[]) => vi.stubGlobal('matchMedia', (q: string) => ({ matches: queries.includes(q), addEventListener: () => undefined, removeEventListener: () => undefined }));
+  const initial = { view: 'line', lastLive: 'line', filter: 'all', query: '', focusedId: null } as const;
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+    useWall.setState(initial);
+    useScope.setState({ scope: 'all' });
+    useAgents.setState({ byId: {}, order: [] });
+    useRouter.setState({ route: { screen: 'wall', params: {} }, back: [], forward: [] });
+  });
+
+  /** The Agents screen on a phone, with the sheet open. */
+  async function openSheet(scope = 'all') {
+    const app = await setupMockApp();
+    matches(PHONE_QUERY, TOUCH_QUERY);
+    useWall.setState({ ...initial, view: 'active' });
+    useScope.setState({ scope });
+    useRouter.setState({ route: { screen: 'wall', params: {} }, back: [], forward: [] });
+    render(<WallScreen />);
+    await act(async () => {});
+    expect(sheet()).toBeNull();
+    fireEvent.click(projectsButton());
+    expect(sheet()).toBeTruthy();
+    return app;
+  }
+  const projectsButton = () => screen.getByRole('button', { name: /^Projects: / });
+  const sheet = () => screen.queryByRole('dialog', { name: 'Projects' });
+  const inSheet = () => within(sheet()!);
+
+  it('is a sheet the Projects button opens; a project chosen there closes it, and choosing it again keeps it', async () => {
+    await openSheet();
+    expect(projectsButton().textContent).toBe('All projects');
+    for (let i = 0; i < 2; i++) {
+      fireEvent.click(within(inSheet().getByRole('group', { name: 'oide' })).getByRole('button', { name: /^oide/ }));
+      expect(sheet()).toBeNull();
+      expect(useScope.getState().scope).toBe('oide');
+      expect(projectsButton().textContent).toBe('oide');
+      fireEvent.click(projectsButton());
+    }
+    fireEvent.click(inSheet().getByRole('button', { name: /^All projects/ }));
+    expect(sheet()).toBeNull();
+    expect(useScope.getState().scope).toBe('all');
+  });
+
+  it('an agent chosen there closes it and has the focus, also one that a chip or the scope hides', async () => {
+    await openSheet('billing-api');
+    act(() => useWall.setState({ filter: 'review' }));
+    fireEvent.click(inSheet().getByRole('button', { name: 'Build the window shell layout' }));
+    expect(sheet()).toBeNull();
+    await waitFor(() => expect(document.activeElement?.id).toBe(tileDomId('a-shell')));
+  });
+
+  it('··· on a project opens the right-click menu; its dialogs stay when the sheet closes, and Spawn closes the sheet', async () => {
+    await openSheet();
+    const row = inSheet().getByRole('group', { name: 'oide' });
+    const labels = () => within(screen.getByRole('menu', { name: 'Actions for oide' })).getAllByRole('menuitem').map((b) => b.textContent);
+    fireEvent.contextMenu(within(row).getByRole('button', { name: /^oide/ }));
+    const rightClick = labels();
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+    const more = within(row).getByRole('button', { name: 'Actions for oide' });
+    fireEvent.click(more);
+    expect(labels()).toEqual(rightClick);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Remove & delete folder…' }));
+    const confirm = await screen.findByRole('dialog', { name: 'Delete oide?' });
+    expect(sheet()!.contains(confirm)).toBe(false);
+    fireEvent.click(within(confirm).getByRole('button', { name: 'Cancel' }));
+
+    fireEvent.click(more);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'New agent…' }));
+    expect(useRouter.getState().route.screen).toBe('spawn');
+    expect(sheet()).toBeNull();
+  });
+
+  it('with a mouse in a wide window there is no Projects button, no ··· and no sheet', async () => {
+    await setupMockApp();
+    render(<WallScreen />);
+    await act(async () => {});
+    expect(screen.getByRole('complementary', { name: 'Projects' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /^Projects: / })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Actions for oide' })).toBeNull();
   });
 });
 

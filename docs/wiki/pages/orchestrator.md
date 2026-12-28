@@ -596,7 +596,7 @@ Glob, Grep and Read (each asked) and its report came back.
 MCP tool `ui_open` (`UI_OPEN_TOOL`; `wall` is the Agents screen on the person's own view, the Line or Tiles, never Archived; schemas in `packages/protocol/src/ui-open.ts`). Its contract names it in drive mode.
 
 - **Input** (`UiOpenInput`, strict per target; each also takes `mode?: 'drive' | 'background'`, the request's "show me"): `{ target: 'screen', id }` (a screen that needs no id, `UI_SCREENS`:
-  wall, spawn, source-control, autopilot, files, artifacts, marketplace, settings, usage), `{ target: 'artifact', id }`,
+  wall, spawn, source-control, vault (only to show it: every `vault.*` command is refused), autopilot, files, artifacts, marketplace, settings, usage), `{ target: 'artifact', id }`,
   `{ target: 'card', id, boardId }`, `{ target: 'agent', id }`, `{ target: 'settings', section?, anchor?, projectId? }`
   (`UI_SETTINGS_SECTIONS`, `UI_SETTINGS_ANCHORS`: the Settings screen's own lists, kept equal by a compile-time test),
   `{ target: 'autopilot', projectId?, node?, edge?, runId?, range?, tab? }` (the Autopilot line: see
@@ -705,6 +705,11 @@ results arrive as transcript lines and spoken one-liners.
   without a path) is opened for the person, after the countdown ("Open a folder picker for you"), with the window
   brought forward; the contract tells it to say what to pick first. Never the CLI picker (a picked CLI skips its
   confirmation) or attachments. In the background they stay left out.
+- **Exports that ask where to save** (`exportOpensDialog`, as above) open their dialog in drive mode, with no countdown. In
+  background mode, whether the setting, the request or the call says so, they are refused before anything runs
+  (`EXPORT_BACKGROUND_REFUSAL`, `forbidden`): the person exports from the artifact in the window, or the orchestrator says
+  what they need to choose and runs it again with `mode: "drive"`. An export to the clipboard, and a PNG or PDF a browser
+  downloads, run in either mode.
 - **In a browser** ([web mode](#web-mode)) one tab is driven for the whole drive (`DriveWindow`, `main/services/drive-window.ts`,
   on `ctx.activeTab`): the tab the request was asked in, whoever uses another tab meanwhile. `orchestrator.send` carries the
   tab's id, it waits with the words (`Pending.tab`) and becomes the drive's when their turn starts (`requestStarted`). A
@@ -723,7 +728,7 @@ results arrive as transcript lines and spoken one-liners.
 Tests: `apps/desktop/src/main/services/orchestrator-commands.test.ts` › drive or background (through the real router: a
 drive-mode card move routes to the board on the card and pulses it; after the person's input the
 orchestrator gets the notice and the next move runs without moving the window, Show me again drives; a click during the rest;
-a later turn; countdowns and pickers while the person has the window; background never routes; the call's and
+a later turn; countdowns and pickers while the person has the window; exports in the background; background never routes; the call's and
 the request's mode win over the default; Stop; pickers), `packages/protocol/src/orchestrator-drive.test.ts` (the route
 map), `components/orchestrator/DriveBanner.test.tsx` (banner, input takes the window but not the orchestrator's own UI, Esc twice,
 the pulse), `packages/mcp-server/src/ui-open.test.ts` (`set_presentation`, `mode`) and
@@ -1134,8 +1139,8 @@ command without one).
   session or one already open in oIDE (SEC-08): there is no typed-path equivalent, so a new folder is opened by the
   person (drive mode can take them there). The same holds for every command that accepts only picked paths
   (`artifacts.importFiles`, attachments): the orchestrator never registers a pick, so it cannot import a file (a
-  credentials file included) the person did not choose. Exports (`artifacts.export`, video export) still open their
-  save dialog for the person to choose where the file goes.
+  credentials file included) the person did not choose. Exports that ask where to save (`artifacts.export`, video export)
+  open their dialog for the person in drive mode only ([Drive or background](#drive-or-background)).
 - **How work lands**: the orchestrator changes it itself with `settings.update` on `agents.landing.mode.<projectId>`:
   `manual`, `pull_request` (a trusted project) or `merge_main` (a trusted project with declared checks; nothing lands
   until the person has accepted them). The countdown runs as for any setting, but the first `merge_main` in a project

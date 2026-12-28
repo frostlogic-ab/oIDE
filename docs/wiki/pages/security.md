@@ -12,7 +12,7 @@ rules in [constraints](constraints.md). Where things live: [desktop-shell](deskt
 - One `BrowserWindow`: `contextIsolation`, `sandbox`, `nodeIntegration: false` (also in workers and
   subframes), `webSecurity`, no `<webview>`, `app.enableSandbox()`.
 - Every webContents refuses navigation away from the app and `window.open`; allow-listed `https` hosts
-  open in the system browser (`security/external.ts`). A link the user clicks in the chat
+  open in the system browser (`security/external.ts`). A link the user clicks in the chat, or taps in a terminal,
   (`shell.openLink`, `security/open-link.ts`) may go to any `http`/`https` site: allow-listed ones open
   at once, any other only after main's own native "Open link?" confirmation, which shows the site and
   the whole URL with hidden characters escaped (Cancel is the default; web mode asks the browser).
@@ -833,7 +833,7 @@ on, text from agents, cards and files that steers the orchestrator meets no coun
 ## The Vault
 
 [The Vault](vault.md) keeps credentials from agents that can read oIDE's files. Its commands (`handlers/vault.ts`,
-`services/vault/vault.ts`):
+`services/vault/vault.ts`, `services/vault/entries.ts`, `services/vault/access.ts`):
 
 - **Off until its security review has passed**: without `OIDE_VAULT_PREVIEW=1` in oIDE's own environment, `vault.status` says
   `off` and every other command is refused.
@@ -841,11 +841,17 @@ on, text from agents, cards and files that steers the orchestrator meets no coun
   gives it. A recovery code leaves main once, in the answer to the command that made it.
 - **The orchestrator** is refused every `vault.*` command, also those that only read and also with Bypass all permissions on
   (`ORCHESTRATOR_LEFT_OUT`). A test fails for a new one that is missing there.
+- **Values** leave main only in the answer to `vault.reveal`, which takes the passphrase each time and is logged. No other
+  answer, event, log or error holds one, and errors never quote what was typed. More hosts or commands for an entry take the
+  passphrase too. Claude sign-ins are refused in every field ([rules](vault.md#entries)).
+- **Who may use an entry** ([access](vault.md#access)) is apart from the permission prompts: no mode, rule, "Allow all" or
+  Bypass answers a request, and nothing about it is in `.oide/permissions.json`. An answer counts for one open request id. A use
+  outside the entry's hosts and commands always asks. Agents that work with nobody watching need a mark of their own.
 - **Guessing**: after 3 wrong passphrases or codes there is a wait of 5 seconds, doubled by each further one up to 5 minutes,
   counted for all windows, tabs and commands together. A restart starts the count over. It does not slow down guessing on a
   copy of the files; only a strong passphrase does (at least 12 characters are asked for). Whoever can send commands can also
   keep the person waiting with wrong tries.
-- **Logs, errors, summaries of crashes**: no passphrase, code or key. A test searches for them, with redaction switched off.
+- **Logs, errors, summaries of crashes**: no passphrase, code, value or key. A test searches for them, with redaction switched off.
   They are not given to `Redactor.addSecret`, which would keep them in memory for good. Electron's minidumps are the
   exception: see [Crash reports](#crash-reports).
 - **In web mode only over HTTPS or on localhost**, since the passphrase and values travel from the browser. Over plain HTTP every

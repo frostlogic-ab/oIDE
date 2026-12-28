@@ -1,10 +1,12 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
+import type { VaultEntrySummary } from '@oide/protocol';
 import type { z } from 'zod';
 import type { Database } from '../db.js';
 import { newId, type Row } from '../util.js';
-import { KEY_BYTES, keyFromCode, keyFromPassphrase, newRecoveryCode, readRecoveryCode, SCRYPT_COST, seal, unseal, type ScryptCost } from './crypto.js';
-import { StoredVaultEntry, summaryOf, VaultEntryContent, type VaultEntry, type VaultEntryInput, type VaultEntryPatch, type VaultEntrySummary } from './entries.js';
+import { KEY_BYTES, keyFromCode, keyFromPassphrase, newRecoveryCode, readRecoveryCode, SCRYPT_COST, seal, unseal, type BlobPlace, type ScryptCost } from './crypto.js';
+import { StoredVaultEntry, summaryOf, VaultEntryContent, type VaultEntry, type VaultEntryInput, type VaultEntryPatch } from './entries.js';
 import { VaultError } from './errors.js';
+import { StoredVaultGrant, type VaultGrant } from './grants.js';
 import { passphraseSlot, recoverySlot, VaultHeader } from './header.js';
 import { VaultLog } from './log.js';
 
@@ -167,7 +169,7 @@ export class VaultStore {
     const entry = parseEntry(input);
     const id = newId();
     const at = this.now();
-    this.d.db.prepare('INSERT INTO vault_entries (id, data) VALUES (?, ?)').run(id, sealEntry(key, id, { createdAt: at, updatedAt: at, entry }));
+    this.d.db.prepare('INSERT INTO vault_entries (id, data) VALUES (?, ?)').run(id, sealJson(key, { table: 'vault_entries', id }, { createdAt: at, updatedAt: at, entry } satisfies StoredVaultEntry));
     return summaryOf({ ...entry, id, createdAt: at, updatedAt: at });
   }
 
@@ -184,15 +186,77 @@ export class VaultStore {
         secret: patch.secret ?? old.secret,
       });
       const at = this.now();
-      this.d.db.prepare('UPDATE vault_entries SET data = ? WHERE id = ?').run(sealEntry(key, id, { createdAt: old.createdAt, updatedAt: at, entry }), id);
+      this.d.db.prepare('UPDATE vault_entries SET data = ? WHERE id = ?').run(sealJson(key, { table: 'vault_entries', id }, { createdAt: old.createdAt, updatedAt: at, entry } satisfies StoredVaultEntry), id);
       return summaryOf({ ...entry, id, createdAt: old.createdAt, updatedAt: at });
     });
   }
 
-  /** False when there is no such entry. Database backups may still hold the encrypted row. */
+  /** Its grants go with it. False when there is no such entry. Database backups may still hold the encrypted row. */
   removeEntry(id: string): boolean {
     this.requireKey();
-    return this.d.db.prepare('DELETE FROM vault_entries WHERE id = ?').run(id).changes > 0;
+    return this.d.transaction(() => {
+      for (const g of this.listGrants().grants) if (g.entry === id) this.removeGrant(g.id);
+      return this.d.db.prepare('DELETE FROM vault_entries WHERE id = ?').run(id).changes > 0;
+    });
+  }
+
+  /** Access that lasts, oldest first, and the ids of rows that cannot be read (`removeGrant` takes them). */
+  listGrants(): { grants: VaultGrant[]; damaged: string[] } {
+    const key = this.requireKey();
+    const grants: VaultGrant[] = [];
+    const damaged: string[] = [];
+    for (const r of this.d.db.prepare('SELECT id, data FROM vault_grants').all() as Row[]) {
+      const id = String(r.id);
+      try {
+        grants.push({ ...unsealJson(key, { table: 'vault_grants', id }, r.data, StoredVaultGrant), id });
+      } catch {
+        damaged.push(id);
+      }
+    }
+    grants.sort((a, b) => a.at - b.at);
+    return { grants, damaged };
+  }
+
+  /** The caller checks that the entry, the agent and the project are there, and who may do this. */
+  addGrant({ entry, holder }: Pick<VaultGrant, 'entry' | 'holder'>): VaultGrant {
+    const key = this.requireKey();
+    const id = newId();
+    const stored: StoredVaultGrant = { at: this.now(), entry, holder };
+    this.d.db.prepare('INSERT INTO vault_grants (id, data) VALUES (?, ?)').run(id, sealJson(key, { table: 'vault_grants', id }, stored));
+    return { ...stored, id };
+  }
+
+  /** False when there is no such grant. */
+  removeGrant(id: string): boolean {
+    this.requireKey();
+    return this.d.db.prepare('DELETE FROM vault_grants WHERE id = ?').run(id).changes > 0;
+  }
+
+  /**
+   * Runs changes of entries together with the log rows about them: all or none. SQLite then overwrites what they replace
+   * or remove, where it would only mark the place as free, and the write-ahead log is emptied, which still held it.
+   */
+  change<T>(work: () => T): T {
+    const { db } = this.d;
+    const pragma = (name: string) => Number(Object.values(db.prepare(`PRAGMA ${name}`).get() as Row)[0]);
+    const [secureDelete, busyTimeout] = [pragma('secure_delete'), pragma('busy_timeout')];
+    db.exec('PRAGMA secure_delete = ON');
+    let result: T;
+    try {
+      result = this.d.transaction(work);
+    } finally {
+      db.exec(`PRAGMA secure_delete = ${secureDelete}`);
+    }
+    try {
+      // Without waiting for another program that reads the database: the next checkpoint does the rest.
+      db.exec('PRAGMA busy_timeout = 0');
+      db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+    } catch {
+      // Inside a transaction of the caller, for one. The change itself is saved.
+    } finally {
+      db.exec(`PRAGMA busy_timeout = ${busyTimeout}`);
+    }
+    return result;
   }
 
   private inTurn<T>(work: () => Promise<T>): Promise<T> {
@@ -304,22 +368,26 @@ function parseEntry(input: z.input<typeof VaultEntryContent> | Record<string, un
   throw new VaultError('invalid', `The entry cannot be saved. Check: ${fields}.`);
 }
 
-function sealEntry(key: Uint8Array, id: string, stored: StoredVaultEntry): Buffer {
+function sealJson(key: Uint8Array, place: BlobPlace, stored: unknown): Buffer {
   const plain = Buffer.from(JSON.stringify(stored), 'utf8');
   try {
-    return seal(key, { table: 'vault_entries', id }, plain);
+    return seal(key, place, plain);
   } finally {
     plain.fill(0);
   }
 }
 
 function unsealEntry(key: Uint8Array, id: string, blob: unknown): VaultEntry {
-  const plain = unseal(key, { table: 'vault_entries', id }, blob instanceof Uint8Array ? blob : new Uint8Array());
+  const { createdAt, updatedAt, entry } = unsealJson(key, { table: 'vault_entries', id }, blob, StoredVaultEntry);
+  return { ...entry, id, createdAt, updatedAt };
+}
+
+function unsealJson<T extends z.ZodType>(key: Uint8Array, place: BlobPlace, blob: unknown, schema: T): z.output<T> {
+  const plain = unseal(key, place, blob instanceof Uint8Array ? blob : new Uint8Array());
   try {
-    const { createdAt, updatedAt, entry } = StoredVaultEntry.parse(JSON.parse(plain.toString('utf8')));
-    return { ...entry, id, createdAt, updatedAt };
+    return schema.parse(JSON.parse(plain.toString('utf8')));
   } catch {
-    throw new VaultError('damaged', 'This entry of the Vault cannot be read by this version of oIDE.');
+    throw new VaultError('damaged', 'This part of the Vault cannot be read by this version of oIDE.');
   } finally {
     plain.fill(0);
   }

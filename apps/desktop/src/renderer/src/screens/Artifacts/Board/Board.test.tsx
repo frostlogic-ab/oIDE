@@ -24,6 +24,7 @@ import { useArtifactFeedback } from '../feedbackStore';
 import { APPROVAL_TIPS, BLOCKED_TIP, NEEDS_YOU_CHIP_TIP, NEXT_CHIP_HELD_TIP, NEXT_CHIP_TIP, TRIAGING_CHIP_TIP } from '../../../lib/badgeTips';
 import { autopilotLine, nothingEligibleText } from './AutopilotBar';
 import { useReadinessPanel } from './ReadinessPanel';
+import { formatResetTime } from '../../../lib/format';
 import { keymap } from '../../../lib/keymap';
 import { COLLAPSED_COLUMNS_KEY, readCollapsedColumns, useCollapsedColumns } from './collapsedColumns';
 
@@ -48,6 +49,8 @@ let boardFlow: { shipped: number; medianLeadMs?: number; leadFrom?: 'approval' |
 /** Main's Autopilot state for this board (ADR 0039), as `autopilot.status` returns it. */
 let autopilot: { enabled: boolean; next?: string; holding?: string; eligible: number; waiting: number; unapproved: number; running: number; startsToday: number; title?: string; longWait?: AutopilotBoardStatus['longWait']; untriaged?: number; needsPerson?: number; triageAgentId?: string; triageProblem?: 'busy' | 'error' | 'no_verdict' };
 const autopilotCalls: unknown[] = [];
+/** Main refuses the next Resume. */
+let resumeFails = false;
 const seenCalls: Array<Record<string, string>> = [];
 /** Images sent with `artifacts.boardApply` (kanban-boards.md › Images). */
 const imageCalls: unknown[] = [];
@@ -143,6 +146,12 @@ const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> =
     delete (autopilot as { mainFailing?: string }).mainFailing;
     return { status: { paused: false, boards: [{ boardId: 'art-b', ...autopilot }] }, outcome: { state: 'passing', sha: 'abc1234def' } };
   }
+  if (command === 'autopilot.pause') {
+    autopilotCalls.push({ pause: input });
+    if (resumeFails) throw new Error('[internal] The state could not be saved.');
+    autopilot = { ...autopilot, holding: undefined };
+    return { paused: (input as { paused: boolean }).paused, boards: [{ boardId: 'art-b', ...autopilot }] };
+  }
   if (command === 'autopilot.triageAgain') {
     autopilotCalls.push({ triageAgain: input });
     autopilot = { ...autopilot, holding: 'triaging' };
@@ -213,6 +222,7 @@ beforeEach(() => {
   boardFlow = { shipped: 0 };
   autopilot = { enabled: false, eligible: 0, waiting: 0, unapproved: 0, running: 0, startsToday: 0 };
   autopilotCalls.length = 0;
+  resumeFails = false;
   useAutopilot.setState({ paused: false, boards: {} });
   refuse = null;
   issueStatus = null;
@@ -1278,6 +1288,152 @@ describe('BoardViewer (ADR 0022)', () => {
     await waitFor(() => expect(screen.queryByTestId('check-main-again')).toBeNull());
     expect(autopilotCalls).toContainEqual({ checkMain: { boardId: 'art-b' } });
     expect(line().textContent).toBe('Next: Fix login · starting');
+  });
+
+  describe('the action beside the reason Autopilot holds', () => {
+    /** The board on, with a card to start, holding on `over`. */
+    const hold = async (over: Partial<AutopilotBoardStatus>, paused = false) => {
+      autopilot = { ...autopilot, enabled: true, next: board.cards[0]!.id, eligible: 1 };
+      render(<Harness />);
+      const line = await screen.findByTestId('autopilot-line');
+      act(() => useAutopilot.getState().apply({ paused, boards: [{ boardId: 'art-b', ...autopilot, ...over } as AutopilotBoardStatus] }));
+      return line;
+    };
+
+    it('paused: Resume says it is for every board, and resumes', async () => {
+      const line = await hold({ holding: 'paused' }, true);
+      const resume = screen.getByRole('button', { name: 'Resume all boards' });
+      expect(resume.title).toContain('every board, not only this one');
+      fireEvent.click(resume);
+      expect((screen.getByRole('button', { name: 'Resuming…' }) as HTMLButtonElement).disabled).toBe(true);
+      await waitFor(() => expect(screen.queryByTestId('autopilot-hold-action')).toBeNull());
+      expect(autopilotCalls).toContainEqual({ pause: { paused: false } });
+      expect(line.textContent).toBe('Next: Fix login · starting');
+    });
+
+    it('a Resume that fails says why and can be pressed again', async () => {
+      resumeFails = true;
+      useUi.setState({ toasts: [] });
+      await hold({ holding: 'paused' }, true);
+      fireEvent.click(screen.getByRole('button', { name: 'Resume all boards' }));
+      await waitFor(() => expect(useUi.getState().toasts.map((t) => [t.level, t.message])).toEqual([['error', 'Could not resume Autopilot: The state could not be saved.']]));
+      expect((screen.getByRole('button', { name: 'Resume all boards' }) as HTMLButtonElement).disabled).toBe(false);
+    });
+
+    it.each([
+      ['no_slot', 'max-running'],
+      ['usage_ceiling', 'usage-ceiling'],
+      ['daily_cap', 'starts-per-day'],
+      ['review_wip', 'review-wip'],
+      ['gate_reserve', 'gate-reserve'],
+    ] as const)('%s: Change the limit opens Settings at %s, and Back returns to the board', async (holding, anchor) => {
+      await hold({ holding });
+      fireEvent.click(screen.getByRole('button', { name: 'Change the limit' }));
+      expect(useRouter.getState().route).toEqual({ screen: 'settings', params: { section: 'agents', anchor } });
+      act(() => useRouter.getState().goBack());
+      expect(useRouter.getState().route).toEqual({ screen: 'artifacts', params: { artifactId: 'art-b', open: true } });
+    });
+
+    it('signed out: the line and Sign in name the CLI that is signed out', async () => {
+      const line = await hold({ holding: 'signed_out', signedOut: { provider: 'codex', label: 'Codex' } });
+      expect(line.textContent).toBe('Holding: Codex is not signed in');
+      expect(`${line.textContent} ${tipOf(line)}`).not.toContain('Claude');
+      fireEvent.click(screen.getByRole('button', { name: 'Sign in to Codex' }));
+      const { sessions, groups } = useTerminals.getState();
+      expect(sessions[groups[SIGN_IN_GROUP]!.active!]).toMatchObject({ kind: 'signin', provider: 'codex', title: 'Codex' });
+      // A Claude Code account: its own sign-in.
+      act(() => useAutopilot.getState().apply({ paused: false, boards: [{ boardId: 'art-b', ...autopilot, holding: 'signed_out', signedOut: { provider: 'claude', label: 'Work', account: 'acc-work01' } } as AutopilotBoardStatus] }));
+      fireEvent.click(screen.getByRole('button', { name: 'Sign in to Work (Claude Code)' }));
+      const after = useTerminals.getState();
+      expect(after.sessions[after.groups[SIGN_IN_GROUP]!.active!]).toMatchObject({ kind: 'signin', account: 'acc-work01', title: 'Work' });
+    });
+
+    it('a rate limit says when it ends and has no action', async () => {
+      const holdUntil = Date.now() + 2 * 3_600_000;
+      const line = await hold({ holding: 'rate_limited', holdUntil });
+      expect(line.textContent).toBe(`Holding: the plan is rate-limited until its reset · starts again at ${formatResetTime(holdUntil)}`);
+      expect(screen.queryByTestId('autopilot-hold-action')).toBeNull();
+    });
+
+    it('a full review queue offers no limit on a board with nothing to start', async () => {
+      await hold({ holding: 'review_wip', next: undefined, eligible: 0 });
+      expect(screen.queryByTestId('autopilot-hold-action')).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Show them' })).toBeNull();
+    });
+
+    describe('the review limit names the agents that wait', () => {
+      const agent = (id: string, title: string, projectId: string) => AgentSummary.parse({ id, projectId, title, status: 'running', mode: 'default', model: 'sonnet', createdAt: now, updatedAt: now });
+      const waitingForYou: AutopilotBoardStatus['waitingForYou'] = {
+        count: 7,
+        limit: 5,
+        agents: [
+          { id: 'w1', wait: 'review' },
+          { id: 'w2', wait: 'question' },
+          { id: 'w3', wait: 'permission' },
+          { id: 'w4', wait: 'gate_failed' },
+          { id: 'w5', wait: 'needs_person' },
+        ],
+      };
+      const push = (over: Partial<AutopilotBoardStatus>) => act(() => useAutopilot.getState().apply({ paused: false, boards: [{ boardId: 'art-b', ...autopilot, ...over } as AutopilotBoardStatus] }));
+      const row = (title: string) => within(screen.getByRole('dialog', { name: 'Agents that wait for you' })).getByRole('button', { name: new RegExp(`^${title}`) });
+      const rows = () => within(screen.getByRole('dialog', { name: 'Agents that wait for you' })).queryAllByRole('listitem').map((li) => li.textContent);
+      beforeEach(() => {
+        useProjects.setState({ list: [{ id: 'oide', name: 'oide', path: '/p/oide', trusted: true, createdAt: 1 }, { id: 'shop', name: 'shop', path: '/p/shop', trusted: true, createdAt: 1 }], loaded: true });
+        useAgents.setState({ byId: { w1: agent('w1', 'Fix login', 'oide'), w2: agent('w2', 'Add cart', 'shop'), w3: agent('w3', 'Run it', 'shop'), w4: agent('w4', 'Sort list', 'oide'), w5: agent('w5', 'Edit CI', 'gone') } });
+      });
+
+      it('the line gives the number and the limit; the list gives title, project and wait, and how many more', async () => {
+        const line = await hold({ holding: 'review_wip', waitingForYou });
+        expect(line.textContent).toBe('Holding: 7 agents wait for you (limit 5)');
+        fireEvent.click(screen.getByRole('button', { name: 'Show them' }));
+        expect(rows()).toEqual([
+          'Fix loginoide · Waits for your review',
+          'Add cartshop · Waits for your answer',
+          'Run itshop · Waits for a permission',
+          'Sort listoide · Its verification gate failed',
+          'Edit CIA closed project · Changes files that always need your review',
+        ]);
+        expect(screen.getByText('and 2 more')).toBeTruthy();
+      });
+
+      it.each([
+        ['Fix login', 'review', 'w1'],
+        ['Edit CI', 'review', 'w5'],
+        ['Add cart', 'focus', 'w2'],
+        ['Run it', 'focus', 'w3'],
+        ['Sort list', 'focus', 'w4'],
+      ])('%s opens in %s, and Back returns to the board', async (title, target, agentId) => {
+        await hold({ holding: 'review_wip', waitingForYou });
+        fireEvent.click(screen.getByRole('button', { name: 'Show them' }));
+        fireEvent.click(row(title));
+        expect(useRouter.getState().route).toMatchObject({ screen: target, params: { agentId } });
+        expect(screen.queryByRole('dialog', { name: 'Agents that wait for you' })).toBeNull();
+        act(() => useRouter.getState().goBack());
+        expect(useRouter.getState().route).toEqual({ screen: 'artifacts', params: { artifactId: 'art-b', open: true } });
+      });
+
+      it('the open list and the hold follow main, and the focus stays in the list', async () => {
+        const line = await hold({ holding: 'review_wip', waitingForYou });
+        fireEvent.click(screen.getByRole('button', { name: 'Show them' }));
+        const first = row('Fix login');
+        await waitFor(() => expect(document.activeElement).toBe(first));
+        push({ holding: 'review_wip', waitingForYou: { count: 5, limit: 5, agents: waitingForYou!.agents.slice(1) } });
+        expect(rows()).toHaveLength(4);
+        expect(line.textContent).toBe('Holding: 5 agents wait for you (limit 5)');
+        expect(document.activeElement).toBe(row('Add cart'));
+        push({ holding: undefined });
+        expect(rows()).toEqual([]);
+        expect(screen.getByText('The review limit no longer holds Autopilot on this board.')).toBeTruthy();
+        expect(screen.queryByRole('button', { name: 'Show them' })).toBeNull();
+        expect(line.textContent).toBe('Next: Fix login · starting');
+      });
+
+      it('an older main without the agents: the text without a number, and no list', async () => {
+        const line = await hold({ holding: 'review_wip' });
+        expect(line.textContent).toBe('Holding: too many agents wait for you');
+        expect(screen.queryByRole('button', { name: 'Show them' })).toBeNull();
+      });
+    });
   });
 
   it('Autopilot cannot be switched on for a board without a queue column', async () => {
@@ -2390,6 +2546,76 @@ describe('On a phone (kanban-boards.md › On a phone)', () => {
     fireEvent.click(names[4]!);
     expect(screen.queryByRole('button', { name: 'Expand Shipped' })).toBeNull();
     expect(readCollapsedColumns()['art-b'] ?? []).toEqual([]);
+  });
+
+  it('the header has Back, the title, search and More, which has every other action', async () => {
+    media(PHONE_QUERY, TOUCH_QUERY);
+    render(<Harness />);
+    const row = screen.getByTestId('artifact-header-row');
+    expect(within(row).getAllByRole('button').map((b) => b.getAttribute('aria-label') ?? b.textContent)).toEqual(['Artifacts', 'Search cards', 'More actions for Product Backlog']);
+    const more = () => fireEvent.click(within(row).getByRole('button', { name: 'More actions for Product Backlog' }));
+    more();
+    const items = within(screen.getByRole('menu')).getAllByRole('menuitem').map((m) => m.textContent);
+    expect(items.slice(0, 6)).toEqual(['New card', 'Plan with an agent…', 'Research…', 'Columns and properties', 'Sources (GitHub issues)', 'Autopilot readiness']);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Plan with an agent…' }));
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Plan with an agent' })).getByRole('button', { name: 'Cancel' }));
+    more();
+    fireEvent.click(screen.getByRole('menuitem', { name: 'New card' }));
+    await waitFor(() => expect(calls[0]?.[0]).toMatchObject({ op: 'add_card', title: 'Untitled' }));
+  });
+
+  it('search takes the whole row and the room of the status rows; Close drops it and gives the focus back', () => {
+    media(PHONE_QUERY, TOUCH_QUERY);
+    render(<Harness />);
+    const row = screen.getByTestId('artifact-header-row');
+    fireEvent.click(within(row).getByRole('button', { name: 'Search cards' }));
+    const field = within(row).getByRole('searchbox', { name: 'Search cards' });
+    expect(document.activeElement).toBe(field);
+    expect(within(row).queryByRole('heading')).toBeNull();
+    expect(screen.queryByRole('group', { name: 'Board status' })).toBeNull();
+    fireEvent.change(field, { target: { value: 'dark' } });
+    expect(screen.queryByRole('button', { name: 'Fix login' })).toBeNull();
+    // Text in it keeps it open when the keyboard goes.
+    act(() => field.blur());
+    expect(within(row).getByRole('searchbox', { name: 'Search cards' })).toBeTruthy();
+    fireEvent.click(within(row).getByRole('button', { name: 'Close search' }));
+    expect(screen.getByRole('button', { name: 'Fix login' })).toBeTruthy();
+    expect(document.activeElement).toBe(within(row).getByRole('button', { name: 'Search cards' }));
+    expect(screen.getByRole('group', { name: 'Board status' })).toBeTruthy();
+  });
+
+  it('the strip says what a tooltip says elsewhere, and has no row with nothing to say', async () => {
+    media(PHONE_QUERY, TOUCH_QUERY);
+    board = { ...board, sources: [{ kind: 'github-issues', label: 'oide' }] };
+    issueStatus = { boardId: 'art-b', sources: 1, issues: 12, nextAt: Date.now() + 60_000, last: { at: Date.now() - 60_000, outcome: 'ok', added: 0, changed: 0, closed: 0, open: 12 }, changedCards: [], importedCards: [], syncing: false };
+    boardFlow = { shipped: 14, medianLeadMs: 5 * 3_600_000, leadFrom: 'approval' };
+    const first = render(<Harness />);
+    const strip = screen.getByRole('group', { name: 'Board status' });
+    expect(await within(strip).findByText(/A board syncs at most every 2 minutes/)).toBeTruthy();
+    expect((await within(strip).findByTestId('board-flow')).textContent).toBe('Last 30 days: 14 shipped · median 5 h from approval to merge');
+    expect(strip.children).toHaveLength(3);
+    first.unmount();
+    issueStatus = null;
+    boardFlow = { shipped: 0 };
+    render(<Harness />);
+    await waitFor(() => expect(screen.getByRole('group', { name: 'Board status' }).children).toHaveLength(1));
+  });
+
+  it('Columns and properties: Done saves a name still being typed, which an iPhone does not blur', async () => {
+    media(PHONE_QUERY, TOUCH_QUERY);
+    render(<Harness />);
+    fireEvent.click(screen.getByRole('button', { name: 'More actions for Product Backlog' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Columns and properties' }));
+    const dialog = screen.getByRole('dialog', { name: 'Columns and properties' });
+    fireEvent.click(within(dialog).getByRole('tab', { name: 'Columns' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Move Proposed right' }));
+    await waitFor(() => expect(board.columns[1]!.name).toBe('Proposed'));
+    const name = within(dialog).getByRole('textbox', { name: 'Name of column Proposed' });
+    act(() => name.focus());
+    fireEvent.change(name, { target: { value: 'Ideas' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Done' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await waitFor(() => expect(board.columns[1]!.name).toBe('Ideas'));
   });
 
   it('drags nothing by touch: the menu moves a card, names no keys, and the focus stays in the column', async () => {

@@ -42,7 +42,7 @@ export type OideInvokeInput = z.infer<typeof OideInvokeInput>;
 /** Most commands one `oide_commands` call lists in full (with schemas); it says how many more matched. */
 export const OIDE_COMMANDS_LIMIT = 40;
 
-const VAULT_REASON = "The Vault is the person's alone: you cannot see its state, open it, lock it or change it, whatever they allow you. Never ask for its passphrase or recovery code.";
+const VAULT_REASON = "The Vault is the person's alone: you cannot see its state, its entries or who asks for them, open it, lock it, change it or let an agent use it, whatever they allow you. Never ask for its passphrase, its recovery code or a value in it.";
 
 /**
  * Commands the orchestrator is refused, each with the sentence it is told. Only commands that exist to show the
@@ -78,6 +78,19 @@ export const ORCHESTRATOR_LEFT_OUT: Readonly<Record<string, string>> = {
   'vault.recover': VAULT_REASON,
   'vault.replaceRecoveryCode': VAULT_REASON,
   'vault.confirmTab': VAULT_REASON,
+  'vault.listEntries': VAULT_REASON,
+  'vault.readEntry': VAULT_REASON,
+  'vault.addEntry': VAULT_REASON,
+  'vault.makeSshKey': VAULT_REASON,
+  'vault.editEntry': VAULT_REASON,
+  'vault.replaceValue': VAULT_REASON,
+  'vault.removeEntry': VAULT_REASON,
+  'vault.reveal': VAULT_REASON,
+  'vault.listRequests': VAULT_REASON,
+  'vault.answerRequest': VAULT_REASON,
+  'vault.listAccess': VAULT_REASON,
+  'vault.giveAccess': VAULT_REASON,
+  'vault.revokeAccess': VAULT_REASON,
 };
 
 /**
@@ -100,9 +113,10 @@ export function driveDialogLabel(command: string): string | undefined {
 }
 
 /**
- * True for an export that asks the person where to save it in a native dialog. It is no picker of the list above: it runs
- * in either mode with no countdown, but not over what the person does once they took the window from a drive. A copied
- * image asks nothing, nor does a PNG or PDF without a save dialog (`saveDialog` false: a browser downloads it).
+ * True for an export that asks the person where to save it in a native dialog. It is no picker of the list above: in
+ * drive mode it runs with no countdown. It is refused in background mode, and once the person took the window from a
+ * drive: the dialog would open over what they do. A copied image asks nothing, nor does a PNG or PDF without a save
+ * dialog (`saveDialog` false: a browser downloads it).
  */
 export function exportOpensDialog(command: string, input: unknown, saveDialog: boolean): boolean {
   if (command === 'artifacts.exportVideo') return true;

@@ -17,8 +17,9 @@ import {
   type FlowDispatch,
   type KanbanBoard,
   type PermissionMode,
+  CliInfo,
 } from '@oide/protocol';
-import { AUTOPILOT_KV_KEY, AutopilotService, orderQueue, waitsForPerson, type AutopilotConfirmInfo, type AutopilotDeps, type AutopilotTimers } from './autopilot.js';
+import { AUTOPILOT_KV_KEY, AutopilotService, orderQueue, personWaitOf, waitsForPerson, type AutopilotConfirmInfo, type AutopilotDeps, type AutopilotTimers } from './autopilot.js';
 import { DISPATCH_WAITS_KV_KEY } from './dispatch-waits.js';
 import type { GhWorkflowRun, RunJob } from '@oide/git';
 import { openStore, type SecretStore } from '@oide/store';
@@ -869,7 +870,9 @@ describe('AutopilotService (ADR 0039)', () => {
     h.limits.set('acc-second', T0 + 10 * 60_000);
     await ready(h, 'First');
     expect(h.spawned).toHaveLength(0);
-    expect((await h.status()).holding).toBe('rate_limited');
+    // Two minutes after the reset, on a whole minute.
+    const until = Math.ceil((T0 + 12 * 60_000) / 60_000) * 60_000;
+    expect(await h.status()).toMatchObject({ holding: 'rate_limited', holdUntil: until });
     h.clock.now = T0 + 11 * 60_000; // reset passed, inside the margin
     await h.svc.evaluate();
     expect(h.spawned).toHaveLength(0);
@@ -934,6 +937,66 @@ describe('AutopilotService (ADR 0039)', () => {
     h.live[0]!.verification = { state: 'verified', round: 0, maxRounds: 3, checks: 'passed', reviewer: 'off' } as never;
     await h.svc.evaluate();
     expect(h.spawned).toHaveLength(2);
+  });
+
+  it('the review limit names the agents it counted, whatever their project, and follows them', async () => {
+    const h = harness({ titles: ['A'] });
+    h.settings.agents.autopilot.reviewWip = 2;
+    const add = (id: string, over: Partial<AgentSummary>, autopilot = true) => {
+      h.live.push(summary(id, over));
+      h.specs[id] = (autopilot ? { autopilot: { boardId: 'board-2', cardId: id } } : {}) as AgentSpec;
+    };
+    add('asks', { status: 'has-question', projectId: 'p2' });
+    add('works', { status: 'running' });
+    add('by-hand', { status: 'ready-for-review' }, false);
+    add('done', { status: 'ready-for-review' });
+    await ready(h, 'A');
+    expect(await h.status()).toMatchObject({
+      holding: 'review_wip',
+      waitingForYou: { count: 2, limit: 2, agents: [{ id: 'asks', wait: 'question' }, { id: 'done', wait: 'review' }] },
+    });
+    expect(h.svc.switches().boards[0]!.hold).toEqual({ reason: 'review_wip', waiting: { count: 2, limit: 2 } });
+    // Another one waits: the status goes out again. Then the person deals with two, and the hold and the list go.
+    h.live.find((a) => a.id === 'works')!.status = 'error';
+    await h.svc.evaluate();
+    expect(h.emitted.at(-1)!.boards[0]!.waitingForYou).toMatchObject({ count: 3, agents: [{ id: 'asks' }, { id: 'works', wait: 'error' }, { id: 'done' }] });
+    h.live.splice(0, h.live.length, ...h.live.filter((a) => a.id !== 'done'));
+    h.live.find((a) => a.id === 'asks')!.status = 'running';
+    await h.svc.evaluate();
+    expect(h.emitted.at(-1)!.boards[0]!.holding).not.toBe('review_wip');
+    expect(h.emitted.at(-1)!.boards[0]!.waitingForYou).toBeUndefined();
+  });
+
+  it('the review limit names at most 20 agents and counts all of them', async () => {
+    const h = harness({ titles: ['A'] });
+    for (let i = 0; i < 23; i++) {
+      h.live.push(summary(`w${i}`, { status: 'ready-for-review' }));
+      h.specs[`w${i}`] = { autopilot: { boardId: 'board-1', cardId: `w${i}` } } as AgentSpec;
+    }
+    await ready(h, 'A');
+    const { waitingForYou } = await h.status();
+    expect(waitingForYou).toMatchObject({ count: 23, limit: 5 });
+    expect(waitingForYou!.agents.map((a) => a.id)).toEqual(Array.from({ length: 20 }, (_, i) => `w${i}`));
+  });
+
+  it('personWaitOf says what each one waits for', () => {
+    const gate = (state: string) => ({ status: 'ready-for-review' as const, verification: { state } as never });
+    const cases: Array<[Partial<AgentSummary>, ReturnType<typeof personWaitOf>]> = [
+      [{ status: 'ready-for-review' }, 'review'],
+      [{ status: 'needs-permission' }, 'permission'],
+      [{ status: 'has-question' }, 'question'],
+      [{ status: 'turn-ended' }, 'turn_ended'],
+      [{ status: 'error' }, 'error'],
+      [{ status: 'paused', budget: { over: { kind: 'tokens', at: 1 } } as never }, 'budget'],
+      [{ status: 'waiting-on-job', jobWaitSince: 0 }, 'job'],
+      [gate('failed'), 'gate_failed'],
+      [gate('needs-person'), 'needs_person'],
+      [gate('checks-missing'), 'checks_missing'],
+      [{ ...gate('checking'), checksRun: { state: 'queued', trigger: 'submit', startedAt: 1, waiting: 'accept', checks: [] } }, 'checks_list'],
+      [gate('verified'), undefined],
+      [{ status: 'running' }, undefined],
+    ];
+    for (const [over, wait] of cases) expect(personWaitOf(summary('a', over), 2 * 3_600_000)).toBe(wait);
   });
 
   it('waitsForPerson: ready and not Verified, a failed gate, a question, a permission', () => {
@@ -1096,7 +1159,12 @@ describe('AutopilotService (ADR 0039)', () => {
     h.usage[0]!.signedIn = 'no';
     await ready(h, 'First');
     expect(h.spawned).toHaveLength(0);
-    expect((await h.status()).holding).toBe('signed_out');
+    // The status names the account to sign in to.
+    expect(await h.status()).toMatchObject({ holding: 'signed_out', signedOut: { provider: 'claude', label: 'Second', account: 'acc-second' } });
+    expect(h.svc.switches().boards[0]!.hold).toEqual({ reason: 'signed_out', signedOut: 'claude' });
+    h.usage[0]!.signedIn = 'yes';
+    h.limits.set('acc-second', T0 + 10 * 60_000);
+    expect((await h.status()).signedOut).toBeUndefined();
     expect(waitsForPerson(summary('a', { status: 'error' }))).toBe(true);
   });
 
@@ -2323,6 +2391,20 @@ describe('AutopilotService: the account pool (autopilot.md › Which account a s
     expect(h.spawned.map((x) => x.accountId)).toEqual([undefined]);
   });
 
+  it('a signed-out Codex is named as Codex, also when Spawn falls back to a signed-out Claude Code because of it', async () => {
+    const h = harness({ titles: ['First'] });
+    withPool(h, { pick: 'round_robin', pool: [{ provider: 'codex' }] });
+    // As core.ts wires it: a Codex that says it is signed out is no pool member, so the pool falls back to Spawn's default.
+    h.deps.codexFound = () => false;
+    h.deps.providerCli = (p) => (p === 'codex' ? CliInfo.parse({ provider: 'codex', found: true, signedIn: 'no' }) : undefined);
+    h.usage[0]!.signedIn = 'no';
+    await ready(h, 'First');
+    const s = await h.status();
+    expect(s).toMatchObject({ holding: 'signed_out', signedOut: { provider: 'codex', label: 'Codex' } });
+    expect(s.signedOut).not.toHaveProperty('account');
+    expect(h.svc.switches().boards[0]!.hold).toEqual({ reason: 'signed_out', signedOut: 'codex' });
+  });
+
   it('a Codex member spawns with provider codex, no accountId, and Codex mode and model', async () => {
     const h = harness({ titles: ['First'] });
     withPool(h, { pick: 'round_robin', pool: [{ provider: 'codex' }] });
@@ -3021,7 +3103,7 @@ describe('Cards that wait too long (autopilot.md › Cards that wait too long)',
     await pass(h, 4 * HOUR);
     h.usage[0]!.signedIn = 'no';
     await h.svc.setPaused(false);
-    expect(texts(h)).toEqual([PAUSED, '3 approved cards on Backlog have waited more than 4 hours: the Claude Code CLI is not signed in (sign in from Settings › Claude Code).']);
+    expect(texts(h)).toEqual([PAUSED, '3 approved cards on Backlog have waited more than 4 hours: Second (Claude Code) is not signed in.']);
     // Back to a reason already said: not again.
     await h.svc.setPaused(true);
     expect(h.warned).toHaveLength(2);

@@ -167,6 +167,11 @@ through the gate, so the suite must pass under load.
   does nothing on a button that is still off while something loads, so wait until it is on before clicking
   (`openPlanBuild` in `Artifacts.test.tsx` waits for Start planning). To check a test for this, delay the
   mock's answer by 150 ms: it should still pass.
+- **A service that polls needs a clock the test holds** (2026-12-28): the "overloaded machine" tests in `checks.test.ts` let
+  the service look every 10 ms and slept 20 to 40 ms, so on a busy computer a look fell between two steps of a test. They
+  now hold the service's timers and clock (`stopTheClock`) and say when it looks (`lookAgain`). That nothing started is read
+  from the queue (`svc.waits`), not from commands that have not run yet. `vi.waitFor` moves fake timers by its interval at
+  each try, so the poll there is a minute, longer than a test may take.
 - **Rules**: wait for an event or a state, never for a fixed time; a test that needs a git repo, a temp
   folder or a port makes its own; on Windows, expect a file another part of the app reads to be open
   at any moment. Raise a timeout only where the work is genuinely slow, with a comment saying why.

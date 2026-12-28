@@ -12,7 +12,7 @@ import { UsageRange } from './usage.js';
 export const UI_OPEN_TOOL = 'ui_open';
 
 /** The screens `ui_open { target: 'screen' }` opens: every screen that needs no id (Focus and Review take an agent). */
-export const UI_SCREENS = ['wall', 'spawn', 'source-control', 'autopilot', 'files', 'artifacts', 'marketplace', 'settings', 'usage'] as const;
+export const UI_SCREENS = ['wall', 'spawn', 'source-control', 'vault', 'autopilot', 'files', 'artifacts', 'marketplace', 'settings', 'usage'] as const;
 export const UiScreen = z.enum(UI_SCREENS);
 export type UiScreen = z.infer<typeof UiScreen>;
 
@@ -22,7 +22,7 @@ export const UiSettingsSection = z.enum(UI_SETTINGS_SECTIONS);
 export type UiSettingsSection = z.infer<typeof UiSettingsSection>;
 
 /** Blocks of Settings to scroll to (the router's `SettingsAnchor`; a test keeps them equal). */
-export const UI_SETTINGS_ANCHORS = ['project', 'checks', 'setup', 'landing', 'keep-both', 'leftovers', 'verify', 'autopilot', 'human-paths', 'agent-landing', 'max-running', 'orchestrator-approvals'] as const;
+export const UI_SETTINGS_ANCHORS = ['project', 'checks', 'setup', 'landing', 'keep-both', 'leftovers', 'verify', 'autopilot', 'human-paths', 'agent-landing', 'max-running', 'usage-ceiling', 'starts-per-day', 'review-wip', 'gate-reserve', 'orchestrator-approvals'] as const;
 export const UiSettingsAnchor = z.enum(UI_SETTINGS_ANCHORS);
 export type UiSettingsAnchor = z.infer<typeof UiSettingsAnchor>;
 
@@ -38,6 +38,10 @@ export const UI_SETTINGS_ANCHOR_SECTION: Readonly<Record<UiSettingsAnchor, UiSet
   autopilot: 'agents',
   'agent-landing': 'agents',
   'max-running': 'agents',
+  'usage-ceiling': 'agents',
+  'starts-per-day': 'agents',
+  'review-wip': 'agents',
+  'gate-reserve': 'agents',
   'human-paths': 'perms',
   'orchestrator-approvals': 'orchestrator',
 };

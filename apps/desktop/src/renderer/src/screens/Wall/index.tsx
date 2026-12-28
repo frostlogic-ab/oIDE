@@ -7,23 +7,26 @@
  * (work that lands in a repository: artifact agents live in their artifact's Agent panel, `onWall`) ·
  * search box · Artifacts / Marketplace teasers. Archived shows finished, merged and discarded agents as a list.
  * Line (./line/LineView.tsx, ADR 0067): one row per agent in five columns, with a project picker in the bar as well.
+ * On a phone the sidebar is a sheet: the Projects button in the bar opens it, in place of the title and the Line's picker.
  * Keys, on tiles and rows alike: J / K move between agents, N jumps to the next one that needs you, / searches, Enter
  * opens Focus, Y / D answer the focused agent's permission prompt (Y first shows all of one that is cut off), Esc unpins a status chip of the line, then clears the selection.
  *
  * Re-render budget: this component subscribes to the visible id list and the counts (both
  * shallow-compared), so an activity line on one agent re-renders only that agent's tile.
  */
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import type { AgentSummary, Scope } from '@oide/protocol';
 import { Button, EmptyState, FilterChip, Icon, Menu, SegmentedControl, TextField, cn } from '@oide/ui';
 import { lineOrder } from '../../lib/line';
 import { trackWallSearch } from '../../lib/telemetry';
+import { MAIN_MIN_CLASS } from '../../lib/panels';
+import { usePhone } from '../../lib/phone';
 import { useKeymapScope } from '../../lib/useKeymap';
 import { nextNeedsYou, onWall, stepAgent, useAgents } from '../../stores/agents';
 import { useArchive } from '../../stores/archive';
 import { projectName, useProjects } from '../../stores/projects';
-import { navigate } from '../../stores/router';
+import { navigate, useRouter } from '../../stores/router';
 import { useScope } from '../../stores/scope';
 import { toast } from '../../stores/ui';
 import { answerPermission } from './actions';
@@ -177,6 +180,15 @@ export default function WallScreen() {
   const title = line ? 'The line' : scope === 'all' ? 'All agents' : projectName(projects, scope);
   const noProjects = projectsLoaded && projects.length === 0;
 
+  const phone = usePhone();
+  const [projectsOpen, setProjectsOpen] = useState(false);
+  const closeProjects = useCallback(() => setProjectsOpen(false), []);
+  // Spawn lies over this screen, which stays mounted: the new agent's tile must not come back under the sheet.
+  const onScreen = useRouter((s) => s.route.screen === 'wall');
+  useEffect(() => {
+    if (!onScreen) closeProjects();
+  }, [onScreen, closeProjects]);
+
   // Search box: "/" and the "Search agents" command focus it; Esc clears the text and leaves it.
   const searchShown = !noProjects && !archived && (counts.all > 0 || hasLanded);
   const searchPending = useWall((s) => s.searchFocusPending);
@@ -259,17 +271,19 @@ export default function WallScreen() {
 
   return (
     <>
-      <ProjectSidebar />
+      <ProjectSidebar sheet={{ open: projectsOpen, onClose: closeProjects }} />
       <AgentsMain line={line}>
         {/* One row while it fits: the title and the search box give way first, then the search and Spawn go to a second row. */}
-        <div className={cn('flex flex-wrap items-center min-w-0 min-h-8 shrink-0', line ? 'gap-3 px-5 py-3 @max-[705px]/wall:px-4' : 'gap-2')}>
-          <h1 className={cn('m-0 text-[18px] font-semibold tracking-[-0.01em]', line ? 'shrink-0' : 'min-w-0 basis-0 grow max-w-max truncate')}>{title}</h1>
+        <div className={cn('flex flex-wrap items-center min-w-0 min-h-8 shrink-0', line ? 'gap-3 px-5 py-3 @max-[705px]/wall:px-4 phone:gap-2' : 'gap-2')}>
+          {/* On a phone the Projects button says it. */}
+          <h1 className={phone && !noProjects ? 'sr-only' : cn('m-0 text-[18px] font-semibold tracking-[-0.01em]', line ? 'shrink-0' : 'min-w-0 basis-0 grow max-w-max truncate')}>{title}</h1>
+          {phone && !noProjects && <ProjectsButton open={projectsOpen} onOpen={() => setProjectsOpen(true)} />}
           {!noProjects && (
             <div ref={viewRef} className="shrink-0 flex">
               <SegmentedControl label="Show agents" options={viewOptions} value={view} onChange={pickView} size={26} className="shrink-0" />
             </div>
           )}
-          {line && !noProjects && <ProjectPicker />}
+          {line && !noProjects && !phone && <ProjectPicker />}
           {line && !noProjects && <LineSentence scope={scope} />}
           {archived && (
             <TextField
@@ -281,20 +295,20 @@ export default function WallScreen() {
               placeholder="Search by title"
               value={archiveQuery}
               onChange={(e) => useWall.getState().setArchiveQuery(e.target.value)}
-              containerClassName="w-[240px] shrink min-w-[140px]"
+              containerClassName="w-[240px] shrink min-w-[140px] phone:w-[140px] phone:grow"
               autoComplete="off"
             />
           )}
-          <div role="group" aria-label="Filter" className={cn('flex gap-1.5 flex-wrap shrink-0', (counts.all === 0 || view !== 'active') && 'hidden')}>
+          <div role="group" aria-label="Filter" className={cn('flex gap-1.5 flex-wrap shrink-0 phone:shrink phone:gap-x-1', (counts.all === 0 || view !== 'active') && 'hidden')}>
             {FILTERS.map((f) => (
               <FilterChip key={f.id} selected={filter === f.id} tone={f.tone} onClick={() => useWall.getState().setFilter(f.id)}>
                 {f.label} · {counts[f.id]}
               </FilterChip>
             ))}
           </div>
-          <div className="grow flex items-center justify-end gap-2">
+          <div className={cn('grow flex items-center justify-end gap-2', archived && 'phone:grow-0')}>
             {searchShown && (
-              <div className="relative w-[120px] grow max-w-[220px]">
+              <div className="relative w-[120px] grow max-w-[220px] phone:max-w-none">
                 <TextField
                   ref={searchRef}
                   label="Search agents"
@@ -308,7 +322,7 @@ export default function WallScreen() {
                     useWall.getState().setQuery(e.target.value);
                   }}
                   onKeyDown={onSearchKey}
-                  className="w-full pr-7 [&::-webkit-search-cancel-button]:hidden"
+                  className="w-full pr-7 touch:pr-11 [&::-webkit-search-cancel-button]:hidden"
                   autoComplete="off"
                   spellCheck={false}
                 />
@@ -320,7 +334,7 @@ export default function WallScreen() {
                       useWall.getState().setQuery('');
                       searchRef.current?.focus();
                     }}
-                    className="absolute right-1 top-1/2 -translate-y-1/2 w-6 h-6 inline-flex items-center justify-center rounded-sm border-0 bg-transparent text-ink-3 hover:text-ink hover:bg-raised"
+                    className="absolute right-1 touch:right-0 top-1/2 -translate-y-1/2 w-6 h-6 touch:w-11 touch:h-11 inline-flex items-center justify-center rounded-sm border-0 bg-transparent text-ink-3 hover:text-ink hover:bg-raised"
                   >
                     <Icon name="close" size={12} />
                   </button>
@@ -375,7 +389,7 @@ export default function WallScreen() {
             description="Spawn an agent with a goal. Each agent is your own claude CLI, running in its own git worktree."
             className="flex-1"
             action={
-              <div className="flex gap-2">
+              <div className="flex gap-2 flex-wrap justify-center">
                 <Button variant="primary" size={32} icon="plus" onClick={() => navigate('spawn', scope === 'all' ? {} : { projectId: scope })}>
                   Spawn agent
                 </Button>
@@ -390,7 +404,7 @@ export default function WallScreen() {
         ) : ids.length === 0 ? (
           noMatch
         ) : (
-          <div className={cn('grid gap-3 grid-cols-[repeat(auto-fill,minmax(300px,1fr))] content-start')}>
+          <div className="grid gap-3 grid-cols-[repeat(auto-fill,minmax(300px,1fr))] phone:grid-cols-1 content-start">
             {ids.map((id) => (
               <TileSlot key={id} agentId={id} />
             ))}
@@ -417,13 +431,15 @@ export default function WallScreen() {
  * window the whole page scrolls. One tree for every view, so the view switch keeps the keyboard focus.
  *
  * It keeps the 360px of Tiles (`MAIN_MIN_WIDTH`), so the Projects sidebar shrinks first. Where even the sidebar's 200px
- * minimum leaves less (1100px at 200% zoom), the line takes what is left instead of being cut off at the right.
+ * minimum leaves less (1100px at 200% zoom), the line takes what is left instead of being cut off at the right. On a phone
+ * the sidebar is a sheet, and every view has the whole width.
  */
 function AgentsMain({ line, children }: { line: boolean; children: ReactNode }) {
   return (
-    <div className={line ? '@container/wall flex-1 min-w-[min(360px,calc(100%-200px))] flex' : 'contents'}>
+    <div className={line ? '@container/wall flex-1 min-w-[min(360px,calc(100%-200px))] phone:min-w-0 flex' : 'contents'}>
       <main
-        className={cn('flex-1 flex flex-col box-border', line ? 'min-w-0 overflow-hidden @max-[705px]/wall:overflow-y-auto' : 'min-w-[360px] overflow-y-auto gap-3.5 px-5 py-[18px]')}
+        // `relative`: the title a phone does not show is `sr-only`, and would make the page itself scroll.
+        className={cn('flex-1 flex flex-col box-border phone:relative', line ? 'min-w-0 overflow-hidden @max-[705px]/wall:overflow-y-auto' : cn(MAIN_MIN_CLASS, 'overflow-y-auto gap-3.5 px-5 py-[18px] phone:px-3 phone:py-3'))}
         aria-label="Agents"
       >
         {children}
@@ -439,11 +455,28 @@ function TileSlot({ agentId }: { agentId: string }) {
   return <AgentTile agentId={agentId} projectName={name} />;
 }
 
+/** On a phone, in the bar: the chosen project, and the way to the Projects sheet. */
+function ProjectsButton({ open, onOpen }: { open: boolean; onOpen: () => void }) {
+  const name = useScopeName();
+  return (
+    <Button size={32} aria-label={`Projects: ${name}`} aria-haspopup="dialog" aria-expanded={open} onClick={onOpen} className="grow basis-28 min-w-0">
+      <span className="grow truncate text-left">{name}</span>
+      <Icon name="chevron-down" size={12} className="shrink-0 text-ink-3" />
+    </Button>
+  );
+}
+
+function useScopeName(): string {
+  const projects = useProjects((s) => s.list);
+  const scope = useScope((s) => s.scope);
+  return scope === 'all' ? 'All projects' : projectName(projects, scope);
+}
+
 /** The project switch in the line's bar: the same shared scope as the Projects sidebar, so the two always agree, and Files and Source control follow. */
 function ProjectPicker() {
   const projects = useProjects((s) => s.list);
   const scope = useScope((s) => s.scope);
-  const name = scope === 'all' ? 'All projects' : projectName(projects, scope);
+  const name = useScopeName();
   const pick = (to: Scope) => void useScope.getState().setScope(to);
   return (
     <Menu
