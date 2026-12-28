@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { AgentSummary, ArtifactMeta, ArtifactUse, Project, applyBoardOps, defaultBoard, serializeBoard, type ArtifactVersion, type DesignCardLink, type DesignPlanned, type OideBridge } from '@oide/protocol';
 import tokensCss from '@oide/ui/tokens.css?raw';
-import { ACCENT_OPTIONS, Icon, type IconName } from '@oide/ui';
+import { ACCENT_OPTIONS, Icon, PHONE_QUERY, type IconName } from '@oide/ui';
 import { installFallbackBridge } from '../../lib/bridge';
 import { useAgents } from '../../stores/agents';
 import { useProjects } from '../../stores/projects';
@@ -997,6 +997,21 @@ describe('On cards: how much of the design is built (kanban-boards.md › Design
     fireEvent.click(within(dialog).getByRole('link', { name: /Card 4/ }));
     expect(useRouter.getState().route).toEqual({ screen: 'artifacts', params: { artifactId: 'b-new', open: true, cardId: 'c4' } });
     expect(screen.queryByRole('dialog', { name: 'On cards' })).toBeNull();
+  });
+
+  it.each([1, 5])('on a phone the strip is one control that opens every linked card (%i linked)', async (n) => {
+    vi.stubGlobal('matchMedia', (q: string) => ({ matches: q === PHONE_QUERY, addEventListener: () => undefined, removeEventListener: () => undefined }));
+    onTestFinished(() => void vi.unstubAllGlobals());
+    designCards = Array.from({ length: n }, (_, i) => linkCard(`c${i}`, `Card ${i}`, i < 1 ? 'Shipped' : 'Approved', i < 1));
+    render(<DesignCardsStrip meta={{ id: 'a-design', kind: 'design' }} />);
+    const strip = await screen.findByRole('group', { name: 'On cards' });
+    const control = within(strip).getByRole('button', { name: `On cards: 1 of ${n} done` });
+    expect(strip.querySelectorAll('a, button')).toHaveLength(1);
+    // 44px (jsdom has no layout; phone-walkthrough.spec.ts measures it).
+    expect(control.className).toContain('min-h-11');
+    fireEvent.click(control);
+    const dialog = await screen.findByRole('dialog', { name: 'On cards' });
+    expect(within(dialog).getAllByRole('link').map((a) => a.textContent)).toEqual(designCards.map((c) => `${c.cardTitle} (Sprint board)`));
   });
 });
 

@@ -2,13 +2,14 @@
  * A design's "On cards" (kanban-boards.md › Designs): the board cards that link it, each a link that
  * opens its board on that card, with the column it sits in, and how much of the design is built ("3 of
  * 7 done": the cards in a done column). In the details pane (a section) and in the open view (a header
- * strip whose "and N more" opens the full list). Read from main (`artifacts.designCards`) and again
+ * strip whose "and N more" opens the full list; on a phone the whole strip does). Read from main (`artifacts.designCards`) and again
  * when a board changes.
  */
 import { useEffect, useState } from 'react';
 import type { ArtifactMeta, DesignCardLink, DesignCardLinks } from '@oide/protocol';
-import { Button, Dialog } from '@oide/ui';
+import { Button, Dialog, Icon } from '@oide/ui';
 import { invokeOr, oide } from '../../lib/bridge';
+import { usePhone } from '../../lib/phone';
 import { useRouter } from '../../stores/router';
 import { ArtifactHeaderStrip } from './ArtifactHeader';
 
@@ -112,36 +113,52 @@ export function DesignCardsSection({ meta }: { meta: Pick<ArtifactMeta, 'id' | '
   );
 }
 
-/** The open view's strip under the header; nothing when no card links the design. */
+/**
+ * The open view's strip under the header; nothing when no card links the design. On a phone it is one button that opens
+ * the full list: links side by side in a thin bar are too small for a finger.
+ */
 export function DesignCardsStrip({ meta }: { meta: Pick<ArtifactMeta, 'id' | 'kind'> }) {
   const links = useDesignCards(meta);
   const { cards } = links;
   const [all, setAll] = useState(false);
+  const phone = usePhone();
   if (!cards.length) return null;
+  const progress = (
+    <span className="text-ink-3 shrink-0">
+      On cards: <span className="text-ink-2">{designCardsProgress(links)}</span>
+    </span>
+  );
   return (
-    <ArtifactHeaderStrip label="On cards">
-      <span className="text-ink-3 shrink-0">
-        On cards: <span className="text-ink-2">{designCardsProgress(links)}</span>
-      </span>
-      <span className="flex-1 min-w-0 flex items-center gap-3 overflow-hidden phone:flex-wrap phone:flex-auto phone:gap-y-0.5">
-        {cards.slice(0, 3).map((c) => (
-          <span key={`${c.boardId}/${c.cardId}`} className="flex min-w-0 items-baseline gap-1.5">
-            <CardLink card={c} />
-            <CardStatus card={c} />
+    <ArtifactHeaderStrip label="On cards" className="phone:p-0!">
+      {phone ? (
+        <button type="button" aria-haspopup="dialog" className="w-full min-h-11 px-3 flex items-center justify-between gap-2 text-left" onClick={() => setAll(true)}>
+          {progress}
+          <Icon name="chevron-right" size={14} className="shrink-0 text-ink-3" />
+        </button>
+      ) : (
+        <>
+          {progress}
+          <span className="flex-1 min-w-0 flex items-center gap-3 overflow-hidden">
+            {cards.slice(0, 3).map((c) => (
+              <span key={`${c.boardId}/${c.cardId}`} className="flex min-w-0 items-baseline gap-1.5">
+                <CardLink card={c} />
+                <CardStatus card={c} />
+              </span>
+            ))}
+            {links.total > 3 && (
+              <button type="button" className="shrink-0 text-link hover:text-link-hover" onClick={() => setAll(true)}>
+                and {links.total - 3} more
+              </button>
+            )}
           </span>
-        ))}
-        {links.total > 3 && (
-          <button type="button" className="shrink-0 text-link hover:text-link-hover" onClick={() => setAll(true)}>
-            and {links.total - 3} more
-          </button>
-        )}
-      </span>
+        </>
+      )}
       {all && <DesignCardsDialog links={links} onClose={() => setAll(false)} />}
     </ArtifactHeaderStrip>
   );
 }
 
-/** Every card that links the design, with its status: the strip's "and N more". */
+/** Every card that links the design, with its status: the strip's "and N more", and the strip itself on a phone. */
 function DesignCardsDialog({ links, onClose }: { links: DesignCardLinks; onClose: () => void }) {
   const { cards, total } = links;
   return (
