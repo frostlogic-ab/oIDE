@@ -187,14 +187,20 @@ export const FILE_MINIMAP: monaco.editor.IEditorMinimapOptions = {
 };
 
 /**
+ * The text size of an editor one types in, by touch and with a mouse: an iPhone zooms the page when a field with text
+ * under 16px gets the focus, and Monaco's field has the size of its text.
+ */
+export function textSize(touch: boolean): Pick<monaco.editor.IEditorOptions, 'fontSize' | 'lineHeight'> {
+  return touch ? { fontSize: 16, lineHeight: 24 } : { fontSize: BASE_OPTIONS.fontSize, lineHeight: BASE_OPTIONS.lineHeight };
+}
+
+/**
  * What the Files editor changes in a phone's window and by touch (docs/wiki/pages/screen-files.md › On a phone). The first
- * follows the width, the text size the finger: an iPhone zooms the page when a field with text under 16px gets the focus,
- * and Monaco's field has the size of its text. Every key is always set, so turning the phone takes it back.
+ * follows the width, the text size the finger. Every key is always set, so turning the phone takes it back.
  */
 export function windowOptions(phone: boolean, touch: boolean): monaco.editor.IEditorOptions {
   return {
-    fontSize: touch ? 16 : BASE_OPTIONS.fontSize,
-    lineHeight: touch ? 24 : BASE_OPTIONS.lineHeight,
+    ...textSize(touch),
     wordWrap: phone ? 'on' : 'off',
     folding: !phone,
     lineNumbersMinChars: phone ? 3 : BASE_OPTIONS.lineNumbersMinChars,

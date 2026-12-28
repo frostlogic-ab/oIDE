@@ -835,8 +835,8 @@ on, text from agents, cards and files that steers the orchestrator meets no coun
 [The Vault](vault.md) keeps credentials from agents that can read oIDE's files. Its commands (`handlers/vault.ts`,
 `services/vault/vault.ts`, `services/vault/entries.ts`, `services/vault/access.ts`, `services/vault/ask.ts`, `services/vault/fetch.ts`):
 
-- **Off until its security review has passed**: without `OIDE_VAULT_PREVIEW=1` in oIDE's own environment, `vault.status` says
-  `off` and every other command is refused.
+- **On for everybody** since [its security review](vault-security-review.md) passed on Linux (2026-12-28), with the limits listed there; macOS and Windows were not
+  tested. For people: [the security model](../../site/guide/security-model.md#the-vault) in the guide.
 - **The key** is only in main's memory, inside `VaultStore`, and is overwritten at a lock and at quit. No command or event
   gives it. A recovery code leaves main once, in the answer to the command that made it.
 - **The orchestrator** is refused every `vault.*` command, also those that only read and also with Bypass all permissions on

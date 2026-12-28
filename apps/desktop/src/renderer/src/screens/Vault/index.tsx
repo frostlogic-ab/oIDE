@@ -26,7 +26,6 @@ export default function VaultScreen() {
 
 function Body({ status, stateRef }: { status: VaultStatus | null; stateRef: Ref<HTMLElement> }) {
   if (!status) return <Spinner className="self-center py-16" />;
-  if (status.state === 'off') return <EmptyState icon="lock" className="py-16" title="The vault is not available yet" description="This version of oIDE does not have it switched on." />;
   if (status.refused) return <NeedsHttps className="mt-4" />;
   if (status.state === 'none') return <NoVault stateRef={stateRef} />;
   return (

@@ -14,7 +14,7 @@ afterEach(() => {
   for (const d of open.splice(0)) d.close();
 });
 
-function setup(opts: { enabled?: boolean } = {}) {
+function setup() {
   const d = openDatabase(':memory:');
   open.push(d);
   const clock = { now: START };
@@ -24,7 +24,7 @@ function setup(opts: { enabled?: boolean } = {}) {
   /** oIDE starts: a new store and service on the same database, with nothing left in memory. */
   const start = () => {
     const store = new VaultStore(d, { scryptCost: CHEAP, now });
-    return { store, vault: new VaultService({ store, enabled: opts.enabled ?? true, changed: (s) => void told.push(s), log: { warn }, now }) };
+    return { store, vault: new VaultService({ store, changed: (s) => void told.push(s), log: { warn }, now }) };
   };
   return { d, clock, told, warn, start, ...start() };
 }
@@ -218,17 +218,5 @@ describe('the wait after wrong tries', () => {
     await wrongTries(t.vault, 3);
     t.vault.lock();
     await refused(t.vault.unlock(PASS), 'wait');
-  });
-});
-
-describe('while the Vault is off', () => {
-  it('says so and refuses everything else, also for a Vault that exists', async () => {
-    const t = setup({ enabled: false });
-    await t.store.create(PASS);
-    t.store.lock();
-    expect(t.start().vault.status()).toEqual({ state: 'off', runningSince: START });
-    for (const run of [() => t.vault.create(PASS), () => t.vault.unlock(PASS), async () => t.vault.lock(), () => t.vault.recover('code', PASS), () => t.vault.replaceRecoveryCode(PASS)]) await refused(run(), 'unavailable');
-    expect(t.store.state()).toBe('locked');
-    expect(t.told).toEqual([]);
   });
 });

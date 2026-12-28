@@ -117,7 +117,7 @@ export interface Services {
   terminals: TerminalService;
   store: Store;
   secrets: SqliteSecretStore;
-  /** The Vault (ADR 0068): opened and locked by the person only. Off without `OIDE_VAULT_PREVIEW=1`. */
+  /** The Vault (ADR 0068): opened and locked by the person only. */
   vault: VaultService;
   /** Whether a command comes from the person, for what the Vault lets only them do. */
   vaultPerson: VaultPerson;
@@ -688,10 +688,9 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     late.agents?.vaultChanged(status.state === 'locked');
     vaultAsks.vaultChanged();
   };
-  // Off until its security review has passed, so that nobody puts a real key in.
-  const vault = new VaultService({ store: store.vault, enabled: process.env.OIDE_VAULT_PREVIEW === '1', changed: vaultChanged, log: ctx.log });
+  const vault = new VaultService({ store: store.vault, changed: vaultChanged, log: ctx.log });
   const vaultPerson = new VaultPerson({ vault, web: !!ctx.activeTab });
-  const vaultEntries = new VaultEntries({ store: store.vault, vault, person: vaultPerson, changed: (id) => void ctx.emit('vault.entryChanged', { id }) });
+  const vaultEntries = new VaultEntries({ store: store.vault, person: vaultPerson, changed: (id) => void ctx.emit('vault.entryChanged', { id }) });
   const vaultClipboard = new VaultClipboard({ clipboard: platform.clipboard, log: ctx.log });
   const vaultAgent = (id: string): VaultAgent | undefined => {
     const live = late.agents?.supervisor;
@@ -702,7 +701,6 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   };
   const vaultAccess = new VaultAccess({
     store: store.vault,
-    vault,
     person: vaultPerson,
     agent: vaultAgent,
     projectName: (id) => store.projects.get(id)?.name,

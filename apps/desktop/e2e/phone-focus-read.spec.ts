@@ -1,7 +1,7 @@
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { invoker, makeLineRepo } from './autopilot-setup';
 import { expectFieldText, expectFingerSize, expectInReach, middleOf, phoneShot } from './phone';
@@ -37,7 +37,7 @@ const WIDE = [
 ].join('\n');
 const PLAN = ['# Plan', '', 'Add the parser first.', '', ...Array.from({ length: 24 }, (_, i) => `${i + 1}. Step ${i + 1}: move one more reader to the new header and run its tests`), '', 'Ship it behind a setting.'].join('\n');
 
-type Agent = { id: string; status: string; title: string; planText?: string };
+type Agent = { id: string; status: string; title: string; planText?: string; branch?: string };
 
 let ctx: LaunchedWebApp;
 let page: Page;
@@ -121,7 +121,8 @@ async function expectHeader(name: string, action: string | null, items: string[]
 }
 
 test.beforeAll(async () => {
-  repo = makeLineRepo('oide-e2e-phone-read-');
+  // Its folder's name is the project's: 40 letters, with the six that are added.
+  repo = makeLineRepo('oide-e2e-phone-read-a-long-project');
   files = mkdtempSync(join(tmpdir(), 'oide-e2e-phone-read-files-'));
   const script = join(files, 'script.json');
   writeFileSync(
@@ -175,12 +176,36 @@ test('wide code and tables scroll inside themselves', async () => {
   }
 });
 
+test('beside a long project name the branch is not in the header but in Inspector › Details, in full', async () => {
+  const project = basename(repo);
+  expect(project).toHaveLength(40);
+  const { branch } = (await agents())[0]!;
+  expect(branch).toBeTruthy();
+  for (const size of SIZES) {
+    await page.setViewportSize(size);
+    await expect(main().getByTitle(project, { exact: true })).toBeVisible();
+    await expect(main().getByTitle(/^worktree /)).toBeHidden();
+    await shot('long-project');
+    await more().tap();
+    await item('Inspector').tap();
+    const row = inspector().getByText(branch!, { exact: true });
+    await row.scrollIntoViewIfNeeded();
+    await expect(row).toBeInViewport({ ratio: 1 });
+    expect(await row.evaluate((el) => el.closest('dl')!.scrollWidth <= el.closest('dl')!.clientWidth)).toBe(true);
+    await shot('inspector-branch');
+    await inspector().getByRole('button', { name: 'Close the inspector' }).tap();
+  }
+});
+
 test('Find in transcript opens from More and goes to the next hit by tapping', async () => {
   await invoke('agents.send', { agentId: (await agents())[0]!.id, message: { kind: 'text', text: 'And the needle again' } });
   await expect(transcript().getByText('Another needle.')).toBeVisible();
   const bar = page.getByRole('search', { name: 'Find in transcript' });
+  const box = page.getByRole('combobox', { name: 'Message this agent' });
+  const latest = main().getByRole('button', { name: 'Jump to latest' });
   for (const size of SIZES) {
     await page.setViewportSize(size);
+    await box.fill(`Not sent yet (${size.width})`);
     await more().tap();
     await item('Find in transcript').tap();
     await expect(bar.getByRole('textbox')).toBeFocused();
@@ -195,16 +220,25 @@ test('Find in transcript opens from More and goes to the next hit by tapping', a
     await expectFieldText(bar);
     await expectInReach(bar);
     await shot('find');
-    // With the keyboard open the bar and the match under it are both in view.
+    // With the keyboard open the bar and the match under it have the window: no message box and no "Jump to latest".
     await page.setViewportSize({ ...KEYBOARD, width: size.width });
-    const room = async () => (await page.getByRole('combobox', { name: 'Message this agent' }).boundingBox())!.y - (await transcript().boundingBox())!.y;
-    await expect.poll(room, { message: 'transcript in view above the message box' }).toBeGreaterThan(100);
+    const room = async () => {
+      const { y, height } = (await transcript().boundingBox())!;
+      return Math.min(y + height, KEYBOARD.height) - y;
+    };
+    await expect.poll(room, { message: 'transcript in view under the bar' }).toBeGreaterThan(200);
     await bar.getByRole('button', { name: 'Next match' }).tap();
     await expect(bar.getByRole('textbox')).toBeInViewport({ ratio: 1 });
-    expect(await room()).toBeGreaterThan(100);
+    expect(await room()).toBeGreaterThan(200);
+    await expect(box).toBeHidden();
+    await expect(latest).toBeHidden();
     await shot('find-keyboard');
     await bar.getByRole('button', { name: 'Close find' }).tap();
     await expect(bar).toHaveCount(0);
+    await expect(box).toBeInViewport({ ratio: 1 });
+    await expect(box).toHaveValue(`Not sent yet (${size.width})`);
+    await expect(latest).toBeVisible();
+    await box.fill('');
   }
 });
 
@@ -292,6 +326,16 @@ test('the inspector and the agent list fill the phone, with rows for a finger an
     await more().tap();
     await item('Inspector').tap();
     await expect.poll(async () => (await inspector().boundingBox())!.width).toBe((await page.locator('main').boundingBox())!.width);
+    // Its title and Close are one row of 44px, right above the tabs.
+    const title = inspector().getByRole('heading', { name: 'Inspector', exact: true });
+    const close = inspector().getByRole('button', { name: 'Close the inspector' });
+    const head = title.locator('..');
+    await expect(title).toBeInViewport({ ratio: 1 });
+    await expect(head.getByRole('button', { name: 'Close the inspector' })).toBeInViewport({ ratio: 1 });
+    const row = (await head.boundingBox())!;
+    expect(row.height).toBeCloseTo(44, 0);
+    expect((await middleOf(title)).y).toBeCloseTo((await middleOf(close)).y, 0);
+    expect((await inspector().getByRole('tablist').boundingBox())!.y).toBeCloseTo(row.y + row.height, 0);
     for (const tab of ['Details', /^Subagents/, 'Changes', 'Artifacts']) {
       await inspector().getByRole('tab', { name: tab }).tap();
       await expectInReach(inspector());

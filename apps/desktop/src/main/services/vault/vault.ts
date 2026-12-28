@@ -7,8 +7,6 @@ export const VAULT_WAIT = { freeTries: 3, firstMs: 5_000, longestMs: 5 * 60_000 
 
 export interface VaultServiceOptions {
   store: VaultStore;
-  /** False: the status is `off` and every other command is refused. */
-  enabled: boolean;
   /** Tells every window and tab. */
   changed: (status: VaultStatus) => void;
   log: Pick<Logger, 'warn'>;
@@ -38,12 +36,11 @@ export class VaultService {
     this.now = o.now ?? Date.now;
     this.runningSince = this.now();
     // Waits in memory: the next unlock writes it, with the time of now.
-    if (o.enabled && o.store.state() === 'locked') o.store.log.append({ kind: 'oide', action: 'restarted' });
+    if (o.store.state() === 'locked') o.store.log.append({ kind: 'oide', action: 'restarted' });
   }
 
   status(): VaultStatus {
     const { runningSince } = this;
-    if (!this.o.enabled) return { state: 'off', runningSince };
     const state = this.o.store.state();
     if (state === 'none') return { state, runningSince };
     const wait = this.retryAt > this.now() ? { retryAt: this.retryAt } : {};
@@ -73,7 +70,6 @@ export class VaultService {
 
   /** At once, also while something else is under way: that then fails instead of opening the Vault again. */
   lock(): VaultStatus {
-    this.requireOn();
     try {
       if (this.o.store.state() === 'open') this.logAction('lock');
     } finally {
@@ -125,15 +121,10 @@ export class VaultService {
     this.close();
   }
 
-  requireOn(): void {
-    if (!this.o.enabled) throw new IpcError('The Vault is not available in this version of oIDE yet.', 'unavailable');
-  }
-
   /** One after another, so tries sent together are counted one by one and none slips past the wait. */
   private inTurn<T>(work: () => Promise<T>): Promise<T> {
     const { locks } = this;
     const run = this.queue.then(() => {
-      this.requireOn();
       if (locks !== this.locks) throw new IpcError('The Vault was locked in the meantime.', 'locked');
       return work();
     });

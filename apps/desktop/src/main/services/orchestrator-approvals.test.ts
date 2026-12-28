@@ -132,12 +132,11 @@ describe('a request for the Vault, with Bypass all permissions on', () => {
     const d = openDatabase(':memory:');
     try {
       const store = new VaultStore(d, { scryptCost: { N: 2 ** 10, r: 8, p: 1 } });
-      const vault = new VaultService({ store, enabled: true, changed: () => {}, log: { warn: () => {} } });
+      const vault = new VaultService({ store, changed: () => {}, log: { warn: () => {} } });
       const person = new VaultPerson({ vault, web: false });
-      const entries = new VaultEntries({ store, vault, person, changed: () => {} });
+      const entries = new VaultEntries({ store, person, changed: () => {} });
       const access = new VaultAccess({
         store,
-        vault,
         person,
         agent: () => ({ title: 'Agent agt-1', live: true, spec: { projectId: 'p1' } }),
         projectName: () => 'Project',

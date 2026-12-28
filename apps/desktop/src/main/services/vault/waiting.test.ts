@@ -65,10 +65,10 @@ function vaultOn(d: Database, clock: ReturnType<typeof fakeClock>, hooks: Hooks)
   const log = { warn: () => {} };
   const told: Array<{ what: string; why: string | undefined; ms: number }> = [];
   const noted: Array<[string, string | undefined]> = [];
-  const vault: VaultService = new VaultService({ store, enabled: true, changed: () => asks.vaultChanged(), log, now });
+  const vault: VaultService = new VaultService({ store, changed: () => asks.vaultChanged(), log, now });
   const person = new VaultPerson({ vault, web: false });
-  const access = new VaultAccess({ store, vault, person, agent: hooks.agent, projectName: (id) => `Project ${id}`, scheduleName: () => 'Nightly', changed: () => {}, log, now });
-  const entries = new VaultEntries({ store, vault, person, changed: () => {} });
+  const access = new VaultAccess({ store, person, agent: hooks.agent, projectName: (id) => `Project ${id}`, scheduleName: () => 'Nightly', changed: () => {}, log, now });
+  const entries = new VaultEntries({ store, person, changed: () => {} });
   entries.onRemoved((id) => access.entryRemoved(id));
   const asks: VaultAsks = new VaultAsks({
     store,

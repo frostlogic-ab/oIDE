@@ -274,7 +274,7 @@ describe('locked', () => {
 describe('the unlock dialog, from any screen', () => {
   it('opens with its command, which is there only while the vault is locked', async () => {
     const ids = () => commands.list().map((c) => c.id).filter((id) => /vault/.test(id));
-    expect(ids()).toEqual([]);
+    expect(ids()).toEqual(['oide.go.vault']);
     status = locked();
     await act(() => useVault.getState().refresh());
     expect(ids()).toEqual(['oide.go.vault', 'oide.vault.unlock']);
@@ -328,12 +328,6 @@ describe('a server without HTTPS', () => {
     act(() => openVaultDialog('unlock'));
     expect(within(await dialog('The vault needs HTTPS')).queryByRole('textbox')).toBeNull();
   });
-});
-
-it('off: nothing to open', async () => {
-  await show({ state: 'off', runningSince });
-  expect(screen.getByText('The vault is not available yet')).toBeTruthy();
-  expect(screen.queryByRole('button')).toBeNull();
 });
 
 it('an event that came while the status was asked is not undone by the older answer', async () => {

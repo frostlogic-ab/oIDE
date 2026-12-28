@@ -53,7 +53,7 @@ const startAndOpen = async (title: string, asked: Asked, more?: Record<string, u
 test.beforeAll(async () => {
   userData = mkdtempSync(join(tmpdir(), 'oide-e2e-vault-approve-'));
   ({ dir, repo } = makeRepo());
-  ctx = await launchApp({ OIDE_VAULT_PREVIEW: '1', OIDE_CLAUDE_PATH: FAKE_CLAUDE, OIDE_E2E_TRUST: 'trust', OIDE_E2E_CONFIRM: 'accept', OIDE_E2E_OPEN_PATHS: repo, ...knownServer(dir) }, { userData });
+  ctx = await launchApp({ OIDE_CLAUDE_PATH: FAKE_CLAUDE, OIDE_E2E_TRUST: 'trust', OIDE_E2E_CONFIRM: 'accept', OIDE_E2E_OPEN_PATHS: repo, ...knownServer(dir) }, { userData });
   page = ctx.page;
   await ctx.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setContentSize(1280, 800));
   await invoke('settings.update', { patch: { claude: { allowBypass: true }, agents: { maxRunning: 6 } } });

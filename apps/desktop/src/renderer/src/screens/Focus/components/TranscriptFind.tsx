@@ -12,6 +12,7 @@
  * session, sent when the bar closes or the transcript goes away.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
+import { flushSync } from 'react-dom';
 import { Icon, IconButton, Spinner, isPhone } from '@oide/ui';
 import { isEditableTarget } from '../../../lib/keymap';
 import { onResize } from '../../../lib/roomAbove';
@@ -136,9 +137,12 @@ export function useTranscriptFind({ rows, scrollToRow, firstVisibleRow, fallback
   const close = useCallback(() => {
     if (lastResults.current !== null) trackTranscriptFind(lastResults.current);
     lastResults.current = null;
-    setOpen(false);
-    setQueryState('');
-    setAnchor(null);
+    // Drawn at once: a phone's message box is hidden while the bar is open, and may be what gets the focus back.
+    flushSync(() => {
+      setOpen(false);
+      setQueryState('');
+      setAnchor(null);
+    });
     const back = returnTo.current;
     returnTo.current = null;
     if (back?.isConnected) back.focus();
