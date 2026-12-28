@@ -350,6 +350,11 @@ export function frameOnScreen(f: CanvasFrame, view: CanvasView): Rect {
   return { x: p.x, y: p.y, w: r.w * view.zoom, h: r.h * view.zoom };
 }
 
+/** The empty height above `r` over `width` px from its left edge, up to the lowest of the other frames there (screen px). */
+export function roomAbove(r: Rect, others: readonly Rect[], width: number): number {
+  return Math.min(Infinity, ...others.filter((o) => o.y < r.y && o.x < r.x + width && o.x + o.w > r.x).map((o) => Math.max(0, r.y - (o.y + o.h))));
+}
+
 /** A viewport point in the frame's own page coordinates (what its picker sees as clientX / clientY). */
 export function screenToFrame(p: Point, f: CanvasFrame, view: CanvasView): Point {
   const c = screenToCanvas(p, view);

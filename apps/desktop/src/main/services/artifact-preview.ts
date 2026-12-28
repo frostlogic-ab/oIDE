@@ -184,8 +184,8 @@ export const NET_SOURCE = String.raw`(function () {
  *   `{ type: 'oide-tap', x, y }` (a Canvas frame, which takes no touch of its own: the Canvas pans and pinches
  *   over it) is a click at that point of the page. `{ type: 'oide-show', selector?, cover? }` scrolls that
  *   element, else the selection, into the part of the page above the lowest `cover` CSS pixels (a comment form
- *   lies there), and again while the frame is being resized (a sheet or the keyboard opened);
- *   `selector: null` ends it.
+ *   lies there) and keeps it there when the frame is resized (a sheet or the keyboard opened), until the
+ *   person moves the page; `selector: null` ends it.
  * - Scroll: the page posts `oide-scroll` (the document's scroll offset in CSS pixels) at most every
  *   150 ms, or once per animation frame after `{ type: 'oide-scroll-sync', on: true }` (Compare ›
  *   Visual); `{ type: 'oide-scroll-to', x, y }` scrolls it there at once (`behavior: 'instant'`,
@@ -254,7 +254,8 @@ export const PICKER_SOURCE = String.raw`(function () {
   var map = String((me && me.getAttribute('data-oide-map')) || 'off');
   if (map !== 'on' && map !== 'too-large') map = 'off';
   function post(m) { try { host.postMessage(m, '*'); } catch (e) { /* parent gone */ } }
-  function page() { try { return decodeURIComponent(location.pathname.replace(/^\/+/, '')).replace(/^__oide\/draft\//, '').slice(0, 500); } catch (e) { return ''; } }
+  // The file's path in the design: the web server serves it under /_frame/<key>/artifact/<id>/ (server/http.ts).
+  function page() { try { return decodeURIComponent(location.pathname.replace(/^\/+/, '')).replace(/^_frame\/[^/]+\/artifact\/[^/]+\//, '').replace(/^__oide\/draft\//, '').slice(0, 500); } catch (e) { return ''; } }
   function esc(v) { return window.CSS && CSS.escape ? CSS.escape(v) : String(v).replace(/[^a-zA-Z0-9_-]/g, '\\$&'); }
   function ours(el) { return !!(el && el.closest && el.closest('[data-oide-picker]')); }
   function selectorOf(el) {
@@ -1975,13 +1976,27 @@ export const PICKER_SOURCE = String.raw`(function () {
     if (!canvasFrame || (!on && !selOn) || typeof d.x !== 'number' || typeof d.y !== 'number' || !isFinite(d.x) || !isFinite(d.y)) return;
     var el = null;
     try { el = document.elementFromPoint(d.x, d.y); } catch (e) { el = null; }
-    if (!el || ours(el)) return;
+    if (!el) return;
+    // A pin's number opens its comment.
+    if (ours(el)) { if (el.click) el.click(); return; }
     var none = function () { /* no event to stop */ };
     var e = { type: 'click', target: el, clientX: d.x, clientY: d.y, shiftKey: false, altKey: false, preventDefault: none, stopPropagation: none };
     if (on) onMove(e);
     onClick(e);
   }
   var showing = null;
+  // Room below the page's end while something covers the lower part, so that its last element can be scrolled above it.
+  var below = null;
+  function clearBelow() { if (below) below.remove(); below = null; }
+  function addBelow(dy) {
+    var de = document.documentElement;
+    if (below || !showing.cover || dy <= de.scrollHeight - (window.innerHeight || 0) - (window.scrollY || 0)) return;
+    below = document.createElement('div');
+    below.setAttribute('data-oide-picker', '');
+    below.setAttribute('aria-hidden', 'true');
+    below.style.cssText = 'position:absolute;pointer-events:none;visibility:hidden;left:0;width:1px;top:' + de.scrollHeight + 'px;height:' + (showing.cover + 8) + 'px;';
+    de.appendChild(below);
+  }
   function showNow() {
     var el = showing && (showing.el || selected);
     if (!el || !el.isConnected) return;
@@ -1993,18 +2008,20 @@ export const PICKER_SOURCE = String.raw`(function () {
     r = el.getBoundingClientRect();
     var dy = r.bottom > room - 8 ? r.bottom - room + 8 : 0;
     dy = Math.min(dy, r.top - 8);
+    if (dy > 0) addBelow(dy);
     if (dy) try { window.scrollBy({ left: 0, top: dy, behavior: 'instant' }); } catch (e) { window.scrollBy(0, dy); }
     reposition();
   }
   function show(d) {
     showing = null;
+    clearBelow();
     if (d.selector === null) { hoverEl = null; if (hover) hover.style.display = 'none'; return; }
     var el = null;
     if (typeof d.selector === 'string') {
       if (d.selector.length <= 500) try { el = document.querySelector(d.selector); } catch (e) { el = null; }
       if (!el) return;
     }
-    showing = { el: el, cover: typeof d.cover === 'number' && isFinite(d.cover) ? Math.max(0, Math.min(100000, d.cover)) : 0, until: Date.now() + 1000 };
+    showing = { el: el, cover: typeof d.cover === 'number' && isFinite(d.cover) ? Math.max(0, Math.min(100000, d.cover)) : 0, left: 5 };
     showNow();
   }
 
@@ -2153,7 +2170,11 @@ export const PICKER_SOURCE = String.raw`(function () {
   window.addEventListener('scroll', reposition, true);
   window.addEventListener('resize', reposition);
   // The frame got its new size a moment after the message that asked to show an element.
-  window.addEventListener('resize', function () { if (showing && Date.now() < showing.until) showNow(); });
+  // The keyboard and a sheet change the frame's height: the element stays in view until the person moves the page.
+  // Around a resize the browser may scroll once more on its own: put right too, a few times at most (a page may scroll itself).
+  window.addEventListener('resize', function () { if (showing) showing.left = 5; showNow(); });
+  window.addEventListener('scroll', function () { if (showing && showing.left-- > 0) showNow(); });
+  ['touchmove', 'wheel'].forEach(function (t) { window.addEventListener(t, function () { showing = null; }, { capture: true, passive: true }); });
   // React designs render after load: draw the pins again once the page has settled.
   window.addEventListener('load', function () {
     setTimeout(function () {

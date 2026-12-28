@@ -30,7 +30,7 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { PreviewPickerMessage, type ArtifactMeta, type PreviewMeasure, type PreviewPicked, type PreviewSelected, type PreviewTool } from '@oide/protocol';
-import { Button, Dialog, Icon, Menu, Select, TextField, cn, isPhone, useContextMenu, type ContextMenuEntry, type MenuItem } from '@oide/ui';
+import { Button, Dialog, Icon, Menu, Select, TextField, cn, isPhone, isTouch, useContextMenu, type ContextMenuEntry, type MenuItem } from '@oide/ui';
 import { invokeOr, isMac } from '../../lib/bridge';
 import { trackContextMenuOpened, trackDesignCanvasFrame, trackDesignCanvasOpened, trackDesignSelect } from '../../lib/telemetry';
 import { usePhone, useTouch } from '../../lib/phone';
@@ -65,6 +65,7 @@ import {
   resizeFrame,
   restoreFrame,
   revealRect,
+  roomAbove,
   screenToFrame,
   setFullHeight,
   sizeLabel,
@@ -106,6 +107,8 @@ const MAX_FRAME_PINS = 100;
 const FORM_W = 300;
 const FORM_H = 168;
 const LABEL_H = 22;
+/** A button's height for a finger (wiki phone.md). */
+const FINGER = 44;
 
 const EDGE_W = 8;
 const ORIGIN: CanvasView = { zoom: 1, x: 0, y: 0 };
@@ -506,6 +509,13 @@ export function DesignCanvas({ meta, saved, pages, tool, onTool, onPickable, onO
       } else if (m.type === 'oide-picked' && now === 'comment') {
         setActive(id);
         setPicked({ frame: id, m });
+      } else if (m.type === 'oide-pin-clicked') {
+        // By finger only: with a mouse the Canvas's pins are marks, as they always were.
+        const pin = isTouch() ? live.current.pins.find((x) => x.n === m.n && (x.page ?? '') === m.page) : undefined;
+        if (!pin) return;
+        const store = useArtifactFeedback.getState();
+        store.setPanelOpen(meta.id, true);
+        store.focusPin(meta.id, pin.id, 'marker');
       } else if (m.type === 'oide-wheel') {
         // Ctrl/Cmd+wheel over a frame with a tool on: the Canvas zooms around that point.
         const f = framesRef.current.find((x) => x.id === id);
@@ -599,6 +609,12 @@ export function DesignCanvas({ meta, saved, pages, tool, onTool, onPickable, onO
     const room = { w: box.w, h: box.h - (picked ? formCover(viewport.current) : 0) };
     setView((cur) => revealRect(cur ?? ORIGIN, frameRectToScreen(a.rect, f, cur ?? ORIGIN), room));
   }, [phone, aboutKey, box]); // eslint-disable-line react-hooks/exhaustive-deps
+  // By finger nothing hovers: the outline of the element commented on goes with the form.
+  const pickedIn = picked?.frame;
+  useEffect(() => {
+    if (!touch || !pickedIn) return;
+    return () => post(pickedIn, { type: 'oide-show', selector: null });
+  }, [touch, pickedIn, post]);
   const nav = useCallback((to: SelectNav, levels?: number) => active && post(active, { type: 'oide-select-nav', to, ...(levels !== undefined ? { levels } : {}) }), [active, post]);
 
   const frameRef = useCallback(
@@ -878,18 +894,23 @@ export function DesignCanvas({ meta, saved, pages, tool, onTool, onPickable, onO
             if (r.x + r.w < -200 || r.x > box.w + 200 || r.y < -LABEL_H - 200 || r.y > box.h + 200) return null;
             const label = frameLabel(f);
             const menuOpen = frameMenu.open && frameMenu.target === f.id;
+            // With a tool on, a tap low in the frame above is for that frame: zoomed out, the button takes the gap only.
+            const menuH = tool ? Math.max(LABEL_H, Math.min(FINGER, roomAbove(r, frames.map((g) => frameOnScreen(shown(g), v)), FINGER))) : FINGER;
             return (
               <div key={f.id} role="group" aria-label={label} data-frame-label="" className="group absolute flex items-center gap-1 text-[11.5px]" style={{ left: r.x, top: r.y - LABEL_H, width: Math.max(r.w, 150), height: LABEL_H }}>
                 {/* By finger the menu is the frame's one button, first, so that a narrow frame's is on the screen too. */}
                 {touch && (
-                  <Menu
-                    portal
-                    label={`Frame options for ${label}`}
-                    className="shrink-0 self-end"
-                    triggerClassName="h-11 w-11 px-0 rounded-sm border-0 justify-center text-ink-2"
-                    trigger={<Icon name="more" size={16} />}
-                    items={[{ id: 'preview', label: 'Open in Preview', icon: 'eye', onSelect: () => onOpenInPreview(f.page, f.width) }, ...frameItems(f)]}
-                  />
+                  <div className="shrink-0 self-end" style={{ height: menuH }}>
+                    <Menu
+                      portal
+                      label={`Frame options for ${label}`}
+                      className="h-full"
+                      triggerClassName="h-full touch:min-h-0! w-11 px-0 rounded-sm border-0 justify-center text-ink-2"
+                      // On the label's line, whatever the button's height.
+                      trigger={<Icon name="more" size={16} style={{ transform: `translateY(${(menuH - LABEL_H) / 2}px)` }} />}
+                      items={[{ id: 'preview', label: 'Open in Preview', icon: 'eye', onSelect: () => onOpenInPreview(f.page, f.width) }, ...frameItems(f)]}
+                    />
+                  </div>
                 )}
                 <span
                   className={cn('min-w-0 truncate cursor-move px-0.5 rounded-sm', active === f.id && tool ? 'text-accent' : 'text-ink-2', menuOpen && 'bg-selected')}
