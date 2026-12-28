@@ -5,18 +5,20 @@
  *
  * Narrow (the design's 760px layout, as `@max-[705px]/wall`: 760px less the rail): the page scrolls, the answers come
  * right under the river and the columns stack. Window zoom makes the room this small long before the window's own width does.
+ * Under 480px (a phone) each agent has a row of its own; there and by touch the rows and chips say more and are larger (`useRowText`).
  */
 import type { Scope } from '@oide/protocol';
 import { LINE_STEPS } from '../../../lib/line';
 import { AnswerStrip } from './AnswerStrip';
 import { LandedColumn } from './LandedColumn';
 import { LineColumn } from './LineColumn';
-import { River } from './River';
+import { River, RiverChips } from './River';
 
 export function LineView({ scope, query }: { scope: Scope; query: string }) {
   return (
     <div role="group" aria-label="The line" className="flex flex-col flex-1 min-h-0 @max-[705px]/wall:flex-none @max-[705px]/wall:[reading-flow:flex-visual]">
       <River scope={scope} query={query} />
+      <RiverChips scope={scope} query={query} />
       {/* Below the answers when narrow; `reading-flow` above makes Tab follow what is on screen. */}
       <div className="flex flex-1 min-h-0 border-t border-line-6 @max-[705px]/wall:order-last @max-[705px]/wall:flex-none @max-[705px]/wall:flex-col @max-[705px]/wall:border-t-0">
         {LINE_STEPS.map((step) =>
