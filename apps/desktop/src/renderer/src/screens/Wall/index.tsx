@@ -369,7 +369,7 @@ export default function WallScreen() {
             {/* Spawn needs a project: with none open, the empty state offers the New project options instead. */}
             {!noProjects && (
               <Button variant="primary" size={32} icon="plus" className="text-[13px]! px-3! rounded-md! shrink-0" onClick={() => navigate('spawn', scope === 'all' ? {} : { projectId: scope })}>
-                {line ? 'Spawn agents' : 'Spawn agent'}
+                Spawn agent
               </Button>
             )}
           </div>

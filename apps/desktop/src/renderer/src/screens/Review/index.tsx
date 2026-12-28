@@ -277,6 +277,9 @@ export default function ReviewScreen() {
     'review.prevHunk': () => stepHunk(-1),
   });
 
+  const noChanges = !review.loading && !review.error && files.length === 0;
+  const noChangesText = <EmptyState icon="source-control" title="No changes yet" description="This worktree has no changes against its base." className="flex-1" />;
+
   /** The box under the diff is open: on a phone it takes the place of what else is around the diff. */
   const writing = phone && composer !== null && composer.path === file?.path;
 
@@ -397,6 +400,8 @@ export default function ReviewScreen() {
                 );
               })}
             </ul>
+            {/* On a phone the diff, where a wide window says this, is another part. */}
+            {phone && noChanges && noChangesText}
             {fileMenu.menu(fileMenuItems, (f) => (f ? `Actions for ${f.path}` : 'File actions'))}
             <div className="flex-1" />
             {!phone && (
@@ -534,7 +539,7 @@ export default function ReviewScreen() {
                   }
                 />
               ) : (
-                !review.loading && <EmptyState icon="source-control" title="No changes yet" description="This worktree has no changes against its base." className="flex-1" />
+                noChanges && noChangesText
               ))
             )}
           </main>
@@ -546,7 +551,7 @@ export default function ReviewScreen() {
             comments={comments}
             prAvailable={git.prAvailable}
             prReason={git.prReason}
-            nothingToPush={!review.loading && !review.error && files.length === 0 && worktree !== undefined && worktree.ahead === 0 && !(agent.pr ?? worktree.pr)}
+            nothingToPush={noChanges && worktree !== undefined && worktree.ahead === 0 && !(agent.pr ?? worktree.pr)}
             onSendFeedback={review.sendFeedback}
             sensitiveFiles={files.flatMap((f) => (f.sensitive ? [{ path: f.path, reason: f.sensitive }] : []))}
             onJump={(path, line, side = 'new') => {

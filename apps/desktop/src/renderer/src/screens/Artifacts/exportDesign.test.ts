@@ -70,7 +70,7 @@ describe('designExportItems', () => {
     const last = items.at(-1)!;
     expect(last).toMatchObject({ id: 'export-video', label: 'Export video…' });
     expect(last.disabled).toBeFalsy();
-    expect(last.title).toBe('A short product video of b, made by an agent on the Wall. Exports v2, without your unsaved changes');
+    expect(last.title).toBe('A short product video of b, made by an agent on the Agents screen. Exports v2, without your unsaved changes');
     last.onSelect?.();
     expect(video).toHaveBeenCalledTimes(1);
     expect(designExportItems({ size, busy: false, web: true, run: () => {}, video }).map((i) => i.id)).not.toContain('export-video');
@@ -141,7 +141,7 @@ describe('video export', () => {
     const options = { goal: 'Give a rundown', durationSec: 60 as const, voice: { id: 'bf_emma' as const, speed: 1 as const }, aspect: '1:1' as const };
     expect(await exportVideo({ id: 'a-site', title: 'Docs site' }, options)).toBe('started');
     expect(invoke).toHaveBeenCalledWith('artifacts.exportVideo', { id: 'a-site', options });
-    const started = toasts().find((t) => t.message === 'Video of Docs site started on the Wall')!;
+    const started = toasts().find((t) => t.message === 'Video of Docs site started on the Agents screen')!;
     expect(started.action?.label).toBe('Open');
     started.action!.run();
     expect(useRouter.getState().route).toMatchObject({ screen: 'focus', params: { agentId: 'ag-video' } });

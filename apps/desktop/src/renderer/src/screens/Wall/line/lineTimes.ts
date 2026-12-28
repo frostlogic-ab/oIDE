@@ -99,9 +99,12 @@ export interface LineSentence {
   text: string;
 }
 
-/** The sentence in the bar. Undefined when finished work waits but no run says since when. */
-export function lineSentence({ ready, waitMs, usualMs }: { ready: number; waitMs?: number | undefined; usualMs?: number | undefined }): LineSentence | undefined {
-  if (ready === 0) return { slowest: false, text: 'Nothing finished is waiting for you.' };
+/**
+ * The sentence in the bar. Undefined when finished work waits but no run says since when. `needs`: the agents that need the
+ * person (`isNeedsYou`); with nothing finished to wait for, the sentence names them, so it never reads as "nothing to do".
+ */
+export function lineSentence({ ready, needs = 0, waitMs, usualMs }: { ready: number; needs?: number; waitMs?: number | undefined; usualMs?: number | undefined }): LineSentence | undefined {
+  if (ready === 0) return { slowest: false, text: needs ? `Nothing finished is waiting, but ${needs} ${needs === 1 ? 'agent needs' : 'agents need'} you.` : 'Nothing finished is waiting for you.' };
   if (waitMs === undefined) return undefined;
   return { slowest: isLate(waitMs, usualMs), text: `Finished work has waited up to ${formatDuration(Math.max(MINUTE, waitMs))} for you.` };
 }

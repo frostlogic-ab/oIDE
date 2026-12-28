@@ -590,7 +590,7 @@ export function checksMissingReason(missing: ChecksMissing, why: string, firstAc
   const d = detail ? ` (${detail})` : '';
   const text =
     missing === 'not-accepted'
-      ? `${firstAccept ? `This project has checks${d} that nobody accepted on this computer yet: accept them` : `The checks list changed${d}: accept it`} in Review › Project checks. oIDE then runs the checks on this work on its own; until then it is not Verified.`
+      ? `${firstAccept ? `This project has checks${d} that nobody accepted on this computer yet: accept them` : `The checks list changed${d}: accept it`} in Review › Checks oIDE ran. oIDE then runs the checks on this work on its own; until then it is not Verified.`
       : missing === 'unreadable'
         ? `Checks file unreadable${d}. Fix .oide/checks.json (Settings › Projects › Checks); until then this work is not Verified.`
         : missing === 'off'
@@ -606,9 +606,9 @@ function minutes(ms: number): string {
 }
 
 /** The one notice for a project whose changed checks list holds its agents' work. */
-const LIST_HELD_NOTE = "The project's checks list changed: accept it in Review › Project checks. oIDE holds its agents' work until then and checks it again on its own.";
+const LIST_HELD_NOTE = "The project's checks list changed: accept it in Review › Checks oIDE ran. oIDE holds its agents' work until then and checks it again on its own.";
 /** The same for a project none of whose lists was ever accepted on this computer. */
-const FIRST_LIST_HELD_NOTE = "This project has checks that nobody accepted on this computer yet: accept them in Review › Project checks. oIDE holds its agents' work until then and checks it again on its own.";
+const FIRST_LIST_HELD_NOTE = "This project has checks that nobody accepted on this computer yet: accept them in Review › Checks oIDE ran. oIDE holds its agents' work until then and checks it again on its own.";
 
 /** Characters of the reviewer's summary that go to the builder as the note of its feedback. */
 const NOTE_MAX = 6000;

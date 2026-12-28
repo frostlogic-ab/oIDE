@@ -1888,7 +1888,7 @@ describe('GitHub issues as cards (kanban-boards.md › Sources)', () => {
       const dialog = await closeFixLogic([{ id: 'a1', title: 'Login agent', autopilot: true }]);
       expect(dialog.textContent).toContain("\"Fix login\" is in Won't do");
       expect(dialog.textContent).toContain('Login agent');
-      expect(dialog.textContent).toContain('Stopping keeps its worktree; discard it from the Wall when you are done with it.');
+      expect(dialog.textContent).toContain('Stopping keeps its worktree; discard it from the Agents screen when you are done with it.');
       await waitFor(() => expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: 'Stop' })));
       fireEvent.click(within(dialog).getByRole('button', { name: 'Stop' }));
       await waitFor(() => expect(stopCalls).toEqual([{ agentId: 'a1', boardId: 'art-b', cardId: board.cards.find((c) => c.title === 'Fix login')!.id, cardTitle: 'Fix login' }]));

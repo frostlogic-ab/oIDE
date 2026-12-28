@@ -39,6 +39,7 @@ Under 700px ([phone](phone.md)) Review shows one part at a time, with a switch o
 Summary, goes to Diff. All three parts stay mounted (`ResizableAside`'s `part`, [phone › Parts](phone.md#parts-one-at-a-time)), so
 the place in the diff, a half-written comment and an open check output are there when you come back.
 
+- **Files** says "No changes yet" and why under "0 files changed" when there is nothing to review; a wide window says it in the diff.
 - **Diff** is always unified. Split is not offered; the saved choice is kept for a wide window. Long lines wrap, so nothing
   scrolls sideways.
 - **The comment box** stands under the diff, not in it, so it stays above the keyboard: box and buttons fit in a window 420px

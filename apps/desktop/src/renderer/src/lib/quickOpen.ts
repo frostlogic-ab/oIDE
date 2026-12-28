@@ -99,8 +99,19 @@ function commandsLead(cmds: readonly Command[], q: string): boolean {
   return t.length > 0 && cmds.some((c) => c.title.toLowerCase().includes(t));
 }
 
+/** One run of rows per group, so no heading shows twice: the groups in the order of their first row, their rows in the order they had. */
+function byGroup(rows: readonly CommandBarRow[]): CommandBarRow[] {
+  const groups = new Map<string, CommandBarRow[]>();
+  for (const row of rows) {
+    const group = groups.get(row.group);
+    if (group) group.push(row);
+    else groups.set(row.group, [row]);
+  }
+  return [...groups.values()].flat();
+}
+
 /**
- * Rows of the command bar in commands mode, in sections:
+ * Rows of the command bar in commands mode, in sections (each group once, the one with the best match first):
  * - `>` prefix: commands only (VS Code convention);
  * - empty query: recently opened files, then every command;
  * - text: Recently opened + Files and Commands (commands first when the text is part of a command
@@ -115,7 +126,7 @@ export function buildCommandBarRows(input: {
 }): CommandBarRow[] {
   const raw = input.query.trimStart();
   const cmdRow = (command: Command): CommandBarRow => ({ kind: 'command', id: command.id, command, group: command.group ?? 'Commands' });
-  if (raw.startsWith('>')) return filterCommands(input.commands, raw.slice(1)).map(cmdRow);
+  if (raw.startsWith('>')) return byGroup(filterCommands(input.commands, raw.slice(1)).map(cmdRow));
 
   const { query: name, line, column } = parseQuickOpenQuery(input.query);
   const fileRow = (match: FileNameMatch): CommandBarRow => ({
@@ -126,7 +137,7 @@ export function buildCommandBarRows(input: {
     ...(line !== undefined ? { line } : {}),
     ...(column !== undefined ? { column } : {}),
   });
-  if (!input.query.trim()) return [...input.recent.map(fileRow), ...filterCommands(input.commands, '').map(cmdRow)];
+  if (!input.query.trim()) return byGroup([...input.recent.map(fileRow), ...filterCommands(input.commands, '').map(cmdRow)]);
 
   const files = [...input.files.filter((f) => f.recent).slice(0, MAX_RECENT), ...input.files.filter((f) => !f.recent).slice(0, MAX_FILES)].map(fileRow);
   const matched = filterCommands(input.commands, input.query);
@@ -135,7 +146,7 @@ export function buildCommandBarRows(input: {
     .slice(0, 5)
     .map((agent) => ({ kind: 'agent', id: `agent:${agent.id}`, agent, group: 'Sessions' }));
   const lead = commandsLead(input.commands, name);
-  return lead ? [...cmds, ...files, ...sessions] : [...files, ...cmds, ...sessions];
+  return byGroup(lead ? [...cmds, ...files, ...sessions] : [...files, ...cmds, ...sessions]);
 }
 
 /** Open a quick-open result: switch to Files, select its project and checkout, reveal it in the tree. */

@@ -290,13 +290,13 @@ of the orchestrator are below the window, and Merge in Review is cut off. This i
 
 | Screen (`registry.tsx`) | Pictures | State upright | Still wrong | How bad |
 | --- | --- | --- | --- | --- |
-| Agents (`wall`) | `agents-line`, `agents-tiles`, `agents-archived`, `agents-queued`, `agents-projects`, `agents-project-menu`, `agents-row-menu`, `agents-whole-request`, `agents-accept-checks`, `agents-merge-card`, `agents-merge-ready`, `agents/project-delete`, `line/answers`, `line/checks-held` | Works | A few texts say something else than what is there (c_8yzj4u5m9i) | low |
+| Agents (`wall`) | `agents-line`, `agents-tiles`, `agents-archived`, `agents-queued`, `agents-projects`, `agents-project-menu`, `agents-row-menu`, `agents-whole-request`, `agents-accept-checks`, `agents-merge-card`, `agents-merge-ready`, `agents/project-delete`, `line/answers`, `line/checks-held` | Good | Nothing | |
 | Focus (`focus`) | `focus`, `focus-running`, `focus-queued`, `focus-permission`, `focus-question`, `focus-plan`, `focus-failed`, `focus-stopped`, `focus-limited`, `focus-list`, `focus-inspector-*`, `focus-more`, `focus-mode-menu`, `focus-message-menu`, `focus-rename`, `focus-compact`, `focus-checks`, `focus-find`, `focus-subagents`, `focus-subagent`, `focus-background`, `focus-background-command`, `vault-approve/*` (an agent's Vault request) | Works | Nothing | |
 | Spawn an agent (`spawn`) | `spawn`, `spawn-context`, `spawn-advanced-*`, `spawn-draft`, `spawn-discard` | Good | Nothing | |
 | Source control (`source-control`) | `source-control`, `-branch`, `-commit`, `-diverged`, `-revert`, `-remove-worktree`, `-row-menu` | Good | Nothing | |
 | Vault (`vault`) | `vault`, `vault-create`, `vault-code`, `vault-open`, `vault-add-entry`, `vault-entry`, `vault-locked`, `vault-recovery`, `vault/21-edit` to `vault/32-a-damaged-log`, who has access `vault/40-nobody-has-access` to `vault/47-who-has-access`, a message over the panel `vault/48-toast-on-an-entry` to `vault/51-toast-on-add-an-entry` | Works | Nothing | |
 | Autopilot (`autopilot`) | `autopilot`, `-dispatch`, `-checks`, `-changes`, `-runs` | Good | Nothing | |
-| Review (`review`) | `review`, `review-diff`, `review-file-menu`, `review-comment`, `review-summary`, `review-merge` | Works | "0 files changed" over an empty screen does not say why (c_8yzj4u5m9i) | low |
+| Review (`review`) | `review`, `review-diff`, `review-file-menu`, `review-comment`, `review-summary`, `review-merge` | Good | Nothing | |
 | Files (`files`) | `files`, `files-editor`, `files-markdown`, `files-menu`, `files-row-menu`, `files-tab-menu`, `files-new-file`, `files-delete`, `files-unsaved`, `files-activity`, `files-search`, `files-terminal`, `files-editor/image`, `files-editor/diff` | Good | Nothing | |
 | Artifacts (`artifacts`), the grid | `artifacts`, `-more`, `-filter`, `-new`, `-import`, `-research`, `-select`, `-details`, `-item-menu`, `-folder-menu`, `-new-folder`, `-move-folder`, `-move-repository`, `-delete` | Good | Nothing | |
 | Artifacts, a doc, design or whiteboard | `doc`, `doc-outline`, `doc-more`, `doc-comment`, `doc-code`, `doc-history`, `doc-compare`, `doc-agent`, `design`, `design-files`, `design-commenting`, `design-canvas`, `design-more`, `design-frame-menu`, `design-variants`, `whiteboard` | Good | Nothing | |
@@ -329,7 +329,7 @@ Everything in `renderer/src/components` that opens, or stands over a screen.
 | `WebConnectionBanner` | `connection-banner` | Nothing | |
 | `WebDialogs`: the folder picker, the questions | `task-open-2`, `task-open-3`, `agents-accept-checks`, `dialogs/trust`, `dialogs/checks` | Nothing | |
 | `WhatsNew` | `dialogs/whats-new` | Nothing | |
-| `frame/CommandBar` | `command-bar` | Repeats some group names (c_8yzj4u5m9i) | low |
+| `frame/CommandBar` | `command-bar` | Nothing | |
 | `frame/PhoneNav`, More | `more`, `more-extension` | Nothing | |
 | `frame/StatusSheet`, in place of `AccountsUsage`, `AutopilotStatus`, `CliStatus`, `CodexUsage`, `GateBatchStatus`, `NotificationsMenu` and `PlanUsage` | `status`, `frame/status-end`. Their popovers have none: they belong to the status bar, which a phone does not have | Nothing | |
 | `frame/Toasts`, `BottomLines` | `task-merge-4`, `frame/toast`, `frame/banner-and-toast` | Nothing | |
@@ -355,7 +355,7 @@ Every other dialog, in `renderer/src/screens` and `renderer/src/extensions`.
 | Screen | Dialog: picture | Still wrong | How bad |
 | --- | --- | --- | --- |
 | Agents | Accept checks: `agents-accept-checks`. The whole request: `agents-whole-request`. Merge (told): `agents-merge-ready`. Compact: `agents-compact`. Remove a project: `agents-project-remove`. Remove it and its folder: `agents/project-delete` | Nothing | |
-| Agents and Focus, a video session (told) | A take: `agents-video-take`. The session: `focus-video-session`. Archive: `focus-video-archive`. A take that plays has none: web mode has no `oide-video:` address, so the dialog says why it cannot play it | Says Wall for Agents (c_8yzj4u5m9i) | low |
+| Agents and Focus, a video session (told) | A take: `agents-video-take`. The session: `focus-video-session`. Archive: `focus-video-archive`. A take that plays has none: web mode has no `oide-video:` address, so the dialog says why it cannot play it | Nothing | |
 | Focus | Compact: `focus-compact`. Stop this command (told that it runs): `focus-stop-command`. An image or a captured page: `focus-image-preview`. A comment on a plan: `focus-read/plan-comment`. A Vault request: `vault-approve/2-the-whole-command`, `/3-confirm`, `/6-always` | Nothing | |
 | Spawn | Discard: `spawn-discard`. Save as schedule: `schedule` | Nothing | |
 | Source control | Commit, Revert, Switch branch, Rebase or merge, Remove worktree: `source-control-commit`, `-revert`, `-branch`, `-diverged`, `-remove-worktree`. Conflicts (told): `source-control-conflicts` | Nothing | |
@@ -366,10 +366,10 @@ Every other dialog, in `renderer/src/screens` and `renderer/src/extensions`.
 | An open artifact: Export video | None: the web server does not offer it, only the desktop app does (`Viewer.tsx`, `webExport`) | | |
 | A design | On cards: `design-cards`. Plan the build: `design-plan-build`. Design rules: `design-rules`. Add frame and Frame width: `design-add-frame`, `design-frame-width`. Discard a variant with a comment: `design-discard-variant` | Nothing | |
 | A research record (told) | Create design, Write doc, Plan cards: `research-design`, `research-doc`, `research-plan` | Nothing | |
-| A board | Delete card, Delete column: `board-card-delete`, `board-column-delete`. Discard what you typed: `board-card-discard`. An image in full: `board-card-image`. Stop the agents (told): `board-stop-agents`. Plan, Columns and properties, Sources: `board-plan`, `board-settings`, `board-sources`. Approve cards: `board-header/approve`. Agents that wait for you: `board-header/waiting-agents` | Says Wall for Agents (c_8yzj4u5m9i) | low |
+| A board | Delete card, Delete column: `board-card-delete`, `board-column-delete`. Discard what you typed: `board-card-discard`. An image in full: `board-card-image`. Stop the agents (told): `board-stop-agents`. Plan, Columns and properties, Sources: `board-plan`, `board-settings`, `board-sources`. Approve cards: `board-header/approve`. Agents that wait for you: `board-header/waiting-agents` | Nothing | |
 | Marketplace | Install, Update: `marketplace-consent`, `marketplace/07-consent-update`. Uninstall, and Remove, which is the same dialog: `marketplace-uninstall`. Add custom: `marketplace-custom-*` | Nothing | |
 | Vault | Create, its code, the recovery code: `vault-create`, `vault-code`, `vault-recovery`. Unlock, Replace the code, needs HTTPS: `vault/7-unlock-dialog-wrong-passphrase`, `/9-replace-the-code`, `/10-needs-https`. Discard: `vault/13-discard`. Replace, Show, Copy, Remove an entry: `vault/23-replace`, `/24-show`, `/26-copy`, `/27-remove` | Nothing | |
-| Settings | Remove a model or an account: `settings-remove-model`, `settings-remove-account`. Reset the shortcuts: `settings-reset-shortcuts`. Delete a schedule: `settings-delete-schedule`. Delete or reset a technique: `settings-delete-technique`, `settings-reset-technique`. Keep fewer versions: `settings-keep-versions`. Design rules of a project: `settings-design-rules`. Delete what an agent left: `settings/leftover-delete`. Clear an extension's secret (told): `settings-clear-secret` | Says Wall for Agents (c_8yzj4u5m9i) | low |
+| Settings | Remove a model or an account: `settings-remove-model`, `settings-remove-account`. Reset the shortcuts: `settings-reset-shortcuts`. Delete a schedule: `settings-delete-schedule`. Delete or reset a technique: `settings-delete-technique`, `settings-reset-technique`. Keep fewer versions: `settings-keep-versions`. Design rules of a project: `settings-design-rules`. Delete what an agent left: `settings/leftover-delete`. Clear an extension's secret (told): `settings-clear-secret` | Nothing | |
 
 ### What this cannot show
 

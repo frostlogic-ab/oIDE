@@ -929,7 +929,7 @@ describe('Rename, delete and compare', () => {
     fireEvent.click(make);
     await waitFor(() => expect(calls('artifacts.exportVideo')).toEqual([{ id: 'a-site', options: { goal: 'Give a rundown of all the features the app has', durationSec: 30, voice: null, aspect: '16:9' } }]));
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Export video' })).toBeNull());
-    const started = useUi.getState().toasts.find((t) => t.message === 'Video of Docs site started on the Wall')!;
+    const started = useUi.getState().toasts.find((t) => t.message === 'Video of Docs site started on the Agents screen')!;
     // The design stays open and another video can start.
     expect(screen.getByRole('region', { name: /\(open\)/ })).toBe(viewer);
     more();
@@ -956,7 +956,7 @@ describe('Rename, delete and compare', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Make video' }));
     await waitFor(() => expect(calls('artifacts.exportVideo').map((c) => c.projectId)).toEqual([undefined, 'oide']));
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Export video' })).toBeNull());
-    expect(useUi.getState().toasts.some((t) => t.message === 'Video of Docs site started on the Wall')).toBe(true);
+    expect(useUi.getState().toasts.some((t) => t.message === 'Video of Docs site started on the Agents screen')).toBe(true);
   });
 
   it('Make video with unsaved edits asks first: Cancel keeps the form, Export v1, Save and export', async () => {

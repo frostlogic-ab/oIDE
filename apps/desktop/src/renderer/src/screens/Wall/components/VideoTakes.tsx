@@ -131,7 +131,7 @@ export function useArchiveAgent(agent: Pick<AgentSummary, 'id' | 'title' | 'purp
       onClose={() => ask(false)}
       title={`Archive ${agent.title}?`}
       width={440}
-      description={`This closes the video session. ${takesStayText(agent.videoExport)} Unarchive it from Wall › Archived to ask for another take.`}
+      description={`This closes the video session. ${takesStayText(agent.videoExport)} Unarchive it from Agents › Archived to ask for another take.`}
       footer={
         <>
           <Button size={32} variant="ghost" onClick={() => ask(false)}>

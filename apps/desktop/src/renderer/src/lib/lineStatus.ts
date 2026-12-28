@@ -46,6 +46,7 @@ function statusSince(agent: AgentSummary, mark: LineMark): number | undefined {
   const gate = agent.verification;
   switch (mark) {
     case 'permission':
+    case 'question':
       return agent.pendingPermission?.createdAt;
     case 'running':
     case 'failing':
