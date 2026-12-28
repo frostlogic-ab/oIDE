@@ -838,12 +838,12 @@ describe('Review › Verification says why the gate does not apply (instead of h
   }
   const block = () => screen.queryByRole('group', { name: 'Verification' });
 
-  it('an untrusted project: says so, and Trust this project… opens Settings › Projects', async () => {
+  it('an untrusted project: says so, and Trust this project… opens Settings › Projects on that project', async () => {
     await open(branchAgent, { trusted: false });
     await waitFor(() => expect(block()).not.toBeNull());
     expect(within(block()!).getByText('Verification runs only in trusted projects: trust this project and oIDE checks the work before review.')).toBeTruthy();
     fireEvent.click(within(block()!).getByRole('button', { name: 'Trust this project…' }));
-    expect(useRouter.getState().route).toMatchObject({ screen: 'settings', params: { section: 'projects' } });
+    expect(useRouter.getState().route).toEqual({ screen: 'settings', params: { section: 'projects', anchor: 'project', projectId: 'billing-api' } });
   });
 
   it('a project-folder agent: says the gate checks branch agents only, with no action', async () => {

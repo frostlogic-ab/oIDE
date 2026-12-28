@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { createElement } from 'react';
 import { cleanup, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Dialog } from './Dialog.js';
 
 afterEach(cleanup);
@@ -63,5 +63,24 @@ describe('Dialog body', () => {
     expect(dialog.className).toContain('phone:w-full!');
     // Nor does a caller's minimum (Sketch: `min-w-[640px] min-h-[480px]`) hold there.
     expect(dialog.className.split(' ')).toEqual(expect.arrayContaining(['phone:min-w-0', 'phone:min-h-0', 'touch:min-h-0']));
+  });
+});
+
+describe('Dialog focus', () => {
+  afterEach(() => void vi.unstubAllGlobals());
+
+  it.each([
+    ['a mouse', false],
+    ['a finger', true],
+  ])('goes back to the opener on close, with %s (without a scroll by touch)', (_name, touch) => {
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: touch && query === '(pointer: coarse)' }));
+    render(createElement('button', { type: 'button' }, 'Opener'));
+    const opener = screen.getByRole('button', { name: 'Opener' });
+    opener.focus();
+    const focus = vi.spyOn(opener, 'focus');
+    const { unmount } = render(createElement(Dialog, { open: true, onClose: () => {}, title: 'Confirm', footer }));
+    unmount();
+    expect(focus.mock.calls).toEqual([[{ preventScroll: touch }]]);
+    expect(document.activeElement).toBe(opener);
   });
 });

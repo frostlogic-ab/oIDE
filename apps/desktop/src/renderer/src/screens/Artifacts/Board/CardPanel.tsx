@@ -1,7 +1,8 @@
 /**
  * The open card (right of the board, ADR 0022): title, column, every property (edited by type), the
  * agents started on it, its Markdown description, comments, "Start an agent" and Delete. Each edit
- * is a board operation, saved at once (text fields when they lose focus or on Enter).
+ * is a board operation, saved at once (text fields when they lose focus or on Enter). On a phone the panel is a
+ * sheet over the whole screen (kanban-boards.md › On a phone).
  */
 import { useEffect, useId, useRef, useState } from 'react';
 import { BOARD_LIMITS, CARD_IMAGE_LIMITS, parseBoard, blockersOf, cardContentHash, cardImageMarkdown, cardImageRefs, type CardImageUpload, cardIssueUrl, cardsBlockedBy, goalForCard, gateLineVerified, hasAcceptanceCriteriaHeading, latestGateComment, resolveRoles, type AgentSummary, type ArtifactMeta, type BoardCard, type BoardOp, type BoardOpResult, type BoardProperty, type BoardValueInput, type KanbanBoard } from '@oide/protocol';
@@ -10,6 +11,7 @@ import { OnceTip } from '../../../components/OnceTip';
 import { APPROVAL_TIPS } from '../../../lib/badgeTips';
 import { ResizableAside } from '../../../components/ResizableAside';
 import { PANELS } from '../../../lib/panels';
+import { useTouch } from '../../../lib/phone';
 import { useSettings } from '../../../stores/settings';
 import { isImeComposing } from '../../../lib/ime';
 import { useRouter } from '../../../stores/router';
@@ -91,19 +93,26 @@ export function CardPanel({ meta, board, card, agents, approval, onApprove, tria
         card: { boardId: meta.id, cardId: card.id },
       });
     });
+  const deleteButton = <IconButton icon="trash" aria-label={`Delete ${card.title}`} title="Delete card" onClick={() => setConfirmDelete(true)} />;
   const openDesign = (id: string) => guard(() => useRouter.getState().navigate('artifacts', { artifactId: id, open: true }));
 
   return (
-    <ResizableAside panel={PANELS.boardCard} aria-labelledby={headingId} className="min-h-0 flex flex-col bg-panel border-l border-line box-border">
-      <div className="flex items-center gap-2 px-4 h-11 border-b border-line shrink-0">
+    <ResizableAside
+      panel={PANELS.boardCard}
+      aria-labelledby={headingId}
+      sheet={{ open: true, onClose, title: 'Card', actions: deleteButton }}
+      className="min-h-0 flex flex-col bg-panel border-l border-line box-border"
+    >
+      {/* A phone has the sheet's own header. */}
+      <div className="phone:hidden flex items-center gap-2 px-4 h-11 border-b border-line shrink-0">
         <span id={headingId} className="text-[12px] font-semibold text-ink-3 uppercase tracking-[0.04em]">
           Card
         </span>
         <span className="flex-1" />
-        <IconButton icon="trash" aria-label={`Delete ${card.title}`} title="Delete card" onClick={() => setConfirmDelete(true)} />
+        {deleteButton}
         <IconButton icon="close" aria-label="Close the card" title="Close (Esc)" onClick={onClose} />
       </div>
-      <div className="flex-1 min-h-0 overflow-y-auto px-4 py-4 flex flex-col gap-5">
+      <div className="relative flex-1 min-h-0 overflow-y-auto px-4 py-4 flex flex-col gap-5">
         <TitleField key={card.id} title={card.title} onCommit={(title) => void update({ title })} />
 
         <dl className="m-0 grid grid-cols-[minmax(96px,34%)_1fr] gap-x-3 gap-y-2 items-center text-[12.5px]">
@@ -173,7 +182,7 @@ export function CardPanel({ meta, board, card, agents, approval, onApprove, tria
                       <StatusDot color={state.color} />
                       <a
                         href="#focus"
-                        className="flex-1 min-w-0 truncate text-link hover:text-link-hover"
+                        className="flex-1 min-w-0 truncate touch:py-3.5 text-link hover:text-link-hover"
                         onClick={(e) => {
                           e.preventDefault();
                           useRouter.getState().navigate('focus', { agentId: a.id });
@@ -279,7 +288,7 @@ function IssueRow({ board, card, imported, changed, onRefresh, announce, guard }
         <span className="text-ink-3 shrink-0">{imported ? 'Imported from' : 'Issue'}</span>
         <a
           href={url}
-          className="min-w-0 truncate text-link hover:text-link-hover font-mono text-[12px]"
+          className="min-w-0 truncate touch:py-3.5 text-link hover:text-link-hover font-mono text-[12px]"
           title={url}
           onClick={(e) => {
             e.preventDefault();
@@ -539,9 +548,10 @@ function CardChangesView({ since, changes }: { since: ChangesSince; changes: Car
  * Approve that cannot be pressed. The move applies at once and this row goes, so the panel moves focus to Column.
  */
 function OutsideQueueRow({ queueName, onMove }: { queueName: string; onMove: () => void }) {
+  const touch = useTouch();
   return (
     <section aria-label="Approval" className="flex items-center gap-2 flex-wrap rounded-lg border border-line-2 px-3 py-2 text-[12.5px]">
-      <span className="flex-1 min-w-0 text-ink-3">Not in {queueName}, so no agent picks it up.</span>
+      <span className="flex-1 min-w-0 text-ink-3">Not in {queueName}, so no agent picks it up.{touch && ' Moving it there approves it for an agent.'}</span>
       <Tooltip content={`Moves this card to ${queueName}, which approves it for an agent.`} placement="top-end" portal className="whitespace-normal! w-max max-w-[300px]">
         <Button size={28} variant="secondary" onClick={onMove}>
           Move to {queueName}
@@ -564,7 +574,7 @@ function FoundOnTheWay({ board, card, onOpenCard }: { board: KanbanBoard; card: 
     onOpenCard ? (
       <a
         href="#card"
-        className="min-w-0 truncate text-link hover:text-link-hover"
+        className="min-w-0 truncate touch:py-3.5 text-link hover:text-link-hover"
         onClick={(e) => {
           e.preventDefault();
           onOpenCard(c.id);
@@ -630,7 +640,7 @@ function BlockersField({
         {onOpenCard ? (
           <a
             href="#card"
-            className="flex-1 min-w-0 truncate text-link hover:text-link-hover"
+            className="flex-1 min-w-0 truncate touch:py-3 text-link hover:text-link-hover"
             onClick={(e) => {
               e.preventDefault();
               onOpenCard(c.id);
@@ -688,7 +698,7 @@ function BlockersField({
                 setSearching(false);
               }
             }}
-            className="w-full h-7 px-2 rounded-md border border-line-3 bg-card text-[12.5px] text-ink outline-none focus:border-accent placeholder:text-ink-4"
+            className="w-full h-7 touch:min-h-11 px-2 rounded-md border border-line-3 bg-card text-[12.5px] text-ink outline-none focus:border-accent placeholder:text-ink-4"
           />
           {searching && (
             <ul id={listId} aria-label="Cards to wait for" className="list-none m-0 p-0 flex flex-col gap-0.5 text-[12.5px]">
@@ -701,7 +711,7 @@ function BlockersField({
                       setQuery('');
                       setSearching(false);
                     }}
-                    className="w-full flex items-center gap-2 text-left rounded-md px-2 py-1 hover:bg-raised focus-visible:bg-raised outline-none"
+                    className="w-full touch:min-h-11 flex items-center gap-2 text-left rounded-md px-2 py-1 hover:bg-raised focus-visible:bg-raised outline-none"
                   >
                     <Icon name="plus" size={12} className="text-ink-3 shrink-0" />
                     <span className="flex-1 min-w-0 truncate text-ink">{c.title}</span>
@@ -760,7 +770,7 @@ function TitleField({ title, onCommit }: { title: string; onCommit: (title: stri
           (e.target as HTMLTextAreaElement).blur();
         }
       }}
-      className="w-full resize-none bg-transparent border border-transparent rounded-md px-1 -mx-1 text-[18px] font-semibold text-ink leading-[1.35] outline-none hover:border-line-2 focus:border-accent"
+      className="w-full resize-none phone:field-sizing-content phone:shrink-0 bg-transparent border border-transparent rounded-md px-1 -mx-1 text-[18px] font-semibold text-ink leading-[1.35] outline-none hover:border-line-2 focus:border-accent"
     />
   );
 }
@@ -771,7 +781,7 @@ function PropertyRow({ property: p, value, onChange }: { property: BoardProperty
   return (
     <>
       {/* Each editor carries the property's name as its own label. */}
-      <dt className="text-ink-3 truncate" title={p.name}>
+      <dt className="text-ink-3 truncate phone:whitespace-normal phone:break-words" title={p.name}>
         {p.name}
       </dt>
       <dd className="m-0 min-w-0">
@@ -833,7 +843,7 @@ function TextValue({ id, property: p, value, onChange }: { id: string; property:
           setDraft(value);
         }
       }}
-      className={cn('w-full h-7 px-2 rounded-md border border-line-3 bg-card text-[12.5px] text-ink outline-none focus:border-accent placeholder:text-ink-4', p.type === 'url' && 'font-mono text-[12px]')}
+      className={cn('w-full h-7 touch:min-h-11 px-2 rounded-md border border-line-3 bg-card text-[12.5px] text-ink outline-none focus:border-accent placeholder:text-ink-4', p.type === 'url' && 'font-mono text-[12px]')}
     />
   );
 }
@@ -852,7 +862,7 @@ function MultiSelect({ id, property: p, value, onChange }: { id: string; propert
                 type="button"
                 aria-pressed={on}
                 onClick={() => toggle(o.id)}
-                className={cn('h-6 px-1.5 rounded-[5px] border text-[11.5px] inline-flex items-center gap-1', !on && 'opacity-60 border-dashed')}
+                className={cn('h-6 touch:min-h-11 touch:min-w-11 touch:justify-center touch:px-2.5 px-1.5 rounded-[5px] border text-[11.5px] inline-flex items-center gap-1', !on && 'opacity-60 border-dashed')}
                 style={on ? chipStyle(o.color) : { borderColor: 'var(--color-line-3)', color: 'var(--color-ink-3)' }}
               >
                 {on && <Icon name="check" size={11} />}
@@ -878,7 +888,7 @@ function MultiSelect({ id, property: p, value, onChange }: { id: string; propert
           maxLength={100}
           placeholder="Add an option…"
           onChange={(e) => setAdding(e.target.value)}
-          className="w-full h-7 px-2 rounded-md border border-line-2 bg-transparent text-[12px] text-ink outline-none focus:border-accent placeholder:text-ink-4"
+          className="w-full h-7 touch:min-h-11 px-2 rounded-md border border-line-2 bg-transparent text-[12px] text-ink outline-none focus:border-accent placeholder:text-ink-4"
         />
       </form>
     </div>
@@ -951,6 +961,7 @@ function DescriptionField({
   };
   /** Images pasted or dropped since editing began, by path (sent with the save that shows them). */
   const [pending, setPending] = useState<Record<string, PendingCardImage>>({});
+  const touch = useTouch();
   const [zoom, setZoom] = useState<{ src: string; alt: string } | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const shown = useCardImages(boardId, body, version);
@@ -1049,7 +1060,8 @@ function DescriptionField({
                 stop();
               }
             }}
-            className="w-full resize-y rounded-md border border-line-3 bg-card px-2.5 py-2 font-mono text-[12.5px] leading-[1.55] text-ink outline-none focus:border-accent"
+            // By touch it leaves room for Save under it when the keyboard scrolls it into view.
+            className="w-full resize-y touch:max-h-[calc(var(--app-height)*0.45)] touch:scroll-mb-28 rounded-md border border-line-3 bg-card px-2.5 py-2 font-mono text-[12.5px] leading-[1.55] text-ink outline-none focus:border-accent"
           />
           {draftRefs.length > 0 && (
             <ul aria-label="Images in the description" className="list-none m-0 p-0 flex flex-wrap gap-2">
@@ -1064,7 +1076,7 @@ function DescriptionField({
             </ul>
           )}
           <p id={`${headingIdBase}-images`} className="m-0 text-[11.5px] text-ink-3">
-            Paste or drop a screenshot to show it to the agent (PNG, JPEG, GIF or WebP).
+            {touch ? 'Add a photo or a screenshot' : 'Paste or drop a screenshot'} to show it to the agent (PNG, JPEG, GIF or WebP).
           </p>
           <div className="flex gap-2">
             <Button size={28} variant="primary" onClick={() => void save()} disabled={busy}>
@@ -1182,7 +1194,7 @@ function Comments({
                 aria-label={`Delete comment by ${who(m.author, m.authorName)}`}
                 title="Delete comment"
                 onClick={() => void apply([{ op: 'delete_comment', cardId: card.id, commentId: m.id }])}
-                className="opacity-0 group-hover:opacity-100 focus:opacity-100 h-5 w-5 grid place-items-center rounded text-ink-3 hover:text-bad"
+                className="opacity-0 group-hover:opacity-100 focus:opacity-100 touch:opacity-100 h-5 w-5 touch:min-h-11 touch:min-w-11 touch:-my-2 touch:-mr-3 grid place-items-center rounded text-ink-3 hover:text-bad"
               >
                 <Icon name="trash" size={12} />
               </button>
@@ -1211,7 +1223,7 @@ function Comments({
               void send();
             }
           }}
-          className="w-full resize-y rounded-md border border-line-3 bg-card px-2.5 py-2 text-[12.5px] text-ink outline-none focus:border-accent placeholder:text-ink-4"
+          className="w-full resize-y touch:max-h-[calc(var(--app-height)*0.45)] touch:scroll-mb-16 rounded-md border border-line-3 bg-card px-2.5 py-2 text-[12.5px] text-ink outline-none focus:border-accent placeholder:text-ink-4"
         />
         <div>
           <Button size={28} type="submit" disabled={!text.trim() || busy}>

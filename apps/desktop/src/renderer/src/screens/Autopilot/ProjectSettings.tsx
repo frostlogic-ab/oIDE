@@ -10,6 +10,7 @@ import { useEffect, useState } from 'react';
 import { defaultBoard, fixMainOn, parseBoard, resolveRoles, type ArtifactMeta, type KanbanBoard, type LineNode, type LineSettingKey, type LineSettingPart, type Project, type Scope, type Settings } from '@oide/protocol';
 import { Button, Toggle, Tooltip, cn } from '@oide/ui';
 import { invokeOr, ipcErrorMessage, oide } from '../../lib/bridge';
+import { openProjectSettings } from '../../lib/projectSettings';
 import { trackLineSetting } from '../../lib/telemetry';
 import { useAutopilot } from '../../stores/autopilot';
 import { useProjects } from '../../stores/projects';
@@ -39,8 +40,6 @@ const NEEDS_TRUST: ReadonlySet<ProjectPart> = new Set<ProjectPart>(['approved', 
 
 const NOTE = 'm-0 text-[12.5px] text-ink-3 leading-normal';
 const LINK = 'touch:min-h-11 p-0 bg-transparent border-0 font-[inherit] text-[12.5px] text-link hover:text-link-hover hover:underline cursor-pointer';
-
-const openProjectSettings = (projectId: string, anchor: 'project' | 'checks' | 'setup') => navigate('settings', { section: 'projects', anchor, projectId });
 
 /** The part of a stage for the project in scope, or the ask to pick one. */
 export function ProjectSettings({ part, projectId }: { part: ProjectPart; projectId: string | undefined }) {
