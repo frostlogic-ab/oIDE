@@ -433,7 +433,8 @@ Turning the orchestrator on is the only setup step (`main/voice/voice-setup.ts`,
   computer. Typing to the orchestrator still works." (`VOICE_CHECK_FAILED_MESSAGE`; the engine's reason goes to the log
   only) with Retry, which downloads nothing and loads and checks again.
 - **Not now**: no offer again this session (main remembers it until quit). The first-use offers stay as the fallback
-  and ask once more: the push-to-talk pill (the speech model) and the voice pill (a reply that could not be spoken).
+  and ask once more: the push-to-talk pill (the speech model) and the voice pill (a line that could not be spoken later;
+  [voice out](voice-out.md) offers nothing while this offer is in the open panel).
   Not now on those too, and nothing asks again this session: a later press says "Voice is not set up. Set it up in
   Settings › Orchestrator; typing works now."
 - **Offline or failed**: one readable line ("Voice could not be set up: the speech recognition model did not download
