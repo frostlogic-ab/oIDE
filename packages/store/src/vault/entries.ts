@@ -1,20 +1,23 @@
+import { VAULT_ENTRY_LIMITS, type VaultEntrySummary } from '@oide/protocol';
 import { z } from 'zod';
 
 /** A file entry's most, and the most of any other value. */
-export const VAULT_VALUE_MAX_BYTES = 64 * 1024;
+export const VAULT_VALUE_MAX_BYTES = VAULT_ENTRY_LIMITS.valueBytes;
 
 const Value = z
   .string()
   .min(1)
   .refine((v) => Buffer.byteLength(v, 'utf8') <= VAULT_VALUE_MAX_BYTES, 'At most 64 KB');
 
+const Places = z.array(z.string().min(1).max(VAULT_ENTRY_LIMITS.place)).max(VAULT_ENTRY_LIMITS.places);
+
 const about = {
-  name: z.string().trim().min(1).max(200),
+  name: z.string().trim().min(1).max(VAULT_ENTRY_LIMITS.name),
   /** Agents can read the name and the note, never the value. */
-  note: z.string().max(4000).default(''),
+  note: z.string().max(VAULT_ENTRY_LIMITS.note).default(''),
   /** Where the entry may be used. None means nowhere. What a host or command may look like is checked by the caller. */
-  hosts: z.array(z.string().min(1).max(500)).max(100).default([]),
-  commands: z.array(z.string().min(1).max(500)).max(100).default([]),
+  hosts: Places.default([]),
+  commands: Places.default([]),
 };
 
 export const VaultEntryContent = z.discriminatedUnion('kind', [
@@ -27,7 +30,6 @@ export const VaultEntryContent = z.discriminatedUnion('kind', [
 export type VaultEntryContent = z.infer<typeof VaultEntryContent>;
 /** What `add` takes. */
 export type VaultEntryInput = z.input<typeof VaultEntryContent>;
-export type VaultEntryKind = VaultEntryContent['kind'];
 
 /** What a row's blob holds, as JSON. */
 export const StoredVaultEntry = z.object({ createdAt: z.number(), updatedAt: z.number(), entry: VaultEntryContent });
@@ -42,16 +44,6 @@ interface RowFacts {
 /** An entry with its secret. */
 export type VaultEntry = VaultEntryContent & RowFacts;
 
-/** An entry without its secret; an SSH key's public half is not secret. */
-export interface VaultEntrySummary extends RowFacts {
-  kind: VaultEntryKind;
-  name: string;
-  note: string;
-  hosts: string[];
-  commands: string[];
-  publicKey?: string;
-}
-
 /** What `update` changes. A new `secret` replaces the old one whole and must fit the entry's kind, which stays. */
 export interface VaultEntryPatch {
   name?: string;
@@ -61,6 +53,7 @@ export interface VaultEntryPatch {
   secret?: VaultEntryContent['secret'];
 }
 
+/** The entry without its secret. */
 export function summaryOf(e: VaultEntry): VaultEntrySummary {
   return {
     id: e.id,

@@ -87,6 +87,7 @@ export {
   type ContextMenuBinding,
   type ContextMenuVia,
 } from './useContextMenu.js';
+export { watchLongPress } from './longPress.js';
 export { PHONE_QUERY, TOUCH_QUERY, isPhone, isTouch } from './touch.js';
 export { Tooltip, type TooltipProps, type TooltipPlacement } from './Tooltip.js';
 export {

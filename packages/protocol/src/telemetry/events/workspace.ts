@@ -110,6 +110,16 @@ export const WORKSPACE_EVENTS = {
     question: 'Do people use right-click menus, on which surfaces, and do they open them with the pointer, a long press or the keyboard (Menu key, Shift+F10)?',
     props: z.object({ surface: z.enum(CONTEXT_MENU_SURFACES), via: z.enum(['pointer', 'touch', 'key']) }),
   }),
+  terminal_bar_used: def({
+    from: 'renderer',
+    question: 'By touch, which keys and buttons of the terminal key bar do people use, and how often must a box stand in for the clipboard (a page without HTTPS)?',
+    props: z.object({
+      /** The button, never what was typed, copied or pasted. `open_link`: a tap on a link in the terminal. */
+      action: z.enum(['esc', 'tab', 'ctrl', 'up', 'down', 'left', 'right', 'enter', 'interrupt', 'copy', 'paste', 'copy_link', 'open_link']),
+      /** Copy and paste: the browser gave direct access to the clipboard. */
+      direct: z.boolean().optional(),
+    }),
+  }),
   spawn_dock_used: def({
     from: 'renderer',
     question: 'Do people minimize the Spawn dialog to the status bar dock while writing a goal, and do they come back to the draft or discard it?',

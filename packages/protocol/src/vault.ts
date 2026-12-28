@@ -3,7 +3,8 @@ import { Id } from './id.js';
 
 /**
  * The `vault.*` commands (wiki vault.md › Commands). A passphrase and a recovery code only ever go in, in the commands
- * below; a new recovery code comes out once, in the answer that made it. No event and no error holds one.
+ * below; a new recovery code comes out once, in the answer that made it. An entry's value comes out only in the answer to
+ * `vault.reveal`. No event and no error holds any of them.
  */
 
 export const VAULT_PASSPHRASE_LIMITS = { min: 12, max: 1024 } as const;
@@ -53,6 +54,79 @@ export type VaultRecoveryCodeReplaced = z.infer<typeof VaultRecoveryCodeReplaced
 /** On a server: `proof` says that the passphrase was given in this tab. For that tab alone, and only in its memory. */
 export const VaultTabConfirmed = z.strictObject({ proof: z.string(), validUntil: z.number().int() });
 export type VaultTabConfirmed = z.infer<typeof VaultTabConfirmed>;
+/** `place`: one host or command as typed. `valueBytes`: a file, and the most of any other value, as UTF-8. */
+export const VAULT_ENTRY_LIMITS = { name: 200, note: 4000, place: 500, places: 100, valueBytes: 64 * 1024 } as const;
+
+export const VaultEntryKind = z.enum(['token', 'login', 'ssh-key', 'file']);
+export type VaultEntryKind = z.infer<typeof VaultEntryKind>;
+
+const Value = z
+  .string()
+  .min(1)
+  .refine((v) => new TextEncoder().encode(v).length <= VAULT_ENTRY_LIMITS.valueBytes, 'At most 64 KB.');
+
+/** What an entry keeps secret. Goes in when it is added or replaced, and comes out only from `vault.reveal`. */
+export const VaultValue = z.discriminatedUnion('kind', [
+  /** Without the spaces and line breaks that a paste brings along. */
+  z.object({ kind: z.literal('token'), token: z.string().trim().pipe(Value) }),
+  z.object({ kind: z.literal('login'), username: Value, password: Value }),
+  z.object({ kind: z.literal('ssh-key'), privateKey: Value }),
+  z.object({ kind: z.literal('file'), content: Value }),
+]);
+export type VaultValue = z.infer<typeof VaultValue>;
+
+const EntryName = z.string().trim().min(1).max(VAULT_ENTRY_LIMITS.name);
+/** Agents can read it. */
+const EntryNote = z.string().max(VAULT_ENTRY_LIMITS.note);
+/** As typed: main checks what a host and a command may look like, and saves them in one form. */
+const EntryPlaces = z.array(z.string().min(1).max(VAULT_ENTRY_LIMITS.place)).max(VAULT_ENTRY_LIMITS.places);
+
+export const VaultEntryIdInput = z.object({ id: Id });
+export const VaultAddEntryInput = z.object({
+  name: EntryName,
+  note: EntryNote.default(''),
+  hosts: EntryPlaces.default([]),
+  commands: EntryPlaces.default([]),
+  value: VaultValue,
+});
+export type VaultAddEntryInput = z.infer<typeof VaultAddEntryInput>;
+export const VaultMakeSshKeyInput = z.object({ name: EntryName, note: EntryNote.default(''), hosts: EntryPlaces });
+export type VaultMakeSshKeyInput = z.infer<typeof VaultMakeSshKeyInput>;
+/** What is not given stays. `hosts` and `commands` are the whole new list; one that was not there needs the passphrase. */
+export const VaultEditEntryInput = z.object({
+  id: Id,
+  name: EntryName.optional(),
+  note: EntryNote.optional(),
+  hosts: EntryPlaces.optional(),
+  commands: EntryPlaces.optional(),
+  passphrase: VaultPassphrase.optional(),
+});
+export type VaultEditEntryInput = z.infer<typeof VaultEditEntryInput>;
+/** The value must be of the entry's kind. */
+export const VaultReplaceValueInput = z.object({ id: Id, value: VaultValue });
+export type VaultReplaceValueInput = z.infer<typeof VaultReplaceValueInput>;
+/** `how`: what the person does with it, for the log. */
+export const VaultRevealInput = z.object({ id: Id, how: z.enum(['show', 'copy']), passphrase: VaultPassphrase });
+export type VaultRevealInput = z.infer<typeof VaultRevealInput>;
+
+/** An entry without its value; an SSH key's public half is not secret. */
+export const VaultEntrySummary = z.strictObject({
+  id: Id,
+  kind: VaultEntryKind,
+  name: z.string(),
+  note: z.string(),
+  hosts: z.array(z.string()),
+  commands: z.array(z.string()),
+  createdAt: z.number(),
+  updatedAt: z.number(),
+  publicKey: z.string().optional(),
+});
+export type VaultEntrySummary = z.infer<typeof VaultEntrySummary>;
+/** `damaged`: the ids of entries that cannot be read, which can only be removed. */
+export const VaultEntryList = z.strictObject({ entries: z.array(VaultEntrySummary), damaged: z.array(Id) });
+export type VaultEntryList = z.infer<typeof VaultEntryList>;
+/** Added, edited, replaced or removed: read it again. */
+export const VaultEntryChanged = z.strictObject({ id: Id });
 
 /**
  * The Vault's audit log (ADR 0068, wiki vault.md): one row for each request, decision, use and action of the person.
@@ -104,6 +178,9 @@ export const VaultLogVaultAction = z.enum(['create', 'unlock', 'lock', 'recovery
 export type VaultLogVaultAction = z.infer<typeof VaultLogVaultAction>;
 export const VaultLogEntryAction = z.enum(['add', 'edit', 'replace', 'remove', 'show', 'copy']);
 export type VaultLogEntryAction = z.infer<typeof VaultLogEntryAction>;
+/** What an edit changed; never the text before or after it. */
+export const VaultLogEditPart = z.enum(['name', 'note', 'hosts-added', 'hosts-removed', 'commands-added', 'commands-removed']);
+export type VaultLogEditPart = z.infer<typeof VaultLogEditPart>;
 
 export const VaultLogEvent = z.union([
   /** An agent's request, what was decided about it, or a use. Without `decision`: it asked and nothing is decided yet. */
@@ -127,7 +204,8 @@ export const VaultLogEvent = z.union([
     })
     .refine((e) => (e.decision === undefined || e.decision === 'no-answer') === (e.decidedBy === undefined), { path: ['decidedBy'], message: 'Say who decided' }),
   z.strictObject({ kind: z.literal('person'), action: VaultLogVaultAction }),
-  z.strictObject({ kind: z.literal('person'), action: VaultLogEntryAction, entry: VaultLogEntryRef }),
+  z.strictObject({ kind: z.literal('person'), action: VaultLogEntryAction.exclude(['edit']), entry: VaultLogEntryRef }),
+  z.strictObject({ kind: z.literal('person'), action: VaultLogEntryAction.extract(['edit']), entry: VaultLogEntryRef, changed: z.array(VaultLogEditPart).min(1) }),
   /** oIDE started again, which leaves the Vault locked. */
   z.strictObject({ kind: z.literal('oide'), action: z.literal('restarted') }),
 ]);

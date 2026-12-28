@@ -3,9 +3,9 @@ import type { Services } from '../services/index.js';
 
 /**
  * The `vault.*` commands (ADR 0068, wiki vault.md). The router never logs an input or an answer, and the errors of the
- * Vault hold no passphrase or code. The orchestrator is refused all of them (`ORCHESTRATOR_LEFT_OUT`).
+ * Vault hold no passphrase, code or value. The orchestrator is refused all of them (`ORCHESTRATOR_LEFT_OUT`).
  */
-export function registerVaultHandlers(router: IpcRouter, { vault, vaultPerson: person }: Services): void {
+export function registerVaultHandlers(router: IpcRouter, { vault, vaultPerson: person, vaultEntries: entries }: Services): void {
   /** Every command but the status: refused for a page that came over plain HTTP, before anything is looked at. */
   const secure =
     <I, O>(run: (input: I, meta: InvokeMeta) => O) =>
@@ -20,4 +20,18 @@ export function registerVaultHandlers(router: IpcRouter, { vault, vaultPerson: p
   router.register('vault.recover', secure(({ code, passphrase }) => vault.recover(code, passphrase)));
   router.register('vault.replaceRecoveryCode', secure(({ passphrase }) => vault.replaceRecoveryCode(passphrase)));
   router.register('vault.confirmTab', secure(({ passphrase }, meta) => person.confirmTab(meta, passphrase)));
+  router.register('vault.listEntries', secure(() => entries.list()));
+  router.register('vault.readEntry', secure(({ id }) => entries.read(id)));
+  router.register('vault.addEntry', secure((input) => entries.add(input)));
+  router.register('vault.makeSshKey', secure((input) => entries.makeSshKey(input)));
+  router.register('vault.editEntry', secure((input, meta) => entries.edit(input, meta)));
+  router.register('vault.replaceValue', secure((input) => entries.replaceValue(input)));
+  router.register(
+    'vault.removeEntry',
+    secure(({ id }) => {
+      entries.remove(id);
+      return { ok: true as const };
+    }),
+  );
+  router.register('vault.reveal', secure((input, meta) => entries.reveal(input, meta)));
 }

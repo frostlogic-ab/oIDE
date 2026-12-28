@@ -46,6 +46,8 @@ import { VoiceModelDownloadInput, VoiceSetupDismissInput, VoiceSetupEvent, Voice
 import { ProjectScript } from './scripts.js';
 // The Vault (ADR 0068). Its own line, so the lists above merge cleanly.
 import { VaultConfirmTabInput, VaultCreated, VaultCreateInput, VaultRecoverInput, VaultRecoveryCodeReplaced, VaultReplaceRecoveryCodeInput, VaultStatus, VaultTabConfirmed, VaultUnlockInput } from './vault.js';
+// Its entries.
+import { VaultAddEntryInput, VaultEditEntryInput, VaultEntryChanged, VaultEntryIdInput, VaultEntryList, VaultEntrySummary, VaultMakeSshKeyInput, VaultReplaceValueInput, VaultRevealInput, VaultValue } from './vault.js';
 import {
   LspAt,
   LspCompletionItem,
@@ -1728,12 +1730,12 @@ export const Commands = {
   /** Opens an allow-listed URL in the system browser. */
   'shell.openExternal': cmd(z.object({ url: z.string().url() }), Ok),
   /**
-   * A link the user clicked in text oIDE does not write (chat Markdown). http(s) only. An
+   * A link the user clicked in text oIDE does not write (chat Markdown, or a terminal by touch: `from`). http(s) only. An
    * allow-listed URL opens in the system browser at once; any other one only after main's own
    * "Open this link?" confirmation, which shows the whole URL. `opened` is false when declined;
    * `asked` tells whether the confirmation was shown.
    */
-  'shell.openLink': cmd(z.object({ url: z.string().url().max(8192) }), z.object({ opened: z.boolean(), asked: z.boolean() })),
+  'shell.openLink': cmd(z.object({ url: z.string().url().max(8192), from: z.enum(['chat', 'terminal']).optional() }), z.object({ opened: z.boolean(), asked: z.boolean() })),
   /** Shows a file or folder in the system's file manager. */
   'shell.revealPath': cmd(z.object({ path: z.string() }), Ok),
   /** Native folder picker. Main remembers the picked path for the follow-up command. */
@@ -1881,6 +1883,23 @@ export const Commands = {
    * The web bridge keeps the proof from the answer and sends it with this tab's later `vault.*` commands.
    */
   'vault.confirmTab': cmd(VaultConfirmTabInput, VaultTabConfirmed),
+  // The Vault's entries, while it is unlocked. No answer holds a value but the one to `vault.reveal`.
+  /** Every entry, by name, and the ids of those that cannot be read. */
+  'vault.listEntries': cmd(Void, VaultEntryList),
+  /** One entry, without its value. */
+  'vault.readEntry': cmd(VaultEntryIdInput, VaultEntrySummary),
+  /** A new entry with at least one host or command. Nobody has access to it yet. */
+  'vault.addEntry': cmd(VaultAddEntryInput, VaultEntrySummary),
+  /** Make an SSH key in main and keep it as a new entry. The answer holds its public half only. */
+  'vault.makeSshKey': cmd(VaultMakeSshKeyInput, VaultEntrySummary),
+  /** Change the name, the note, or where it may be used. A new host or command needs the passphrase (`needs_passphrase`). */
+  'vault.editEntry': cmd(VaultEditEntryInput, VaultEntrySummary),
+  /** Another value for the same entry; who has access keeps it. */
+  'vault.replaceValue': cmd(VaultReplaceValueInput, VaultEntrySummary),
+  /** Remove it for good, and with it all access. Its rows in the log stay. */
+  'vault.removeEntry': cmd(VaultEntryIdInput, Ok),
+  /** The value, to show or to copy. Needs the passphrase each time, and is logged. */
+  'vault.reveal': cmd(VaultRevealInput, VaultValue),
 } as const;
 
 export type CommandName = keyof typeof Commands;
@@ -1992,6 +2011,8 @@ export const Events = {
   'voiceSetup.event': VoiceSetupEvent,
   /** The Vault was made, unlocked or locked, or wrong tries made it wait. To every window and tab; never a secret. */
   'vault.changed': VaultStatus,
+  /** An entry of the Vault was added, edited, replaced or removed. To every window and tab; only its id. */
+  'vault.entryChanged': VaultEntryChanged,
 } as const;
 
 export type EventName = keyof typeof Events;

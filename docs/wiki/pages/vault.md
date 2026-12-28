@@ -4,8 +4,8 @@ An encrypted place in oIDE for credentials: tokens, logins, SSH keys and small f
 grant, and never see its value where oIDE can use it for them. Decisions and the exact format:
 [ADR 0068](../../adr/0068-the-vault.md). Related: [storage](storage.md), [security](security.md).
 
-**Built so far: the storage, the audit log, the commands that make, unlock, lock and recover the Vault, and the check that a
-command comes from the person.** There is no screen, command for entries, grant or use by agents yet. **It is off** until its
+**Built so far: the storage, the audit log, the commands that make, unlock, lock and recover the Vault, those for its entries,
+and the check that a command comes from the person.** There is no screen, grant or use by agents yet. **It is off** until its
 security review has passed: start oIDE with `OIDE_VAULT_PREVIEW=1` to try it, and put no real key in.
 
 ## Why not `SecretStore`
@@ -39,6 +39,7 @@ unused.
 | `listEntries()` | `{ entries, damaged }`: entries without their secret, and the ids of rows that cannot be read |
 | `readEntry(id)` | one entry with its secret |
 | `addEntry(input)`, `updateEntry(id, patch)`, `removeEntry(id)` | the kind cannot change; a new `secret` replaces the old one whole |
+| `change(work)` | runs such calls and `log.append` together, all or none. What they replace or remove is overwritten in the database file (`secure_delete`), and the write-ahead log is emptied; while another program reads the database, that waits for a later checkpoint |
 
 - **Kinds**: `token` (`value`), `login` (`username`, `password`), `ssh-key` (`privateKey`, optional `publicKey`), `file`
   (`content`). Each has `name`, `note`, `hosts` and `commands`. A value is at most 64 KB as UTF-8.
@@ -49,14 +50,13 @@ unused.
 - While the Vault is open, a passphrase or code must unwrap the same key that is in memory. An agent that writes its own
   wrapped key into the header does not pass.
 
-**Left to the callers**: how strong a passphrase must be and the wait after wrong tries ([Commands](#commands)); and, for the
-entry commands that come next, that an entry has at least one host or command and what those look like, and refusing Claude
-sign-in credentials (hard rule 3).
+**Left to the callers**: how strong a passphrase must be and the wait after wrong tries ([Commands](#commands)); that an entry
+has at least one host or command and what those look like, and refusing Claude sign-ins ([Entries](#entries)).
 
 ## Commands
 
-`VaultService` (`apps/desktop/src/main/services/vault/vault.ts`, `services.vault`) is the one caller of `store.vault`; its
-handlers are in `handlers/vault.ts`, the schemas in `packages/protocol/src/vault.ts`.
+`VaultService` (`apps/desktop/src/main/services/vault/vault.ts`, `services.vault`) opens and closes `store.vault`;
+[`VaultEntries`](#entries) uses it for the entries, and nothing else does. The handlers are in `handlers/vault.ts`, the schemas in `packages/protocol/src/vault.ts`.
 
 | Command | Input | Answer |
 | --- | --- | --- |
@@ -82,7 +82,7 @@ handlers are in `handlers/vault.ts`, the schemas in `packages/protocol/src/vault
   started, written by the next unlock. Wrong tries are not logged. An unlock that cannot be logged leaves the Vault locked;
   a new recovery code is answered even if its row fails, since it is given only once.
 - **The orchestrator** is refused all of them, and its feature file `vault.md` says so.
-- **Telemetry**: `vault_created` and `vault_unlocked` ([telemetry](telemetry.md)).
+- **Telemetry**: `vault_created`, `vault_unlocked` and `vault_entry_added` ([telemetry](telemetry.md)).
 
 More on what is protected: [security](security.md#the-vault).
 
@@ -109,6 +109,57 @@ More on what is protected: [security](security.md#the-vault).
 - **The orchestrator's sender never passes**, whatever its settings.
 - **Not `confirmNative`**: in web mode it asks every tab, and the first answer wins.
 
+## Entries
+
+`VaultEntries` (`services/vault/entries.ts`, `services.vaultEntries`) holds the rules, so no screen can go around them. All
+need the Vault unlocked.
+
+| Command | Input | Answer |
+| --- | --- | --- |
+| `vault.listEntries` | | `{ entries, damaged }`: by name, and the ids of entries that cannot be read, which can only be removed |
+| `vault.readEntry` | `id` | the entry without its value |
+| `vault.addEntry` | `name`, `note`, `hosts`, `commands`, `value` | the new entry |
+| `vault.makeSshKey` | `name`, `note`, `hosts` | the new entry, with the public half (`publicKey`) of a new Ed25519 key |
+| `vault.editEntry` | `id`, and what changes of `name`, `note`, `hosts`, `commands`; `passphrase` | the entry. `hosts` and `commands` are the whole new list |
+| `vault.replaceValue` | `id`, `value` of the same kind | the entry. It keeps its id, and with it who has access |
+| `vault.removeEntry` | `id` | `ok`. Access is to an id, and no other entry gets it, so all access ends. The log keeps its rows; the row itself is overwritten |
+| `vault.reveal` | `id`, `how` (`show`, `copy`), `passphrase` | the value, the only answer that holds one |
+
+- **A value** is `{ kind, … }`: `token` (`token`, without spaces around it), `login` (`username`, `password`), `ssh-key`
+  (`privateKey`), `file` (`content`). A login's user name counts as secret too. At most 64 KB each.
+- **An entry in an answer**: `id`, `kind`, `name`, `note`, `hosts`, `commands`, `createdAt`, `updatedAt` and, for an SSH key,
+  `publicKey`.
+- **Event** `vault.entryChanged`: `{ id }`, after each change. Read the entry again.
+- **The passphrase** is needed (`requirePerson` at the level [`always`](#is-it-the-person)) for each `reveal`, and for an edit that adds a host or command, since agents that have access
+  then get more (`needs_passphrase` without it). Every one that was not in the list counts, also a narrower command. Taking
+  one away, a name, a note and a new value need none. A wrong one counts for [the wait](#commands).
+- **An SSH key** pasted in is read first ([vault-ssh](vault-ssh.md#keys-keysts)); its errors say what is wrong. One made by
+  oIDE leaves main only through `reveal`, like every other value.
+- **Logged**: `add`, `edit` with what changed (`name`, `note`, `hosts-added`, `hosts-removed`, `commands-added`,
+  `commands-removed`), never the text; `replace`, `remove`, `show`, `copy`. What cannot be logged does not happen.
+- **Error codes**: `needs_passphrase`, `no_place`, `invalid_host`, `invalid_command`, `wrong_kind`, `claude_sign_in`, and those of
+  `VaultError` and `SshKeyError`. None quotes what was typed: a value may have been pasted in the wrong field.
+
+### Where an entry may be used (`services/vault/places.ts`)
+
+At least one host or command (`no_place`). SSH keys take hosts, files take commands, tokens and logins take either or both.
+
+- **A host** is a full name (`github.com`), `localhost` or an IPv4 address, with a port if it is not the usual one: 22 for an
+  SSH key, 443 for the rest. No wildcard, path, user name, URL or IPv6 address. It is saved in lower case and ASCII
+  (`xn--…`), so a name with look-alike letters shows as what it is. `allowsHost(entry, 'name:port')` is true for exactly that
+  host and port; a subdomain is another host.
+- **A command** is a program and its first words (`npm publish`), without quotes, wildcards, variables or shell signs.
+  `allowsCommand(entry, line)` compares whole words from the start, upper and lower case as they are. It is false for any line
+  that could run a second command or send its output elsewhere (`;`, `&`, `|`, `<`, `>`, parentheses, backticks, a line break),
+  also inside quotes. Whoever runs the command must still not use a shell.
+
+### Claude sign-ins are refused
+
+Hard rule 3: `claude_sign_in`, by the shape of the text, in every field of an entry. Access, refresh and web session tokens
+(`sk-ant-` with `oat`, `ort` or `sid`), also with a line break inside; and the sign-in as JSON, by a token field next to one
+only Claude's has, even when the tokens in it look different. API keys (`sk-ant-api…`, `sk-ant-admin…`) can go in. It finds a
+mistake, not someone who hides the text, for example as base64.
+
 ## The audit log (`store.vault.log`, `vault/log.ts`)
 
 Schemas: `packages/protocol/src/vault.ts`. A row is `{ seq, at, event }`, and the event one of:
@@ -116,7 +167,7 @@ Schemas: `packages/protocol/src/vault.ts`. A row is `{ seq, at, event }`, and th
 | `kind` | Holds |
 | --- | --- |
 | `access` | an agent's request, a decision or a use: agent, project, `work` (card or schedule), `startedBy`, entry, `reason` (the agent's own words), `target` (host or command), `decision` (`once`, `session`, `always`, `denied`, `no-answer`, `revoked`), `decidedBy` (`person` or an earlier `grant`), `result` (`ok` and an HTTP status or exit code) |
-| `person` | `create`, `unlock`, `lock`, `recovery-code-used`, `recovery-code-replaced`; with an entry `add`, `edit`, `replace`, `remove`, `show`, `copy` |
+| `person` | `create`, `unlock`, `lock`, `recovery-code-used`, `recovery-code-replaced`; with an entry `add`, `edit` (and `changed`, which parts), `replace`, `remove`, `show`, `copy` |
 | `oide` | `restarted`, which leaves the Vault locked |
 
 | Call | What it does |
@@ -125,7 +176,7 @@ Schemas: `packages/protocol/src/vault.ts`. A row is `{ seq, at, event }`, and th
 | `list({ entryId, agentId, projectId, before, limit })` | newest first, 50 a page (at most 200); `next` is the `before` of the next page. `unreadable` counts rows passed that cannot be read |
 | `check()` | the places where something is wrong, each `{ from, to }`: the good rows before and after it, or the time of a cut-off newest row. Empty when nothing is |
 
-- **The callers write to it**, today `VaultService`. `VaultStore` logs nothing itself: it does not know who asked, or why.
+- **The callers write to it**, today `VaultService` and `VaultEntries`. `VaultStore` logs nothing itself: it does not know who asked, or why.
 - **No value.** No field is for one, and a field the row does not have is refused. Hosts and commands go in as the agent gave
   them, before any secret is filled in; the caller must keep to that, since a text cannot be checked for it.
 - **Names are copies.** Removing an entry keeps its rows, with the name it had at the time.
@@ -146,8 +197,8 @@ What the log cannot show:
 
 ## SSH keys
 
-`git` and `ssh` can log in with a key that stays in oIDE's memory: [vault-ssh](vault-ssh.md) (built, not connected to the
-Vault or to agents yet). It needs OpenSSH 8.9 or later as the client; on Windows, only Windows' own OpenSSH.
+`git` and `ssh` can log in with a key that stays in oIDE's memory: [vault-ssh](vault-ssh.md). The Vault makes and reads keys
+with it; its SSH agent is built, but not connected to the Vault or to agents yet. It needs OpenSSH 8.9 or later as the client; on Windows, only Windows' own OpenSSH.
 
 ## What it does not protect against
 
@@ -159,5 +210,6 @@ Vault or to agents yet). It needs OpenSSH 8.9 or later as the client; on Windows
   removed credential at its provider too.
 
 Tests: `packages/store/test/vault-log.test.ts` for the log, and `packages/store/test/vault.test.ts`, which also searches the raw bytes of the database, its WAL file and a
-`VACUUM INTO` copy for texts, passphrases, codes and the key. For the commands: `services/vault/vault.test.ts`, `services/vault/person.test.ts`, `server/http.test.ts`,
-`handlers/vault.test.ts` (which searches the logs and errors for passphrases and codes) and `test/integration/vault.test.ts`.
+`VACUUM INTO` copy for texts, passphrases, codes and the key. For the commands: `services/vault/vault.test.ts`,
+`services/vault/entries.test.ts`, `services/vault/person.test.ts`, `server/http.test.ts`, `handlers/vault.test.ts` (which searches the
+answers, events, logs and errors for passphrases, codes and values) and `test/integration/vault.test.ts`.

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { AccountKey } from './accounts.js';
 import { AGENT_PROVIDER_LABELS, AgentProvider } from './agent.js';
 import { AUTOPILOT_HOLD_REASONS, AutopilotHoldReason } from './autopilot-holds.js';
 
@@ -92,6 +93,16 @@ export const AutopilotNextAccount = z.object({
 });
 export type AutopilotNextAccount = z.infer<typeof AutopilotNextAccount>;
 
+/**
+ * The CLI (and Claude Code account) that is signed out while a board holds with `signed_out`: what the hold's text names
+ * and what Sign in beside the board's line signs in to. Shown on this machine only, never sent.
+ */
+export const AutopilotSignedOut = AutopilotNextAccount.extend({
+  /** The Claude Code account; unset for a CLI with one sign-in (Codex, Antigravity). */
+  account: AccountKey.optional(),
+});
+export type AutopilotSignedOut = z.infer<typeof AutopilotSignedOut>;
+
 /** "Work (Claude Code)", "Codex", "Antigravity". */
 export function autopilotAccountText(a: AutopilotNextAccount): string {
   const cli = AGENT_PROVIDER_LABELS[a.provider];
@@ -181,6 +192,13 @@ export const AutopilotBoardStatus = z.object({
   holding: AutopilotHoldReason.optional(),
   /** With `holding: 'usage_ceiling'`: the account's tightest plan window (0..1), for "Plan usage 84%, ceiling 80%". */
   usage: z.number().min(0).max(1).optional(),
+  /**
+   * With `holding: 'rate_limited'` or `'usage_ceiling'`: when the hold is known to end by itself (the rate limit's margin
+   * is over, the plan window resets), rounded up to the minute; with a pool, for the first of its members.
+   */
+  holdUntil: z.number().int().nonnegative().optional(),
+  /** With `holding: 'signed_out'`: the CLI to sign in to; with a pool, the first of its members that is signed out. */
+  signedOut: AutopilotSignedOut.optional(),
   /** With `holding: 'main_failing'`: the name of a declared check that fails on main ("Test"). */
   mainFailing: z.string().max(100).optional(),
   /**
@@ -265,9 +283,10 @@ const ACCOUNT_HOLDS: ReadonlySet<AutopilotHoldReason> = new Set(['no_slot', 'rat
 /**
  * What the board header says about a hold, in plain words. With `pool` (more than one CLI or account Autopilot
  * may use), an account hold says it is the whole pool: the pool reports the first hold any member has, in the
- * order no slot, rate limit, usage ceiling, signed out (`chooseAccount`).
+ * order no slot, rate limit, usage ceiling, signed out (`chooseAccount`). `signedOut` names the CLI that is signed out;
+ * without it no CLI is named.
  */
-export function autopilotHoldText(reason: AutopilotHoldReason, opts: { usageCeiling?: number; mainFailing?: string; pool?: number } = {}): string {
+export function autopilotHoldText(reason: AutopilotHoldReason, opts: { usageCeiling?: number; mainFailing?: string; pool?: number; signedOut?: AutopilotNextAccount } = {}): string {
   if ((opts.pool ?? 0) > 1 && ACCOUNT_HOLDS.has(reason)) {
     switch (reason) {
       case 'no_slot':
@@ -298,7 +317,7 @@ export function autopilotHoldText(reason: AutopilotHoldReason, opts: { usageCeil
     case 'untrusted':
       return 'the project is not trusted';
     case 'signed_out':
-      return 'the Claude Code CLI is not signed in (sign in from Settings › Claude Code)';
+      return `${opts.signedOut ? autopilotAccountText(opts.signedOut) : 'the agent CLI'} is not signed in`;
     case 'main_failing':
       return opts.mainFailing ? `main fails ${opts.mainFailing}` : 'main fails a check';
     case 'gate_reserve':
@@ -347,12 +366,13 @@ export function autopilotLongWaitText(wait: AutopilotLongWait, opts: HoldTextOpt
 }
 
 /** `autopilotLongWaitText` of a board's status, with the names and numbers the status carries. Undefined: no long wait. */
-export function boardLongWaitText(status: Pick<AutopilotBoardStatus, 'longWait' | 'title' | 'mainFailing' | 'poolSize'>, usageCeiling?: number): string | undefined {
+export function boardLongWaitText(status: Pick<AutopilotBoardStatus, 'longWait' | 'title' | 'mainFailing' | 'poolSize' | 'signedOut'>, usageCeiling?: number): string | undefined {
   if (!status.longWait) return undefined;
   return autopilotLongWaitText(status.longWait, {
     ...(status.title ? { board: status.title } : {}),
     ...(usageCeiling !== undefined ? { usageCeiling } : {}),
     ...(status.mainFailing ? { mainFailing: status.mainFailing } : {}),
     ...(status.poolSize !== undefined ? { pool: status.poolSize } : {}),
+    ...(status.signedOut ? { signedOut: status.signedOut } : {}),
   });
 }
