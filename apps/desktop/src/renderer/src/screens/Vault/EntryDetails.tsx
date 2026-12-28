@@ -3,7 +3,7 @@ import type { VaultEntrySummary, VaultLastUse, VaultValue } from '@oide/protocol
 import { Button, Chip, Icon, SectionLabel } from '@oide/ui';
 import { navigate } from '../../stores/router';
 import type { EntryDialogId } from './EntryDialogs';
-import { KINDS, PublicKey } from './parts';
+import { KINDS, PanelActions, PublicKey } from './parts';
 import { dayAndTime } from './time';
 import { SHOWN_MS, type Shown } from './useShown';
 
@@ -74,7 +74,7 @@ export function EntryDetails({ entry, use, done, shown, onAsk }: { entry: VaultE
 /** Below the details. */
 export function EntryActions({ editRef, onEdit, onAsk }: { editRef: Ref<HTMLButtonElement>; onEdit: () => void; onAsk: (dialog: EntryDialogId) => void }) {
   return (
-    <div className="shrink-0 flex flex-wrap justify-end gap-2 px-4 py-3 border-t border-line">
+    <PanelActions>
       <Button size={32} variant="danger" className="mr-auto" onClick={() => onAsk('remove')}>
         Remove…
       </Button>
@@ -84,7 +84,7 @@ export function EntryActions({ editRef, onEdit, onAsk }: { editRef: Ref<HTMLButt
       <Button ref={editRef} size={32} onClick={onEdit}>
         Edit
       </Button>
-    </div>
+    </PanelActions>
   );
 }
 

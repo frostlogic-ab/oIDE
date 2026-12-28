@@ -193,7 +193,8 @@ event does not replace it. `refused` comes only from this page's own `vault.stat
 ## On a phone
 
 The same screen and dialogs at full width, with 44px targets and 16px fields ([phone](phone.md)). The header has the title. An entry and
-the form are full-width sheets.
+the form are full-width sheets. Toasts stand above the row of buttons at the lower edge of the panel (`PanelActions` in `parts.tsx` sets
+`--toast-lift`, [phone](phone.md#the-frame)).
 
 ## Telemetry
 

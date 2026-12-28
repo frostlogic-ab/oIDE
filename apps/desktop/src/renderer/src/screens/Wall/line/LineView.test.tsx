@@ -646,6 +646,56 @@ describe('The line: rows', () => {
     expect(row('Tag and publish').dataset.highlighted).toBe('true');
     await waitFor(() => expect(focusedTitle()).toBe('Tag and publish'));
   });
+
+  describe('a new agent that leaves the queue', () => {
+    const TITLE = 'Tag and publish';
+    /** The titles of the rows scrolled to. */
+    const scrolledTo: Array<string | null> = [];
+    const frame = () => act(() => new Promise<void>((done) => requestAnimationFrame(() => done())));
+    async function spawned(touch: boolean) {
+      vi.stubGlobal('matchMedia', (q: string) => ({ matches: touch && q === '(pointer: coarse)', addEventListener: () => undefined, removeEventListener: () => undefined }));
+      Element.prototype.scrollIntoView = function (this: Element) {
+        scrolledTo.push(this.getAttribute('aria-label')!.split(':')[0]!);
+      };
+      render(<WallScreen />);
+      update(TITLE, { status: 'queued' });
+      act(() => useWall.getState().highlight([byTitle(TITLE).id, byTitle('Coupon field').id]));
+      await frame();
+      expect(scrolledTo.splice(0)).toEqual([TITLE]);
+    }
+    beforeEach(() => void scrolledTo.splice(0));
+    afterEach(() => {
+      vi.unstubAllGlobals();
+      Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
+    });
+
+    it('by touch, its row in the next column is scrolled to, and other changes scroll nothing', async () => {
+      await spawned(true);
+      update(TITLE, { status: 'starting' });
+      await frame();
+      expect(titles('Working').some((t) => t?.startsWith(TITLE))).toBe(true);
+      expect(scrolledTo.splice(0)).toEqual([TITLE]);
+      update(TITLE, { status: 'running', activity: ['Read package.json'] });
+      update('Coupon field', { status: 'ready-for-review' });
+      await frame();
+      expect(scrolledTo).toEqual([]);
+    });
+
+    it('once the person touches the page, it stays where they are', async () => {
+      await spawned(true);
+      fireEvent.pointerDown(document.body);
+      update(TITLE, { status: 'starting' });
+      await frame();
+      expect(scrolledTo).toEqual([]);
+    });
+
+    it('with a mouse the page does not follow it', async () => {
+      await spawned(false);
+      update(TITLE, { status: 'starting' });
+      await frame();
+      expect(scrolledTo).toEqual([]);
+    });
+  });
 });
 
 describe('The line: what a change renders', () => {
