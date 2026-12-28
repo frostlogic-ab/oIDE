@@ -32,6 +32,7 @@ export class VaultService {
   /** Goes up at each lock, so what was asked before it does not open the Vault after it. */
   private locks = 0;
   private queue: Promise<unknown> = Promise.resolve();
+  private readonly lockListeners: Array<() => void> = [];
 
   constructor(private readonly o: VaultServiceOptions) {
     this.now = o.now ?? Date.now;
@@ -105,6 +106,20 @@ export class VaultService {
     });
   }
 
+  /** Only checks it, and counts a wrong one like every other try. Fails while the Vault is locked. */
+  checkPassphrase(passphrase: string): Promise<void> {
+    return this.inTurn(() =>
+      this.attempt(async () => {
+        if (!(await this.o.store.checkPassphrase(passphrase))) throw new VaultError('wrong_passphrase', 'That is not the passphrase.');
+      }),
+    );
+  }
+
+  /** Runs `fn` each time the Vault is locked, whatever the reason. */
+  onLock(fn: () => void): void {
+    this.lockListeners.push(fn);
+  }
+
   /** At quit. The next start logs that oIDE restarted. */
   dispose(): void {
     this.close();
@@ -168,6 +183,7 @@ export class VaultService {
     this.locks++;
     this.unlockedSince = undefined;
     this.o.store.lock();
+    for (const fn of this.lockListeners) fn();
   }
 
   private logAction(action: VaultLogVaultAction): void {
