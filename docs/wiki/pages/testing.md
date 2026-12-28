@@ -172,6 +172,10 @@ through the gate, so the suite must pass under load.
   now hold the service's timers and clock (`stopTheClock`) and say when it looks (`lookAgain`). That nothing started is read
   from the queue (`svc.waits`), not from commands that have not run yet. `vi.waitFor` moves fake timers by its interval at
   each try, so the poll there is a minute, longer than a test may take.
+- **A screen is drawn before it listens to its store** (2026-12-28): zustand subscribes in an effect, and on a slow runner that runs
+  after `findBy…` has returned. A click that only changes a store then shows nothing at once: wait for what it changes
+  (`await waitFor(() => expect(banner()).toBeNull())` in `AgentPanel.test.tsx`, which failed on windows-latest). To reproduce, make
+  `setImmediate`, which React's scheduler uses, 3 ms late in a setup file.
 - **Rules**: wait for an event or a state, never for a fixed time; a test that needs a git repo, a temp
   folder or a port makes its own; on Windows, expect a file another part of the app reads to be open
   at any moment. Raise a timeout only where the work is genuinely slow, with a comment saying why.
@@ -303,7 +307,8 @@ summaries; builders answer with timers) and the check command.
 
 ## E2E (Playwright for Electron, `apps/desktop/e2e/`)
 
-`pnpm --filter @oide/desktop e2e` builds, then runs the built app with a temp `OIDE_USER_DATA`.
+`pnpm --filter @oide/desktop e2e` builds, then runs the built app with a temp `OIDE_USER_DATA`. CI runs the specs in four parts
+([packaging](packaging.md#ci-and-release-workflows)); from `apps/desktop`, `pnpm exec playwright test --shard=1/4` is the first.
 
 **Run one spec by its path, never by a bare name.** From `apps/desktop`, `pnpm exec playwright test
 e2e/files-search.spec.ts` runs that file only (4 tests, 37 s). `playwright test files-search` does not: Playwright
@@ -358,7 +363,9 @@ playwright test <path>`). On Ubuntu 24.04 (needs root; the emoji font is the one
 `sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb xauth fonts-noto-color-emoji`.
 A minimal server may also lack Electron's own libraries: `ldd node_modules/electron/dist/electron | grep "not found"`
 (from the repo root) lists them. Ubuntu 24.04 blocks Chromium's sandbox for unpackaged binaries, so `launchApp` passes
-`--no-sandbox` on Linux. With no keyring the app shows its "Secure storage is not available" notice: expected.
+`--no-sandbox` on Linux. With no keyring the app shows its "Secure storage is not available" notice: expected. It is one of the
+three toasts that fit, and comes half a second after the window has loaded, whatever else happens then. A spec that looks for
+toasts leaves room for it (`line.spec.ts` starts its third agent only after it has seen the toasts of the first two).
 
 **One app per spec file, so UI state carries over.** A spec launches the app once (`beforeAll`), and its
 tests share it; a retry runs in a fresh app. A state the app keeps while it runs (the Layers panel stays

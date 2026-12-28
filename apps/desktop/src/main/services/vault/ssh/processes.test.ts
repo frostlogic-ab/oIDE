@@ -58,7 +58,10 @@ it('reads who is at the other end from ss', () => {
 });
 
 it('reads who is at the other end from lsof, and takes any with a socket when it does not tell', () => {
-  const sockets = readLsof(['p1', 'f20', 'd0xaa', 'n/tmp/oide-ssh-a/agent', 'p2', 'f4', 'd0xbb', 'n->0xaa', 'p3', 'f5', 'd0xcc', 'n->0xdd', ''].join('\n'));
-  expect(connectedTo(1, [2, 3, 4], sockets)).toEqual(new Set([2]));
-  expect(connectedTo(9, [2, 3, 4], sockets)).toEqual(new Set([2, 3]));
+  // Process 1 took the connection of 2 at the socket, and started 3 with a pipe, which is a pair of sockets on macOS.
+  const sockets = readLsof(['p1', 'f20', 'd0xaa', 'n/tmp/oide-ssh-a/agent', 'f21', 'd0xee', 'n->0xcc', 'p2', 'f4', 'd0xbb', 'n->0xaa', 'p3', 'f1', 'd0xcc', 'n->0xee', 'p4', 'f5', 'd0xff', 'n->0xdd', ''].join('\n'));
+  const pids = [2, 3, 4, 5];
+  expect(connectedTo(1, '/tmp/oide-ssh-a/agent', pids, sockets)).toEqual(new Set([2]));
+  expect(connectedTo(1, '/tmp/oide-ssh-b/agent', pids, sockets)).toEqual(new Set([2, 3]));
+  expect(connectedTo(9, '/tmp/oide-ssh-a/agent', pids, sockets)).toEqual(new Set([2, 3, 4]));
 });

@@ -53,7 +53,8 @@ below, which has the whole screen area.
   heights callers set (`!h-6`), so no caller has to do anything. Your own `<button>` needs the class too.
 - **Where 44px does not fit**, keep the look and enlarge the hit area:
   `touch:relative touch:after:absolute touch:after:-inset-3` on a 20px button (`InfoTip`, a `Chip`'s ×). Hit areas of
-  neighbours must not overlap, and a box that clips cuts them.
+  neighbours must not overlap (the orchestrator's button keeps 3px more from the microphone button for this), and a box that
+  clips cuts them.
 - **`touch:min-w-11` in a flex row needs `touch:shrink-0`.** It replaces the automatic minimum, so a label is squeezed
   instead of the row scrolling.
 - **16px text in every field**, or an iPhone zooms the page when the field gets the focus. One rule in `tokens.css` does
@@ -203,7 +204,7 @@ mobile viewport. `apps/desktop/e2e/phone.ts` has:
 
 - `phoneShot(page, area, name)`: saves `test-results/phone/<area>/<name>-<width>x<height>.png`.
 - `expectInReach(pageOrBox)`: no visible button, link or field lies outside the window, or is cut off by a box that does
-  not scroll to it.
+  not scroll to it. It asks again for a while, since the page follows a new window size a moment later.
 - `expectFieldText(pageOrBox)`: every visible field has text of 16px or more. Call it on each form your card touches.
 - `expectFingerSize(control)`: 44px high, or a hit area of that height.
 - `outOfReach(pageOrBox)`, `hardToTap(box)`, `smallFields(box)`: the same three checks as lists of what fails, for a whole screen at

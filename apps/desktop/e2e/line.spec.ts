@@ -18,10 +18,12 @@ const root = mkdtempSync(join(tmpdir(), 'oide-e2e-line-'));
 const repo = join(root, 'repo');
 const userData = join(root, 'data');
 let ctx: LaunchedApp;
+let project: { id: string };
 
 const launch = () => launchApp({ OIDE_CLAUDE_PATH: FAKE_CLAUDE, OIDE_E2E_TRUST: 'trust', OIDE_E2E_OPEN_PATHS: repo, OIDE_E2E_CONFIRM: 'accept' }, { userData });
 const invoke = (command: string, input: unknown) =>
   ctx.page.evaluate(([c, i]) => (window as unknown as { oide: { invoke: Invoke } }).oide.invoke(c as string, i), [command, input] as const);
+const spawn = (title: string, goal: string) => invoke('agents.spawn', { projectId: project.id, title, goal, mode: 'acceptEdits', strategy: { kind: 'single', lead: { model: 'sonnet' } } });
 const view = (page: Page, name: string) => page.getByRole('radiogroup', { name: 'Show agents' }).getByRole('radio', { name });
 
 test.beforeAll(async () => {
@@ -35,6 +37,10 @@ test.beforeAll(async () => {
   git('add', '-A');
   git('commit', '-q', '-m', 'init');
   ctx = await launch();
+  await invoke('settings.update', { patch: { claude: { extraFlags: '--fake-scenario review' } } });
+  project = (await invoke('projects.open', { path: repo })) as { id: string };
+  await spawn('Coupon field', 'Add feature.txt and run the tests');
+  await spawn('Order summary', 'Add feature.txt and run the tests');
 });
 
 test.afterAll(async () => {
@@ -44,22 +50,17 @@ test.afterAll(async () => {
 
 test('Agents opens on the line: two agents that ask the same are allowed with one click, and a row opens Focus and leads back', async () => {
   const { page } = ctx;
-  await invoke('settings.update', { patch: { claude: { extraFlags: '--fake-scenario review' } } });
-  const project = (await invoke('projects.open', { path: repo })) as { id: string };
-  const spawn = (title: string, goal: string) => invoke('agents.spawn', { projectId: project.id, title, goal, mode: 'acceptEdits', strategy: { kind: 'single', lead: { model: 'sonnet' } } });
-  await spawn('Coupon field', 'Add feature.txt and run the tests');
-  await spawn('Order summary', 'Add feature.txt and run the tests');
-  await spawn('Say hello', 'Say hello [fake-scenario:basic]');
-
   // Nobody picked a view: it is the line, and each agent is a row in the column of its step.
   await expect(view(page, 'Line')).toBeChecked();
   await expect(page.getByRole('heading', { level: 1, name: 'The line' })).toBeVisible();
   const column = (name: string) => page.getByRole('region', { name, exact: true });
   for (const title of ['Coupon field', 'Order summary']) await expect(column('Working').getByRole('button', { name: `${title}: Needs permission` })).toBeVisible({ timeout: 30_000 });
-  await expect(column('Working').getByRole('button', { name: 'Say hello: Turn ended' })).toBeVisible({ timeout: 30_000 });
   // The rows do not show the request, so it is announced.
   const toasts = page.getByTestId('toasts');
   await expect(toasts.getByText(/^(Coupon field|Order summary) needs permission/)).toHaveCount(2);
+  // Only now: three toasts fit, and the third can be the notice of a Linux without a keyring, at any moment after the start.
+  await spawn('Say hello', 'Say hello [fake-scenario:basic]');
+  await expect(column('Working').getByRole('button', { name: 'Say hello: Turn ended' })).toBeVisible({ timeout: 30_000 });
 
   // One card for both, and one click.
   const strip = page.getByRole('region', { name: 'What clears the most' });

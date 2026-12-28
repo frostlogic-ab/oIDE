@@ -11,7 +11,8 @@ name: CI
 #              lint, licences; docs build if
 #              docs/site changed
 #   test       Vitest on ubuntu, windows, macos       same
-#   e2e        build + Playwright on ubuntu           build + Playwright on all three OSes
+#   e2e        build + Playwright on ubuntu, in       build + Playwright on all three OSes, in
+#              four parts side by side                four parts each
 #   ok         the single check to require in branch protection: fails unless every job above
 #              passed or was skipped (failed, cancelled, and abandoned when no runner took the job)
 #
@@ -150,16 +151,18 @@ jobs:
       - name: Gate batches soak (Vitest)
         run: pnpm vitest run test/gates/gate-batch-soak.test.ts --silent=false
 
+  # All specs in one job take about 45 minutes. Playwright splits them by file, with about as many tests in each part.
   e2e:
-    name: E2E (${{ matrix.os }})
+    name: E2E (${{ matrix.os }}, ${{ matrix.part }} of 4)
     needs: changes
     if: needs.changes.outputs.code == 'true'
     strategy:
       fail-fast: false
       matrix:
         os: ${{ github.event_name == 'pull_request' && fromJSON('["ubuntu-latest"]') || fromJSON('["ubuntu-latest","windows-latest","macos-latest"]') }}
+        part: [1, 2, 3, 4]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 45 # more than `globalTimeout` in playwright.config.ts
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
@@ -180,17 +183,17 @@ jobs:
 
       - name: E2E (Playwright for Electron, Linux under xvfb)
         if: runner.os == 'Linux'
-        run: xvfb-run -a pnpm --filter @oide/desktop exec playwright test
+        run: xvfb-run -a pnpm --filter @oide/desktop exec playwright test --shard=${{ matrix.part }}/4
 
       - name: E2E (Playwright for Electron)
         if: runner.os != 'Linux'
-        run: pnpm --filter @oide/desktop exec playwright test
+        run: pnpm --filter @oide/desktop exec playwright test --shard=${{ matrix.part }}/4
 
       - name: Upload Playwright artifacts
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: playwright-${{ matrix.os }}
+          name: playwright-${{ matrix.os }}-${{ matrix.part }}
           path: |
             apps/desktop/test-results
             apps/desktop/playwright-report

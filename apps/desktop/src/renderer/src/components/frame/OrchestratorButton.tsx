@@ -84,7 +84,8 @@ export function OrchestratorButton() {
   const tip = `Orchestrator (${lookLabel}).${plan ? ` Plan: ${planProgressLine(plan)}.` : ''} Click for its chat${voice ? `; hold to talk${touch ? '' : `, or hold ${shortcut}`}` : ''}.`;
 
   return (
-    <div ref={wrapRef} data-orchestrator-ui="" className="relative shrink-0">
+    // The hit area is 7px wider than the button on each side, and the gap of the top bar on a phone is 4px.
+    <div ref={wrapRef} data-orchestrator-ui="" className="relative shrink-0 phone:ml-[3px]">
       <Tooltip content={tip} placement="bottom-end" disabled={panel === 'open'}>
         <button
           type="button"
