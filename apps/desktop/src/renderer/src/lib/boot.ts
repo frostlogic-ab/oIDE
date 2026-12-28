@@ -27,6 +27,7 @@ import { connectArtifactOpenRequests, openArtifactAgent } from '../screens/Artif
 import { connectVideoTakeToasts } from '../screens/Artifacts/exportDesign';
 import { connectUiOpenRequests } from './uiOpen';
 import { connectOrchestrator, useOrchestrator } from '../stores/orchestrator';
+import { connectVault, useVault } from '../stores/vault';
 import { connectShortcutStatus } from './voice/shortcutStatus';
 import { connectVoiceSetup } from './voice/voiceSetup';
 
@@ -140,6 +141,7 @@ export function startStores(): () => void {
     connectPrAvailability(),
     connectSchedules(),
     connectExtensionHosts(),
+    connectVault(),
     connectNotifications(
       agentPromptOnScreen,
       (agentId) => artifactReportOnScreen(conversationArtifact(useAgents.getState().byId[agentId]), { route: useRouter.getState().route as ToastView['route'] }),
@@ -183,6 +185,7 @@ export function startStores(): () => void {
   void quiet(useAutopilot.getState().refresh());
   void quiet(useLanding.getState().refresh());
   void quiet(useSchedules.getState().refresh());
+  void quiet(useVault.getState().refresh());
 
   return () => offs.forEach((off) => off());
 }

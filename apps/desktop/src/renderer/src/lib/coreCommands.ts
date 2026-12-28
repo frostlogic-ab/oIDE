@@ -2,6 +2,7 @@ import type { InstalledExtension } from '@oide/protocol';
 import { navigate, useRouter } from '../stores/router';
 import { useAgents, agentsInScope, nextNeedsYou } from '../stores/agents';
 import { useScope } from '../stores/scope';
+import { openVaultDialog, useVault, vaultShown } from '../stores/vault';
 import { afterCommandBarCloses, useUi, toast } from '../stores/ui';
 import { pickView } from '../screens/Wall/startView';
 import { liveView, useWall } from '../screens/Wall/wallState';
@@ -205,6 +206,15 @@ export function registerCoreCommands(): () => void {
       },
     },
     { id: 'oide.go.sourceControl', title: 'Go to Source control', group: 'Go to', keywords: ['git', 'worktrees', 'commit'], run: () => navigate('source-control') },
+    { id: 'oide.go.vault', title: 'Go to the Vault', group: 'Go to', keywords: ['credentials', 'secrets', 'tokens', 'passwords', 'ssh', 'keys'], when: () => vaultShown(useVault.getState().status), run: () => navigate('vault') },
+    {
+      id: 'oide.vault.unlock',
+      title: 'Unlock the Vault…',
+      group: 'Vault',
+      keywords: ['passphrase', 'open', 'credentials', 'secrets'],
+      when: () => useVault.getState().status?.state === 'locked',
+      run: () => afterCommandBarCloses(() => openVaultDialog('unlock')),
+    },
     { id: 'oide.go.autopilot', title: 'Go to Autopilot', group: 'Go to', keywords: ['line', 'stages', 'gate', 'pipeline', 'workflow'], run: () => navigate('autopilot', {}) },
     { id: 'oide.go.marketplace', title: 'Go to Marketplace', group: 'Go to', keywords: ['extensions', 'tools', 'mcp'], run: () => navigate('marketplace', {}) },
     { id: 'oide.go.usage', title: 'Go to Usage', group: 'Go to', keywords: ['tokens', 'stats', 'sessions', 'statistics'], run: () => navigate('usage', {}) },
