@@ -20,10 +20,6 @@ export interface InvokeMeta {
   frameUrl: string;
   /** Web mode: the id of the browser tab that sent it (server/http.ts). */
   tab?: string;
-  /** Web mode, always set there: the page came over HTTPS or is open on localhost (server/http.ts `isSecure`). */
-  secure?: boolean;
-  /** Web mode, `vault.*` commands: the proof the page sent that the passphrase was given in this tab (services/vault/person.ts). */
-  vaultProof?: string;
 }
 
 /** The sender of a command the orchestrator runs through `oide_invoke` (ADR 0059): no window sent it. */
