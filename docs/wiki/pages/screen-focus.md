@@ -20,7 +20,7 @@ In a narrow or zoomed window the two side panels [open over the session](#narrow
 | `index.tsx` | Screen: route → agent, keymap scope `focus` (J / K / N, Esc → the Agents screen, Shift+Tab mode when nothing is focused), the agent list, `useStops` (subagent and command stops), `FocusBody` (keyed by agent id): rows, row context, compact dialog, polite `aria-live` for new assistant text |
 | `model/transcript.ts` | Pure event → row mapping (`buildRows`), `eventsFor` / `groupByParent` (subagent filtering by `parentToolUseId`), tool labels/meta, `lineDiff` / `toolDiff`, `subagentSteps`, `subagentFiles`, `reportedSlashCommands` |
 | `model/focus.ts` | `modeChoices` (the header mode menu: every mode in cycle order, Bypass disabled with its reason unless Settings allow it; project-folder agents too, ADR 0043), `nextMode` (Shift+Tab cycle over the enabled ones), `composeMessage` (composer → `UserMessage`), permission copy, subagent status text, token share, timeline geometry, routing line |
-| `model/history.ts` | `useFocusHistory`: the transcript's own log for the agent on screen = `agents.events` pages (500, older pages on scroll-up via `beforeSeq`) merged with the store's live tail. Separate from the store because the store's tail is capped at 2000 and would drop scrolled-back history |
+| `model/history.ts` | `useFocusHistory`: the transcript's own log for the agent on screen = `agents.events` pages (500, older pages on scroll-up via `beforeSeq`) merged with the store's live tail. Separate from the store because the store's tail is capped at 2000 and would drop scrolled-back history. `useHeldHistory` is what the screens read: nothing until the events are the open agent's, or the first message of the agent before it stays on screen |
 | `model/ui.ts` | Expanded/collapsed state (subagent cards, tool output, thinking, long diffs) outside the rows, so it survives virtualization |
 | `components/Transcript.tsx` | `@tanstack/react-virtual` list with measured rows; sticks to the bottom until the user scrolls up ("Jump to latest"); top reach loads the previous page and keeps position |
 | `components/rows.tsx` | Row components memoized on `key` + `v` (seq of the newest event that changed the row) + the stable shared context; `subEvents` and `now` (change every batch) come from `RowLiveContext`, read only by subagent cards. `toolDiff` is cached per input object |
@@ -284,7 +284,8 @@ In a window under 700px ([phone](phone.md)) and by touch. With a mouse in a wide
   Ctrl/Cmd+Enter sends.
 - **What it asks** (`components/phoneDock.ts` `usePhoneDock`) is scrolled into view right above the message box when it comes
   and when the keyboard opens or closes. A long command, goal or plan scrolls inside the card (20% or 30% of the visible
-  height), so the buttons stay in view; Deny sits beside Allow once and Always goes under them. A question form scrolls
+  height), so the buttons stay in view; Deny sits beside Allow once and Always goes under them. By touch
+  neither the permission nor the Vault request shows the keys Y and D. A question form scrolls
   above its Skip and Send answer; the options and Other are 44px high. Toasts sit above the ask and the message box
   (`--toast-lift`).
 - **The `/` menu and the artifact picker** take the width of the session and only the height above the message box

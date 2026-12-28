@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import type { AgentSummary } from '@oide/protocol';
-import { hardToTap, outOfReach, phoneShot, smallFields } from './phone';
+import { hardToTap, outOfReach, phoneShot, smallFields, touch } from './phone';
 import { mockMarketplace } from './marketplace-mock';
 import { answerUsage } from './usage-data';
 import { AGENTS, BILLING, BOARD, clearToasts, DESIGN, DOC, DOCS, fillAgents, fillLibrary, launchWalk, MOBILE, openProject, READY_CARD, SHOP, WAREHOUSE, WHITEBOARD, type Walk } from './walkthrough-data';
@@ -483,6 +483,10 @@ test('Files: the tree, search, an open file and a terminal', async () => {
   await button('Terminal').tap();
   await settle(1500);
   await look('files-terminal', { sizes: ['phone', 'keyboard', 'turned'] });
+  const line = (await page.locator('.oide-term').first().boundingBox())!;
+  await touch(page, { x: line.x + 60, y: line.y + 60 }, { holdMs: 700 });
+  await look('files-terminal-menu');
+  await page.keyboard.press('Escape');
   await button('Hide the terminal panel').tap();
 });
 
@@ -795,6 +799,26 @@ test('what oIDE shows by itself: a tip, the first question, a lost connection', 
   });
   await expect(button('Reload')).toBeVisible({ timeout: 20_000 });
   await look('connection-banner');
+});
+
+test('what oIDE shows when something is missing: no agent CLI, a stopped orchestrator', async () => {
+  const undo = [await answer('cli.detect', (info: object) => ({ ...info, found: false })), await answer('providers.detect', (info: object) => ({ ...info, found: false })), await answer('agents.list', () => [])];
+  await page.reload();
+  await expect(main().getByText(/ is not installed$/)).toBeVisible({ timeout: 15_000 });
+  await look('no-cli');
+  await main().getByRole('button', { name: /^Spawn agent/ }).first().tap();
+  await settle();
+  await look('no-cli-spawn');
+  for (const end of undo) await end();
+
+  await walk.invoke('settings.update', { patch: { orchestrator: { enabled: true, presentation: 'background' } } });
+  const started = await answer('orchestrator.status', (status: object) => ({ ...status, state: 'error', stopKind: 'error', error: 'spawn claude EACCES: permission denied, open /home/me/.local/share/claude/versions/2.1.0/claude' }));
+  await page.reload();
+  await button(/^Orchestrator, /).tap();
+  await expect(button('Start again')).toBeVisible({ timeout: 15_000 });
+  await look('orchestrator-stopped', { sizes: WITH_KEYBOARD });
+  await started();
+  await walk.invoke('settings.update', { patch: { orchestrator: { enabled: false } } });
 });
 
 /** The tasks of the card. Each step is a tap or typed text; `task-<name>-<step>` are its pictures. */

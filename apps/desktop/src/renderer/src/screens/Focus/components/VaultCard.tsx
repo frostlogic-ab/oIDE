@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import type { AgentSummary, VaultRequest } from '@oide/protocol';
 import { Button, Dialog, Icon } from '@oide/ui';
 import { ipcErrorCode, ipcErrorMessage, oide } from '../../../lib/bridge';
+import { useTouch } from '../../../lib/phone';
 import { useKeymapScope, useShortcutLabel } from '../../../lib/useKeymap';
 import { VisibleText } from '../../../lib/visibleText';
 import { toast } from '../../../stores/ui';
@@ -101,8 +102,11 @@ function RequestCard({ agent, request, more, places, onAnswered }: Props & { req
   const [busy, setBusy] = useState(false);
   /** On a server, what waits for the passphrase; or the Always dialog. */
   const [dialog, setDialog] = useState<'once' | 'session' | 'always'>();
-  const allowKey = useShortcutLabel('permission.allow');
-  const denyKey = useShortcutLabel('permission.deny');
+  const allowLabel = useShortcutLabel('permission.allow');
+  const denyLabel = useShortcutLabel('permission.deny');
+  const touch = useTouch();
+  const allowKey = touch ? '' : allowLabel;
+  const denyKey = touch ? '' : denyLabel;
   const panels = useSidePanelsContext();
   const { entry, use, outside, reason, hostKeys } = request;
   const { label, text, secretIn } = askedUse(use);
