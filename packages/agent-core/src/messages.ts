@@ -1,4 +1,4 @@
-import { autopilotHoldText, HEARD_NOTICE_LIMITS, ORCHESTRATOR_QUIET_REPLY, LANDED_NOTICE_LIMITS, type HeardAutopilot, type HeardAutopilotBoard, type HeardEvent, type HeardEventsNotice, type DriveNotice, OVERLAP_NOTICE_LIMITS, PEER_MESSAGE_LIMITS, type CheckFailureMessage, type ChecksNoticeMessage, type CiFailureMessage, type ContextChip, type MergeConflictsMessage, type MessageAttachment, type LandedNoticeMessage, type OideNoticeMessage, type OverlapNoticeMessage, type PeerMessageNotice, type PlanFeedbackMessage, type UserMessage } from '@oide/protocol';
+import { AGENT_PROVIDER_LABELS, autopilotHoldText, HEARD_NOTICE_LIMITS, ORCHESTRATOR_QUIET_REPLY, LANDED_NOTICE_LIMITS, type HeardAutopilot, type HeardAutopilotBoard, type HeardEvent, type HeardEventsNotice, type DriveNotice, OVERLAP_NOTICE_LIMITS, PEER_MESSAGE_LIMITS, type CheckFailureMessage, type ChecksNoticeMessage, type CiFailureMessage, type ContextChip, type MergeConflictsMessage, type MessageAttachment, type LandedNoticeMessage, type OideNoticeMessage, type OverlapNoticeMessage, type PeerMessageNotice, type PlanFeedbackMessage, type UserMessage } from '@oide/protocol';
 
 export type StreamJsonTextBlock = { type: 'text'; text: string };
 /** Verified on CLI 2.1.325: accepted on stdin, kept in the session as image content (see cli-integration.md). */
@@ -303,9 +303,9 @@ function heardBoard(b: HeardAutopilotBoard): string {
   const title = b.title?.trim() ? quotedData(b.title, 80) : `board ${safeAgentId(b.boardId)}`;
   const project = b.project?.trim() ? ` in project ${quotedData(b.project, 60)}` : '';
   if (!b.hold) return `${title}${project}`;
-  const { reason, mainFailing, ...opts } = b.hold;
+  const { reason, mainFailing, signedOut, ...opts } = b.hold;
   // The check's name comes from the repository: data too.
-  return `${title}${project} (${autopilotHoldText(reason, { ...opts, ...(mainFailing ? { mainFailing: quotedData(mainFailing, 60) } : {}) })})`;
+  return `${title}${project} (${autopilotHoldText(reason, { ...opts, ...(signedOut ? { signedOut: { provider: signedOut, label: AGENT_PROVIDER_LABELS[signedOut] } } : {}), ...(mainFailing ? { mainFailing: quotedData(mainFailing, 60) } : {}) })})`;
 }
 
 /** How Autopilot stood when it was read, in one line: the event notice's last fact, and what a resumed conversation is told once. */

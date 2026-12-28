@@ -22,7 +22,13 @@ const codex = (p: Partial<CliInfo>) => CliInfo.parse({ provider: 'codex', found:
 describe('AccountGovernor: Codex lines (ADR 0039, ADR 0040)', () => {
   it('holds Codex starts at the usage ceiling, from the tightest window Codex reported that has not reset', () => {
     const g = governor({ providerCli: () => codex({ usage: [{ usedPercent: 40, windowMinutes: 300, resetsAt: NOW + 1 }, { usedPercent: 85, windowMinutes: 10_080, resetsAt: NOW + 1 }] }) });
-    expect(g.check('codex', 'codex', NOW)).toEqual({ hold: 'usage_ceiling', usage: 0.85 });
+    expect(g.check('codex', 'codex', NOW)).toEqual({ hold: 'usage_ceiling', usage: 0.85, retryAt: NOW + 1 });
+  });
+
+  it('the usage ceiling ends when the last window at it has reset; not known while one gives no reset', () => {
+    const at = (...usage: CliInfo['usage'] & object) => governor({ providerCli: () => codex({ usage }) }).check('codex', 'codex', NOW).retryAt;
+    expect(at({ usedPercent: 90, windowMinutes: 300, resetsAt: NOW + 10 }, { usedPercent: 85, windowMinutes: 10_080, resetsAt: NOW + 50 }, { usedPercent: 10, resetsAt: NOW + 99 })).toBe(NOW + 50);
+    expect(at({ usedPercent: 90, windowMinutes: 300, resetsAt: NOW + 10 }, { usedPercent: 85, windowMinutes: 10_080 })).toBeUndefined();
   });
 
   it('a window that has reset, or usage under the ceiling, does not hold', () => {

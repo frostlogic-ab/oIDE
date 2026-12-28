@@ -85,6 +85,12 @@ export const AUTOPILOT_EVENTS = {
     question: 'Which station of Autopilot readiness do people fix from the panel (its action: trust, roles, a card, checks, the gate, human paths, landing, merge, main CI, the accounts Autopilot uses, limits)?',
     props: z.object({ station: z.enum(['project', 'board', 'cards', 'checks', 'gate', 'human-paths', 'landing', 'merge', 'main-ci', 'accounts', 'limits']) }),
   }),
+  autopilot_hold_action: def({
+    from: 'renderer',
+    question:
+      "Do people use the action beside a board's Autopilot line (autopilot.md › UI: Resume, Change the limit, Sign in, Trust, Check main again), and for which hold? Sent per click; never the board, the project, a limit's value or which CLI or account.",
+    props: z.object({ reason: z.enum(AUTOPILOT_HOLD_REASONS) }),
+  }),
   autopilot_run_opened: def({
     from: 'renderer',
     question:

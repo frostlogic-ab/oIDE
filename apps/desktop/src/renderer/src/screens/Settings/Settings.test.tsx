@@ -163,6 +163,19 @@ describe('Settings screen', () => {
     expect(within(document.activeElement as HTMLElement).getByRole('spinbutton', { name: 'Max agents running at once' })).toBeTruthy();
   });
 
+  it.each([
+    ['usage-ceiling', 'Hold starts at plan usage'],
+    ['starts-per-day', 'Starts per board per day'],
+    ['review-wip', 'Hold starts when agents wait for you'],
+    ['gate-reserve', 'Keep running slots free for work being verified'],
+  ] as const)('opens on the limit Autopilot holds on (%s)', async (anchor, name) => {
+    Element.prototype.scrollIntoView = () => undefined;
+    act(() => useRouter.setState({ route: { screen: 'settings', params: { section: 'agents', anchor } }, back: [], forward: [] }));
+    render(<SettingsScreen />);
+    await waitFor(() => expect(document.activeElement?.id).toBe(`settings-${anchor}`));
+    expect(within(document.activeElement as HTMLElement).getByRole('spinbutton', { name })).toBeTruthy();
+  });
+
   it('Permissions opens on the project the route names (Human paths, Edit)', async () => {
     Element.prototype.scrollIntoView = () => undefined;
     useProjects.setState({

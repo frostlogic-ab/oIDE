@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { AUTOPILOT_HOLD_REASONS, AgentVerification } from '@oide/protocol';
+import { AUTOPILOT_HOLD_REASONS, AgentVerification, autopilotHoldText, type AutopilotHoldReason } from '@oide/protocol';
+import { autopilotHoldAction } from './autopilotHold';
 import { APPROVAL_TIPS, AUTOPILOT_HOLD_TIPS, GATE_TIPS, NEXT_CHIP_HELD_TIP, NEXT_CHIP_TIP, nextChipTip, approvalTip, blockedTip, gateTip, needsPersonTip, reviewerTip, startedByAutopilotTip, startedByScheduleTip, verdictTip, type ApprovalState } from './badgeTips';
+import { formatResetWhen } from './format';
 
 /** Every line is real text: no blanks, no "undefined" or "NaN" from a missing number. */
 function expectWords(lines: string[]) {
@@ -57,6 +59,47 @@ describe('badge tooltips: one source of wording', () => {
       "oIDE could not run Build on main: the project's setup (.oide/setup) failed.",
       'The hold is about this machine, not the code. Fix that, then Check main again.',
     ]);
+  });
+
+  it('every hold has an action beside the line, or a text that says it ends by itself', () => {
+    const signedOut = { provider: 'codex' as const, label: 'Codex' };
+    const none: string[] = [];
+    for (const reason of AUTOPILOT_HOLD_REASONS) {
+      const action = autopilotHoldAction(reason, reason === 'signed_out' ? { signedOut } : {});
+      if (action) expectWords([action.label, action.title]);
+      else {
+        none.push(reason);
+        expect(AUTOPILOT_HOLD_TIPS[reason]({}).join(' '), reason).toMatch(/on (its|their) own/);
+      }
+    }
+    expect(none).toEqual(['rate_limited', 'nothing_eligible', 'triaging']);
+  });
+
+  it('a limit opens the setting it names, and Resume says it is for every board', () => {
+    const anchor = (r: AutopilotHoldReason) => {
+      const a = autopilotHoldAction(r);
+      return a?.kind === 'limit' ? a.anchor : undefined;
+    };
+    expect([anchor('no_slot'), anchor('usage_ceiling'), anchor('daily_cap'), anchor('review_wip'), anchor('gate_reserve')]).toEqual(['max-running', 'usage-ceiling', 'starts-per-day', 'review-wip', 'gate-reserve']);
+    expect(autopilotHoldAction('paused')).toMatchObject({ kind: 'resume', label: 'Resume all boards' });
+  });
+
+  it('signed out names the CLI that is signed out, and none when it is not known', () => {
+    expect(AUTOPILOT_HOLD_TIPS.signed_out({ signedOut: { provider: 'codex', label: 'Codex' } })).toEqual(['Codex is not signed in, so every start would fail.', 'Sign in from Settings › Codex.']);
+    expect(AUTOPILOT_HOLD_TIPS.signed_out({ signedOut: { provider: 'claude', label: 'Work' } })[0]).toBe('Work (Claude Code) is not signed in, so every start would fail.');
+    expect(AUTOPILOT_HOLD_TIPS.signed_out({}).join(' ')).not.toMatch(/Claude|Codex|Antigravity/);
+    expect(autopilotHoldText('signed_out')).toBe('the agent CLI is not signed in');
+    expect(autopilotHoldText('signed_out', { signedOut: { provider: 'codex', label: 'Codex' } })).toBe('Codex is not signed in');
+    // Nothing to open while main does not say which one.
+    expect(autopilotHoldAction('signed_out')).toBeUndefined();
+  });
+
+  it('a hold that is known to end says when, while that is ahead', () => {
+    const until = Date.now() + 2 * 3_600_000;
+    for (const reason of ['rate_limited', 'usage_ceiling'] as const) {
+      expect(AUTOPILOT_HOLD_TIPS[reason]({ until }).join(' ')).toContain(`at ${formatResetWhen(until)}`);
+      expect(AUTOPILOT_HOLD_TIPS[reason]({ until: Date.now() - 1 })).toEqual(AUTOPILOT_HOLD_TIPS[reason]({}));
+    }
   });
 
   it('the Next chip promises a start only while a slot or the plan holds it', () => {
