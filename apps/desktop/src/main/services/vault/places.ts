@@ -1,5 +1,5 @@
 import { domainToASCII } from 'node:url';
-import type { VaultEntryKind, VaultEntrySummary } from '@oide/protocol';
+import type { VaultEntryKind, VaultEntrySummary, VaultLogTarget } from '@oide/protocol';
 
 /**
  * Where an entry of the Vault may be used: hosts and commands. Each is saved in one form, and what an agent asks for is
@@ -62,3 +62,19 @@ export function allowsCommand(entry: Pick<VaultEntrySummary, 'commands'>, comman
   const wanted = wordsOf(command);
   return entry.commands.some((c) => wordsOf(c).every((word, i) => word === wanted[i]));
 }
+
+/**
+ * What an agent asks for, in one form: a host as entries keep it, a command as it is. Undefined for a host that is none, and
+ * for a command with characters the person would not see when they are asked.
+ */
+export function readUse(use: VaultLogTarget, kind: VaultEntryKind): VaultLogTarget | undefined {
+  if ('host' in use) {
+    const host = readHost(use.host, kind);
+    return host === undefined ? undefined : { host };
+  }
+  const command = use.command.trim();
+  return !command || HIDDEN.test(command) ? undefined : { command };
+}
+
+export const allowsUse = (entry: Pick<VaultEntrySummary, 'kind' | 'hosts' | 'commands'>, use: VaultLogTarget): boolean =>
+  'host' in use ? allowsHost(entry, use.host) : allowsCommand(entry, use.command);

@@ -289,6 +289,36 @@ describe('entries', () => {
   });
 });
 
+describe('grants', () => {
+  const agent = { kind: 'agent', id: 'agt-1', name: 'MARKED agent', projectId: 'p1' } as const;
+  const project = { kind: 'project', id: 'p1', name: 'MARKED project', unattended: true } as const;
+
+  it('are kept over a restart, encrypted, until they are removed', async () => {
+    const { d, vault } = await made();
+    const { id: entry } = vault.addEntry(token());
+    const [one, two] = [agent, project].map((holder) => vault.addGrant({ entry, holder }));
+    const again = vaultOn(d);
+    expect(errorOf(() => again.listGrants()).code).toBe('locked');
+    await again.unlock(PASS);
+    expect(again.listGrants()).toEqual({ grants: [one, two], damaged: [] });
+    for (const r of d.db.prepare('SELECT data FROM vault_grants').all()) {
+      for (const text of ['MARKED', 'agt-1', entry]) expect(Buffer.from(r.data as Uint8Array).includes(text)).toBe(false);
+    }
+    expect([again.removeGrant(one!.id), again.removeGrant(one!.id)]).toEqual([true, false]);
+    expect(again.listGrants().grants).toEqual([two]);
+  });
+
+  it('go with their entry, and one that was changed or moved is only listed as damaged', async () => {
+    const { d, vault } = await made();
+    const [first, second] = [vault.addEntry(token()).id, vault.addEntry(token()).id];
+    const [a, b] = [first, second].map((entry) => vault.addGrant({ entry, holder: agent }));
+    vault.removeEntry(first);
+    expect(vault.listGrants().grants).toEqual([b]);
+    d.db.prepare('INSERT INTO vault_grants (id, data) SELECT ?, data FROM vault_grants').run(a!.id);
+    expect(vault.listGrants()).toEqual({ grants: [b], damaged: [a!.id] });
+  });
+});
+
 describe('what is on disk', () => {
   const MARK = { name: 'MARKNAMEq7', note: 'MARKNOTEq7', host: 'markhostq7.example', command: 'markcommandq7 run', value: 'MARKVALUEq7' };
   const marked = token({ name: MARK.name, note: MARK.note, hosts: [MARK.host], commands: [MARK.command], secret: { value: MARK.value } });

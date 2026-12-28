@@ -92,7 +92,8 @@ export class VaultPerson {
     if (known) known.awaySince = connected ? undefined : this.now();
   }
 
-  private refuseOrchestrator(meta: InvokeMeta): void {
+  /** For what needs no passphrase either: looking at requests and access, denying and revoking. */
+  refuseOrchestrator(meta: InvokeMeta): void {
     if (meta.senderId === ORCHESTRATOR_SENDER.senderId || meta.frameUrl === ORCHESTRATOR_SENDER.frameUrl) {
       throw new IpcError("The Vault is the person's alone: the orchestrator cannot do this.", 'forbidden');
     }
