@@ -114,7 +114,7 @@ export class VaultAsks implements VaultBackend {
   }
 
   /** By id, or by name without regard to case. Names are the person's, so two entries can have the same one. */
-  private entryId(asked: string): string {
+  entryId(asked: string): string {
     const { entries } = this.o.store.listEntries();
     if (entries.some((e) => e.id === asked)) return asked;
     const named = entries.filter((e) => e.name.toLowerCase() === asked.toLowerCase());

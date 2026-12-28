@@ -73,7 +73,7 @@ export function readUse(use: VaultLogTarget, kind: VaultEntryKind): VaultLogTarg
     return host === undefined ? undefined : { host };
   }
   const command = use.command.trim();
-  return !command || HIDDEN.test(command) ? undefined : { command };
+  return !command || HIDDEN.test(command) ? undefined : { command, ...(use.secretIn ? { secretIn: use.secretIn } : {}) };
 }
 
 export const allowsUse = (entry: Pick<VaultEntrySummary, 'kind' | 'hosts' | 'commands'>, use: VaultLogTarget): boolean =>
