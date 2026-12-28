@@ -16,6 +16,16 @@ import { useSettings } from '../../../stores/settings';
 import WallScreen from '../index';
 import { useWall } from '../wallState';
 
+/**
+ * The clock of this file: a local noon, so all the sample's landed work (up to 3 hours old) falls on today. Only `Date` is
+ * fake, so `waitFor` still runs. Hoisted, because the sample takes its times when it is imported.
+ */
+const NOON = vi.hoisted(() => {
+  const noon = new Date(2026, 11, 27, 12).getTime();
+  vi.setSystemTime(noon);
+  return noon;
+});
+
 vi.mock('../../../lib/telemetry', async (orig) => ({ ...(await orig<typeof import('../../../lib/telemetry')>()), trackLineChipPinned: vi.fn() }));
 
 /** What merged today; undefined: the read fails. */
@@ -51,6 +61,7 @@ const escape = () => act(() => void fireEvent.keyDown(document.activeElement ?? 
 let detach: () => void;
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.setSystemTime(NOON);
   landed = lineLanded();
   seed(sample);
   useProjects.setState({ list: projects, loaded: true });
