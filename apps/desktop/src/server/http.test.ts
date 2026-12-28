@@ -11,6 +11,7 @@ import { createEmitter } from '../main/ipc/emit.js';
 import { IpcRouter, type InvokeMeta } from '../main/ipc/router.js';
 import type { Services } from '../main/services/index.js';
 import { VaultAccess } from '../main/services/vault/access.js';
+import { VaultAsks } from '../main/services/vault/ask.js';
 import { VaultEntries } from '../main/services/vault/entries.js';
 import { VaultPerson } from '../main/services/vault/person.js';
 import { VAULT_WAIT, VaultService } from '../main/services/vault/vault.js';
@@ -512,7 +513,8 @@ describe('web server: the Vault', () => {
       log: silent,
       now,
     });
-    registerVaultHandlers(router, { vault, vaultPerson: person, vaultEntries: entries, vaultAccess: access } as unknown as Services);
+    const asks = new VaultAsks({ store, vault, access, agent: () => undefined, setWait: () => {}, wake: () => undefined, log: silent, now });
+    registerVaultHandlers(router, { vault, vaultPerson: person, vaultEntries: entries, vaultAccess: access, vaultAsks: asks } as unknown as Services);
     const metas: InvokeMeta[] = [];
     router.override('app.info', async (_input, meta) => {
       metas.push(meta);

@@ -5,6 +5,7 @@ import { ACCEPTANCE_CRITERIA_LIMITS } from './board.js';
 import { NeedsPerson } from './human-paths.js';
 import { EVIDENCE_LIMITS, ReviewEvidence } from './evidence.js';
 import { Id } from './id.js';
+import { VAULT_ENTRY_LIMITS, VaultLogTarget, VaultNotWoken } from './vault.js';
 import { VideoExportState } from './video-export.js';
 
 /**
@@ -1709,10 +1710,12 @@ export function waitsAfterAutoBlock(a: Pick<AgentSummary, 'status' | 'autoBlocke
 }
 
 /**
- * A `vault_ask` call of the agent waits for the person (wiki vault.md › Asking): `requestId` is the open request they
+ * The agent waits for the person to answer or to unlock the Vault (wiki vault.md › Asking): `requestId` is the request they
  * answer. Missing while nothing can be asked yet, because the Vault was locked when the agent called.
+ * `noAnswer`: its `vault_ask` call is over without an answer. The agent goes on or has ended its turn, so this says nothing
+ * about its status, and oIDE messages it later. `notWoken`: there is an answer, and why oIDE could not tell it yet.
  */
-export const VaultWait = z.object({ since: z.number(), locked: z.boolean(), requestId: Id.optional() });
+export const VaultWait = z.object({ since: z.number(), locked: z.boolean(), requestId: Id.optional(), noAnswer: z.literal(true).optional(), notWoken: VaultNotWoken.optional() });
 export type VaultWait = z.infer<typeof VaultWait>;
 
 export const AgentSummary = z.object({
@@ -1770,7 +1773,7 @@ export const AgentSummary = z.object({
   usage: TokenUsage.default({ input: 0, output: 0, cacheRead: 0, cacheCreation: 0 }),
   diff: DiffStat.optional(),
   pendingPermission: PermissionRequest.optional(),
-  /** Its oldest `vault_ask` call that waits for the person. The status is then `needs-permission`, also without a `pendingPermission`. */
+  /** What it waits for in the Vault. While its `vault_ask` call waits (no `noAnswer`), the status is `needs-permission`, also without a `pendingPermission`. */
   vaultWait: VaultWait.optional(),
   subagents: z.array(SubagentInfo).default([]),
   todos: z.array(TodoItem).default([]),
@@ -2227,13 +2230,27 @@ export const ResumeNotice = z.object({
 });
 export type ResumeNotice = z.infer<typeof ResumeNotice>;
 
+const VaultEntryName = z.string().min(1).max(VAULT_ENTRY_LIMITS.name);
+/**
+ * What an agent hears of the Vault after its `vault_ask` call was over (wiki vault.md › No answer yet): `vault-allowed`,
+ * `vault-denied` and `vault-gone` (the entry was removed) answer its request; `vault-unlocked` tells it to ask again.
+ * `vault-no-answer` only goes in its transcript, since the call itself told it (`name` is missing when the Vault was locked).
+ */
+export const VaultAllowedNotice = z.object({ kind: z.literal('oide-notice'), notice: z.literal('vault-allowed'), name: VaultEntryName, how: z.enum(['once', 'session', 'always']), use: VaultLogTarget });
+export type VaultAllowedNotice = z.infer<typeof VaultAllowedNotice>;
+export const VaultDeniedNotice = z.object({ kind: z.literal('oide-notice'), notice: z.literal('vault-denied'), name: VaultEntryName });
+export const VaultGoneNotice = z.object({ kind: z.literal('oide-notice'), notice: z.literal('vault-gone'), name: VaultEntryName });
+export const VaultUnlockedNotice = z.object({ kind: z.literal('oide-notice'), notice: z.literal('vault-unlocked') });
+export const VaultNoAnswerNotice = z.object({ kind: z.literal('oide-notice'), notice: z.literal('vault-no-answer'), name: VaultEntryName.optional() });
+export type VaultNotice = VaultAllowedNotice | z.infer<typeof VaultDeniedNotice> | z.infer<typeof VaultGoneNotice> | z.infer<typeof VaultUnlockedNotice>;
+
 /**
  * Short notes oIDE delivers itself (Focus shows each as one small oIDE line): an overlap heads-up, a landed
  * notice, a changed checks list, a peer's note or (to the orchestrator) what happened, its drive paused or resumed, and
- * that the person's next request waits, or that the person resumed it after a plan limit.
+ * that the person's next request waits, that the person resumed it after a plan limit, or what became of its Vault request.
  * Built in main only: `agents.send` refuses them.
  */
-export const OideNoticeMessage = z.discriminatedUnion('notice', [OverlapNoticeMessage, LandedNoticeMessage, ChecksNoticeMessage, PeerMessageNotice, HeardEventsNotice, DriveNotice, WaitingNotice, ResumeNotice]);
+export const OideNoticeMessage = z.discriminatedUnion('notice', [OverlapNoticeMessage, LandedNoticeMessage, ChecksNoticeMessage, PeerMessageNotice, HeardEventsNotice, DriveNotice, WaitingNotice, ResumeNotice, VaultAllowedNotice, VaultDeniedNotice, VaultGoneNotice, VaultUnlockedNotice, VaultNoAnswerNotice]);
 export type OideNoticeMessage = z.infer<typeof OideNoticeMessage>;
 
 /** At most this many artifacts ride on one `artifact` message (Focus and the artifact agent chat). */

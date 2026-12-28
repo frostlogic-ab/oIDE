@@ -289,6 +289,25 @@ describe('entries', () => {
   });
 });
 
+describe('open requests', () => {
+  const request = (id: string, at: number) => ({ id, at, agent: 'MARKED-agent', project: 'p1', entry: 'e1', name: 'MARKED name', use: { command: 'MARKED command' }, reason: 'MARKED reason' });
+
+  it('are kept over a restart, encrypted, and can be removed while locked', async () => {
+    const { d, vault } = await made();
+    vault.addRequest(request('later', 2));
+    vault.addRequest(request('first', 1));
+    for (const r of d.db.prepare('SELECT data FROM vault_requests').all()) expect(Buffer.from((r as { data: Uint8Array }).data).includes('MARKED')).toBe(false);
+    const again = vaultOn(d);
+    expect(errorOf(() => again.listRequests()).code).toBe('locked');
+    expect(errorOf(() => again.addRequest(request('x', 3))).code).toBe('locked');
+    expect([again.removeRequest('first'), again.removeRequest('first')]).toEqual([true, false]);
+    await again.unlock(PASS);
+    expect(again.listRequests()).toEqual({ requests: [request('later', 2)], damaged: [] });
+    d.db.prepare("UPDATE vault_requests SET data = x'01'").run();
+    expect(again.listRequests()).toEqual({ requests: [], damaged: ['later'] });
+  });
+});
+
 describe('grants', () => {
   const agent = { kind: 'agent', id: 'agt-1', name: 'MARKED agent', projectId: 'p1' } as const;
   const project = { kind: 'project', id: 'p1', name: 'MARKED project', unattended: true } as const;
@@ -404,6 +423,7 @@ describe('what is on disk', () => {
     const columns = (t: string) => (d.db.prepare(`PRAGMA table_info(${t})`).all() as Array<{ name: string; type: string }>).map((c) => `${c.name} ${c.type}`);
     expect(columns('vault_entries')).toEqual(['id TEXT', 'data BLOB']);
     expect(columns('vault_grants')).toEqual(['id TEXT', 'data BLOB']);
+    expect(columns('vault_requests')).toEqual(['id TEXT', 'data BLOB']);
     expect(columns('vault_log')).toEqual(['seq INTEGER', 'data BLOB']);
   });
 

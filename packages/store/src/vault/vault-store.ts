@@ -9,6 +9,7 @@ import { VaultError } from './errors.js';
 import { StoredVaultGrant, type VaultGrant } from './grants.js';
 import { passphraseSlot, recoverySlot, VaultHeader } from './header.js';
 import { VaultLog } from './log.js';
+import { StoredVaultRequest, type VaultOpenRequest } from './requests.js';
 
 export type VaultState = 'none' | 'locked' | 'open';
 
@@ -233,6 +234,33 @@ export class VaultStore {
     return this.d.db.prepare('DELETE FROM vault_grants WHERE id = ?').run(id).changes > 0;
   }
 
+  /** Requests that were open, oldest first, so that a restart loses none, and the ids of rows that cannot be read. */
+  listRequests(): { requests: VaultOpenRequest[]; damaged: string[] } {
+    const key = this.requireKey();
+    const requests: VaultOpenRequest[] = [];
+    const damaged: string[] = [];
+    for (const r of this.d.db.prepare('SELECT id, data FROM vault_requests').all() as Row[]) {
+      const id = String(r.id);
+      try {
+        requests.push({ ...unsealJson(key, { table: 'vault_requests', id }, r.data, StoredVaultRequest), id });
+      } catch {
+        damaged.push(id);
+      }
+    }
+    requests.sort((a, b) => a.at - b.at);
+    return { requests, damaged };
+  }
+
+  addRequest({ id, ...stored }: VaultOpenRequest): void {
+    const key = this.requireKey();
+    this.d.db.prepare('INSERT INTO vault_requests (id, data) VALUES (?, ?)').run(id, sealJson(key, { table: 'vault_requests', id }, stored satisfies z.infer<typeof StoredVaultRequest>));
+  }
+
+  /** Also while locked: an agent can go away then, and a request only asks. False when there is no such request. */
+  removeRequest(id: string): boolean {
+    return this.d.db.prepare('DELETE FROM vault_requests WHERE id = ?').run(id).changes > 0;
+  }
+
   /**
    * Runs changes of entries together with the log rows about them: all or none. SQLite then overwrites what they replace
    * or remove, where it would only mark the place as free, and the write-ahead log is emptied, which still held it.
@@ -297,7 +325,7 @@ export class VaultStore {
   /** No header, and no rows of a Vault whose header is gone: a new key could never read those. */
   private checkNew(): void {
     if (this.d.db.prepare('SELECT 1 FROM vault_header').get()) throw new VaultError('exists', 'There is a Vault already.');
-    for (const table of ['vault_entries', 'vault_grants', 'vault_log']) {
+    for (const table of ['vault_entries', 'vault_grants', 'vault_requests', 'vault_log']) {
       if (this.d.db.prepare(`SELECT 1 FROM ${table} LIMIT 1`).get()) {
         throw new VaultError('damaged', 'The Vault has lost its header. Restore it from a backup of the database.');
       }
