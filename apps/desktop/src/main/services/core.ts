@@ -91,6 +91,7 @@ import type { TerminalService } from './terminals.js';
 import type { UpdaterService } from './updater.js';
 import { bundledChangelog, WhatsNewService } from './whats-new.js';
 import { VaultEntries } from './vault/entries.js';
+import { VaultPerson } from './vault/person.js';
 import { VaultService } from './vault/vault.js';
 import { WorktreePool } from './worktree-pool.js';
 import { OrphanSweep } from './orphan-sweep.js';
@@ -112,6 +113,8 @@ export interface Services {
   secrets: SqliteSecretStore;
   /** The Vault (ADR 0068): opened and locked by the person only. Off without `OIDE_VAULT_PREVIEW=1`. */
   vault: VaultService;
+  /** Whether a command comes from the person, for what the Vault lets only them do. */
+  vaultPerson: VaultPerson;
   /** The Vault's entries: the rules for them, and their audit log. */
   vaultEntries: VaultEntries;
   worktrees: WorktreeManager;
@@ -670,7 +673,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   settings.onChange((s) => ctx.emit('settings.changed', s));
   // Off until its security review has passed, so that nobody puts a real key in.
   const vault = new VaultService({ store: store.vault, enabled: process.env.OIDE_VAULT_PREVIEW === '1', changed: (status) => void ctx.emit('vault.changed', status), log: ctx.log });
-  const vaultEntries = new VaultEntries({ store: store.vault, vault, changed: (id) => void ctx.emit('vault.entryChanged', { id }) });
+  const vaultPerson = new VaultPerson({ vault, web: !!ctx.activeTab });
+  const vaultEntries = new VaultEntries({ store: store.vault, vault, person: vaultPerson, changed: (id) => void ctx.emit('vault.entryChanged', { id }) });
   // Do not disturb: while notifications are paused the orchestrator says nothing aloud (read at each line).
   const paused = () => notificationsPausedUntil(settings.get().agents.notifications) !== undefined;
 
@@ -844,11 +848,9 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   });
   // Voice approvals (ADR 0059 decision 8): the orchestrator's Allows go ahead only after a countdown the person can cancel.
   const confirmations = new ConfirmationService({
-    emit: (e) => {
-      ctx.emit('orchestrator.event', e);
-      // Voice out (ADR 0061): the countdown's line is spoken too, so the person hears what goes ahead.
-      if (e.kind === 'confirm') void voiceOut.service.say(e.label).catch(() => undefined);
-    },
+    emit: (e) => ctx.emit('orchestrator.event', e),
+    // Voice out (ADR 0061): the countdown is spoken too, so the person hears what goes ahead.
+    speak: (line) => void voiceOut.service.say(line).catch(() => undefined),
     seconds: () => settings.get().orchestrator.confirmSeconds,
     bypass: () => settings.get().orchestrator.bypassApprovals,
     paused,
@@ -896,7 +898,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     readBoard: (id) => artifacts.readBoard(id),
     readVersion: (id, version) => artifacts.readVersion(id, version),
     dispatch: (request) => (ctx.invoke ? ctx.invoke(request) : Promise.resolve({ ok: false as const, error: { code: 'unavailable', message: 'oIDE is still starting. Try again in a moment.' } })),
-    confirm: (label, signal) => confirmations.confirm({ for: 'command', label, ...(signal ? { signal } : {}) }),
+    confirm: (label, spoken, signal) => confirmations.confirm({ for: 'command', label, spoken, ...(signal ? { signal } : {}) }),
     drive,
     // The outcome and how many cards only: never an id or a title.
     track: (props) => void ctx.telemetry?.service.track('orchestrator_cards_approve', props),
@@ -3030,6 +3032,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     store,
     secrets,
     vault,
+    vaultPerson,
     vaultEntries,
     worktrees,
     pool,

@@ -165,6 +165,16 @@ export function cardsConfirmLabel(titles: readonly string[], sentBack = 0): stri
   return clip(line(max), CONFIRM_LABEL_MAX);
 }
 
+/**
+ * What the voice says for `cards_approve`, while the pill shows `cardsConfirmLabel`: one card by its whole title
+ * (`Approve "Fix login" for work`), several by their count (`Approve 20 cards for work`), since a list of cut titles
+ * sounds like codes. It says when triage sent cards back, as the pill does.
+ */
+export function cardsConfirmSpoken(titles: readonly string[], sentBack = 0): string {
+  if (titles.length === 1) return `Approve "${titles[0]!.trim().replace(/\s+/g, ' ')}" for work${sentBack ? ' as it is, triage sent it back' : ''}`;
+  return `Approve ${titles.length} cards for work${sentBack ? `, ${sentBack} sent back by triage` : ''}`;
+}
+
 /** Longest pill line (the `confirm` event's `label`). */
 export const CONFIRM_LABEL_MAX = 300;
 
@@ -302,6 +312,7 @@ export const CONFIRM_COMMANDS: Readonly<Record<string, ConfirmRule>> = {
   'files.rename': { label: 'Rename a file in a project', describe: (i) => (isProtectedPath(String(i.from ?? '')) || isProtectedPath(String(i.to ?? '')) ? `Change a protected file: ${String(i.from ?? '')} → ${String(i.to ?? '')}` : `Rename ${String(i.from ?? '')} to ${String(i.to ?? '')}`) },
   'files.copy': { label: 'Copy or move a file in a project', describe: (i) => `${i.move === true ? 'Move' : 'Copy'} ${String(i.from ?? '')}${typeof i.toDir === 'string' && isProtectedPath(`${i.toDir}/x`) ? ' into a protected folder' : ''}` },
   'files.writeImage': { label: 'Write an image in a project', describe: (i) => (i.overwrite === true ? `Replace the image ${String(i.path ?? '')}` : fileLine(i.path)) },
+  'push.remove': { label: 'Stop notifications to a device' },
   // Running code: a script, the checks, a language server's installer, an extension's command or deploy action.
   'terminal.runScript': { label: 'Run a script in a terminal' },
   'checks.run': { label: "Run a project's checks", ...agent((n) => `Run the checks on ${n}`) },

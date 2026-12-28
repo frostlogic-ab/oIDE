@@ -40,6 +40,7 @@ import {
   type AutopilotLongWait,
   type AutopilotNextAccount,
   type AutopilotPick,
+  type AutopilotSignedOut,
   type AutopilotStatus,
   type AutopilotTriageProblem,
   type BoardCard,
@@ -404,7 +405,20 @@ function oneAccount(account: string): Pool {
 }
 
 /** The member the next start would use, or the hold of the whole pool. */
-type AccountChoice = { pool: Pool } & ({ member: PoolMember; hold?: undefined } | { member?: undefined; hold: { reason: GovernorHold; usage?: number } });
+/** The account lines' hold, with what the board says about it (`AutopilotBoardStatus`). */
+interface AccountHold {
+  reason: GovernorHold;
+  usage?: number;
+  holdUntil?: number;
+  signedOut?: AutopilotSignedOut;
+}
+
+function applyAccountHold(status: AutopilotBoardStatus, { reason, ...more }: AccountHold): void {
+  status.holding = reason;
+  Object.assign(status, more);
+}
+
+type AccountChoice = { pool: Pool } & ({ member: PoolMember; hold?: undefined } | { member?: undefined; hold: AccountHold });
 
 interface BoardEval {
   meta: ArtifactMeta;
@@ -580,6 +594,7 @@ export class AutopilotService {
                   ...(reason === 'main_failing' && seen?.mainFailing ? { mainFailing: seen.mainFailing } : {}),
                   ...(reason === 'usage_ceiling' ? { usageCeiling: this.d.settings().agents.autopilot.usageCeiling } : {}),
                   ...(seen?.poolSize ? { pool: seen.poolSize } : {}),
+                  ...(reason === 'signed_out' && seen?.signedOut ? { signedOut: seen.signedOut.provider } : {}),
                 },
               }
             : {}),
@@ -757,15 +772,16 @@ export class AutopilotService {
 
   /**
    * The effective pool (no project needed: the CLIs and accounts are global). Spawn's default member alone with
-   * `pick: 'spawn_default'`, no pool, or no member left (`poolMembers`).
+   * `pick: 'spawn_default'`, no pool, or no member left (`poolMembers`). `codex`: Codex may be a member (not while it is
+   * signed out, so another member starts instead).
    */
-  private pool(): Pool {
+  private pool(codex = this.d.codexFound?.() ?? false): Pool {
     const s = this.d.settings();
     const raw = s.agents.autopilot.pick as AutopilotPick | undefined;
     const pick: AutopilotPick = raw ?? 'spawn_default';
     const members = poolMembers(
       { accounts: s.accounts, spawn: s.spawn, agents: { autopilot: { pool: s.agents.autopilot.pool, pick } } },
-      { antigravity: this.d.agyFound(), codex: this.d.codexFound?.() ?? false },
+      { antigravity: this.d.agyFound(), codex },
     );
     return { members, pick, configured: raw !== undefined };
   }
@@ -832,7 +848,30 @@ export class AutopilotService {
     }
     const c = chooseAccount({ members: pool.members, pick: pool.pick, verdicts, usage, tokensToday, lastPicked: this.state.lastPicked });
     if (c.member) return { pool, member: c.member };
-    return { pool, hold: { reason: c.hold, ...(c.usage !== undefined ? { usage: c.usage } : {}) } };
+    const { hold: reason, usage: used, retryAt } = c;
+    // Said only of the holds a reset ends: a slot frees up when an agent finishes, whatever another member waits for.
+    const until = reason === 'rate_limited' || reason === 'usage_ceiling' ? retryAt : undefined;
+    const signedOut = reason === 'signed_out' ? this.signedOut(pool, start) : undefined;
+    return {
+      pool,
+      hold: {
+        reason,
+        ...(used !== undefined ? { usage: used } : {}),
+        ...(until !== undefined ? { holdUntil: Math.ceil(until / 60_000) * 60_000 } : {}),
+        ...(signedOut ? { signedOut } : {}),
+      },
+    };
+  }
+
+  /**
+   * The CLI and account a `signed_out` hold names: the first signed-out member. A builder's pool leaves a signed-out Codex
+   * out (`codexFound`) and may have fallen back to Claude Code because of it, so Codex counts here as the person chose it.
+   */
+  private signedOut(pool: Pool, start: 'builder' | 'triage'): AutopilotSignedOut | undefined {
+    const members = start === 'builder' && this.d.providerCli?.('codex')?.found ? this.pool(true).members : pool.members;
+    const m = members.find((x) => this.governor.check(poolMemberAccount(x), x.provider, this.now).hold === 'signed_out');
+    if (!m) return undefined;
+    return { provider: m.provider, label: poolMemberLabel(this.d.settings().accounts, m), ...(m.provider === 'claude' ? { account: poolMemberAccount(m) } : {}) };
   }
 
   /**
@@ -1099,8 +1138,7 @@ export class AutopilotService {
       else if (ev.status.holding) continue; // nothing eligible, or main fails
       else if (ev.status.startsToday >= cap && !fixerFirst(ev)) ev.status.holding = 'daily_cap';
       else if (account) {
-        ev.status.holding = account.reason;
-        if (account.usage !== undefined) ev.status.usage = account.usage;
+        applyAccountHold(ev.status, account);
       } else if (reserveHolds && !fixerFirst(ev)) ev.status.holding = 'gate_reserve';
     }
     // One start per evaluation, and the boards take turns (round robin): a fixer of a failing main goes
@@ -1317,8 +1355,7 @@ export class AutopilotService {
       // `no_slot` here is the pace: nothing to name, and `chooseMember` set the wake-up at its end.
       if (choice && choice.hold.reason !== 'no_slot') ev.triageHold = choice.hold.reason;
       if (choice && choice.hold.reason !== 'no_slot' && ev.status.holding === 'triaging') {
-        ev.status.holding = choice.hold.reason;
-        if (choice.hold.usage !== undefined) ev.status.usage = choice.hold.usage;
+        applyAccountHold(ev.status, choice.hold);
         // An account hold is said of `poolSize` members: here the ones triage may use, not a Codex member that is free.
         if (choice.pool.members.length > 1) ev.status.poolSize = choice.pool.members.length;
         else delete ev.status.poolSize;

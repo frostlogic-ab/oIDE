@@ -804,7 +804,8 @@ Freefall pattern; ADR 0059 decision 8). Contract: `packages/protocol/src/orchest
   - `cards_approve { boardId, cardIds, version, asIs?, mode? }`: approve 1 to 20 board cards for the person; see
     [Approving cards](#approving-cards-cards_approve).
 - **`ConfirmationService`** runs each countdown: it pushes `orchestrator.event` `confirm { id, for, label, seconds }`
-  (`label` like "Allow Run npm test for Fix the login"; [voice out](voice-out.md) speaks the same line) and goes ahead when
+  (`label` like "Allow Run npm test for Fix the login"; [voice out](voice-out.md) speaks the same line, or the caller's
+  `spoken` one where the label does not read well aloud: `cards_approve`) and goes ahead when
   `confirmSeconds` run out. The pill's Cancel or Esc (`orchestrator.confirmAnswer { id, action: 'cancel' }`), or a
   cancel word ("cancel", "stop", "wait", "no", `hasCancelWord`) heard on the transcript, ends it `cancelled`; Now
   (`action: 'now'`) ends it `allowed` at once. `confirm-ended { id, outcome }` follows every end. With no window
@@ -910,13 +911,15 @@ amendment 2026-12-22). Main's side is `OrchestratorCardApprovals` (`main/service
    and so is one triage sent back (`needs_person`) without `asIs: true`; with it the card gets the verdict `ready`
    ([ADR 0057](../../adr/0057-autopilot-triages-approved-cards-before-dispatch.md)). The others in the call go ahead.
 4. **One countdown** for the call: `Approve "Fix login" for work` or `Approve 3 cards for work: "A", "B", "C"`
-   (`cardsConfirmLabel`: long titles are cut so every card is named, and it says when `asIs` overrides triage). [Bypass all permissions](#bypass-all-permissions) skips it. No countdown when nothing is left to approve.
+   (`cardsConfirmLabel`: long titles are cut so every card is named, and it says when `asIs` overrides triage). The voice does not read that list: `cardsConfirmSpoken` says one
+   card by its whole title and several by their count (`Approve 20 cards for work, 2 sent back by triage`). [Bypass all permissions](#bypass-all-permissions) skips it. No countdown when nothing is left to approve.
 5. **Then** everything is checked again, and the window's own commands write the approvals: `artifacts.boardApply`
    (`move_card` with `seen`) for cards outside the queue, `artifacts.boardApprove` for those in it. A card that became
    approvable while the countdown ran was not on the pill, so it waits for another call.
 6. **Answer** (`CardsApproveAnswer`): `outcome`, each card's `result` (`approved`, `already-approved`, `not-approved` with a
    `reason`) and `blockedBy` (titles of open blockers), `autopilot` (`on`, `off` for this board, `paused`, `unknown`, from
-   `autopilot.status`) and a line to `say`.
+   `autopilot.status`) and a line to `say`. `say` and the reasons hold no id, since the orchestrator may repeat them: a card
+   with no title to show is "a card that is no longer on the board", several are counted. `cardId` and `readAgain` keep the ids.
 
 In drive mode the window shows it ([Drive or background](#drive-or-background)). The panel's line reads "Approved *Fix
 login*" (opens the card) or "Approved *3 cards*" (opens the board), counting only the cards the answer says were approved;
@@ -1125,7 +1128,7 @@ command without one).
   the person signs in in the CLI's own terminal; the orchestrator shows them the CLI's own section, Settings › Claude
   Code, Antigravity or Codex, with `ui_open`; a test checks that each section a refusal names exists), the
   countdown's own buttons (`orchestrator.confirmAnswer`), the person's own channel and key (`orchestrator.send`,
-  `orchestrator.setRealtimeKey`) and web mode's dialog answers (`web.dialogAnswer`). `ORCHESTRATOR_LEFT_OUT_WHEN`
+  `orchestrator.setRealtimeKey`), web mode's dialog answers (`web.dialogAnswer`) and turning on a device's notifications (`push.subscribe`: only its own browser can). `ORCHESTRATOR_LEFT_OUT_WHEN`
   refuses a call only for some input: `projects.open` and `extensions.addFromFolder` with no path (they would only open
   a folder picker). With a path they run under their own rules, which accept only a folder the person picked this
   session or one already open in oIDE (SEC-08): there is no typed-path equivalent, so a new folder is opened by the

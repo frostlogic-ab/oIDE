@@ -5,10 +5,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { IPC_EVENT_CHANNEL, type ArtifactMeta } from '@oide/protocol';
-import type { ArtifactStore } from '@oide/store';
+import { openDatabase, VaultStore, type ArtifactStore, type Database } from '@oide/store';
+import { registerVaultHandlers } from '../main/handlers/vault.js';
 import { createEmitter } from '../main/ipc/emit.js';
-import { IpcRouter } from '../main/ipc/router.js';
-import { appCsp, createWebServer, frameCsp, isSameOrigin, webFrameUrl, webIndexHtml, webOutput, type WebServer } from './http.js';
+import { IpcRouter, type InvokeMeta } from '../main/ipc/router.js';
+import type { Services } from '../main/services/index.js';
+import { VaultPerson } from '../main/services/vault/person.js';
+import { VAULT_WAIT, VaultService } from '../main/services/vault/vault.js';
+import { appCsp, createWebServer, frameCsp, isSameOrigin, isSecure, webFrameUrl, webIndexHtml, webOutput, type WebServer } from './http.js';
 
 const TOKEN = 'test-token-0123456789';
 const INDEX = '<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="x" /><title>t</title></head><body>app</body></html>';
@@ -26,9 +30,10 @@ function makeRouter(): IpcRouter {
   return router;
 }
 
-async function start(extra: { allowedHosts?: string[] | null; artifacts?: () => ArtifactStore; artifactCsp?: (id: string) => string } = {}): Promise<void> {
+async function start(extra: { router?: IpcRouter; onTab?: (id: string, connected: boolean) => void; allowedHosts?: string[] | null; artifacts?: () => ArtifactStore; artifactCsp?: (id: string) => string } = {}): Promise<void> {
   web = createWebServer({
-    router: makeRouter(),
+    router: extra.router ?? makeRouter(),
+    ...(extra.onTab ? { onTab: extra.onTab } : {}),
     rendererDir: join(dir, 'renderer'),
     runtimeFile: join(dir, 'missing-runtime.js'),
     artifacts:
@@ -107,6 +112,31 @@ describe('web server: app page', () => {
     expect(csp).toBe(appCsp());
     expect(res.headers.get('x-frame-options')).toBe('DENY');
     expect(res.headers.get('x-content-type-options')).toBe('nosniff');
+  });
+});
+
+describe('web server: the web app', () => {
+  it('links the manifest from the page and serves it with its icons', async () => {
+    await start();
+    expect(await (await fetch(`${base}/`)).text()).toContain('<link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials" />');
+    const res = await fetch(`${base}/manifest.webmanifest`);
+    expect(res.headers.get('content-type')).toContain('application/manifest+json');
+    const manifest = (await res.json()) as { display: string; icons: Array<{ src: string }> };
+    expect(manifest.display).toBe('standalone');
+    for (const { src } of manifest.icons) {
+      const icon = await fetch(`${base}${src}`);
+      expect(icon.headers.get('content-type'), src).toBe('image/png');
+      expect(Buffer.from(await icon.arrayBuffer()).subarray(1, 4).toString(), src).toBe('PNG');
+    }
+  });
+
+  it('serves the service worker with a policy of its own, checked again each time', async () => {
+    await start();
+    const res = await fetch(`${base}/push-worker.js`);
+    expect(res.headers.get('content-type')).toContain('text/javascript');
+    expect(res.headers.get('cache-control')).toBe('no-cache');
+    expect(res.headers.get('content-security-policy')).toBe("default-src 'none'; img-src 'self'");
+    expect(await res.text()).toContain('notificationclick');
   });
 });
 
@@ -450,7 +480,125 @@ describe('web server: browser tabs', () => {
   });
 });
 
+describe('web server: the Vault', () => {
+  const PASS = 'correct horse battery staple';
+  const TAB_A = 'tab-aaaaaaaa';
+  const TAB_B = 'tab-bbbbbbbb';
+  const HTTPS = { host: 'oide.example.com', 'x-forwarded-proto': 'https' };
+  const HTTP = { host: 'oide.example.com', 'x-forwarded-proto': 'http' };
+  let d: Database;
+  afterEach(() => d.close());
+
+  /** The real vault commands, and `app.info` standing for a later command that needs the person. */
+  async function vaultServer() {
+    d = openDatabase(':memory:');
+    const clock = { now: 1_800_000_000_000 };
+    const now = () => clock.now;
+    const vault = new VaultService({ store: new VaultStore(d, { scryptCost: { N: 2 ** 10, r: 8, p: 1 }, now }), enabled: true, changed: () => {}, log: silent, now });
+    const person = new VaultPerson({ vault, web: true, now });
+    const router = makeRouter();
+    registerVaultHandlers(router, { vault, vaultPerson: person } as unknown as Services);
+    const metas: InvokeMeta[] = [];
+    router.override('app.info', async (_input, meta) => {
+      metas.push(meta);
+      await person.requirePerson(meta, 'approve');
+      return { version: '1.2.3', platform: 'linux', userData: '/data' };
+    });
+    await start({ router, onTab: (id, connected) => person.tab(id, connected) });
+    await vault.create(PASS);
+    const send = async (command: string, input: unknown, headers: Record<string, string>) => JSON.parse((await call(command, input, invokeHeaders(headers))).body) as { ok: boolean; value?: unknown; error?: { code: string } };
+    const approve = async (tab: string, proof?: string) => {
+      const r = await send('app.info', null, { ...HTTPS, 'x-oide-tab': tab, ...(proof ? { 'x-oide-vault-proof': proof } : {}) });
+      return r.ok ? 'yes' : r.error!.code;
+    };
+    return { clock, vault, metas, send, approve };
+  }
+
+  /** A tab's event stream, and how to end it. */
+  async function connect(tab: string): Promise<() => Promise<void>> {
+    const open = web!.clientCount();
+    const ac = new AbortController();
+    await fetch(`${base}/_oide/events?token=${TOKEN}&tab=${tab}`, { signal: ac.signal });
+    await expect.poll(() => web!.clientCount()).toBe(open + 1);
+    return async () => {
+      ac.abort();
+      await expect.poll(() => web!.clientCount()).toBe(open);
+    };
+  }
+
+  it('is refused over plain HTTP: the passphrase is not checked and does not count as a try', async () => {
+    const t = await vaultServer();
+    t.vault.lock();
+    for (const headers of [HTTP, { host: 'oide.example.com' }]) {
+      for (let i = 0; i <= VAULT_WAIT.freeTries; i++) expect(await t.send('vault.unlock', { passphrase: 'wrong' }, headers)).toMatchObject({ ok: false, error: { code: 'insecure' } });
+      expect(await t.send('vault.unlock', { passphrase: PASS }, headers)).toMatchObject({ ok: false, error: { code: 'insecure' } });
+      const { value } = await t.send('vault.status', null, headers);
+      expect(value).toMatchObject({ state: 'locked', refused: 'insecure' });
+      expect(value).not.toHaveProperty('retryAt');
+    }
+    expect(await t.send('vault.unlock', { passphrase: PASS }, HTTPS)).toMatchObject({ ok: true, value: { state: 'unlocked' } });
+    // Also on localhost, behind the proxy (an SSH tunnel) or not.
+    const local: Array<Record<string, string>> = [{}, { host: 'localhost:8080', 'x-forwarded-proto': 'http' }];
+    for (const headers of local) expect(await t.send('vault.unlock', { passphrase: PASS }, headers)).toMatchObject({ ok: true });
+  });
+
+  it("an approval needs the tab's own proof, not older than 12 hours; the session token alone is refused", async () => {
+    const t = await vaultServer();
+    await connect(TAB_A);
+    await connect(TAB_B);
+    const { proof } = (await t.send('vault.confirmTab', { passphrase: PASS }, { ...HTTPS, 'x-oide-tab': TAB_A })).value as { proof: string };
+    expect(await t.approve(TAB_A)).toBe('needs_proof');
+    expect(await t.approve(TAB_B, proof)).toBe('needs_proof');
+    expect(await t.approve(TAB_A, proof)).toBe('yes');
+    expect(t.metas.at(-1)).toEqual({ senderId: 1, frameUrl: 'oide-web:', secure: true, tab: TAB_A, vaultProof: proof });
+    t.clock.now += 12 * 60 * 60_000;
+    expect(await t.approve(TAB_A, proof)).toBe('needs_proof');
+  });
+
+  it('the proof survives a short reconnect and ends when the tab stays away', async () => {
+    const t = await vaultServer();
+    const close = await connect(TAB_A);
+    const { proof } = (await t.send('vault.confirmTab', { passphrase: PASS }, { ...HTTPS, 'x-oide-tab': TAB_A })).value as { proof: string };
+    t.clock.now += 60 * 60_000;
+    await close();
+    t.clock.now += 30_000;
+    const closeAgain = await connect(TAB_A);
+    t.clock.now += 60 * 60_000;
+    expect(await t.approve(TAB_A, proof)).toBe('yes');
+    await closeAgain();
+    t.clock.now += 60 * 60_000;
+    expect(await t.approve(TAB_A, proof)).toBe('needs_proof');
+  });
+});
+
 describe('pure exports', () => {
+  describe('isSecure', () => {
+    const secure = (headers: Record<string, string>) => isSecure({ headers } as unknown as IncomingMessage);
+
+    it('HTTPS in front', () => {
+      expect(secure({ host: 'oide.example.com', 'x-forwarded-proto': 'https' })).toBe(true);
+      expect(secure({ host: 'oide.example.com', 'x-forwarded-proto': 'HTTPS, https' })).toBe(true);
+    });
+
+    it('plain HTTP in front, also at one of two proxies', () => {
+      for (const proto of ['http', 'https, http', 'http,https', '', 'https,', 'wss']) expect(secure({ host: 'oide.example.com', 'x-forwarded-proto': proto }), proto).toBe(false);
+    });
+
+    it('no header from another machine', () => {
+      for (const host of ['my-server:8317', '192.168.1.5:8317', 'localhost.example.com', '127.0.0.1.example.com', '']) expect(secure({ host }), host).toBe(false);
+      expect(secure({})).toBe(false);
+      // Only what the proxy says of the protocol counts, not another host name the page could name itself.
+      expect(secure({ host: 'my-server:8317', 'x-forwarded-host': 'localhost' })).toBe(false);
+    });
+
+    it('localhost, also through a tunnel to the proxy', () => {
+      for (const host of ['localhost', 'LOCALHOST:8317', '127.0.0.1:8317', '[::1]:8317']) {
+        expect(secure({ host }), host).toBe(true);
+        expect(secure({ host, 'x-forwarded-proto': 'http' }), host).toBe(true);
+      }
+    });
+  });
+
   it('webFrameUrl maps desktop frame URLs to /_frame paths', () => {
     expect(webFrameUrl('oide-artifact://abc/index.html', 'K')).toBe('/_frame/K/artifact/abc/index.html');
     expect(webFrameUrl('oide-ext://my-ext/dist/panel.html', 'K')).toBe('/_frame/K/ext/my-ext/dist/panel.html');

@@ -44,6 +44,14 @@ Only `node:crypto`; no new dependency.
 Agents can also write to the database. While the Vault is open, a passphrase or code counts only if it unwraps the very key
 that is in memory. Otherwise an agent could put a key wrapped with its own passphrase in the header and pass as the person.
 
+### On a server, proof that it is the person
+The web server has no login of its own, so a program on it, an agent included, can send commands as the page does.
+
+- **HTTPS or localhost only.** Everything but the status is refused otherwise, before a passphrase is checked.
+- **Once and This session** need a random proof, given to one browser tab for the passphrase. It ends after 12 hours, when the
+  tab is gone or when the Vault locks. The tab id is no proof: the page chooses it.
+- **Always** needs the passphrase each time, also on the desktop, where the other two are one click.
+
 ## Consequences
 - A stolen disk or a copied database gives away that a Vault exists, how many rows it has and about how long each is.
 - A weak passphrase can be guessed offline. The recovery code opens the Vault for anyone who also has the files.

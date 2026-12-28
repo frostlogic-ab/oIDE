@@ -4,7 +4,7 @@ import { autopilotHoldText, boardLongWaitText, mainFixText, type AutopilotBoardS
 import { Icon, Tooltip } from '@oide/ui';
 import { plural } from '../../lib/format';
 import { AUTOPILOT_HOLD_TIPS } from '../../lib/badgeTips';
-import { enabledBoards, useAutopilot } from '../../stores/autopilot';
+import { enabledBoards, pauseAutopilot, useAutopilot } from '../../stores/autopilot';
 import { useProjects } from '../../stores/projects';
 import { navigate } from '../../stores/router';
 import { useSettings } from '../../stores/settings';
@@ -99,7 +99,7 @@ export function useAutopilotLine() {
     text: autopilotStatusText(on, groups, paused, usageCeiling),
     needsYou,
     amber: paused || needsYou,
-    toggle: () => void useAutopilot.getState().setPaused(!paused).catch(() => undefined),
+    toggle: () => void pauseAutopilot(!paused),
   };
 }
 
@@ -320,7 +320,7 @@ function AutopilotPopover({
     onClose(false);
     fn();
   };
-  const toggle = () => void useAutopilot.getState().setPaused(!paused).catch(() => undefined);
+  const toggle = () => void pauseAutopilot(!paused);
 
   return createPortal(
     <div

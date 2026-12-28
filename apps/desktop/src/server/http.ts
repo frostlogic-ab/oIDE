@@ -12,12 +12,14 @@ import { buildCsp } from '../main/security/csp.js';
 import { artifactIdOfUrl, NET_PATH, NET_SOURCE, PICKER_PATH, PICKER_SOURCE, REACT_RUNTIME_PATH, resolveArtifactRequest, type PreviewDrafts } from '../main/services/artifact-preview.js';
 import { ARTIFACT_CSP, ARTIFACT_SCHEME } from '../main/services/core.js';
 import { EXTENSION_SCHEME, resolveExtensionUrl, type ExtensionUiLookup } from '../main/services/extension-ui.js';
+import { WEB_APP_FILES, WEB_APP_HEAD } from './web-app.js';
 
 /**
  * The web gateway (ADR 0025). One HTTP listener serves:
  *
  *   GET  /                          the React app (out/renderer) with a per-run session token
  *   POST /_oide/invoke              one `window.oide.invoke` call → IpcRouter.dispatch (same Zod contract), from the tab in `x-oide-tab`
+ *                                   (`vault.*`: with that tab's proof in `x-oide-vault-proof`)
  *   GET  /_oide/events?token=…&tab=…   Server-Sent Events: every main → renderer event, for the tab with that id
  *   POST /_oide/tab                 the tab in the `x-oide-tab` header got focus or the person's input
  *   GET  /_frame/<key>/artifact/<id>/…   what `oide-artifact://<id>/…` serves in the desktop app
@@ -27,6 +29,8 @@ import { EXTENSION_SCHEME, resolveExtensionUrl, type ExtensionUiLookup } from '.
  * Relative links inside a frame page keep it; another site cannot guess it, so it cannot embed
  * artifact or extension files. Frame responses carry no CORP header (see frameResponse).
  *   GET  /__oide/net.js, /__oide/picker.js, /__oide/react-runtime.js   the files artifact pages load root-relative
+ *
+ *   GET  /manifest.webmanifest, /push-worker.js, /icon-….png   the web app manifest and the service worker for notifications (web-app.ts)
  *
  * There is no login here: the docker-compose nginx (HTTP basic auth) or another proxy authenticates.
  * What this layer adds: the session token (only in the app page, so another site cannot call
@@ -56,6 +60,8 @@ export interface WebServerOptions {
   log: Logger & { info?(...a: unknown[]): void };
   /** Per-run token; random by default. */
   token?: string;
+  /** The tab with this id has an event stream now, or its stream ended. A lost network ends it too: the tab may be back. */
+  onTab?: (id: string, connected: boolean) => void;
   /** Per-run key in frame URLs; random by default. */
   frameKey?: string;
 }
@@ -147,10 +153,10 @@ export function webOutput(command: unknown, value: unknown, key: string): unknow
   return { ...value, url: webFrameUrl((value as { url: string }).url, key) };
 }
 
-/** Inject the web marker (token, server platform) and drop the build's CSP meta tag (the header carries the web CSP). */
+/** Inject the web marker (token, server platform) and the web app's links (web-app.ts), and drop the build's CSP meta tag (the header carries the web CSP). */
 export function webIndexHtml(html: string, token: string, platform: string, opts: { designExport?: boolean } = {}): string {
   const esc = (s: string) => s.replace(/[&"<>]/g, (c) => `&#${c.charCodeAt(0)};`);
-  const marker = `<meta name="oide-web" content="${esc(token)}" data-platform="${esc(platform)}"${opts.designExport ? ' data-export="1"' : ''} />`;
+  const marker = `<meta name="oide-web" content="${esc(token)}" data-platform="${esc(platform)}"${opts.designExport ? ' data-export="1"' : ''} />\n    ${WEB_APP_HEAD}`;
   const withoutCsp = html.replace(/<meta\s+http-equiv="Content-Security-Policy"[^>]*>\s*/i, '');
   return withoutCsp.includes('<head>') ? withoutCsp.replace('<head>', `<head>\n    ${marker}`) : `${marker}\n${withoutCsp}`;
 }
@@ -204,6 +210,19 @@ function tabId(v: unknown): string | undefined {
  */
 function requestHost(req: IncomingMessage): string {
   return (req.headers.host ?? '').toLowerCase();
+}
+
+const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+/**
+ * What the page sends and gets cannot be read on the way: it is open on localhost (an SSH tunnel included), or the proxy in
+ * front says HTTPS (`X-Forwarded-Proto`; with several values, all must). Without that header the answer is no.
+ * This protects the person's own page. It proves nothing about the sender: a program on the server can send any header.
+ */
+export function isSecure(req: IncomingMessage): boolean {
+  if (LOCAL_HOSTS.has(requestHost(req).replace(/:\d+$/, ''))) return true;
+  const proto = req.headers['x-forwarded-proto'];
+  return !!proto && String(proto).split(',').every((p) => p.trim().toLowerCase() === 'https');
 }
 
 /** A request the app page itself made: its Origin (when sent) is this host, and fetch metadata does not say cross-site. */
@@ -294,9 +313,11 @@ export function createWebServer(o: WebServerOptions): WebServer {
 
   /** A stream is over: it is no window any more, and whoever kept its tab is told. */
   const leave = (res: ServerResponse) => {
+    const id = clients.get(res);
     if (!clients.delete(res)) return;
     const told = tabs.get(res)?.told;
     tabs.delete(res);
+    if (id) o.onTab?.(id, false);
     for (const fn of told ?? []) fn();
   };
 
@@ -356,6 +377,7 @@ export function createWebServer(o: WebServerOptions): WebServer {
     // The ids of the dialogs still open: a tab drops any it shows that closed while it was away.
     writeEvent(res, { instance, dialogs: o.openDialogs().map((d) => d.id) }, 'hello');
     clients.set(res, id);
+    if (id) o.onTab?.(id, true);
     for (const d of o.openDialogs()) writeEvent(res, { event: 'web.dialog', payload: d });
     const beat = setInterval(() => {
       if (!res.destroyed) res.write(': ping\n\n');
@@ -383,8 +405,15 @@ export function createWebServer(o: WebServerOptions): WebServer {
     const tab = tabId(req.headers['x-oide-tab']);
     // Asking the orchestrator is a use: a tab reports its input only every few seconds.
     if (tab && asksOrchestrator(request)) tabUsed(tab);
-    const result = await o.router.dispatch(request, { senderId: 1, frameUrl: 'oide-web:', ...(tab ? { tab } : {}) });
     const command = request && typeof request === 'object' ? (request as { command?: unknown }).command : undefined;
+    const vaultProof = req.headers['x-oide-vault-proof'];
+    const result = await o.router.dispatch(request, {
+      senderId: 1,
+      frameUrl: 'oide-web:',
+      secure: isSecure(req),
+      ...(tab ? { tab } : {}),
+      ...(typeof vaultProof === 'string' ? { vaultProof } : {}),
+    });
     json(res, 200, result.ok ? { ok: true, value: webOutput(command, result.value, frameKey) } : result);
   };
 
@@ -443,6 +472,8 @@ export function createWebServer(o: WebServerOptions): WebServer {
         if (rest.startsWith('ext/')) return onExtensionFrame(res, rest.slice('ext/'.length));
         return send(res, 404, 'Not found');
       }
+      const appFile = Object.hasOwn(WEB_APP_FILES, path) ? WEB_APP_FILES[path] : undefined;
+      if (appFile) return send(res, 200, appFile.body, { 'content-type': appFile.type, 'cache-control': 'no-cache', ...(appFile.csp ? { 'content-security-policy': appFile.csp } : {}) });
       if (path === `/${PICKER_PATH}`) return send(res, 200, PICKER_SOURCE, { 'content-type': 'text/javascript; charset=utf-8' });
       if (path === `/${NET_PATH}`) return send(res, 200, NET_SOURCE, { 'content-type': 'text/javascript; charset=utf-8' });
       if (path === `/${REACT_RUNTIME_PATH}`) {

@@ -2,13 +2,16 @@ import { generateKeyPairSync } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { VaultAddEntryInput, VaultValue } from '@oide/protocol';
 import { openDatabase, VAULT_VALUE_MAX_BYTES, VaultStore, type Database } from '@oide/store';
+import { ORCHESTRATOR_SENDER, type InvokeMeta } from '../../ipc/router.js';
 import { VaultEntries } from './entries.js';
+import { VaultPerson } from './person.js';
 import { allowsCommand, allowsHost, readCommand, readHost } from './places.js';
 import { generateSshKey, readSshPrivateKey } from './ssh/keys.js';
 import { VaultService } from './vault.js';
 
 const PASS = 'correct horse battery staple';
 const WRONG = 'not the passphrase';
+const desktop: InvokeMeta = { senderId: 1, frameUrl: 'file:///app/index.html' };
 
 const open: Database[] = [];
 afterEach(() => {
@@ -22,7 +25,7 @@ async function setup() {
   const vault = new VaultService({ store, enabled: true, changed: () => {}, log: { warn: vi.fn() } });
   await vault.create(PASS);
   const changed: string[] = [];
-  const entries = new VaultEntries({ store, vault, changed: (id) => void changed.push(id) });
+  const entries = new VaultEntries({ store, vault, person: new VaultPerson({ vault, web: false }), changed: (id) => void changed.push(id) });
   /** The log's rows about entries, oldest first. */
   const logged = () =>
     store.log
@@ -70,8 +73,8 @@ describe('entries', () => {
     );
     expect(entries.list().entries).toEqual([added]);
     expect(entries.read(id)).toEqual(added);
-    expect(await entries.reveal({ id, how: 'show', passphrase: PASS })).toEqual(value);
-    expect(await entries.reveal({ id, how: 'copy', passphrase: PASS })).toEqual(value);
+    expect(await entries.reveal({ id, how: 'show', passphrase: PASS }, desktop)).toEqual(value);
+    expect(await entries.reveal({ id, how: 'copy', passphrase: PASS }, desktop)).toEqual(value);
     expect(entries.replaceValue({ id, value })).toMatchObject({ id, hosts: added.hosts, commands: added.commands });
     entries.remove(id);
     expect(codeOf(() => entries.read(id))).toBe('not_found');
@@ -86,7 +89,7 @@ describe('entries', () => {
     const file = (content: string) => input({ kind: 'file', content });
     const most = 'é'.repeat(VAULT_VALUE_MAX_BYTES / 2);
     const { id } = entries.add(file(most));
-    expect(await entries.reveal({ id, how: 'show', passphrase: PASS })).toEqual({ kind: 'file', content: most });
+    expect(await entries.reveal({ id, how: 'show', passphrase: PASS }, desktop)).toEqual({ kind: 'file', content: most });
     expect(codeOf(() => entries.add(file(`${most}x`)))).toBe('invalid');
     expect(codeOf(() => entries.replaceValue({ id, value: { kind: 'file', content: `${most}x` } }))).toBe('invalid');
     expect(changed).toEqual([id]);
@@ -97,7 +100,7 @@ describe('entries', () => {
     expect(codeOf(() => entries.add(input(value, { hosts: [], commands: [] })))).toBe('no_place');
     expect(store.listEntries().entries).toEqual([]);
     const { id } = entries.add(input(value));
-    await refused(entries.edit({ id, hosts: [], commands: [] }), 'no_place');
+    await refused(entries.edit({ id, hosts: [], commands: [] }, desktop), 'no_place');
   });
 
   it('takes hosts for an SSH key, commands for a file, and either or both for the rest', async () => {
@@ -112,7 +115,7 @@ describe('entries', () => {
     const { entries } = await setup();
     const { id } = entries.add(token());
     expect(codeOf(() => entries.replaceValue({ id, value: VALUES[3]! }))).toBe('wrong_kind');
-    expect(await entries.reveal({ id, how: 'show', passphrase: PASS })).toEqual(VALUES[0]);
+    expect(await entries.reveal({ id, how: 'show', passphrase: PASS }, desktop)).toEqual(VALUES[0]);
   });
 
   it('are out of reach while the Vault is locked', async () => {
@@ -122,8 +125,8 @@ describe('entries', () => {
     for (const fn of [() => entries.list(), () => entries.read(id), () => entries.add(token()), () => entries.replaceValue({ id, value: VALUES[0]! }), () => entries.remove(id)]) {
       expect(codeOf(fn)).toBe('locked');
     }
-    await refused(entries.edit({ id, name: 'x' }), 'locked');
-    await refused(entries.reveal({ id, how: 'show', passphrase: PASS }), 'locked');
+    await refused(entries.edit({ id, name: 'x' }, desktop), 'locked');
+    await refused(entries.reveal({ id, how: 'show', passphrase: PASS }, desktop), 'locked');
   });
 
   it('removes a damaged one, without a name in the log', async () => {
@@ -145,8 +148,8 @@ describe('entries', () => {
     expect(() => entries.add(token())).toThrow('disk full');
     expect(() => entries.replaceValue({ id, value: { kind: 'token', token: 'other' } })).toThrow('disk full');
     expect(() => entries.remove(id)).toThrow('disk full');
-    await expect(entries.edit({ id, name: 'Other' })).rejects.toThrow('disk full');
-    await expect(entries.reveal({ id, how: 'show', passphrase: PASS })).rejects.toThrow('disk full');
+    await expect(entries.edit({ id, name: 'Other' }, desktop)).rejects.toThrow('disk full');
+    await expect(entries.reveal({ id, how: 'show', passphrase: PASS }, desktop)).rejects.toThrow('disk full');
     expect(store.listEntries().entries).toHaveLength(1);
     expect(store.readEntry(id)).toMatchObject({ name: 'Mine', secret: { value: 'the-value' } });
     expect(changed).toEqual([id]);
@@ -157,25 +160,25 @@ describe('the passphrase', () => {
   it('is needed to add a host or a command, not to take one away', async () => {
     const { entries, logged } = await setup();
     const { id } = entries.add(token({ hosts: ['github.com', 'api.github.com'], commands: ['npm publish'] }));
-    await refused(entries.edit({ id, hosts: ['github.com', 'api.github.com', 'evil.example'] }), 'needs_passphrase');
-    await refused(entries.edit({ id, commands: ['npm'] }), 'needs_passphrase');
+    await refused(entries.edit({ id, hosts: ['github.com', 'api.github.com', 'evil.example'] }, desktop), 'needs_passphrase');
+    await refused(entries.edit({ id, commands: ['npm'] }, desktop), 'needs_passphrase');
     // One for another is an addition too, and so is another port.
-    await refused(entries.edit({ id, hosts: ['evil.example'] }), 'needs_passphrase');
-    await refused(entries.edit({ id, hosts: ['github.com:8443'] }), 'needs_passphrase');
-    await refused(entries.edit({ id, hosts: ['evil.example'], passphrase: WRONG }), 'wrong_passphrase');
+    await refused(entries.edit({ id, hosts: ['evil.example'] }, desktop), 'needs_passphrase');
+    await refused(entries.edit({ id, hosts: ['github.com:8443'] }, desktop), 'needs_passphrase');
+    await refused(entries.edit({ id, hosts: ['evil.example'], passphrase: WRONG }, desktop), 'wrong_passphrase');
     expect(entries.read(id)).toMatchObject({ hosts: ['github.com', 'api.github.com'], commands: ['npm publish'] });
 
-    expect(await entries.edit({ id, hosts: ['github.com'] })).toMatchObject({ hosts: ['github.com'], commands: ['npm publish'] });
-    expect(await entries.edit({ id, commands: [] })).toMatchObject({ commands: [] });
-    expect(await entries.edit({ id, hosts: ['ghe.example'], commands: ['gh'], passphrase: PASS })).toMatchObject({ hosts: ['ghe.example'], commands: ['gh'] });
+    expect(await entries.edit({ id, hosts: ['github.com'] }, desktop)).toMatchObject({ hosts: ['github.com'], commands: ['npm publish'] });
+    expect(await entries.edit({ id, commands: [] }, desktop)).toMatchObject({ commands: [] });
+    expect(await entries.edit({ id, hosts: ['ghe.example'], commands: ['gh'], passphrase: PASS }, desktop)).toMatchObject({ hosts: ['ghe.example'], commands: ['gh'] });
     expect(logged().flatMap((e) => ('changed' in e ? [e.changed] : []))).toEqual([['hosts-removed'], ['commands-removed'], ['hosts-added', 'hosts-removed', 'commands-added']]);
   });
 
   it('is not needed for a name, a note or the same hosts written another way, and an edit that changes nothing is no row', async () => {
     const { entries, logged, changed } = await setup();
     const { id } = entries.add(token());
-    expect(await entries.edit({ id, name: 'Other', note: '' })).toMatchObject({ name: 'Other', note: '' });
-    await entries.edit({ id, name: 'Other', hosts: ['GitHub.com:443', 'github.com.'] });
+    expect(await entries.edit({ id, name: 'Other', note: '' }, desktop)).toMatchObject({ name: 'Other', note: '' });
+    await entries.edit({ id, name: 'Other', hosts: ['GitHub.com:443', 'github.com.'] }, desktop);
     expect(changed).toEqual([id, id]);
     expect(logged().slice(1)).toEqual([{ kind: 'person', action: 'edit', entry: { id, name: 'Other' }, changed: ['name', 'note'] }]);
     expect(JSON.stringify(logged())).not.toContain('For the tests');
@@ -184,11 +187,19 @@ describe('the passphrase', () => {
   it('is needed each time a value is shown or copied, and wrong ones make it wait', async () => {
     const { entries, logged } = await setup();
     const { id } = entries.add(token());
-    await entries.reveal({ id, how: 'show', passphrase: PASS });
-    for (let i = 0; i < 3; i++) await refused(entries.reveal({ id, how: 'show', passphrase: WRONG }), 'wrong_passphrase');
-    await refused(entries.reveal({ id, how: 'copy', passphrase: PASS }), 'wait');
+    await entries.reveal({ id, how: 'show', passphrase: PASS }, desktop);
+    for (let i = 0; i < 3; i++) await refused(entries.reveal({ id, how: 'show', passphrase: WRONG }, desktop), 'wrong_passphrase');
+    await refused(entries.reveal({ id, how: 'copy', passphrase: PASS }, desktop), 'wait');
     expect(logged().map((e) => 'action' in e && e.action)).toEqual(['add', 'show']);
   });
+});
+
+it('the orchestrator gets no value and adds no host, even with the passphrase', async () => {
+  const { entries, logged } = await setup();
+  const { id } = entries.add(token());
+  await refused(entries.reveal({ id, how: 'show', passphrase: PASS }, ORCHESTRATOR_SENDER), 'forbidden');
+  await refused(entries.edit({ id, hosts: ['evil.example'], passphrase: PASS }, ORCHESTRATOR_SENDER), 'forbidden');
+  expect(logged()).toHaveLength(1);
 });
 
 describe('SSH keys', () => {
@@ -232,7 +243,7 @@ describe('Claude sign-in credentials', () => {
         expect(codeOf(() => entries.add(input({ kind: 'login', username: 'x', password: text })))).toBe('claude_sign_in');
         expect(codeOf(() => entries.add(token({ note: text })))).toBe('claude_sign_in');
         expect(codeOf(() => entries.replaceValue({ id, value: { kind: 'token', token: text } }))).toBe('claude_sign_in');
-        await refused(entries.edit({ id, note: text }), 'claude_sign_in');
+        await refused(entries.edit({ id, note: text }, desktop), 'claude_sign_in');
       }
     }
     expect(store.listEntries().entries).toHaveLength(1);

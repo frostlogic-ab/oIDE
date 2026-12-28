@@ -23,19 +23,25 @@ export const VaultCreateInput = z.object({ passphrase: VaultNewPassphrase });
 export const VaultUnlockInput = z.object({ passphrase: VaultPassphrase });
 export const VaultRecoverInput = z.object({ code: VaultRecoveryCode, passphrase: VaultNewPassphrase });
 export const VaultReplaceRecoveryCodeInput = z.object({ passphrase: VaultPassphrase });
+export const VaultConfirmTabInput = z.object({ passphrase: VaultPassphrase });
 
 /** `runningSince`: when oIDE started, which is why the Vault is locked if nobody unlocked it since (epoch ms). */
 const RunningSince = z.number().int();
 /** Set after too many wrong passphrases or codes: until then every try is refused (epoch ms). */
 const RetryAt = z.number().int().optional();
+/**
+ * On a server: every other `vault.*` command from this page is refused with the same code, because it came over plain HTTP.
+ * Only in the answer to `vault.status`: `vault.changed` goes to every tab, and each may have come another way.
+ */
+const Refused = z.literal('insecure').optional();
 
 export const VaultStatus = z.discriminatedUnion('state', [
   /** Not available in this oIDE: every other `vault.*` command is refused. */
-  z.strictObject({ state: z.literal('off'), runningSince: RunningSince }),
+  z.strictObject({ state: z.literal('off'), runningSince: RunningSince, refused: Refused }),
   /** Nobody has made one yet. */
-  z.strictObject({ state: z.literal('none'), runningSince: RunningSince }),
-  z.strictObject({ state: z.literal('locked'), runningSince: RunningSince, retryAt: RetryAt }),
-  z.strictObject({ state: z.literal('unlocked'), unlockedSince: z.number().int(), runningSince: RunningSince, retryAt: RetryAt }),
+  z.strictObject({ state: z.literal('none'), runningSince: RunningSince, refused: Refused }),
+  z.strictObject({ state: z.literal('locked'), runningSince: RunningSince, retryAt: RetryAt, refused: Refused }),
+  z.strictObject({ state: z.literal('unlocked'), unlockedSince: z.number().int(), runningSince: RunningSince, retryAt: RetryAt, refused: Refused }),
 ]);
 export type VaultStatus = z.infer<typeof VaultStatus>;
 
@@ -45,6 +51,9 @@ export type VaultCreated = z.infer<typeof VaultCreated>;
 export const VaultRecoveryCodeReplaced = z.strictObject({ recoveryCode: z.string() });
 export type VaultRecoveryCodeReplaced = z.infer<typeof VaultRecoveryCodeReplaced>;
 
+/** On a server: `proof` says that the passphrase was given in this tab. For that tab alone, and only in its memory. */
+export const VaultTabConfirmed = z.strictObject({ proof: z.string(), validUntil: z.number().int() });
+export type VaultTabConfirmed = z.infer<typeof VaultTabConfirmed>;
 /** `place`: one host or command as typed. `valueBytes`: a file, and the most of any other value, as UTF-8. */
 export const VAULT_ENTRY_LIMITS = { name: 200, note: 4000, place: 500, places: 100, valueBytes: 64 * 1024 } as const;
 

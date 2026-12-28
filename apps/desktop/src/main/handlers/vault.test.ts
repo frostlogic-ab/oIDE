@@ -5,11 +5,12 @@ import { inspect } from 'node:util';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Commands, Events, VAULT_ENTRY_LIMITS, VAULT_PASSPHRASE_LIMITS, type VaultCreated, type VaultEntrySummary, type VaultStatus, type VaultValue } from '@oide/protocol';
 import { openDatabase, VaultStore, type Database } from '@oide/store';
-import { IpcRouter } from '../ipc/router.js';
+import { IpcRouter, type InvokeMeta } from '../ipc/router.js';
 import { CrashReports } from '../reliability/crash-reports.js';
 import { LogManager } from '../reliability/logger.js';
 import { Redactor } from '../reliability/redact.js';
 import type { Services } from '../services/index.js';
+import { VaultPerson } from '../services/vault/person.js';
 import { VaultEntries } from '../services/vault/entries.js';
 import { generateSshKey } from '../services/vault/ssh/keys.js';
 import { VaultService } from '../services/vault/vault.js';
@@ -19,7 +20,7 @@ const PASS = 'MARKER-first passphrase';
 const NEXT = 'MARKER-second passphrase';
 const WRONG = 'MARKER-wrong passphrase';
 const WRONG_CODE = 'MARKER-wrong code';
-const meta = { senderId: 1, frameUrl: 'file:///app/index.html' };
+const desktop: InvokeMeta = { senderId: 1, frameUrl: 'file:///app/index.html' };
 
 const databases: Database[] = [];
 const dirs: string[] = [];
@@ -35,7 +36,7 @@ class NoRedaction extends Redactor {
 }
 
 /** The real handlers, router, service and store; the logs are real files, at the level that logs most. */
-function setup(opts: { enabled?: boolean } = {}) {
+function setup(opts: { enabled?: boolean; web?: boolean } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'oide-vault-'));
   dirs.push(dir);
   const redactor = new NoRedaction();
@@ -52,9 +53,10 @@ function setup(opts: { enabled?: boolean } = {}) {
     const store = new VaultStore(d, { scryptCost: { N: 2 ** 10, r: 8, p: 1 } });
     const vault = new VaultService({ store, enabled: opts.enabled ?? true, changed: (s) => void told.push(Events['vault.changed'].parse(s)), log: logs.main });
     const router = new IpcRouter({ log: logs.main, observeFailure: (_c, f) => void failures.push(f) });
-    const vaultEntries = new VaultEntries({ store, vault, changed: (id) => void entryEvents.push(Events['vault.entryChanged'].parse({ id })) });
-    registerVaultHandlers(router, { vault, vaultEntries } as unknown as Services);
-    return { vault, store, run: (command: string, input?: unknown) => router.dispatch({ command, input }, meta) };
+    const vaultPerson = new VaultPerson({ vault, web: opts.web ?? false });
+    const vaultEntries = new VaultEntries({ store, vault, person: vaultPerson, changed: (id) => void entryEvents.push(Events['vault.entryChanged'].parse({ id })) });
+    registerVaultHandlers(router, { vault, vaultPerson, vaultEntries } as unknown as Services);
+    return { vault, store, run: (command: string, input?: unknown, meta = desktop) => router.dispatch({ command, input }, meta) };
   };
   const files = () => {
     logs.flush();
@@ -65,6 +67,28 @@ function setup(opts: { enabled?: boolean } = {}) {
   };
   return { d, told, entryEvents, failures, logs, crashes, redactor, files, start, ...start() };
 }
+
+/** An input the schema takes, for every command but the status, so a new one cannot be forgotten. */
+const INPUTS: Record<string, unknown> = {
+  'vault.create': { passphrase: PASS },
+  'vault.unlock': { passphrase: PASS },
+  'vault.lock': undefined,
+  'vault.recover': { code: 'x', passphrase: PASS },
+  'vault.replaceRecoveryCode': { passphrase: PASS },
+  'vault.confirmTab': { passphrase: PASS },
+  'vault.listEntries': undefined,
+  'vault.readEntry': { id: 'x' },
+  'vault.addEntry': { name: 'x', hosts: ['a.example'], value: { kind: 'token', token: 'x' } },
+  'vault.makeSshKey': { name: 'x', hosts: ['a.example'] },
+  'vault.editEntry': { id: 'x', name: 'y' },
+  'vault.replaceValue': { id: 'x', value: { kind: 'token', token: 'x' } },
+  'vault.removeEntry': { id: 'x' },
+  'vault.reveal': { id: 'x', how: 'show', passphrase: PASS },
+};
+
+it('every vault.* command has an input here', () => {
+  expect(Object.keys(INPUTS).sort()).toEqual(Object.keys(Commands).filter((c) => c.startsWith('vault.') && c !== 'vault.status').sort());
+});
 
 const ok = async <T>(answer: Promise<{ ok: boolean }>): Promise<T> => {
   const r = (await answer) as { ok: true; value: T };
@@ -118,24 +142,34 @@ describe('the vault.* commands', () => {
   it('are refused while the Vault is off, except the status, which says so', async () => {
     const t = setup({ enabled: false });
     expect(await ok(t.run('vault.status'))).toMatchObject({ state: 'off' });
-    const inputs: Record<string, unknown> = {
-      'vault.create': { passphrase: PASS },
-      'vault.unlock': { passphrase: PASS },
-      'vault.lock': undefined,
-      'vault.recover': { code: 'x', passphrase: PASS },
-      'vault.replaceRecoveryCode': { passphrase: PASS },
-      'vault.listEntries': undefined,
-      'vault.readEntry': { id: 'x' },
-      'vault.addEntry': { name: 'x', hosts: ['a.example'], value: { kind: 'token', token: 'x' } },
-      'vault.makeSshKey': { name: 'x', hosts: ['a.example'] },
-      'vault.editEntry': { id: 'x', name: 'y' },
-      'vault.replaceValue': { id: 'x', value: { kind: 'token', token: 'x' } },
-      'vault.removeEntry': { id: 'x' },
-      'vault.reveal': { id: 'x', how: 'show', passphrase: PASS },
-    };
-    expect(Object.keys(inputs).sort()).toEqual(Object.keys(Commands).filter((c) => c.startsWith('vault.') && c !== 'vault.status').sort());
-    for (const [command, input] of Object.entries(inputs)) expect(await t.run(command, input), command).toMatchObject({ ok: false, error: { code: 'unavailable' } });
+    for (const [command, input] of Object.entries(INPUTS)) expect(await t.run(command, input), command).toMatchObject({ ok: false, error: { code: 'unavailable' } });
     expect(t.d.db.prepare('SELECT count(*) AS n FROM vault_header').get()).toEqual({ n: 0 });
+  });
+});
+
+describe('on a server', () => {
+  const tab: InvokeMeta = { senderId: 1, frameUrl: 'oide-web:', tab: 'tab-aaaaaaaa', secure: true };
+  const plain = { ...tab, secure: false };
+
+  it('every command but the status is refused over plain HTTP, and the status says why', async () => {
+    const t = setup({ web: true });
+    await ok(t.run('vault.create', { passphrase: PASS }, tab));
+    expect(await ok(t.run('vault.status', undefined, tab))).not.toHaveProperty('refused');
+    expect(await ok(t.run('vault.status', undefined, plain))).toMatchObject({ state: 'unlocked', refused: 'insecure' });
+    for (const [command, input] of Object.entries(INPUTS)) {
+      expect(await t.run(command, input, plain), command).toMatchObject({ ok: false, error: { code: 'insecure' } });
+    }
+    expect(t.vault.status().state).toBe('unlocked');
+    expect(t.told).toHaveLength(1);
+  });
+
+  it('a tab gets its proof, which no log holds', async () => {
+    const t = setup({ web: true });
+    await ok(t.run('vault.create', { passphrase: PASS }, tab));
+    const { proof } = await ok<{ proof: string }>(t.run('vault.confirmTab', { passphrase: PASS }, tab));
+    expect(proof).toMatch(/^[\w-]{43}$/);
+    expect(await t.run('vault.confirmTab', { passphrase: WRONG }, tab)).toMatchObject({ ok: false, error: { code: 'wrong_passphrase' } });
+    for (const text of [...t.files(), JSON.stringify(t.told)]) for (const secret of ['MARKER', proof]) expect(text).not.toContain(secret);
   });
 });
 

@@ -35,6 +35,7 @@ import { FindByNameInput, FindByNameOutput, ReplaceInput, ReplaceOutput, SearchC
 import { OrchestratorDriveInput, OrchestratorEvent, OrchestratorSendInput, OrchestratorSetRealtimeKeyInput, OrchestratorStatus, OrchestratorThreadInput, OrchestratorThreadPage } from './orchestrator.js';
 import { OrchestratorConfirmAnswerInput } from './orchestrator-approvals.js';
 import { OrchestratorPlanIdInput, OrchestratorPlans } from './orchestrator-plans.js';
+import { PUSH_NAME_MAX, PushDevice, PushStatus, PushSubscriptionInput, PushTestResult } from './push.js';
 import { UiOpenRequest } from './ui-open.js';
 // Voice in (ADR 0060). Its own line, so the lists above merge cleanly.
 import { VoiceAudioInput, VoiceCloseInput, VoiceEvent, VoiceHoldInput, VoiceOpenInput, VoiceOpenOutput, VoicePressedInput, VoiceStatus, VoiceTapInput } from './voice-in.js';
@@ -44,7 +45,7 @@ import { VoiceOutEvent, VoiceOutPlayedInput, VoiceOutStatus } from './voice-out.
 import { VoiceModelDownloadInput, VoiceSetupDismissInput, VoiceSetupEvent, VoiceSetupStatus } from './voice-setup.js';
 import { ProjectScript } from './scripts.js';
 // The Vault (ADR 0068). Its own line, so the lists above merge cleanly.
-import { VaultCreated, VaultCreateInput, VaultRecoverInput, VaultRecoveryCodeReplaced, VaultReplaceRecoveryCodeInput, VaultStatus, VaultUnlockInput } from './vault.js';
+import { VaultConfirmTabInput, VaultCreated, VaultCreateInput, VaultRecoverInput, VaultRecoveryCodeReplaced, VaultReplaceRecoveryCodeInput, VaultStatus, VaultTabConfirmed, VaultUnlockInput } from './vault.js';
 // Its entries.
 import { VaultAddEntryInput, VaultEditEntryInput, VaultEntryChanged, VaultEntryIdInput, VaultEntryList, VaultEntrySummary, VaultMakeSshKeyInput, VaultReplaceValueInput, VaultRevealInput, VaultValue } from './vault.js';
 import {
@@ -1763,6 +1764,17 @@ export const Commands = {
   'web.dialogAnswer': cmd(z.object({ id: z.string().min(8).max(64), answer: WebDialogAnswer }), Ok),
   /** Folders and files of one server folder (inside the browse root), for the browser's picker. */
   'web.browse': cmd(z.object({ path: z.string().max(4096).optional() }), WebBrowseResult),
+
+  // Notifications on a phone or another device (ADR 0069). Web mode only, as `web.*` above.
+  /** Web mode only: the devices that get notifications (name, when they were turned on, last success), the server's public key and, with a browser's own push `endpoint`, which device it is. */
+  'push.status': cmd(z.object({ endpoint: z.string().max(2048).optional() }), PushStatus),
+  /** Web mode only: turn notifications on for the browser that asks. Its push address must be HTTPS and public. */
+  'push.subscribe': cmd(z.object({ name: z.string().trim().min(1).max(PUSH_NAME_MAX), subscription: PushSubscriptionInput }), PushDevice),
+  /** Web mode only: stop notifications to a device and remove it from the list. */
+  'push.remove': cmd(z.object({ id: z.string().min(1).max(64) }), Ok),
+  /** Web mode only: send a test notification to one device. Not sent while notifications are paused, and only a few an hour. */
+  'push.test': cmd(z.object({ id: z.string().min(1).max(64) }), PushTestResult),
+
   // The orchestrator (ADR 0059, wiki orchestrator.md): the one agent per computer the person talks to. The same in
   // web mode: one per server, shared by every browser tab (main/handlers/orchestrator.ts).
   /** Start the orchestrator's session (Settings › Orchestrator on). Takes no Max running slot. */
@@ -1866,6 +1878,11 @@ export const Commands = {
   'vault.recover': cmd(VaultRecoverInput, VaultStatus),
   /** A new recovery code, given this one time; the old one stops working. Needs the Vault unlocked and its passphrase. */
   'vault.replaceRecoveryCode': cmd(VaultReplaceRecoveryCodeInput, VaultRecoveryCodeReplaced),
+  /**
+   * On a server only: the passphrase, so that this browser tab may approve for 12 hours, until it closes or the Vault locks.
+   * The web bridge keeps the proof from the answer and sends it with this tab's later `vault.*` commands.
+   */
+  'vault.confirmTab': cmd(VaultConfirmTabInput, VaultTabConfirmed),
   // The Vault's entries, while it is unlocked. No answer holds a value but the one to `vault.reveal`.
   /** Every entry, by name, and the ids of those that cannot be read. */
   'vault.listEntries': cmd(Void, VaultEntryList),

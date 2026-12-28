@@ -13,14 +13,16 @@ import type {
   VaultValue,
 } from '@oide/protocol';
 import { VaultError, vaultEntrySummary, type VaultEntry, type VaultEntryInput, type VaultStore } from '@oide/store';
-import { IpcError } from '../../ipc/router.js';
+import { IpcError, type InvokeMeta } from '../../ipc/router.js';
+import type { VaultPerson } from './person.js';
 import { readCommand, readHost } from './places.js';
 import { generateSshKey, readSshPrivateKey } from './ssh/keys.js';
 import type { VaultService } from './vault.js';
 
 export interface VaultEntriesOptions {
   store: VaultStore;
-  vault: Pick<VaultService, 'requireOn' | 'checkPassphrase'>;
+  vault: Pick<VaultService, 'requireOn'>;
+  person: Pick<VaultPerson, 'requirePerson'>;
   /** Tells every window and tab which entry to read again. */
   changed: (id: string) => void;
 }
@@ -62,10 +64,10 @@ export class VaultEntries {
   }
 
   /** A host or command the entry did not have needs the passphrase: agents that have access get more. */
-  async edit({ id, name, note, hosts, commands, passphrase }: VaultEditEntryInput): Promise<VaultEntrySummary> {
+  async edit({ id, name, note, hosts, commands, passphrase }: VaultEditEntryInput, meta: InvokeMeta): Promise<VaultEntrySummary> {
     this.o.vault.requireOn();
     refuseClaudeSignIn(name ?? '', note ?? '', ...(hosts ?? []), ...(commands ?? []));
-    if (passphrase !== undefined) await this.o.vault.checkPassphrase(passphrase);
+    if (passphrase !== undefined) await this.o.person.requirePerson(meta, 'always', passphrase);
     const old = this.read(id);
     const next = { name: name ?? old.name, note: note ?? old.note, ...readPlaces(old.kind, hosts ?? old.hosts, commands ?? old.commands) };
     const changed = changesOf(old, next);
@@ -101,8 +103,8 @@ export class VaultEntries {
     this.o.changed(id);
   }
 
-  async reveal({ id, how, passphrase }: VaultRevealInput): Promise<VaultValue> {
-    await this.o.vault.checkPassphrase(passphrase);
+  async reveal({ id, how, passphrase }: VaultRevealInput, meta: InvokeMeta): Promise<VaultValue> {
+    await this.o.person.requirePerson(meta, 'always', passphrase);
     const entry = this.o.store.readEntry(id);
     this.o.store.log.append({ kind: 'person', action: how, entry: { id, name: entry.name } });
     return toValue(entry);
