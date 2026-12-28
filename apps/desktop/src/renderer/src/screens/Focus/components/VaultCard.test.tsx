@@ -211,6 +211,13 @@ describe('what it shows', () => {
     expect(screen.getByRole('region', { name: 'Waiting for the vault' })).toBeTruthy();
   });
 
+  it('an agent that cannot start because the token of an MCP server is in the locked vault: says so, and offers Unlock', async () => {
+    await open({ status: 'queued', vaultWait: { since: 1, locked: true, mcpTokens: true } }, LOCKED);
+    expect(card().textContent).toMatch(/token of an MCP server.*starts once you unlock it\./);
+    expect(card().textContent).not.toMatch(/model/);
+    expect(buttons()).toEqual(['Unlock']);
+  });
+
   it('a locked vault offers Unlock, and asks main for no names', async () => {
     await open({ vaultWait: { since: 1, locked: true } }, LOCKED);
     expect(card().textContent).toContain('The vault is locked');

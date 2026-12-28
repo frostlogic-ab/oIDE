@@ -27,7 +27,7 @@ afterEach(async () => {
   while (cleanups.length) await cleanups.pop()!();
 });
 
-async function harness(opts: { extraFlags: string; maxRunning?: number; sshAgent?: SettingsProvider['sshAgent']; secrets?: SecretProvider; beforeCreate?: () => Promise<void>; runSetup?: WorktreeProvider['runSetup']; removeWorktree?: WorktreeProvider['remove']; attachments?: AttachmentProvider; ask?: string[]; customModels?: CustomModel[]; accounts?: Record<string, string>; agents?: AgentsBackend; bypass?: () => boolean; extensionInstructions?: ExtensionInstructions[]; onLaunch?: (launch: DriverStartOptions['launch']) => void; afterStart?: (handle: AgentHandle) => Promise<void> }): Promise<Harness> {
+async function harness(opts: { extraFlags: string; maxRunning?: number; sshAgent?: SettingsProvider['sshAgent']; secrets?: SecretProvider; beforeCreate?: () => Promise<void>; runSetup?: WorktreeProvider['runSetup']; removeWorktree?: WorktreeProvider['remove']; attachments?: AttachmentProvider; ask?: string[]; customModels?: CustomModel[]; accounts?: Record<string, string>; agents?: AgentsBackend; bypass?: () => boolean; extensionInstructions?: ExtensionInstructions[]; extraMcpServers?: SettingsProvider['extraMcpServers']; onLaunch?: (launch: DriverStartOptions['launch']) => void; afterStart?: (handle: AgentHandle) => Promise<void> }): Promise<Harness> {
   const settings = testSettings({ extraFlags: opts.extraFlags, maxRunning: opts.maxRunning ?? 3 });
   const mcp = new OideMcpServer({ appDataDir: tempDir('oide-app-'), ...(opts.agents ? { agents: opts.agents } : {}) });
   await mcp.start();
@@ -60,6 +60,7 @@ async function harness(opts: { extraFlags: string; maxRunning?: number; sshAgent
     ...(opts.customModels ? { customModel: (id: string) => opts.customModels!.find((m) => m.id === id) } : {}),
     ...(opts.bypass ? { orchestratorBypass: opts.bypass } : {}),
     ...(opts.extensionInstructions ? { extensionInstructions: () => opts.extensionInstructions! } : {}),
+    ...(opts.extraMcpServers ? { extraMcpServers: opts.extraMcpServers } : {}),
     ...(opts.accounts ? { accountConfigDir: (id: string) => opts.accounts![id] } : {}),
     ...(opts.sshAgent ? { sshAgent: opts.sshAgent } : {}),
   };
@@ -1207,6 +1208,79 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
         expect(h.sup.get(a!.id)?.status, end).toBe(end === 'stop' ? 'stopped' : undefined);
         expect(h.sup.get(a!.id)?.vaultWait, end).toBeUndefined();
       }
+    }, 30_000);
+  });
+
+  describe('a token of an MCP server it uses is in the locked Vault', () => {
+    /** Only an agent with the goal of `spec()` uses the server. */
+    const vault = () => {
+      const v: { locked: boolean; secrets: SecretProvider } = { locked: true, secrets: { customModelKey: async () => 'made-up-key', serverSecretIsLocked: (s) => v.locked && s.goal === 'Make the tests pass.' } };
+      return v;
+    };
+
+    it('waits without a slot while one that needs no such server starts, and starts after the unlock', async () => {
+      const v = vault();
+      const h = await harness({ extraFlags: '--fake-scenario basic', maxRunning: 1, secrets: v.secrets });
+      const [a] = await h.sup.spawn(spec());
+      await waitFor(() => h.get(a!.id).vaultWait, 10_000, 'it waits');
+      expect(h.get(a!.id)).toMatchObject({ status: 'queued', vaultWait: { locked: true, mcpTokens: true } });
+      expect(h.get(a!.id).vaultWait).not.toHaveProperty('modelKey');
+      expect(h.sup.runningCount()).toBe(0);
+      const [b] = await h.sup.spawn(spec({ goal: 'Needs no server.' }));
+      await status(h, b!.id, 'turn-ended');
+      expect(h.get(a!.id).status).toBe('queued');
+
+      v.locked = false;
+      h.sup.keysChanged();
+      await status(h, a!.id, 'turn-ended');
+      expect(h.get(a!.id).vaultWait).toBeUndefined();
+    }, 30_000);
+
+    it('still waits after a restart, and the wait goes when the server is gone', async () => {
+      const v = vault();
+      const h = await harness({ extraFlags: '--fake-scenario basic', secrets: v.secrets });
+      const [a] = await h.sup.spawn(spec());
+      const id = a!.id;
+      await waitFor(() => h.get(id).vaultWait, 10_000, 'it waits');
+      const again = await harness({ extraFlags: '--fake-scenario basic', secrets: v.secrets });
+      again.sup.restore([{ spec: h.sup.spec(id)!, summary: structuredClone(h.saved.get(id)!), lastSeq: 100 }]);
+      expect(again.get(id)).toMatchObject({ status: 'queued', vaultWait: { mcpTokens: true } });
+      // Removed in the Marketplace, say: unlike the key of a model, the agent can do without.
+      v.locked = false;
+      again.sup.keysChanged();
+      await status(again, id, 'turn-ended');
+    }, 30_000);
+
+    it('locked just before its servers are read: it goes back to the queue instead of failing', async () => {
+      const v = vault();
+      v.locked = false;
+      let tries = 0;
+      const h = await harness({
+        extraFlags: '--fake-scenario basic',
+        secrets: v.secrets,
+        extraMcpServers: async () => {
+          if (++tries > 1) return {};
+          v.locked = true;
+          throw Object.assign(new Error('The Vault is locked.'), { code: 'locked' });
+        },
+      });
+      const [a] = await h.sup.spawn(spec());
+      await waitFor(() => h.get(a!.id).vaultWait?.mcpTokens, 10_000, 'it waits');
+      expect(h.get(a!.id)).toMatchObject({ status: 'queued' });
+      expect(h.events.some((e) => e.type === 'error')).toBe(false);
+      v.locked = false;
+      h.sup.keysChanged();
+      await status(h, a!.id, 'turn-ended');
+      expect(tries).toBe(2);
+      expect(h.events.filter((e) => e.type === 'user-text' && e.text === 'Make the tests pass.')).toHaveLength(1);
+    }, 30_000);
+
+    it('a reviewer gets no such server, so it does not wait', async () => {
+      const v = vault();
+      v.secrets.serverSecretIsLocked = () => v.locked;
+      const h = await harness({ extraFlags: '--fake-scenario basic', secrets: v.secrets });
+      const [a] = await h.sup.spawn(spec({ goal: 'Review it.', reviewOf: 'agt-1' }));
+      await status(h, a!.id, 'turn-ended');
     }, 30_000);
   });
 

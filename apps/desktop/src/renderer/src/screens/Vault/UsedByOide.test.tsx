@@ -183,6 +183,62 @@ describe('what oIDE keeps in the vault', () => {
   });
 });
 
+describe('the tokens of MCP servers', () => {
+  const LINEAR = { id: 'mcp:s1', kind: 'mcp-tokens' as const, name: 'linear', at: 1 };
+
+  it('have their own offer, next to that of the model keys, with what it means for agents', async () => {
+    list = { ...NOTHING, movable: [{ kind: 'mcp-tokens', names: ['linear', 'search'] }, { kind: 'model-keys', names: ['Work gateway'] }] };
+    await show();
+    expect(screen.getByRole('form', { name: 'Move your model key here' })).toBeTruthy();
+    const offer = screen.getByRole('form', { name: 'Move your MCP tokens here' });
+    for (const text of ['linear and search', 'After a restart of oIDE, agents that use one of these MCP servers wait until you unlock the vault.', 'Agents in projects without such a server start as before.', 'Old backups of oIDE’s database may still hold the old copy.']) expect(offer.textContent).toContain(text);
+    expect(offer.textContent).not.toMatch(/model/);
+    press('Move 2 servers’ tokens', offer);
+    await waitFor(() => expect(sent).toEqual([['vault.moveIn', { kind: 'mcp-tokens' }]]));
+    await waitFor(() => expect(useUi.getState().toasts.map((t) => t.message)).toEqual(['The tokens of 2 MCP servers moved into the vault']));
+  });
+
+  it('are rows with their own log, and removing one says that it signs out', async () => {
+    list = { ...NOTHING, entries: [LINEAR, GATEWAY] };
+    const entry = { id: LINEAR.id, name: LINEAR.name };
+    const events = [
+      { kind: 'system', action: 'added', entry, rev: 'r1' },
+      { kind: 'system', action: 'moved', what: 'mcp-tokens' },
+      { kind: 'system', action: 'used', entry, agent: { id: 'a1', name: 'Fix login' } },
+    ];
+    rows = events.map((event, i) => ({ seq: i + 1, at: i + 1, event: VaultLogEvent.parse(event) }));
+    await show();
+    expect(within(section()).getByText(/^MCP token · used by oIDE · /)).toBeTruthy();
+    press('Log of linear', section());
+    await waitFor(() => expect(section().textContent).toContain('oIDE started Fix login with it'));
+    expect(section().textContent).toContain('A token that oIDE uses was saved');
+    press('Remove the token of linear');
+    const dialog = await screen.findByRole('dialog', { name: 'Remove the token of linear?' });
+    expect(dialog.textContent).toContain('This signs oIDE out of the server.');
+    press('Remove token', dialog);
+    await waitFor(() => expect(sent).toEqual([['vault.removeSystem', { id: 'mcp:s1' }]]));
+    await waitFor(() => expect(useUi.getState().toasts.map((t) => t.message)).toEqual(['Token removed']));
+    fireEvent.click(screen.getByRole('tab', { name: 'Log' }));
+    expect(await screen.findByText('You moved the tokens of your MCP servers into the vault')).toBeTruthy();
+  });
+
+  it('that are damaged say so with the server they are for', async () => {
+    list = { ...NOTHING, damaged: [{ id: 'mcp:s1', name: 'linear' }, { id: 'mcp:old' }] };
+    await show();
+    expect(section().textContent).toContain('The token of linear is damaged and cannot be read.');
+    expect(section().textContent).toContain('The token of an MCP server that is gone is damaged');
+    expect(section().textContent).not.toContain('Settings › Models');
+  });
+
+  it('that an agent waits for are named in the list of a locked vault', async () => {
+    const waiting: AgentSummary = { ...mockAgents[0]!, id: 'a1', title: 'Fix login', projectId: 'oide', status: 'queued', pendingPermission: undefined, vaultWait: { since: 1, locked: true, mcpTokens: true } };
+    useAgents.setState({ byId: { a1: waiting }, order: ['a1'], loaded: true });
+    useVault.setState({ status: { state: 'locked', runningSince: 1 } });
+    await show();
+    expect(screen.getByText('The token of an MCP server it uses is in the vault. It starts once you unlock it.')).toBeTruthy();
+  });
+});
+
 it('a locked vault lists the agents whose model key is in it, and says that they start', async () => {
   const waiting: AgentSummary = { ...mockAgents[0]!, id: 'a1', title: 'Fix login', projectId: 'oide', status: 'queued', pendingPermission: undefined, vaultWait: { since: 1, locked: true, modelKey: true } };
   useAgents.setState({ byId: { a1: waiting }, order: ['a1'], loaded: true });
