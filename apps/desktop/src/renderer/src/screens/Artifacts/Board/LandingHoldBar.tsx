@@ -13,19 +13,19 @@ import { cn } from '@oide/ui';
 import { LandingHoldFix } from '../../../components/LandingHoldFix';
 import { ipcErrorMessage } from '../../../lib/bridge';
 import { landingWaits } from '../../../lib/landingWaits';
+import { openProjectSettings } from '../../../lib/projectSettings';
 import { showMainChanges } from '../../../lib/showChanges';
 import { useAgents } from '../../../stores/agents';
 import { useLanding } from '../../../stores/landing';
-import { navigate } from '../../../stores/router';
 import { toast } from '../../../stores/ui';
 
 const LINK = 'shrink-0 bg-transparent border-0 p-0 text-link hover:text-link-hover hover:underline cursor-pointer whitespace-nowrap disabled:opacity-60 disabled:cursor-default';
 
 const ACTIONS: Record<LocalLandingHoldAction, { label: string; title: string; run: (projectId: string, reason: LocalLandingHold) => void | Promise<void> }> = {
   // Only opens the block: Accept is there, and main confirms it natively.
-  review_checks: { label: 'Review and accept checks', title: "The project's checks, in Settings › Projects", run: (projectId) => navigate('settings', { section: 'projects', anchor: 'checks', projectId }) },
+  review_checks: { label: 'Review and accept checks', title: "The project's checks, in Settings › Projects", run: (projectId) => openProjectSettings(projectId, 'checks') },
   try_again: { label: 'Try again', title: 'Push to the remote once more, for this project only', run: (projectId) => useLanding.getState().retry(projectId) },
-  change_landing: { label: 'Change how work lands', title: 'How work lands, in Settings › Projects', run: (projectId) => navigate('settings', { section: 'projects', anchor: 'landing', projectId }) },
+  change_landing: { label: 'Change how work lands', title: 'How work lands, in Settings › Projects', run: (projectId) => openProjectSettings(projectId, 'landing') },
   show_changes: { label: 'Show changes', title: 'The main checkout, in Source control', run: (projectId) => showMainChanges(projectId) },
   copy_commands: {
     label: 'Copy commands',

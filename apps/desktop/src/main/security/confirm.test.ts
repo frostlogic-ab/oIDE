@@ -1,8 +1,16 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { MainContext } from '../context.js';
-import { confirmNative, dialogOrigin, safeDialogText, setConfirmOverride, type ConfirmOptions } from './confirm.js';
+import { confirmNative, dialogOrigin, safeDialogText, setConfirmOverride, TRUST_DETAIL, trustPromptText, type ConfirmOptions } from './confirm.js';
 
 afterEach(() => setConfirmOverride(null));
+
+describe('the trust question', () => {
+  it('names the place where trust is changed later', () => {
+    const { detail } = trustPromptText('app', '/p/app', TRUST_DETAIL);
+    expect(detail).toMatch(/You can change this later in Settings › Projects\.$/);
+    expect(detail).not.toContain('project menu');
+  });
+});
 
 describe('safeDialogText (SEC-31)', () => {
   it('shows newlines, CR, tab and other controls as visible escapes', () => {

@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Project } from '@oide/protocol';
 import { setupMockApp } from '../SourceControl/testing';
+import { openProjectSettings } from '../../lib/projectSettings';
 import { useProjects } from '../../stores/projects';
 import { useRouter } from '../../stores/router';
 import { useSettings } from '../../stores/settings';
@@ -138,6 +139,30 @@ describe('Settings › Projects: one panel per project', () => {
       expect(useRouter.getState().route).toEqual({ screen: 'settings', params: { section: 'projects' } }),
     );
     expect(header('docs-site').getAttribute('aria-expanded')).toBe('true');
+  });
+
+  it('a link to trust a project opens that panel, with its Trusted checkbox in the block scrolled to', async () => {
+    const scrolled: string[] = [];
+    Element.prototype.scrollIntoView = function (this: Element) {
+      scrolled.push(this.id);
+    };
+    const { invoke } = await setupMockApp();
+    await useSettings.getState().load();
+    useProjects.setState({
+      list: useProjects.getState().list.map((p) => (p.id === 'oide' ? p : { ...p, trusted: false })),
+    });
+    openProjectSettings('billing-api', 'project');
+    render(<SettingsScreen />);
+    await waitFor(() => expect(scrolled).toEqual(['settings-project-billing-api']));
+    expect(document.activeElement).toBe(panel('billing-api'));
+    expect(header('billing-api').getAttribute('aria-expanded')).toBe('true');
+    expect(header('docs-site').getAttribute('aria-expanded')).toBe('false');
+    const trusted = within(document.activeElement as HTMLElement).getByRole('checkbox', { name: 'Trusted' });
+    expect((trusted as HTMLInputElement).checked).toBe(false);
+    fireEvent.click(trusted);
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith('projects.trust', { projectId: 'billing-api', trusted: true }),
+    );
   });
 
   it('an untrusted project shows a line to trust it and no checks or landing controls', async () => {

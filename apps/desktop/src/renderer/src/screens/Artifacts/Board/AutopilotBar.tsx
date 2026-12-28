@@ -21,9 +21,9 @@ import { AUTOPILOT_HOLDING_TIP, AUTOPILOT_HOLD_TIPS, TRIAGE_PROBLEM_TEXT, triage
 import { useArtifactFeedback } from '../feedbackStore';
 import { ipcErrorMessage } from '../../../lib/bridge';
 import { plural } from '../../../lib/format';
+import { openProjectSettings } from '../../../lib/projectSettings';
 import { useAutopilot } from '../../../stores/autopilot';
 import { useProjects } from '../../../stores/projects';
-import { navigate } from '../../../stores/router';
 import { useSettings } from '../../../stores/settings';
 import { toast } from '../../../stores/ui';
 import { OnceTip } from '../../../components/OnceTip';
@@ -278,8 +278,8 @@ export function AutopilotBar({
           label={label}
         />
       </Tooltip>
-      {fix === 'trust' && (
-        <button type="button" className={LINK} onClick={() => navigate('settings', { section: 'projects' })}>
+      {fix === 'trust' && project && (
+        <button type="button" className={LINK} onClick={() => openProjectSettings(project.id, 'project')}>
           Trust this project…
         </button>
       )}
