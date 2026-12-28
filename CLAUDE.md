@@ -98,6 +98,10 @@ docs/wiki/               The product wiki (see below); docs/adr/ holds ADRs
 - Any decision that departs from the build brief gets a short ADR in `docs/adr/`. Create it with
   `pnpm adr:new "<title>"`: it fetches `origin/main` and picks the next free number (ADR 0042). Never
   choose the number by hand; `pnpm wiki:lint` fails on a duplicate.
+- Commit subjects follow Conventional Commits (`feat(wall): …`, `fix: …`, `docs: …`), also when recent ones do not:
+  work lands here as a merge, so your commits reach `main` as they are and release-please writes the changelog and the
+  version from them. Put every change a user would notice in a `feat` or `fix` commit whose summary says what changed
+  for them ([release-pipeline](docs/wiki/pages/release-pipeline.md#commits-that-land-without-a-pull-request)).
 - Commits made by agents carry an `Oide-Agent: <name>` trailer when made from inside oIDE.
 
 ## Design rules (from the Mission Control canvas)

@@ -28,6 +28,7 @@ auto-update: [packaging](packaging.md).
 
 1. **Merge pull requests.** Every PR is squash-merged into `main`; its title becomes the commit
    message, so it must follow [Conventional Commits](https://www.conventionalcommits.org/) (below).
+   Work that lands without one needs them [in its commits](#commits-that-land-without-a-pull-request).
 2. **release-please opens a release PR.** Every hour (and when run by hand),
    [release-please](https://github.com/googleapis/release-please) (`release-please.yml`) reads the
    commits since the last release. If any of them is releasable (`feat`, `fix`, `perf`, `security`,
@@ -140,10 +141,21 @@ docs: describe the release pipeline
 chore(deps): bump electron to 45.5
 ```
 
-Agents working inside oIDE commit freely on their `oide/<slug>` branches; only the squash-merged
-PR title reaches `main`. A branch merged locally (Review › Merge) keeps its own commit messages, and
-release-please only counts the ones that follow the convention, so ship user-visible work through a
-GitHub pull request.
+### Commits that land without a pull request
+
+Most work in this repository lands without a pull request: How work lands is Merge into main
+([verification](verification.md)), and Review › Merge does the same by hand. The branch is merged with its own commits,
+and release-please reads those. It skips every subject that does not follow the convention, oIDE's
+`Merge oide/<branch> (<title>)` among them, so a branch without a `feat`, `fix`, `perf`, … commit gets no changelog line
+and bumps no version. Nothing checks this: `pr-title.yml` only sees pull requests.
+
+So agents are told the rule. oIDE says it to every builder of a project that uses Conventional Commits
+(`conventionalCommits`, [agent-supervisor](agent-supervisor.md)), and `CLAUDE.md` says it for this repository. From
+2026-12-14 to 2026-12-28 nothing did: 1.15.0 merged 113 branches and 15 of them got a changelog line.
+
+To add lines that are missing before a release, land one commit whose message ends with them, each a Conventional
+Commit message in a paragraph of its own: release-please makes an entry of each. It does not split off `security` and
+`deps`: write those as `fix`. `BEGIN_COMMIT_OVERRIDE` in a pull request's body works only for squash-merged ones.
 
 ## Files
 

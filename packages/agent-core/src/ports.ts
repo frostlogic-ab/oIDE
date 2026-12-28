@@ -145,6 +145,11 @@ export interface SettingsProvider {
    * Unset or a failure: true, the prompt as before.
    */
   prDraft?(spec: AgentSpec, agentId: string): boolean | Promise<boolean>;
+  /**
+   * The project uses Conventional Commits, asked at every launch: the contract then asks for them in every commit
+   * subject. `cwd`: the agent's folder (its worktree, or the project). Unset or a failure: false, no such line.
+   */
+  conventionalCommits?(spec: AgentSpec, agentId: string, cwd: string): boolean | Promise<boolean>;
 }
 
 /**

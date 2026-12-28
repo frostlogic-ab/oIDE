@@ -29,6 +29,12 @@ describe('buildCodexLaunch', () => {
     expect(merged).toContain('mcp__oide__submit_for_review');
   });
 
+  it('asks for Conventional Commits when the project uses them', () => {
+    const at = (patch = {}) => buildCodexLaunch(spec(), { ...ctx({ branch: 'oide/x', baseRef: 'main', prDraft: false, ...patch }), acpServers: [] }).codex.developerInstructions;
+    expect(at({ conventionalCommits: true })).toContain('This project uses Conventional Commits.');
+    expect(at()).not.toContain('Conventional Commits');
+  });
+
   it('runs `codex app-server` with the contract, oIDE’s MCP server and the mode as thread settings', () => {
     const plan = buildCodexLaunch(spec(), { ...ctx(), acpServers: [{ type: 'http', name: 'oide', url: 'http://127.0.0.1:1/mcp/agt-1', headers: [{ name: 'X-Oide-Secret', value: 'sek' }] }] });
     expect(plan.args.at(-1)).toBe('app-server');
