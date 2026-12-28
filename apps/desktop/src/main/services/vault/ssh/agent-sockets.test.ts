@@ -326,8 +326,10 @@ describe('with a real sshd', () => {
 
     const s = await session(t);
     const [given] = t.access.list(desktop).access;
+    expect(await t.sockets.openUses()).toEqual([given!.id]);
     expect(t.access.revoke(given!.id, desktop)).toEqual({ closed: 1 });
     expect(await s.ended).toBe('ended');
+    expect(await t.sockets.openUses()).toEqual([]);
     expect(file.exitCode ?? file.signalCode).toBeNull();
     expect((await t.ssh(t.first, 'echo in')).code).toBe(255);
   });

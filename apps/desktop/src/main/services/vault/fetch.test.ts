@@ -474,7 +474,15 @@ describe('ending a request under way', () => {
   type T = Awaited<ReturnType<typeof ready>>;
 
   it.each<[string, (t: T) => unknown, string]>([
-    ['revoke', async (t) => expect(t.access.revoke(t.access.list(desktop).access[0]!.id, desktop)).toEqual({ closed: 1 }), 'revoked'],
+    [
+      'revoke',
+      async (t) => {
+        const access = (await t.access.listWithOpen(desktop)).access[0]!;
+        expect(access.open).toBe(1);
+        expect(t.access.revoke(access.id, desktop)).toEqual({ closed: 1 });
+      },
+      'revoked',
+    ],
     ['archive', (t) => t.fetches.agentGone('a'), 'archived'],
     ['lock', (t) => t.vault.lock(), 'locked'],
     ['removing the entry', (t) => t.entries.remove(t.id), 'removed'],
