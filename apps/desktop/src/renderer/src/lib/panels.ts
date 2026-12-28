@@ -38,6 +38,7 @@ export const PANELS = {
   autopilotInspector: panel('autopilot.inspector', 'right', 'Autopilot inspector', 340, 280, 720),
   marketplaceCategories: panel('marketplace.categories', 'left', 'categories sidebar', 220, 180, 420),
   marketplaceDetails: panel('marketplace.details', 'right', 'extension details', 380, 300, 720),
+  vaultEntry: panel('vault.entry', 'right', 'vault entry', 380, 320, 640),
   settingsSections: panel('settings.sections', 'left', 'settings sections', 230, 190, 420),
 } as const satisfies Record<string, PanelSpec>;
 

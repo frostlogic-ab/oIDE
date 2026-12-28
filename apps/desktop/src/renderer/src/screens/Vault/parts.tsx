@@ -1,4 +1,57 @@
-import { EmptyState, Icon } from '@oide/ui';
+import { useId, type ReactNode, type Ref } from 'react';
+import type { VaultEntryKind } from '@oide/protocol';
+import { Button, EmptyState, Icon, type IconName } from '@oide/ui';
+import { copyText } from '../Focus/actions';
+import { MAIN_MIN_CLASS } from '../../lib/panels';
+
+/** `secret`: what the entry keeps hidden. */
+export const KINDS: Record<VaultEntryKind, { icon: IconName; name: string; secret: string }> = {
+  token: { icon: 'asterisk', name: 'Token', secret: 'Value' },
+  login: { icon: 'person', name: 'Login', secret: 'User name and password' },
+  'ssh-key': { icon: 'key', name: 'SSH key', secret: 'Private key' },
+  file: { icon: 'file', name: 'File', secret: 'Text' },
+};
+
+/** The words that say the state. They take the focus when what had it is gone, so a screen reader says what changed. */
+export function StateText({ children, className, ref }: { children: ReactNode; className?: string; ref: Ref<HTMLElement> }) {
+  return (
+    <b ref={ref} tabIndex={-1} className={`font-semibold outline-none ${className ?? ''}`}>
+      {children}
+    </b>
+  );
+}
+
+/** The screen's main area under its title, with the panel beside it. */
+export function VaultPage({ children, aside }: { children: ReactNode; aside?: ReactNode }) {
+  return (
+    <div className="flex-1 min-w-0 min-h-0 flex">
+      <main className={`relative flex-1 ${MAIN_MIN_CLASS} h-full overflow-y-auto px-6 py-5 phone:px-4 phone:py-4 box-border bg-ground`} data-testid="vault-screen">
+        <div className="max-w-[860px] mx-auto flex flex-col text-[13px]">
+          {/* The header of a phone says it already. */}
+          <h1 className="phone:sr-only m-0 mb-1.5 text-[18px] font-semibold">Vault</h1>
+          <p className="m-0 text-[12.5px] text-ink-3 leading-[1.45]">Credentials and SSH keys that agents can use, but only with your permission.</p>
+          {children}
+        </div>
+      </main>
+      {aside}
+    </div>
+  );
+}
+
+/** An SSH key's public half, which is no secret. */
+export function PublicKey({ line }: { line: string }) {
+  const id = useId();
+  return (
+    <div className="flex items-start gap-2 px-3 py-2 rounded-md border border-line-2 bg-chrome">
+      <code id={id} data-testid="vault-public-key" className="flex-1 min-w-0 font-mono text-[11.5px] leading-[1.55] text-ink-code wrap-anywhere select-text">
+        {line}
+      </code>
+      <Button icon="copy" aria-describedby={id} onClick={() => void copyText(line, 'Public key copied')}>
+        Copy
+      </Button>
+    </div>
+  );
+}
 
 /** What went wrong with a form as a whole: no connection, or the Vault was locked meanwhile. */
 export function FormProblem({ text }: { text: string | undefined }) {

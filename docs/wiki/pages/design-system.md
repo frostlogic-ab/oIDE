@@ -171,6 +171,7 @@ colours come from `agentStatusMeta(status)` / `subagentStatusMeta(status)` (`lab
 | `ContextRingButton` | tile ring, Focus "Context 81%" | opens the compact confirm; tooltip "click to /compact"; variants `tile`, `header` |
 | `ContextMeter` | "◔ 81%" in lists | 14px ring + mono percent |
 | `Chip` | Spawn context chips, Agent tools tags | variants `context`, `tag`; optional remove button |
+| `ChipsField` | [Vault](screen-vault.md#adding-an-entry), "Only these addresses" | a field that holds several short texts as chips. Enter, leaving the field, several pasted lines and an optional `separator` make one; Tab, arrows, Delete and Backspace reach and remove them; 44px chips by touch. The form holds `text` (typed, no chip yet) beside `value` |
 | `FilterChip` | Wall filters "All · 6", "Needs you · 2" | `aria-pressed`; `tone="warn"` |
 | `ModelLetterChip`, `ModelLetter` | subagent chips (letter = model) | 22px pill: status dot, name, H/S/O; amber when needs-permission; tooltip with model, effort, route, status. `modelLetter(model)`, `modelFamily(model)` |
 | `SegmentedControl` | project scope, Default focus, Provider | `role="radiogroup"`, arrow keys; variants `header`, `inset`; by touch or on a phone it scrolls sideways inside itself when it does not fit |
