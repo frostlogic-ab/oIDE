@@ -192,7 +192,7 @@ export async function launchWalk({ env = {}, browserArgs = [] }: { env?: Record<
       { id: 'fixed', name: 'fixed.txt exists', command: `node -e "const fs = require('fs'); process.exit(!fs.existsSync('feature.txt') || fs.existsSync('fixed.txt') ? 0 : 1)"`, timeoutSec: 60 },
     ],
   };
-  const shop = repo(root, SHOP, { '.oide/checks.json': JSON.stringify(checks, null, 2), 'package.json': '{ "name": "storefront", "scripts": { "test": "vitest run", "lint": "eslint ." } }\n' });
+  const shop = repo(root, SHOP, { '.oide/checks.json': JSON.stringify(checks, null, 2), 'package.json': '{ "name": "storefront", "scripts": { "dev": "node -e \\"setInterval(() => {}, 1000)\\"", "test": "vitest run", "lint": "eslint ." } }\n' });
   const billing = repo(root, BILLING);
   const docs = repo(root, DOCS);
   repo(root, WAREHOUSE);

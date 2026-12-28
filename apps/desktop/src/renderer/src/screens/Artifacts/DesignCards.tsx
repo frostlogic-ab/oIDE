@@ -85,7 +85,7 @@ export function CardStatus({ card }: { card: Pick<DesignCard, 'column' | 'done'>
 /** Every linked card with its status: the details pane's list and the strip's full list. */
 function CardList({ cards, onOpen }: { cards: readonly DesignCard[]; onOpen?: () => void }) {
   return (
-    <ul className="m-0 p-0 list-none flex flex-col gap-1 text-[12.5px]">
+    <ul className="m-0 p-0 list-none flex flex-col gap-1 touch:gap-0 text-[12.5px] touch:leading-[44px]">
       {cards.map((c) => (
         <li key={`${c.boardId}/${c.cardId}`} className="flex min-w-0 items-baseline gap-2">
           <CardLink card={c} onOpen={onOpen} />

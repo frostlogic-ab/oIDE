@@ -258,15 +258,19 @@ name), the size at 420px, the tabs, and a whole sign-in with a fake CLI.
 
 ## What is still wrong
 
-The walkthrough of 2026-12-28 (card c_z8am1pc2hp) opened every screen, sheet, dialog, menu and overlay of the built web app at
-390 × 844 in Chromium, by touch only, with a full profile: four projects with long names and a fifth opened on the way, agents in every state, a board
-of 40 cards, artifacts of each kind. The main screens also at 360 × 800, 844 × 390 (turned) and 390 × 420 (keyboard open). `e2e/phone-walkthrough.spec.ts` does it
-again and saves the pictures; what its checks find and nobody fixed stands in its `KNOWN` list with the card. The pictures are not in git.
+The walkthrough of 2026-12-28 (card c_z8am1pc2hp) opened every screen of the built web app at 390 × 844 in Chromium, and every sheet,
+dialog, menu and overlay of the tables below but six, each with its reason there: the drop overlay, `ErrorBoundary`, `UpdateButton`, the popovers of the status bar,
+Export video, and a video take that plays. It used touch only, no key but typed text, and a full profile: four projects with long names and a fifth opened on the way, agents in every
+state, a board of 40 cards, artifacts of each kind. The main screens also at 360 × 800, 844 × 390 (turned) and 390 × 420 (keyboard open).
+`e2e/phone-walkthrough.spec.ts` does it again and saves the pictures; what its checks find and nobody fixed stands in its `KNOWN` list, by control and kind of fault, with the card.
+The pictures are not in git. The profile itself is filled by commands. Where the fake CLI or the test server cannot make a state (work that passed its checks, a conflict,
+evidence, a video session, a stopped orchestrator, a missing CLI), the page is told of it, and the tables say "told".
 
 **All eight tasks work by touch from start to end**: open a project (`task-open-1` to `-4`), start an agent (`task-start-1`, `-2`),
 answer its permission and its question (`task-answer-1` to `-3`), review and merge its work (`task-merge-1` to `-4`), approve a card
-(`task-card-1` to `-3`), write to an artifact's agent (`task-artifact-1`, `-2`), talk to the orchestrator and stop its answer, its countdown and
-its driving (`orchestrator`, `task-orchestrator-stopped`, `orchestrator-countdown`, `task-orchestrator-drive`, `task-orchestrator-drive-stopped`), change a setting (`task-setting`).
+(`task-card-1` to `-3`), write to an artifact's agent (`task-artifact-1`, `-2`), talk to the orchestrator, whose first message turns it on, and stop its answer, its countdown and
+its driving (`task-orchestrator-turned-on`, `orchestrator`, `task-orchestrator-stopped`, `orchestrator-countdown`, `task-orchestrator-drive`, `task-orchestrator-drive-stopped`), change a setting (`task-setting`).
+Only the orchestrator's own settings (a slow drive, a long countdown, no spoken answers) are set for its task by a command.
 
 How bad: **high** = a task cannot be done, **medium** = it can, but it is hard or easy to get wrong, **low** = ugly or unclear. Nothing upright is high.
 A name without a folder is in `test-results/phone/walkthrough/`, another in `test-results/phone/<folder>/` from the phone spec of that name;
@@ -289,11 +293,11 @@ of the orchestrator are below the window, and Merge in Review is cut off. This i
 | Review (`review`) | `review`, `review-diff`, `review-file-menu`, `review-comment`, `review-summary`, `review-merge` | Works | "0 files changed" over an empty screen does not say why (c_8yzj4u5m9i) | low |
 | Files (`files`) | `files`, `files-editor`, `files-markdown`, `files-menu`, `files-row-menu`, `files-tab-menu`, `files-new-file`, `files-delete`, `files-unsaved`, `files-activity`, `files-search`, `files-terminal`, `files-editor/image`, `files-editor/diff` | Works | Project names are cut to a few letters; search leaves no room for results with the keyboard open (c_vlc0twcpus) | medium |
 | Artifacts (`artifacts`), the grid | `artifacts`, `-new`, `-import`, `-research`, `-select`, `-details`, `-item-menu`, `-folder-menu`, `-new-folder`, `-move-folder`, `-move-repository`, `-delete` | Works | Six rows of controls before the first artifact (c_2w4hx57q4v) | low |
-| Artifacts, a doc, design or whiteboard | `doc`, `doc-outline`, `doc-more`, `doc-comment`, `doc-code`, `doc-history`, `doc-compare`, `doc-agent`, `design`, `design-files`, `design-commenting`, `design-canvas`, `design-more`, `design-add-frame`, `whiteboard` | Works | Four rows of controls above it (c_2w4hx57q4v) | low |
+| Artifacts, a doc, design or whiteboard | `doc`, `doc-outline`, `doc-more`, `doc-comment`, `doc-code`, `doc-history`, `doc-compare`, `doc-agent`, `design`, `design-files`, `design-commenting`, `design-canvas`, `design-more`, `design-frame-menu`, `design-variants`, `whiteboard` | Works | Four rows of controls above it (c_2w4hx57q4v) | low |
 | | | | The source editor has 12.5px text, so an iPhone zooms (c_oe08yl48o6) | medium |
 | Artifacts, a board | `board`, `board-search`, `board-card`, `board-card-edit`, `board-card-menu`, `board-card-delete`, `board-column-menu`, `board-more`, `board-plan`, `board-settings`, `board-settings-columns`, `board-sources`, `board-readiness` | Works | A card shows its description last, about 1000px down (c_y0ipyxrqkb) | medium |
 | Marketplace (`marketplace`) | `marketplace`, `-details`, `-consent`, `-custom-*`, `marketplace/05-details-installed`, `marketplace/07-consent-update` | Good | Nothing | |
-| Settings (`settings`) | `settings`, one `settings-<section>` for each of the 17 sections, `settings/schedule-edit`, `settings/leftover-delete`, `settings/recorder`, `settings/section-models-add-a-model` | Works | Checkbox labels in Agents may be too small for a finger (c_vvbujs1hni) | low |
+| Settings (`settings`) | `settings`, one `settings-<section>` for each of the 17 sections, `settings/schedule-edit`, `settings/leftover-delete`, `settings/recorder`, `settings/section-models-add-a-model`, an open project `settings-project` to `-p6` | Works | Checkbox labels in Agents may be too small for a finger (c_vvbujs1hni) | low |
 | Usage (`usage`) | `usage`, `usage-p2` to `-p6` | Good | Nothing | |
 | An extension's own screen (`extension`) | `extension`, `more-extension` | Good | Nothing. No built-in extension has one: the browser preview's panel stands in for it | |
 
@@ -307,7 +311,7 @@ Everything in `renderer/src/components` that opens, or stands over a screen.
 | `Attachments`: the list, an image in full | `focus-attachments`, `focus-image-preview` | Nothing | |
 | `Attachments`: the drop overlay | None: only a mouse drags files onto the page | | |
 | `CliNotReady` (no agent CLI found) | `no-cli`, `no-cli-spawn` | Nothing | |
-| `ErrorBoundary` | None: shows only after a crash of the page, which nothing here causes | Not seen | |
+| `ErrorBoundary` | None: shows only after a crash of the page, which nothing here causes | | |
 | `LineRow` menu | `agents-row-menu` | Nothing | |
 | `NewProjectDialog` | `new-project-open`, `new-project-clone`, `new-project-new`, `dialogs/clone-progress` | Cancel does nothing visible while the git server does not answer (c_nweak65y55) | medium |
 | `OnceTip` | `tip`, `dialogs/tip-*` | Nothing | |
@@ -332,16 +336,35 @@ Everything in `renderer/src/components` that opens, or stands over a screen.
 | `orchestrator/DriveBanner` | `task-orchestrator-drive`, `orchestrator/banner` | Nothing | |
 | `orchestrator/VoicePill`, `VoiceOutPill`, `VoiceSetupLine` | `orchestrator-voice`, `orchestrator-countdown`, `orchestrator/voice-line`, `orchestrator/all-lines-panel-open` | Both offers at once (c_2vpyzvw8w6) | medium |
 | `orchestrator/OrchestratorStopNotice` | `orchestrator-stopped` | Nothing | |
-| `orchestrator/TurnedOnLine` | None: one line in the panel, once, after a typed message turned the orchestrator on. `VoiceSetupLine.test.tsx` covers it | Not seen | |
+| `orchestrator/TurnedOnLine` | `task-orchestrator-turned-on` | Nothing | |
 | `terminal/TerminalView`, `KeyBar`, `TerminalTabs` | `files-terminal`, `focus-inspector-terminal`, `terminal/bar`, `terminal/tabs` | A finger cannot scroll back (c_vmquy0bkvp) | medium |
+| `terminal/TerminalTabs`: Stop of a script or an install that runs | `files-stop-script`, from `files-run-menu` | Nothing | |
 | `terminal/TerminalView`'s menu, after a long press | `files-terminal-menu` | Nothing | |
 | `terminal/ClipboardBox` | `terminal/copy-box`, `terminal/paste-box` | Nothing | |
 | `terminal/SignInDialog` | `terminal/sign-in`, `terminal/sign-in-link` | Nothing | |
 
-**Dialogs of a screen without a picture.** They use the shared `Dialog`, which every picture above shows, but nobody has looked at them on a
-phone: Export video (the test server renders no designs), Compare with design and an image of the evidence in Review, Approve cards, Agents that wait
-for you and Stop the agents on a board, Plan the build, Design rules, a design or doc from Research, Move and Discard of an artifact's edits, a video take,
-and the questions before Reset or Delete in Settings.
+### Dialogs and questions of the screens
+
+Every other dialog, in `renderer/src/screens` and `renderer/src/extensions`.
+
+| Screen | Dialog: picture | Still wrong | How bad |
+| --- | --- | --- | --- |
+| Agents | Accept checks: `agents-accept-checks`. The whole request: `agents-whole-request`. Merge (told): `agents-merge-ready`. Compact: `agents-compact`. Remove a project: `agents-project-remove`. Remove it and its folder: `agents/project-delete` | Nothing | |
+| Agents and Focus, a video session (told) | A take: `agents-video-take`. The session: `focus-video-session`. Archive: `focus-video-archive`. A take that plays has none: web mode has no `oide-video:` address, so the dialog says why it cannot play it | Says Wall for Agents (c_8yzj4u5m9i) | low |
+| Focus | Compact: `focus-compact`. Stop this command (told that it runs): `focus-stop-command`. An image or a captured page: `focus-image-preview`. A comment on a plan: `focus-read/plan-comment`. A Vault request: `vault-approve/2-the-whole-command`, `/3-confirm`, `/6-always` | Nothing | |
+| Spawn | Discard: `spawn-discard`. Save as schedule: `schedule` | Nothing | |
+| Source control | Commit, Revert, Switch branch, Rebase or merge, Remove worktree: `source-control-commit`, `-revert`, `-branch`, `-diverged`, `-remove-worktree`. Conflicts (told): `source-control-conflicts` | Nothing | |
+| Review | Throw this comment away: `review-comment-discard`. Merge: `review-merge`. It will conflict, and it stopped on conflicts (told): `review-merge-conflicts`, `review-merge-stopped`. An image of the evidence, and Compare with design (told): `review-evidence-image`, `review-compare`, `review-compare-overlay` | Nothing | |
+| Files | Unsaved changes, Delete, Discard changes, Replace: `files-unsaved`, `files-delete`, `files-discard`, `files/replace-dialog` | Nothing | |
+| Artifacts, the grid | New, and Discard this design brief: `artifacts-new`, `artifacts-new-discard`. Research: `artifacts-research`. Rename, Delete one, Delete those selected: `artifacts-rename`, `-delete`, `-delete-selected`. Move to a folder, to the repository, to Personal: `-move-folder`, `-move-repository`, `-move-personal`. Delete folder: `-delete-folder` | Nothing | |
+| An open artifact | Discard your changes: `design-discard-edits` (the one for another file of it has the same words). Export without your unsaved changes: `design-export-unsaved`, from `design-export-menu`. Stop it and end the conversation: `artifact-agent-stop`. Comment: `doc-comment` | Nothing | |
+| An open artifact: Export video | None: the web server does not offer it, only the desktop app does (`Viewer.tsx`, `webExport`) | | |
+| A design | On cards: `design-cards`. Plan the build: `design-plan-build`. Design rules: `design-rules`. Add frame and Frame width: `design-add-frame`, `design-frame-width`. Discard a variant with a comment: `design-discard-variant` | In the strip On cards (`design-on-cards`), the links are 15px high, right under each other (c_kmgbotx59o) | low |
+| A research record (told) | Create design, Write doc, Plan cards: `research-design`, `research-doc`, `research-plan` | Nothing | |
+| A board | Delete card, Delete column: `board-card-delete`, `board-column-delete`. Discard what you typed: `board-card-discard`. An image in full: `board-card-image`. Stop the agents (told): `board-stop-agents`. Plan, Columns and properties, Sources: `board-plan`, `board-settings`, `board-sources`. Approve cards: `board-header/approve`. Agents that wait for you: `board-header/waiting-agents` | Says Wall for Agents (c_8yzj4u5m9i) | low |
+| Marketplace | Install, Update: `marketplace-consent`, `marketplace/07-consent-update`. Uninstall, and Remove, which is the same dialog: `marketplace-uninstall`. Add custom: `marketplace-custom-*` | Nothing | |
+| Vault | Create, its code, the recovery code: `vault-create`, `vault-code`, `vault-recovery`. Unlock, Replace the code, needs HTTPS: `vault/7-unlock-dialog-wrong-passphrase`, `/9-replace-the-code`, `/10-needs-https`. Discard: `vault/13-discard`. Replace, Show, Copy, Remove an entry: `vault/23-replace`, `/24-show`, `/26-copy`, `/27-remove` | Nothing | |
+| Settings | Remove a model or an account: `settings-remove-model`, `settings-remove-account`. Reset the shortcuts: `settings-reset-shortcuts`. Delete a schedule: `settings-delete-schedule`. Delete or reset a technique: `settings-delete-technique`, `settings-reset-technique`. Keep fewer versions: `settings-keep-versions`. Design rules of a project: `settings-design-rules`. Delete what an agent left: `settings/leftover-delete`. Clear an extension's secret (told): `settings-clear-secret` | Says Wall for Agents (c_8yzj4u5m9i) | low |
 
 ### What this cannot show
 

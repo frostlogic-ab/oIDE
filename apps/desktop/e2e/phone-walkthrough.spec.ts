@@ -3,6 +3,7 @@ import type { AgentSummary } from '@oide/protocol';
 import { hardToTap, outOfReach, phoneShot, smallFields, touch } from './phone';
 import { mockMarketplace } from './marketplace-mock';
 import { answerUsage } from './usage-data';
+import { findChromium } from '../src/server/chromium';
 import { AGENTS, BILLING, BOARD, clearToasts, DESIGN, DOC, DOCS, fillAgents, fillLibrary, launchWalk, MOBILE, openProject, READY_CARD, SHOP, WAREHOUSE, WHITEBOARD, type Walk } from './walkthrough-data';
 
 /**
@@ -25,12 +26,27 @@ const ALL: Size[] = ['phone', 'small', 'turned', 'keyboard'];
 const WITH_KEYBOARD: Size[] = ['phone', 'keyboard'];
 
 /** What the checks find and the walkthrough (card c_z8am1pc2hp) did not fix. `card`: the card on the board, or why it is fine as it is. */
+const CUT_OFF = 'cut off by a box that does not scroll to it';
+const TURNED = 'c_acw1symb06: a turned phone gets the desktop layout';
+const OPENS_BY_CARD = 'fine: a tap anywhere on a card opens it, not only on its title';
+/** The board's cards by title (walkthrough-data.ts), up to where a fault cuts the name. */
+const CARD = '(Show the totals on the receipt|Round the search|Speed up why a payment was refused|Explain the emails) \\(\\d+\\)|Export the usage table as a file people can open in a spread|Translate saved cards at checkout, with every state a card c';
 const KNOWN: Array<{ shot: RegExp; fault: RegExp; card: string }> = [
-  { shot: /-844x390$/, fault: /./, card: 'c_acw1symb06: a turned phone gets the desktop layout' },
-  { shot: /^(board|task-card|task-orchestrator)/, fault: /^button ".*\(\d+\)|^button "(Export the usage|Translate saved)/, card: 'fine: a tap anywhere on a card opens it, not only on its title' },
-  { shot: /^focus-(slash|artifact-picker)/, fault: /^button "(Actions for|Jump to latest).* covered by/, card: 'fine: the list lies over the transcript while it is open' },
-  { shot: /^focus-sketch/, fault: /cut off by a box/, card: "c_sbfhfxxubr: the last button of the sketch's toolbar" },
-  { shot: /^(review-(diff|comment)|task-merge-2)/, fault: /^button "Comment on line/, card: 'fine: a diff row is 32px (wiki screen-review.md); a tap on the line itself does the same' },
+  { shot: /-844x390$/, fault: new RegExp(`^button "Notifications": ${CUT_OFF}`), card: TURNED },
+  { shot: /^(board|design|doc|whiteboard)-844x390$/, fault: new RegExp(`^(textarea "Message a new agent for this artifact"|button "(Attach artifact|Attach file|Photo from this device|Sketch|Start the agent)"): ${CUT_OFF}`), card: TURNED },
+  { shot: /^orchestrator-844x390$/, fault: new RegExp(`^(textarea "Message the orchestrator"|button "(Talk to the orchestrator|Send)"): ${CUT_OFF}`), card: TURNED },
+  { shot: /^design-844x390$/, fault: new RegExp(`^button "(CommentC|SelectV|LayersAlt\\+1|Insert (Button|Divider|Image…|Input))": ${CUT_OFF}`), card: TURNED },
+  { shot: /^whiteboard-844x390$/, fault: new RegExp(`^button "": ${CUT_OFF}`), card: `${TURNED} (a button of Excalidraw's own)` },
+  { shot: /^files-editor-844x390$/, fault: new RegExp(`^button "(Error: Property expectedLn 1|Fix with an agent)": ${CUT_OFF}`), card: TURNED },
+  { shot: /^files-terminal-844x390$/, fault: new RegExp(`^button "(Close README.md|README.md, preview)": ${CUT_OFF}`), card: TURNED },
+  { shot: /^marketplace-844x390$/, fault: new RegExp(`^button "(Built in|git\\.(commit|push): asks first|git\\.worktree: read only)": ${CUT_OFF}`), card: TURNED },
+  { shot: /^review-844x390$/, fault: new RegExp(`^button "(Merge into main|Open pull request|Request a review|Send feedback to agent)": ${CUT_OFF}`), card: TURNED },
+  { shot: /^source-control-844x390$/, fault: new RegExp(`^(a "Review |button "More actions for ).*": ${CUT_OFF}`), card: TURNED },
+  { shot: /^(board|board-search|task-card-3)-(390x844|360x800)$/, fault: new RegExp(`^button "(${CARD})": (18|36)px high$`), card: OPENS_BY_CARD },
+  { shot: /^design-on-cards-390x844$/, fault: /^(a "Export the usage table as a file people can open in a spread"|button "and 3 more"): 15px high$/, card: 'c_kmgbotx59o: the links to the cards of a design' },
+  { shot: /^focus-(slash|artifact-picker)-390x844$/, fault: /^button "(Actions for this message|Jump to latest)": covered by/, card: 'fine: the list lies over the transcript while it is open' },
+  { shot: /^focus-sketch(-drawn)?-390x844$/, fault: new RegExp(`^button "": ${CUT_OFF}`), card: "c_sbfhfxxubr: the last button of the sketch's toolbar" },
+  { shot: /^(review-(diff|comment)|task-merge-2)-390x844$/, fault: /^button "Comment on line \d+": 32px high$/, card: 'fine: a diff row is 32px (wiki screen-review.md); a tap on the line itself does the same' },
 ];
 
 let walk: Walk;
@@ -47,6 +63,29 @@ const slug = (text: string) => text.toLowerCase().replace(/[^a-z]+/g, '-');
 /** Pictures wait for what fades or slides in. */
 const settle = (ms = 300) => page.waitForTimeout(ms);
 
+/** Puts a menu or a list away as a finger does: a tap beside it, on nothing that does something. */
+async function tapBeside(open: Locator): Promise<void> {
+  const box = (await open.boundingBox())!;
+  const at = await page.evaluate(({ x, y, width, height }) => {
+    const inside = [...document.querySelectorAll('[aria-modal="true"]')].filter((el) => el.checkVisibility()).at(-1) ?? document.body;
+    const free = (left: number, top: number) => {
+      const el = document.elementFromPoint(left, top);
+      return !!el && inside.contains(el) && !el.closest('button, a, input, textarea, select, label, iframe, canvas, summary, [role="button"], [role="treeitem"], [role="tab"], [role="link"], [tabindex="0"]');
+    };
+    for (let top = 16; top < innerHeight - 16; top += 8)
+      for (let left = 16; left < innerWidth - 16; left += 8) {
+        if (left > x - 16 && left < x + width + 16 && top > y - 16 && top < y + height + 16) continue;
+        // The browser gives a tap to what is a few pixels from the finger.
+        if ([0, -14, 14].every((dx) => [0, -14, 14].every((dy) => free(left + dx, top + dy)))) return { x: left, y: top };
+      }
+    return null;
+  }, box);
+  expect(at, 'a free place beside it').not.toBeNull();
+  await page.touchscreen.tap(at!.x, at!.y);
+  await expect(open).toBeHidden();
+}
+const menu = () => page.getByRole('menu').last();
+
 /** The app follows the visible window a moment after it changed (lib/viewport.ts). */
 async function resize(size: Size): Promise<void> {
   const { width, height } = SIZES[size];
@@ -62,11 +101,11 @@ async function onTop(): Promise<Locator> {
 
 /** A picture in each size, and the checks. `scope`: a sheet that is not modal. */
 async function look(name: string, { sizes = ['phone'], scope, toasts = false }: { sizes?: Size[]; scope?: Locator; toasts?: boolean } = {}): Promise<void> {
-  if (!toasts) await clearToasts(page);
   for (const size of sizes) {
     const { width, height } = SIZES[size];
     await resize(size);
     await settle(150);
+    if (!toasts) await clearToasts(page);
     await phoneShot(page, 'walkthrough', name);
     const top = scope ?? (await onTop());
     const faults = await outOfReach(top);
@@ -155,10 +194,28 @@ async function answer(command: string, change: (value: never) => unknown): Promi
   await page.route(url, handler);
   return () => page.unroute(url, handler);
 }
+/** Answers one command itself: the server does not hear of it. */
+async function instead(command: string, value: unknown): Promise<() => Promise<void>> {
+  const url = '**/_oide/invoke';
+  const handler: Parameters<Page['route']>[1] = (route) =>
+    (route.request().postDataJSON() as { command?: string }).command === command ? route.fulfill({ json: { ok: true, value } }) : route.fallback();
+  await page.route(url, handler);
+  return () => page.unroute(url, handler);
+}
+/** A question or dialog: its picture, then away with the button that changes nothing. */
+async function ask(open: Locator, name: string, { sizes, no = 'Cancel' }: { sizes?: Size[]; no?: string | RegExp } = {}): Promise<void> {
+  await open.tap();
+  await expect(dialog()).toBeVisible();
+  await settle(450);
+  await look(name, { ...(sizes ? { sizes } : {}), scope: dialog() });
+  await button(no, dialog()).first().tap();
+  await settle();
+}
 
 test.beforeAll(async () => {
   walk = await launchWalk({
-    env: { OIDE_VAULT_PREVIEW: '1', OIDE_E2E_STT: 'List the projects.' },
+    // With a browser on the server, as the Docker image has: a design's Export is offered.
+    env: { OIDE_VAULT_PREVIEW: '1', OIDE_E2E_STT: 'List the projects.', OIDE_WEB_CHROMIUM: findChromium(process.env.OIDE_WEB_CHROMIUM, process.platform) ?? 'off' },
     browserArgs: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'],
   });
   page = walk.page;
@@ -196,7 +253,9 @@ test('Agents, its sheets and menus', async () => {
   await settle();
   await button(starting('Actions for Plan the move'), main()).tap();
   await look('agents-row-menu');
-  await page.keyboard.press('Escape');
+  await tapBeside(menu());
+  await button(starting(`Actions for ${AGENTS.wide}`), main()).tap();
+  await ask(menuItem(/^Compact/), 'agents-compact', { sizes: WITH_KEYBOARD });
   await button('Show all', main()).tap();
   await look('agents-whole-request', { sizes: WITH_KEYBOARD });
   await main().getByRole('radio', { name: 'Tiles' }).tap();
@@ -208,7 +267,7 @@ test('Agents, its sheets and menus', async () => {
   await look('agents-projects', { sizes: ['phone', 'small'] });
   await button(`Actions for ${SHOP}`, dialog('Projects')).tap();
   await look('agents-project-menu');
-  await page.keyboard.press('Escape');
+  await ask(menuItem(/^Remove from oIDE/), 'agents-project-remove');
 });
 
 test('Agents: verified work that can merge from the Line', async () => {
@@ -228,6 +287,27 @@ test('Agents: verified work that can merge from the Line', async () => {
   await expect(dialog()).toBeVisible();
   await look('agents-merge-ready', { sizes: WITH_KEYBOARD });
   await button('Cancel', dialog()).tap();
+  await undo();
+});
+
+test('Agents and Focus: a video session, its take and Archive', async () => {
+  // Only the desktop app exports a video; its sessions are in the same list, so a phone shows them.
+  const undo = await answer('agents.list', (list: AgentSummary[]) =>
+    list.map((a) =>
+      a.title === AGENTS.stopped
+        ? { ...a, purpose: 'video-export', videoExport: { artifactId: walk.artifacts[DESIGN], artifactTitle: DESIGN, options: { goal: 'Show the three plans', durationSec: 30, voice: null, aspect: 'portrait' }, folder: '/home/me/Videos/Pricing page', takes: [{ n: 1, path: '/home/me/Videos/Pricing page/take-1', at: Date.now() - 3_600_000 }] } }
+        : a,
+    ),
+  );
+  await page.reload();
+  await main().getByRole('radio', { name: 'Tiles' }).tap();
+  const play = button('Play take 1', main()).first();
+  await expect(play).toBeVisible({ timeout: 15_000 });
+  await ask(play, 'agents-video-take', { no: 'Close' });
+  await openAgent(AGENTS.stopped);
+  await look('focus-video-session');
+  await button('More actions', main()).tap();
+  await ask(menuItem(/^Archive/), 'focus-video-archive');
   await undo();
 });
 
@@ -259,6 +339,14 @@ test('Focus: what each agent shows and asks', async () => {
   await button(/^Open background command/, main()).first().tap();
   await settle();
   await look('focus-background-command');
+  // The recording ends by itself; told that it still runs, the page offers Stop.
+  const undo = await answer('agents.list', (list: AgentSummary[]) => list.map((a) => (a.title === AGENTS.background ? { ...a, backgroundCommands: a.backgroundCommands.map(({ endedAt: _, exitCode: __, ...c }) => ({ ...c, status: 'running' })) } : a)));
+  await page.reload();
+  await openAgent(AGENTS.background);
+  await button(/^Open background command/, main()).first().tap();
+  await settle();
+  await ask(button(/^Stop background command/, main()), 'focus-stop-command');
+  await undo();
 });
 
 test('an agent at work, and one in the queue', async () => {
@@ -286,17 +374,18 @@ test('Focus: its menus, list, Inspector and dialogs', async () => {
   await button('Close find').tap();
   await button(/^Permission mode/, main()).tap();
   await look('focus-mode-menu');
-  await page.keyboard.press('Escape');
+  await tapBeside(menu());
   await button('Actions for this message', main()).last().tap();
   await look('focus-message-menu');
-  await page.keyboard.press('Escape');
+  await tapBeside(menu());
   await button('Agents', main()).tap();
   await settle();
   await look('focus-list', { scope: page.getByRole('complementary', { name: 'Other agents' }) });
   await button('Close the agent list').tap();
   await agentMenu(/^Rename/);
   await look('focus-rename');
-  await page.keyboard.press('Escape');
+  // A tap elsewhere keeps the title.
+  await tapBeside(page.getByRole('textbox', { name: 'Agent title' }));
   await agentMenu(/^Compact/);
   await look('focus-compact', { sizes: WITH_KEYBOARD });
   await button('Cancel', dialog()).tap();
@@ -322,7 +411,7 @@ test('Focus: what a message takes with it', async () => {
   await button('Attach artifact', main()).tap();
   await settle();
   await look('focus-artifact-picker', { sizes: WITH_KEYBOARD, scope: page.locator('body') });
-  await page.keyboard.press('Escape');
+  await tapBeside(dialog('Attach artifacts'));
 
   await button('Sketch', main()).tap();
   const sketch = dialog('Sketch');
@@ -365,7 +454,7 @@ test('Spawn, its parts, a schedule and a draft', async () => {
   await spawn.getByRole('textbox').first().fill(goal);
   await button(/Artifact, file or URL/, spawn).tap();
   await look('spawn-context', { sizes: WITH_KEYBOARD });
-  await page.keyboard.press('Escape');
+  await button('Cancel', spawn.getByRole('group', { name: 'Add context' })).tap();
   for (const part of ['Advanced model settings', 'Advanced techniques']) {
     await button(starting(part), spawn).tap();
     await settle();
@@ -401,10 +490,20 @@ test('Source control and its dialogs', async () => {
   await cancelled(button('Commit…', main()), 'source-control-commit');
   await cancelled(button(/^Revert changes/, main()), 'source-control-revert');
   await cancelled(button(/^Rebase or merge/, main()), 'source-control-diverged');
+  // The docs' two sides do not conflict: the page is told that they do.
+  const sync = await walk.invoke('git.sync', { projectId: walk.projects[DOCS]!.id });
+  const undo = await instead('git.pullDiverged', { sync, conflicts: ['README.md', 'packages/checkout-and-payments/src/providers/very-long-folder-name/a-file-with-a-long-name.ts'], pushed: false });
+  await button(/^Rebase or merge/, main()).tap();
+  await settle(500);
+  await button(/^Rebase/, dialog()).tap();
+  await expect(dialog().getByText(/conflicts in 2 files/)).toBeVisible();
+  await look('source-control-conflicts');
+  await button('Close', dialog()).tap();
+  await undo();
   await button(new RegExp(`^Switch branch in ${BILLING.slice(0, 7)}`), main()).tap();
   await settle(500);
   await look('source-control-branch', { sizes: WITH_KEYBOARD });
-  await page.keyboard.press('Escape');
+  await button('Cancel', dialog()).tap();
   await button(`More actions for ${AGENTS.stopped}`, main()).tap();
   await look('source-control-row-menu');
   await menuItem(/^Remove worktree/).tap();
@@ -417,12 +516,17 @@ test('Review: files, diff, a comment, the summary and Merge', async () => {
   await look('review', { sizes: ALL });
   await button('More for committed.txt').tap();
   await look('review-file-menu');
-  await page.keyboard.press('Escape');
+  await tapBeside(menu());
   await reviewPart('Diff');
   await look('review-diff', { sizes: WITH_KEYBOARD });
   await page.getByText('committed by the agent').first().tap();
   await settle();
   await look('review-comment', { sizes: WITH_KEYBOARD });
+  await page.keyboard.type('Say the date in the reader');
+  await button('Cancel', main()).last().tap();
+  await settle();
+  await look('review-comment-discard');
+  await button('Throw away', dialog()).tap();
   await reviewPart('Summary');
   await look('review-summary');
   await pages('review-summary', page.locator('#root'));
@@ -430,6 +534,39 @@ test('Review: files, diff, a comment, the summary and Merge', async () => {
   await settle();
   await look('review-merge', { sizes: WITH_KEYBOARD });
   await button('Cancel', dialog()).tap();
+});
+
+test('Review: a merge that conflicts, the evidence and Compare with design', async () => {
+  const files = ['README.md', 'packages/checkout-and-payments/src/providers/very-long-folder-name/a-file-with-a-long-name.ts'];
+  const shot = { mediaType: 'image/png', dataBase64: (await page.screenshot()).toString('base64'), width: 390, height: 844, pageWidth: 390 };
+  // The fake CLI has no pictures to hand over, and its work merges: the page is told otherwise.
+  await answer('agents.list', (list: AgentSummary[]) =>
+    list.map((a) => (a.title === AGENTS.ready && a.review ? { ...a, review: { ...a.review, evidence: [{ id: `ev-${'a'.repeat(24)}`, caption: 'Pricing at 390px: matches index.html' }, { id: `ev-${'b'.repeat(24)}`, caption: '' }] } } : a)),
+  );
+  await instead('review.evidence', shot);
+  await instead('review.designs', [{ status: 'available', id: walk.artifacts[DESIGN], title: DESIGN, version: 2, pages: ['index.html', 'questions.html'] }, { status: 'deleted', id: 'gone' }]);
+  await instead('review.designShot', { ...shot, version: 2 });
+  await answer('git.predictMerge', (p: object) => ({ ...p, status: 'conflicts', files }));
+  await instead('git.mergeLocal', { ok: false, conflicts: files });
+  await page.reload();
+  await openReview(AGENTS.ready);
+  await reviewPart('Summary');
+  await look('review-evidence');
+  await ask(button(/^Open screenshot/).first(), 'review-evidence-image', { no: 'Close' });
+  await button(/^Compare with design/).first().tap();
+  await settle(500);
+  await look('review-compare', { sizes: ['phone', 'small'] });
+  await dialog().getByRole('radio', { name: 'Overlay' }).tap();
+  await settle();
+  await look('review-compare-overlay');
+  await button('Close', dialog()).first().tap();
+  await button(/^Merge into main/).tap();
+  await settle();
+  await look('review-merge-conflicts');
+  await button('Merge anyway', dialog()).tap();
+  await expect(dialog('The merge stopped on conflicts')).toBeVisible();
+  await look('review-merge-stopped');
+  await button('Close', dialog()).tap();
 });
 
 test('Files: the tree, search, an open file and a terminal', async () => {
@@ -440,7 +577,7 @@ test('Files: the tree, search, an open file and a terminal', async () => {
   await look('files', { sizes: ALL });
   await button(`Folder actions for ${WAREHOUSE}`).tap();
   await look('files-menu');
-  await page.keyboard.press('Escape');
+  await tapBeside(menu());
   await button(`New file in ${WAREHOUSE}`).tap();
   await look('files-new-file', { sizes: WITH_KEYBOARD });
   await button('Cancel', tree).tap();
@@ -486,8 +623,28 @@ test('Files: the tree, search, an open file and a terminal', async () => {
   const line = (await page.locator('.oide-term').first().boundingBox())!;
   await touch(page, { x: line.x + 60, y: line.y + 60 }, { holdMs: 700 });
   await look('files-terminal-menu');
-  await page.keyboard.press('Escape');
+  await tapBeside(menu());
   await button('Hide the terminal panel').tap();
+});
+
+test('Files: Discard changes, and Stop a script that runs', async () => {
+  await go('Files');
+  await page.getByRole('button', { name: starting(BILLING), expanded: false }).tap();
+  // The first README is the warehouse's, whose tree is open from the start.
+  const readme = page.getByRole('treeitem', { name: /README/ }).nth(1);
+  await expect(readme).toBeVisible();
+  const row = (await readme.boundingBox())!;
+  await touch(page, { x: row.x + 80, y: row.y + row.height / 2 }, { holdMs: 700 });
+  await ask(menuItem(/^Discard/), 'files-discard');
+  await page.getByRole('button', { name: starting(SHOP), expanded: false }).tap();
+  await button('Run a script').tap();
+  await look('files-run-menu');
+  await menuItem(/^dev/).tap();
+  await settle(1200);
+  await ask(button(/^Close .*dev$/), 'files-stop-script');
+  await button(/^Close .*dev$/).tap();
+  await button('Stop and close', dialog()).tap();
+  await expect(button(/^Close .*dev$/)).toHaveCount(0);
 });
 
 test('Artifacts: the grid, its menus and dialogs', async () => {
@@ -498,8 +655,7 @@ test('Artifacts: the grid, its menus and dialogs', async () => {
   await look('artifacts-new');
   await button(/claude.ai or Figma/, dialog()).tap();
   await look('artifacts-import', { sizes: WITH_KEYBOARD });
-  await page.keyboard.press('Escape');
-  await page.keyboard.press('Escape');
+  await button('Cancel', dialog()).tap();
   await settle();
   const actions = async (item?: RegExp) => {
     await button(`Actions for ${DESIGN}`).tap();
@@ -508,7 +664,7 @@ test('Artifacts: the grid, its menus and dialogs', async () => {
   };
   await actions();
   await look('artifacts-item-menu');
-  await page.keyboard.press('Escape');
+  await tapBeside(menu());
   for (const [item, name] of [[/^Move to folder/, 'move-folder'], [/^Move to repository/, 'move-repository'], [/^Delete/, 'delete']] as const) {
     await actions(item);
     await look(`artifacts-${name}`);
@@ -520,16 +676,33 @@ test('Artifacts: the grid, its menus and dialogs', async () => {
   await button(/^Close/, dialog()).tap();
   await button('Actions for the folder Clients').tap();
   await look('artifacts-folder-menu');
-  await page.keyboard.press('Escape');
+  await tapBeside(menu());
   await button('New folder').tap();
   await look('artifacts-new-folder', { sizes: WITH_KEYBOARD });
-  await page.keyboard.press('Escape');
+  await tapBeside(page.getByRole('textbox', { name: 'Folder name' }));
   await button('Research…').tap();
   await look('artifacts-research', { sizes: WITH_KEYBOARD });
   await button('Cancel', dialog()).tap();
   await button('Select').tap();
   await page.getByRole('tabpanel', { name: 'Artifacts' }).getByText(DESIGN).first().tap();
   await look('artifacts-select');
+  await ask(button(/^Delete/, main()).last(), 'artifacts-delete-selected');
+});
+
+test('Artifacts: the questions of its menus', async () => {
+  await walk.invoke('artifacts.create', { title: 'How the checkout decides', kind: 'doc', projectId: walk.projects[SHOP]!.id, location: 'repo', content: '# Decisions' });
+  await go('Artifacts');
+  const pick = async (title: string, item: RegExp, name: string, sizes?: Size[]) => {
+    await button(`Actions for ${title}`).tap();
+    await ask(menuItem(item), name, sizes ? { sizes } : {});
+  };
+  await pick(DESIGN, /^Rename/, 'artifacts-rename', WITH_KEYBOARD);
+  await pick('How the checkout decides', /^Move to Personal/, 'artifacts-move-personal');
+  await pick('the folder Clients', /^Delete folder/, 'artifacts-delete-folder');
+  await button(/New artifact/).tap();
+  await dialog().getByRole('radio', { name: 'Design' }).tap();
+  await dialog().getByRole('textbox').last().fill('A page with three plans and the questions people ask');
+  await ask(button('Cancel', dialog()), 'artifacts-new-discard', { no: /^Discard/ });
 });
 
 test('a doc, a design and a whiteboard', async () => {
@@ -541,13 +714,13 @@ test('a doc, a design and a whiteboard', async () => {
   await button('Close', dialog()).tap();
   await button(/^More actions for/).tap();
   await look('doc-more');
-  await page.keyboard.press('Escape');
+  await tapBeside(menu());
   await button(/^Comment/).tap();
   await page.getByText('What changed in this release').last().tap();
   await settle();
   await look('doc-comment', { sizes: WITH_KEYBOARD });
-  await page.keyboard.press('Escape');
-  await page.keyboard.press('Escape');
+  await button('Cancel', dialog('Comment on the preview')).tap();
+  await button(/^Comment/).first().tap();
   await mode('Code');
   await settle(1500);
   await look('doc-code');
@@ -583,12 +756,87 @@ test('a design: its menu, and a new frame on its canvas', async () => {
   await openArtifact(DESIGN);
   await button(/^More actions for/).tap();
   await look('design-more');
-  await page.keyboard.press('Escape');
+  await tapBeside(menu());
   await page.getByRole('radio', { name: /Canvas/ }).or(button(/Canvas/)).first().tap();
   await settle(900);
   await button('Add frame').first().tap();
   await look('design-add-frame', { sizes: WITH_KEYBOARD });
   await button('Cancel', dialog()).tap();
+});
+
+test('a design: its rules, cards, plan, export, unsaved edits and variants', async () => {
+  const mode = (name: string | RegExp) => page.getByRole('radio', { name }).tap();
+  const more = () => button(/^More actions for/).tap();
+  const cards = Array.from({ length: 6 }, (_, i) => ({ boardId: walk.artifacts[BOARD], boardTitle: BOARD, cardId: `c${i}`, cardTitle: `${READY_CARD} (${i})`, column: i < 2 ? 'Shipped' : 'In progress', done: i < 2 }));
+  const undo = await instead('artifacts.designCards', { cards, total: 6, done: 2 });
+  await openArtifact(DESIGN);
+  await look('design-on-cards');
+  await ask(button(/^and 3 more/), 'design-cards', { no: 'Close' });
+  await more();
+  await ask(menuItem(/^Plan the build/), 'design-plan-build', { sizes: WITH_KEYBOARD, no: /^(Cancel|Close)/ });
+  await undo();
+  await mode(/^Agent/);
+  await ask(button('Change design rules'), 'design-rules', { sizes: WITH_KEYBOARD, no: 'Close' });
+
+  await mode(/^Design/);
+  await mode(/Canvas/);
+  await settle(900);
+  await button(/^Frame options for/).first().tap();
+  await look('design-frame-menu');
+  await ask(menuItem(/^Custom/), 'design-frame-width', { sizes: WITH_KEYBOARD });
+
+  await mode('Code');
+  await settle(1500);
+  await page.getByTestId('artifact-source-editor').tap();
+  await page.keyboard.type('x');
+  await settle();
+  await more();
+  await look('design-export-menu');
+  await ask(menuItem(/^Download PNG/).first(), 'design-export-unsaved');
+  await ask(button('Artifacts', page.getByTestId('artifact-header-row')), 'design-discard-edits', { no: 'Discard' });
+
+  await walk.invoke('artifacts.writeFiles', {
+    id: walk.artifacts[DESIGN],
+    files: ['calm', 'bold'].map((v) => ({ path: `variants/${v}/index.html`, encoding: 'utf8', data: `<!doctype html><h1 style="font-size:40px">Plans, ${v}</h1><p>Three plans for every team.</p>` })),
+    note: 'Two variants',
+    baseVersion: 2,
+  });
+  await openArtifact(DESIGN);
+  await mode(/^Variations/);
+  await settle(600);
+  await look('design-variants');
+  await button('Comment on variant bold').tap();
+  await settle(900);
+  await page.frameLocator('iframe').last().getByRole('heading').tap();
+  await dialog('Comment on the preview').getByRole('textbox').fill('Too loud');
+  await button('Add', dialog('Comment on the preview')).tap();
+  await mode(/^Variations/);
+  await settle(600);
+  await ask(button('Discard variant bold'), 'design-discard-variant', { no: 'Keep' });
+});
+
+test('an agent of a doc at work, and what a research record hands over', async () => {
+  await answer('artifacts.list', (list: Array<{ title: string }>) => list.map((a) => (a.title === DOC ? { ...a, research: { question: 'What do couriers need from the release?' } } : a)));
+  await answer('artifacts.get', (one: { meta: { title: string } }) => (one.meta.title === DOC ? { ...one, meta: { ...one.meta, research: { question: 'What do couriers need from the release?' } } } : one));
+  await page.reload();
+  await openArtifact(DOC);
+  for (const [item, name] of [[/^Create design/, 'research-design'], [/^Write doc/, 'research-doc'], [/^Plan cards/, 'research-plan']] as const) {
+    await button(/^More actions for/).tap();
+    await ask(menuItem(item), name, { sizes: WITH_KEYBOARD, no: /^(Cancel|Close)/ });
+  }
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+  await page.reload();
+  await openArtifact(WHITEBOARD);
+  await page.getByRole('radio', { name: /^Agent/ }).tap();
+  await page.getByPlaceholder('What should change?').or(page.getByRole('textbox', { name: /Message a new agent/ })).first().fill('Draw the refund too [fake-scenario:slow]');
+  await button('Start the agent').tap();
+  await expect(button('Start the agent')).toHaveCount(0);
+  await settle(1500);
+  const end = button(/^End conversation|^End /).first();
+  await ask(end, 'artifact-agent-stop');
+  await end.tap();
+  await button(/^Stop and/, dialog()).tap();
+  await expect(button('Start the agent')).toBeVisible();
 });
 
 test('a board: a card, its menus and the dialogs', async () => {
@@ -615,7 +863,7 @@ test('a board: a card, its menus and the dialogs', async () => {
   await button('Cancel', dialog()).tap();
   await button('Column Proposed actions').tap();
   await look('board-column-menu');
-  await page.keyboard.press('Escape');
+  await tapBeside(menu());
 
   const more = async (item: string | RegExp) => {
     await button(/^More actions for/).tap();
@@ -624,7 +872,7 @@ test('a board: a card, its menus and the dialogs', async () => {
   };
   await button(/^More actions for/).tap();
   await look('board-more');
-  await page.keyboard.press('Escape');
+  await tapBeside(menu());
   await more(/^Plan with/);
   await look('board-plan', { sizes: WITH_KEYBOARD });
   await button(/^(Cancel|Close)/, dialog()).first().tap();
@@ -639,6 +887,39 @@ test('a board: a card, its menus and the dialogs', async () => {
   await more('Autopilot readiness');
   await look('board-readiness');
   await pages('board-readiness', dialog(), 2);
+});
+
+test('a board: the questions before something is lost, and an image', async () => {
+  await openArtifact(BOARD);
+  await button('Column Proposed actions').tap();
+  await ask(menuItem('Delete column'), 'board-column-delete');
+  await button(READY_CARD).first().tap();
+  await settle();
+  await dialog().getByRole('textbox', { name: /comment/i }).fill('Is the order of the columns fixed?');
+  await ask(button('Close', dialog()), 'board-card-discard', { no: 'Discard' });
+
+  await button(READY_CARD).first().tap();
+  await button('Edit', dialog()).tap();
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), button('Add image', dialog()).tap()]);
+  await chooser.setFiles([{ name: 'the-table-today.png', mimeType: 'image/png', buffer: await page.screenshot() }]);
+  await settle(800);
+  await button(/^Save/, dialog()).first().tap();
+  const image = dialog().locator('img[data-card-image]');
+  await expect(image).toBeVisible();
+  await image.scrollIntoViewIfNeeded();
+  await image.tap();
+  await settle();
+  await look('board-card-image');
+  await button('Close', dialog()).tap();
+  await button('Close', dialog()).tap();
+
+  // Nobody works on this board's cards: the page is told that two agents do.
+  await answer('artifacts.boardApply', (done: object) => ({ ...done, closed: [{ cardId: 'one', cardTitle: READY_CARD, how: 'moved', column: "Won't do", agents: [{ id: 'a1', title: AGENTS.permission, autopilot: true }, { id: 'a2', title: AGENTS.running, autopilot: false }] }] }));
+  await button(`Actions for ${READY_CARD}`).tap();
+  await menuItem('Move up').or(menuItem('Move down')).first().tap();
+  await expect(dialog('Stop the agents working on these cards?')).toBeVisible();
+  await look('board-stop-agents');
+  await button('Keep', dialog()).tap();
 });
 
 test('Autopilot and its sheets', async () => {
@@ -715,6 +996,9 @@ test('the Marketplace: details, consent and Add custom', async () => {
   await button('Install', dialog('Extension details')).tap();
   await look('marketplace-consent', { sizes: WITH_KEYBOARD });
   await button('Cancel', dialog()).tap();
+  await button('Install', dialog('Extension details')).tap();
+  await button('Install', dialog('Install Preview deploys?')).tap();
+  await ask(button('Uninstall', dialog('Extension details')), 'marketplace-uninstall');
   await button('Close', dialog('Extension details')).tap();
   await settle();
   await button('+ Add custom').tap();
@@ -743,6 +1027,67 @@ test('Settings, every section', async () => {
     await back.tap();
     await settle(200);
   }
+});
+
+test('Settings: what it asks before something is gone', async () => {
+  const { invoke } = walk;
+  await walk.confirmed('settings.update', { patch: { models: { custom: [{ id: 'gateway', name: 'Company gateway', provider: 'compatible-api', baseUrl: 'https://models.storefront.example/v1', model: 'the-large-one' }] } } });
+  await invoke('accounts.add', { label: 'Second account for the evening work' });
+  await invoke('settings.update', { patch: { keybindings: { 'commandBar.open': ['ctrl+j'] } } });
+  await invoke('settings.saveTechnique', { technique: { id: 'tech-mine', name: 'Keep it small', description: 'Asks for the smallest change.', text: 'Make the smallest change.', placement: 'first-message', builtIn: false, enabledByDefault: false, scope: 'global' } });
+  await walk.confirmed('schedules.save', {
+    spec: { projectId: walk.projects[SHOP]!.id, title: 'Look for updates', goal: 'Look for dependency updates in the checkout package and open one pull request for each', mode: 'auto', strategy: { kind: 'single', lead: { model: 'sonnet' } } },
+    rule: { kind: 'weekdays', days: [1, 2, 3, 4, 5], time: '02:00' },
+    enabled: true,
+  });
+  await openSettings();
+  const list = page.getByRole('navigation', { name: 'Settings' });
+  const section = async (name: string | RegExp, asks: () => Promise<void>) => {
+    await button(name, list).tap();
+    await settle(400);
+    await asks();
+    await button('Back to all settings').tap();
+    await settle(200);
+  };
+  await section('Claude Code', async () => {
+    await ask(button('Remove Second account for the evening work'), 'settings-remove-account');
+    await page.getByRole('tab', { name: 'Models' }).tap();
+    await ask(button('Remove Company gateway'), 'settings-remove-model');
+  });
+  await section('Keyboard shortcuts', () => ask(button('Reset all shortcuts'), 'settings-reset-shortcuts'));
+  await section('Agents', () => ask(button('Delete', main()).first(), 'settings-delete-schedule', { no: 'Keep it' }));
+  await section('Techniques', async () => {
+    await button(/Keep it small/, main()).first().tap();
+    await ask(button('Delete technique'), 'settings-delete-technique');
+    const first = main().getByRole('button', { expanded: false }).first();
+    await first.tap();
+    await main().getByRole('textbox', { name: 'Name', exact: true }).last().fill('Mine');
+    await settle(900);
+    await ask(button('Reset to default'), 'settings-reset-technique');
+  });
+  await section(/^Artifacts/, async () => {
+    const most = page.getByRole('spinbutton', { name: 'Versions kept per artifact' });
+    await most.fill('10');
+    await most.blur();
+    await settle(450);
+    await look('settings-keep-versions');
+    await button('Cancel', dialog()).tap();
+  });
+  await section('Projects', async () => {
+    await button(starting(SHOP), main()).tap();
+    await settle(900);
+    await look('settings-project');
+    await pages('settings-project', main(), 6);
+    await ask(button(/default design rules/).first(), 'settings-design-rules', { no: 'Close' });
+  });
+});
+
+test("Settings: an extension's stored secret", async () => {
+  await answer('extensions.settings', () => [{ key: 'deploy.token', type: 'string', secret: true, description: 'The token of the deploy service', hasValue: true }]);
+  await openSettings();
+  await button(/^Extensions/, page.getByRole('navigation', { name: 'Settings' })).tap();
+  await settle(600);
+  await ask(button('Clear deploy.token').first(), 'settings-clear-secret');
 });
 
 test('New project, the folder picker and the trust question', async () => {
@@ -936,12 +1281,14 @@ test.describe('by touch, from start to end', () => {
     };
     await open();
     await look('orchestrator-off', { sizes: WITH_KEYBOARD, scope: panel });
-    await settings({ enabled: true, presentation: 'background', confirmSeconds: 15, driveSpeed: 'slow', speakReplies: false, tapSend: 'press' });
-    await walk.invoke('orchestrator.start', undefined);
-    await ready();
-
+    // Not what the task is about: a countdown long enough for its pictures, a drive slow enough to stop, no voice.
+    await settings({ presentation: 'background', confirmSeconds: 15, driveSpeed: 'slow', speakReplies: false, tapSend: 'press' });
+    // It is off: the first message turns it on.
     await ask('Which projects are open? [fake-scenario:oide-invoke]', 'fake-invoke: {"command":"projects.list"}');
     await expect(panel.getByText('Done. projects.list: ok')).toBeVisible({ timeout: 60_000 });
+    await expect(page.getByRole('status', { name: 'Orchestrator turned on' })).toBeVisible();
+    await look('task-orchestrator-turned-on', { scope: panel });
+    await ready();
     await look('orchestrator', { sizes: ALL, scope: panel });
     await ask('Run the tests. [fake-scenario:research-question]');
     await expect(panel.getByRole('form', { name: 'Question from the agent' })).toBeVisible({ timeout: 60_000 });
@@ -981,7 +1328,7 @@ test.describe('by touch, from start to end', () => {
     await look('orchestrator-plan', { sizes: WITH_KEYBOARD, scope: panel });
     await button('Plan actions', panel).tap();
     await look('orchestrator-plan-menu');
-    await page.keyboard.press('Escape');
+    await tapBeside(menu());
 
     await settings({ presentation: 'drive' });
     const moved = board.cards.filter((c) => c.title !== READY_CARD && c.id !== asked.id).slice(0, 6);
