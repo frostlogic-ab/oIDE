@@ -2,12 +2,12 @@ import { mkdirSync, mkdtempSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { FAKE_CLAUDE, launchApp, type LaunchedApp } from './app';
 
 /**
  * The Vault on the desktop (wiki screen-vault.md), with the keyboard alone: made, its code saved, locked by a restart,
- * unlocked, locked by hand and recovered with the code. On a phone: phone-vault.spec.ts.
+ * unlocked, locked by hand and recovered with the code. Then entries of each kind: added and opened. On a phone: phone-vault.spec.ts.
  */
 
 const PASSPHRASE = 'four quiet random words';
@@ -39,8 +39,8 @@ const shot = async (name: string) => {
   await page().screenshot({ path: join(OUT, `${name}-1280x800.png`) });
 };
 /** Tab until the control has the focus, as a person without a mouse gets there. */
-async function tabTo(name: string, role: 'button' | 'checkbox' = 'button'): Promise<void> {
-  const target = page().getByRole(role, { name, exact: true });
+async function tabTo(name: string, role: 'button' | 'checkbox' | 'textbox' = 'button', scope: Page | Locator = page()): Promise<void> {
+  const target = scope.getByRole(role, { name, exact: true });
   await expect(target).toBeVisible();
   for (let i = 0; i < 60; i++) {
     if (await target.evaluate((el) => el === document.activeElement)) return;
@@ -162,5 +162,143 @@ test('the recovery code opens it with a new passphrase, and can be replaced', as
   await page().keyboard.press('Space');
   await press('Done');
   await expect(page().getByRole('button', { name: 'Replace code…' })).toBeFocused();
+});
+
+const MARKER = 'MARKER-do-not-keep-this';
+const panel = (name: string) => page().getByRole('complementary', { name, exact: true });
+const list = () => page().getByRole('region', { name: 'Entries' });
+const row = (name: string) => list().getByRole('button', { name: new RegExp(`^${name}`) });
+/** Opens the form, whose first control is Kind, and chooses one with the arrow keys. */
+async function addKind(kind: 'Token' | 'Login' | 'SSH key' | 'File'): Promise<Locator> {
+  await press('Add entry');
+  const form = panel('Add an entry');
+  await expect(form.getByRole('radio', { name: 'Token' })).toBeFocused();
+  for (let i = ['Token', 'Login', 'SSH key', 'File'].indexOf(kind); i > 0; i--) await page().keyboard.press('ArrowRight');
+  await expect(form.getByRole('radio', { name: kind, exact: true })).toBeChecked();
+  return form;
+}
+const typeIn = async (form: Locator, field: string, text: string) => {
+  const target = form.getByLabel(field, { exact: true });
+  for (let i = 0; i < 30 && !(await target.evaluate((el) => el === document.activeElement)); i++) await page().keyboard.press('Tab');
+  await expect(target).toBeFocused();
+  await page().keyboard.type(text);
+};
+/** Not in the page, its fields or what the browser keeps for it. */
+const expectNoMarker = async () => {
+  const all = await page().evaluate(() => [document.documentElement.outerHTML, ...[...document.querySelectorAll<HTMLInputElement>('input, textarea')].map((f) => f.value), JSON.stringify({ ...localStorage }), JSON.stringify({ ...sessionStorage })].join('\n'));
+  expect(all).not.toContain('MARKER');
+};
+
+test('adds a token, a login and a file; no value stays in the page', async () => {
+  await expect(list().getByText('No entries yet')).toBeVisible();
+  await shot('10-no-entries');
+  let form = await addKind('Token');
+  await typeIn(form, 'Name', 'Sentry token');
+  await typeIn(form, 'Note for agents', 'Read-only access to the oide project. Use it to look up crash reports.');
+  await typeIn(form, 'Value', MARKER);
+  await typeIn(form, 'Only these addresses', 'sentry.io');
+  await page().keyboard.press('Enter');
+  await expect(form.getByRole('button', { name: 'Remove sentry.io' })).toBeVisible();
+  await shot('11-add-a-token');
+  // Enter in the empty field sends the form.
+  await page().keyboard.press('Enter');
+  await expect(panel('Sentry token').getByText('Added. Agents can use it only when you allow it.')).toBeFocused();
+  await expect(row('Sentry token')).toContainText('Token · only sentry.io');
+  await expect(row('Sentry token')).toContainText('No access givenNever used');
+  await expectNoMarker();
+
+  form = await addKind('Login');
+  await typeIn(form, 'Name', 'Staging login');
+  await typeIn(form, 'User name', `${MARKER}-user`);
+  await typeIn(form, 'Password', MARKER);
+  await typeIn(form, 'Only these addresses', 'staging.example.com');
+  await shot('12-add-a-login');
+  await page().keyboard.press('Enter');
+  await page().keyboard.press('Enter');
+  await expect(panel('Staging login')).toBeVisible();
+  await expectNoMarker();
+
+  form = await addKind('File');
+  await typeIn(form, 'Name', 'Analytics service account');
+  await typeIn(form, 'Text', `{ "type": "service_account", "key": "${MARKER}" }`);
+  await typeIn(form, 'Only these commands', 'gcloud storage cp; rm');
+  await page().keyboard.press('Enter');
+  await page().keyboard.press('Enter');
+  await expectError('Only these commands', 'A command is a program and its first words, such as npm publish: no quotes, wildcards or shell signs.');
+  await shot('13-add-a-file-refused');
+  await page().keyboard.press('Backspace');
+  await page().keyboard.press('Delete');
+  await page().keyboard.type('gcloud storage cp');
+  await shot('14-add-a-file');
+  await page().keyboard.press('Enter');
+  await page().keyboard.press('Enter');
+  await expect(panel('Analytics service account')).toBeVisible();
+  await expectNoMarker();
+});
+
+test('a Claude sign-in is refused at its field, and a half-filled form asks before it closes', async () => {
+  const form = await addKind('Token');
+  await typeIn(form, 'Name', 'Mine');
+  // In two parts, so that no scanner takes this for a real one.
+  await typeIn(form, 'Value', `sk-ant-${'oat01'}-${MARKER}`);
+  await typeIn(form, 'Only these addresses', 'example.com');
+  await page().keyboard.press('Enter');
+  await page().keyboard.press('Enter');
+  await expectError('Value', 'This is a Claude sign-in credential. The vault does not store those. Sign in under Settings › Claude Code instead.');
+  await shot('15-claude-sign-in-refused');
+  await tabTo('Cancel', 'button', form);
+  await page().keyboard.press('Enter');
+  await expect(dialog('Discard this entry?')).toBeVisible();
+  await shot('16-discard');
+  await page().keyboard.press('Escape');
+  await expect(form.getByLabel('Name', { exact: true })).toHaveValue('Mine');
+  await tabTo('Cancel', 'button', form);
+  await page().keyboard.press('Enter');
+  await tabTo('Discard');
+  await page().keyboard.press('Enter');
+  await expect(page().getByTestId('vault-panel')).toHaveCount(0);
+  await expect(page().getByRole('button', { name: 'Add entry' })).toBeFocused();
+  await expectNoMarker();
+});
+
+test('makes an SSH key and copies its public half; each entry opens', async () => {
+  const form = await addKind('SSH key');
+  await typeIn(form, 'Name', 'GitHub deploy key');
+  await typeIn(form, 'Note for agents', 'Pushes to our GitHub repositories. Use it for release branches and docs.');
+  await typeIn(form, 'Only these addresses', 'github.com');
+  await page().keyboard.press('Enter');
+  await shot('17-add-an-ssh-key');
+  await page().keyboard.press('Enter');
+  const made = panel('GitHub deploy key');
+  await expect(made.getByText('New key made. Copy its public half to the server.')).toBeFocused();
+  await shot('18-new-key-made');
+  await tabTo('Copy', 'button', made);
+  await page().keyboard.press('Enter');
+  const line = await made.getByTestId('vault-public-key').innerText();
+  expect(line).toMatch(/^ssh-ed25519 [A-Za-z0-9+/=]+( \S+)?$/);
+  expect(await ctx.app.evaluate(({ clipboard }) => clipboard.readText())).toBe(line);
+  await expect(page().getByRole('main')).not.toContainText('PRIVATE KEY');
+
+  const seen = { 'Analytics service account': 'gcloud storage cp', 'GitHub deploy key': line, 'Sentry token': 'sentry.io', 'Staging login': 'staging.example.com' };
+  await expect(list().getByRole('listitem')).toHaveCount(4);
+  for (const [name, text] of Object.entries(seen)) {
+    await row(name).focus();
+    await page().keyboard.press('Enter');
+    await expect(row(name)).toHaveAttribute('aria-current', 'true');
+    await expect(panel(name).getByText(text, { exact: true })).toBeVisible();
+    await expect(panel(name).getByRole('img', { name: 'Hidden' })).toBeVisible();
+    if (name === 'GitHub deploy key') await shot('19-an-entry');
+  }
+  await tabTo('Close', 'button', panel('Staging login'));
+  await page().keyboard.press('Enter');
+  await expect(row('Staging login')).toBeFocused();
+  await shot('20-the-list');
+
+  // The form for a pasted key, for its picture.
+  const paste = await addKind('SSH key');
+  await paste.getByRole('radio', { name: 'Paste a key' }).click();
+  await shot('21-paste-an-ssh-key');
+  await tabTo('Cancel', 'button', paste);
+  await page().keyboard.press('Enter');
   expect(ctx.consoleErrors).toEqual([]);
 });

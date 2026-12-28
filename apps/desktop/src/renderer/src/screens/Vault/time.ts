@@ -15,3 +15,25 @@ export function atTime(ts: number, now = Date.now()): string {
   const day = dayOf(d, now);
   return day ? `on ${day} at ${clock(d)}` : `at ${clock(d)}`;
 }
+
+/** "Today", "Yesterday", "9 Dec", or "9 Dec 2025" when that was another year. */
+function dayName(d: Date, now: number): string {
+  const today = new Date(now);
+  if (d.toDateString() === today.toDateString()) return 'Today';
+  if (d.toDateString() === new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1).toDateString()) return 'Yesterday';
+  return d.toLocaleDateString([], { day: 'numeric', month: 'short', ...(d.getFullYear() === today.getFullYear() ? {} : { year: 'numeric' }) });
+}
+
+/** In the list: "Used 13:48", "Used yesterday", "Used 9 Dec" or "Never used". */
+export function usedText(ts: number | undefined, now = Date.now()): string {
+  if (ts === undefined) return 'Never used';
+  const d = new Date(ts);
+  const day = dayName(d, now);
+  return `Used ${day === 'Today' ? clock(d) : day === 'Yesterday' ? 'yesterday' : day}`;
+}
+
+/** "Today 13:48", "Yesterday 09:02" or "9 Dec 16:20". */
+export function dayAndTime(ts: number, now = Date.now()): string {
+  const d = new Date(ts);
+  return `${dayName(d, now)} ${clock(d)}`;
+}

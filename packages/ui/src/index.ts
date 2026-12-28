@@ -62,6 +62,7 @@ export {
   type SelectProps,
   type SelectOption,
 } from './Fields.js';
+export { ChipsField, type ChipsFieldProps } from './ChipsField.js';
 export {
   SectionLabel,
   Card,

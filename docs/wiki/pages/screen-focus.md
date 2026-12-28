@@ -120,7 +120,8 @@ cards did.
   is only under Needs you, whatever its step. A turn that ended, a pause and a stop do not count as needing you anywhere in
   oIDE, so they lead Working.
 - **Rows** are the line's (`LineRow`): 26px, mark and title; the status and what it does now are in the tooltip and the
-  status in the accessible name. The open agent has `aria-current`. Another agent with subagents at work (running or
+  status in the accessible name. By touch and in a window under 480px the row says them itself and has a "…" for its menu
+  ([the Line on a phone](screen-wall.md#the-line-on-a-phone)). The open agent has `aria-current`. Another agent with subagents at work (running or
   waiting for a permission) shows how many. Click or Enter opens an agent; on the open one it goes back to its lead.
 - **The open agent's tree** hangs under its row: lead, subagents, [background commands](#background-commands). An open agent
   outside the project scope is listed in its group; one that is not on the line (a reviewer, an archived session, an

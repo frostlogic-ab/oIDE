@@ -47,7 +47,7 @@ import { ProjectScript } from './scripts.js';
 // The Vault (ADR 0068). Its own line, so the lists above merge cleanly.
 import { VaultConfirmTabInput, VaultCreated, VaultCreateInput, VaultRecoverInput, VaultRecoveryCodeReplaced, VaultReplaceRecoveryCodeInput, VaultStatus, VaultTabConfirmed, VaultUnlocked, VaultUnlockInput } from './vault.js';
 // Its entries.
-import { VaultAccessChanged, VaultAccessInfo, VaultAccessList, VaultAccessRevoked, VaultAnswerRequestInput, VaultGiveAccessInput, VaultRequest, VaultRequestAnswered, VaultRevokeAccessInput } from './vault.js';
+import { VaultAccessChanged, VaultAccessInfo, VaultAccessList, VaultAccessRevoked, VaultAnswerRequestInput, VaultGiveAccessInput, VaultLastUse, VaultRequest, VaultRequestAnswered, VaultRevokeAccessInput } from './vault.js';
 import { VaultAddEntryInput, VaultEditEntryInput, VaultEntryChanged, VaultEntryIdInput, VaultEntryList, VaultEntrySummary, VaultMakeSshKeyInput, VaultReplaceValueInput, VaultRevealInput, VaultValue } from './vault.js';
 import {
   LspAt,
@@ -1912,6 +1912,8 @@ export const Commands = {
   'vault.giveAccess': cmd(VaultGiveAccessInput, VaultAccessInfo),
   /** End access at once, also for uses under way. Needs no passphrase. */
   'vault.revokeAccess': cmd(VaultRevokeAccessInput, VaultAccessRevoked),
+  /** When each entry was last used, and by which agent. An entry that was never used is not in it. */
+  'vault.listUses': cmd(Void, z.array(VaultLastUse)),
 } as const;
 
 export type CommandName = keyof typeof Commands;
@@ -2025,7 +2027,7 @@ export const Events = {
   'vault.changed': VaultStatus,
   /** An entry of the Vault was added, edited, replaced or removed. To every window and tab; only its id. */
   'vault.entryChanged': VaultEntryChanged,
-  /** A request for an entry or the access to it changed. To every window and tab; only the entry's id. */
+  /** A request for an entry or the access to it changed, or it was used. To every window and tab; only the entry's id. */
   'vault.accessChanged': VaultAccessChanged,
 } as const;
 

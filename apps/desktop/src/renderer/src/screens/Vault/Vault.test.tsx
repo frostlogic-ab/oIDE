@@ -40,6 +40,9 @@ const tell = (next: VaultStatus) => {
 async function invoke(command: string, input: unknown): Promise<unknown> {
   if (!command.startsWith('vault.')) return {};
   if (command === 'vault.status') return status;
+  // The entries of the unlocked screen: Entries.test.tsx.
+  if (command === 'vault.listEntries' || command === 'vault.listAccess') return { entries: [], access: [], damaged: [] };
+  if (command === 'vault.listUses') return [];
   sent.push([command, input]);
   await hold;
   if (refused) throw fail(refused.code, refused.message);
