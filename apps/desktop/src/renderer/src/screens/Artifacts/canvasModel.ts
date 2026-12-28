@@ -285,6 +285,30 @@ export function zoomAround(view: CanvasView, zoom: number, at: Point): CanvasVie
   return { zoom: z, x: at.x - c.x * z, y: at.y - c.y * z };
 }
 
+/**
+ * Two fingers that were at `from` when the gesture began and are at `to` now (viewport points): the zoom follows the
+ * distance between them, and the canvas point that was in their middle stays in their middle.
+ */
+export function pinchView(view: CanvasView, from: readonly [Point, Point], to: readonly [Point, Point]): CanvasView {
+  const middle = ([a, b]: readonly [Point, Point]): Point => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+  const apart = ([a, b]: readonly [Point, Point]) => Math.max(1, Math.hypot(a.x - b.x, a.y - b.y));
+  const zoom = clampZoom((view.zoom * apart(to)) / apart(from));
+  const c = screenToCanvas(middle(from), view);
+  const at = middle(to);
+  return { zoom, x: at.x - c.x * zoom, y: at.y - c.y * zoom };
+}
+
+/** The view moved just enough that `r` (a rect on the screen) lies in the viewport; what is larger shows its top left. */
+export function revealRect(view: CanvasView, r: Rect, viewport: { w: number; h: number }, margin = 12): CanvasView {
+  const shift = (at: number, size: number, room: number) => {
+    if (at >= margin && at + size <= room - margin) return 0;
+    return at < margin || size > room - 2 * margin ? margin - at : room - margin - (at + size);
+  };
+  const dx = shift(r.x, r.w, viewport.w);
+  const dy = shift(r.y, r.h, viewport.h);
+  return dx || dy ? { ...view, x: view.x + dx, y: view.y + dy } : view;
+}
+
 /** Zoom to one frame (Shift+2): it fills the viewport with `FIT_PADDING` around, up to 100%. */
 export function zoomToFrame(f: CanvasFrame, viewport: { w: number; h: number }): CanvasView {
   return zoomToFit([f], viewport);
@@ -324,6 +348,11 @@ export function frameOnScreen(f: CanvasFrame, view: CanvasView): Rect {
   const r = frameRect(f);
   const p = canvasToScreen(r, view);
   return { x: p.x, y: p.y, w: r.w * view.zoom, h: r.h * view.zoom };
+}
+
+/** The empty height above `r` over `width` px from its left edge, up to the lowest of the other frames there (screen px). */
+export function roomAbove(r: Rect, others: readonly Rect[], width: number): number {
+  return Math.min(Infinity, ...others.filter((o) => o.y < r.y && o.x < r.x + width && o.x + o.w > r.x).map((o) => Math.max(0, r.y - (o.y + o.h))));
 }
 
 /** A viewport point in the frame's own page coordinates (what its picker sees as clientX / clientY). */

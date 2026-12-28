@@ -20,6 +20,7 @@ import { useEffect, useId, useState, type DragEvent } from 'react';
 import type { DesignBlock } from '@oide/protocol';
 import { Icon, Menu, cn, useContextMenu, type ContextMenuEntry, type MenuItem } from '@oide/ui';
 import { invokeOr } from '../../lib/bridge';
+import { useTouch } from '../../lib/phone';
 import { trackContextMenuOpened } from '../../lib/telemetry';
 import { blockNameTaken, cleanBlockName } from './useDesignEditing';
 
@@ -50,6 +51,8 @@ export interface AssetsPanelProps {
 const kb = (n: number) => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${Math.round(n / 1024)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
 
 export function AssetsPanel({ artifactId, blocks, images, savedBlocks, onInsertBlock, onInsertImage, onDrag, blocked, page, onBlock, onSelectBlock }: AssetsPanelProps) {
+  /** By finger nothing is dragged: a row held opens its menu, a tap inserts. */
+  const touch = useTouch();
   /** The block being renamed (its source). */
   const [renaming, setRenaming] = useState<string | null>(null);
   const blockItems = (b: DesignBlock): MenuItem[] => {
@@ -86,7 +89,7 @@ export function AssetsPanel({ artifactId, blocks, images, savedBlocks, onInsertB
     e.dataTransfer.effectAllowed = 'copy';
     onDrag(item);
   };
-  const row = 'w-full flex items-center gap-2 px-2 py-1.5 rounded-md border border-transparent text-left text-[12.5px] text-ink hover:bg-raised focus-visible:border-accent outline-none aria-disabled:opacity-60';
+  const row = 'w-full touch:min-h-11 flex items-center gap-2 px-2 py-1.5 rounded-md border border-transparent text-left text-[12.5px] text-ink hover:bg-raised focus-visible:border-accent outline-none aria-disabled:opacity-60';
   return (
     <div className="flex-1 min-h-0 overflow-auto py-1">
       {blocked && (
@@ -127,7 +130,7 @@ export function AssetsPanel({ artifactId, blocks, images, savedBlocks, onInsertB
                   className={cn(row, menuOn({ block: b }) ? 'bg-selected' : 'bg-transparent')}
                   aria-disabled={blocked ? true : undefined}
                   aria-haspopup="menu"
-                  draggable={!blocked}
+                  draggable={!blocked && !touch}
                   onDragStart={(e) => drag(e, { block: b })}
                   onDragEnd={() => onDrag(null)}
                   onClick={() => !blocked && onInsertBlock(b)}
@@ -136,12 +139,12 @@ export function AssetsPanel({ artifactId, blocks, images, savedBlocks, onInsertB
                   aria-label={`${b.name}, block from ${b.file}`}
                 >
                   <BlockThumb artifactId={artifactId} block={b} saved={savedBlocks.has(b.src)} />
-                  <span className="flex-1 min-w-0 flex flex-col pr-6">
+                  <span className="flex-1 min-w-0 flex flex-col pr-6 touch:pr-11">
                     <span className="truncate">{b.name}</span>
                     <span className="truncate font-mono text-[11px] text-ink-3">{b.file}</span>
                   </span>
                 </button>
-                <span className="absolute right-1 opacity-0 group-hover/block:opacity-100 focus-within:opacity-100" onKeyDown={(e) => e.stopPropagation()}>
+                <span className="absolute right-1 opacity-0 group-hover/block:opacity-100 focus-within:opacity-100 touch:opacity-100" onKeyDown={(e) => e.stopPropagation()}>
                   <Menu
                     label={`Actions for the block ${b.name}`}
                     align="end"
@@ -175,7 +178,7 @@ export function AssetsPanel({ artifactId, blocks, images, savedBlocks, onInsertB
                   className={cn(row, menuOn({ image: i.path }) ? 'bg-selected' : 'bg-transparent')}
                   aria-disabled={blocked ? true : undefined}
                   aria-haspopup="menu"
-                  draggable={!blocked}
+                  draggable={!blocked && !touch}
                   onDragStart={(e) => drag(e, { image: i.path })}
                   onDragEnd={() => onDrag(null)}
                   onClick={() => !blocked && onInsertImage(i.path)}
@@ -226,7 +229,7 @@ function BlockRename({ block, blocks, onDone }: { block: DesignBlock; blocks: re
           }
         }}
         onBlur={() => onDone(taken ? null : value, true)}
-        className="h-6 px-1.5 rounded-sm border border-line-3 bg-chrome text-ink text-[12.5px] outline-none focus:border-accent"
+        className="h-6 touch:min-h-11 px-1.5 rounded-sm border border-line-3 bg-chrome text-ink text-[12.5px] outline-none focus:border-accent"
       />
       {taken && (
         <span id={`${id}-taken`} role="alert" className="text-[11.5px] text-warn">

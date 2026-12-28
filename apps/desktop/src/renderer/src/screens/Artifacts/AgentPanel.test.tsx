@@ -4038,4 +4038,94 @@ describe('On a phone: the artifact or its agent, one at a time', () => {
     fireEvent.click(within(panel()).getByRole('button', { name: 'Start the agent' }));
     await waitFor(() => expect(calls('artifacts.startAgent')).toHaveLength(1));
   });
+
+  describe('a design (screen-artifacts.md › A design on a phone)', () => {
+    const zero = { top: 0, right: 0, bottom: 0, left: 0 };
+    const at = { page: 'index.html', tag: 'h2', text: 'Pricing that scales', selector: 'main > h2', rect: { x: 40, y: 600, w: 300, h: 40 }, viewport: { w: 390, h: 700 } };
+    const picked = { type: 'oide-picked', ...at };
+    const selected = { type: 'oide-selected', ...at, box: { margin: zero, padding: zero, border: zero }, style: { display: 'block', color: 'rgb(0, 0, 0)' }, path: [], nav: { parent: true, child: false, prev: false, next: false }, src: 'index.html:30', textOnly: true };
+    const openDesign = async () => {
+      const viewer = await openLinked('a-site');
+      const frame = await waitFor(() => {
+        const f = viewer.querySelector('iframe');
+        if (!f?.getAttribute('src')) throw new Error('no frame yet');
+        return f;
+      });
+      const toFrame = vi.spyOn(frame.contentWindow!, 'postMessage');
+      const post = (data: unknown) => act(() => void window.dispatchEvent(new MessageEvent('message', { data, source: frame.contentWindow })));
+      post({ type: 'oide-picker-ready', page: 'index.html', map: 'on' });
+      const tool = (name: string) => within(viewer).getByRole('button', { name });
+      await waitFor(() => expect((tool('Select') as HTMLButtonElement).disabled).toBe(false));
+      const sent = (type: string) => toFrame.mock.calls.map((c) => c[0] as Record<string, unknown>).filter((m) => m.type === type);
+      return { viewer, post, tool, sent };
+    };
+    /** The sheet when it is open: closed it stays mounted, `hidden`. */
+    const sheet = (name: string) => {
+      const el = screen.queryByRole('complementary', { name });
+      return el?.classList.contains('hidden') ? null : el;
+    };
+
+    it('the size is a select; what has no room is in one menu', async () => {
+      const { viewer, tool } = await openDesign();
+      expect(within(viewer).queryByRole('radiogroup', { name: 'Size' })).toBeNull();
+      const size = within(viewer).getByRole('combobox', { name: 'Size' }) as HTMLSelectElement;
+      expect([...size.options].map((o) => o.value)).toEqual(['fit', 'desktop', 'tablet', 'mobile', 'custom']);
+      fireEvent.click(tool('More preview tools'));
+      const items = within(screen.getByRole('menu')).getAllByRole('menuitem').map((i) => i.textContent);
+      expect(items[0]).toMatch(/^Landscape/);
+      expect(items).toContain('Check the design');
+      expect(items.some((i) => /^Insert /.test(i ?? ''))).toBe(true);
+    });
+
+    it('a comment: the form along the lower edge, the element above it, and one tap to the comments to send', async () => {
+      const { viewer, post, tool, sent } = await openDesign();
+      fireEvent.click(tool('Comment'));
+      post(picked);
+      const form = await within(viewer).findByRole('dialog', { name: 'Comment on the preview' });
+      expect(form.style.left).toBe('');
+      expect(form.style.top).toBe('');
+      expect(sent('oide-show').at(-1)).toMatchObject({ selector: 'main > h2', cover: expect.any(Number) });
+      fireEvent.change(within(form).getByLabelText('What should change here?'), { target: { value: 'Smaller' } });
+      fireEvent.click(within(form).getByRole('button', { name: 'Add' }));
+      // The page may go back to where it was, and the pin is drawn for a finger.
+      expect(sent('oide-show').at(-1)).toEqual({ type: 'oide-show', selector: null });
+      await waitFor(() => expect(sent('oide-pins').at(-1)).toEqual({ type: 'oide-pins', pins: [{ n: 1, selector: 'main > h2' }], scale: 1 }));
+      fireEvent.click(within(viewer).getByRole('button', { name: '1 comment to send' }));
+      await waitFor(() => expect(shown(/^Agent/)).toBe(true));
+      expect(within(panel()).getByRole('button', { name: 'Send 1 to agent' })).toBeTruthy();
+    });
+
+    it('Design and Layers are sheets, one at a time; an element tapped opens Design, and its text has a button', async () => {
+      const { post, tool, sent } = await openDesign();
+      fireEvent.click(tool('Select'));
+      expect(sheet('Design')).toBeNull();
+      post(selected);
+      await waitFor(() => expect(sheet('Design')).toBeTruthy());
+      fireEvent.click(within(sheet('Design')!).getByRole('button', { name: 'Edit text' }));
+      expect(sent('oide-edit-text')).toHaveLength(1);
+      fireEvent.click(within(sheet('Design')!).getByRole('button', { name: 'Layers' }));
+      await waitFor(() => expect(sheet('Layers')).toBeTruthy());
+      expect(sheet('Design')).toBeNull();
+      fireEvent.click(within(sheet('Layers')!).getByRole('button', { name: 'Design' }));
+      await waitFor(() => expect(sheet('Design')).toBeTruthy());
+      expect(sheet('Layers')).toBeNull();
+      fireEvent.click(within(sheet('Design')!).getByRole('button', { name: 'Close Design' }));
+      expect(sheet('Design')).toBeNull();
+      expect(tool('Select').getAttribute('aria-pressed')).toBe('true');
+    });
+
+    it("Layers: a row's eye and … are always visible", async () => {
+      const { post, tool } = await openDesign();
+      fireEvent.click(tool('Layers'));
+      post({ type: 'oide-tree', page: 'index.html', nodes: [{ tag: 'h2', name: 'Pricing', kind: 'text', depth: 0, src: 'index.html:30' }], truncated: false });
+      const row = await within(sheet('Layers')!).findByRole('treeitem', { name: /^Pricing/ });
+      const buttons = within(row.parentElement!).getAllByRole('button').filter((b) => /Pricing/.test(b.getAttribute('aria-label') ?? ''));
+      expect(buttons.length).toBeGreaterThanOrEqual(2);
+      for (const b of buttons) {
+        const faded = b.closest('.opacity-0');
+        if (faded) expect(faded.className).toContain('touch:opacity-100');
+      }
+      expect((row as HTMLElement).draggable).toBe(false);
+    });
+  });
 });

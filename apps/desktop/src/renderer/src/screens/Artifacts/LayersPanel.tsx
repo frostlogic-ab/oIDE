@@ -13,9 +13,10 @@
  */
 import { useEffect, useId, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode } from 'react';
 import type { LayersAction, PreviewTree, PreviewTreeKind, PreviewTreeNode } from '@oide/protocol';
-import { ContextMenu, Icon, IconButton, Menu, cn, type IconName, type MenuItem } from '@oide/ui';
+import { Button, ContextMenu, Icon, IconButton, Menu, cn, type IconName, type MenuItem } from '@oide/ui';
 import { ResizableAside } from '../../components/ResizableAside';
 import { PANELS } from '../../lib/panels';
+import { usePhone, useTouch } from '../../lib/phone';
 import { ancestorsOf, branchRows, dropZoneAt, filterRows, openByDefault, planDrop, rangeRows, rowKey, treeShape, visibleRows, type DropZone } from './layersModel';
 
 const KIND_ICON: Record<PreviewTreeKind, IconName> = { frame: 'frame', text: 'text', image: 'image', button: 'button', input: 'input', svg: 'vector' };
@@ -52,12 +53,16 @@ export interface LayersPanelProps {
   assets?: ReactNode;
   tab?: 'layers' | 'assets';
   onTab?: (tab: 'layers' | 'assets') => void;
+  /** On a phone Layers and Design are sheets, one at a time: this one's header leads to the other. */
+  onDesign?: () => void;
 }
 
 /** A row's name: the page's own, else its tag. */
 const nameOf = (n: PreviewTreeNode) => n.name || n.tag;
 
-export function LayersPanel({ tree, selected, also = [], onSelect, onSelectRange, onShowAll, onFilter, onAction, onRename, onDrop, onHide, onClose, note, blocked, assets, tab = 'layers', onTab }: LayersPanelProps) {
+export function LayersPanel({ tree, selected, also = [], onSelect, onSelectRange, onShowAll, onFilter, onAction, onRename, onDrop, onHide, onClose, note, blocked, assets, tab = 'layers', onTab, onDesign }: LayersPanelProps) {
+  const phone = usePhone();
+  const touch = useTouch();
   const headingId = useId();
   const assetsTabId = useId();
   const filterId = useId();
@@ -209,8 +214,8 @@ export function LayersPanel({ tree, selected, also = [], onSelect, onSelectRange
   };
 
   return (
-    <ResizableAside panel={PANELS.artifactsLayers} aria-labelledby={tab === 'assets' ? assetsTabId : headingId} className="min-h-0 flex flex-col rounded-xl border border-line-2 bg-panel box-border overflow-hidden mr-3">
-      <div className="h-9 shrink-0 flex items-center gap-2 pl-3 pr-1.5 border-b border-line">
+    <ResizableAside panel={PANELS.artifactsLayers} sheet={{ open: true, half: true, onClose, title: 'Layers' }} aria-labelledby={tab === 'assets' ? assetsTabId : headingId} className="min-h-0 flex flex-col rounded-xl border border-line-2 bg-panel box-border overflow-hidden mr-3">
+      <div className="h-9 phone:h-11 shrink-0 flex items-center gap-2 pl-3 pr-1.5 phone:pr-0 border-b border-line">
         <Icon name={tab === 'assets' ? 'frame' : 'layers'} size={14} className="text-ink-3" />
         {assets ? (
           <div role="tablist" aria-label="Layers panel" className="flex-1 flex items-center gap-1" onKeyDown={(e) => {
@@ -229,7 +234,7 @@ export function LayersPanel({ tree, selected, also = [], onSelect, onSelectRange
                 aria-selected={tab === t}
                 tabIndex={tab === t ? 0 : -1}
                 onClick={() => onTab?.(t)}
-                className={cn('h-6 px-1.5 rounded-sm border-0 bg-transparent text-[12.5px] font-semibold cursor-pointer', tab === t ? 'text-ink' : 'text-ink-3 hover:text-ink-2')}
+                className={cn('h-6 touch:min-h-11 touch:min-w-11 px-1.5 rounded-sm border-0 bg-transparent text-[12.5px] font-semibold cursor-pointer', tab === t ? 'text-ink' : 'text-ink-3 hover:text-ink-2')}
               >
                 {t === 'assets' ? 'Assets' : 'Layers'}
               </button>
@@ -240,7 +245,12 @@ export function LayersPanel({ tree, selected, also = [], onSelect, onSelectRange
             Layers
           </h2>
         )}
-        <IconButton icon="close" aria-label="Close Layers (Alt+1)" title="Close Layers (Alt+1)" size={28} iconSize={14} onClick={onClose} />
+        {phone && onDesign && (
+          <Button size={28} variant="ghost" onClick={onDesign}>
+            Design
+          </Button>
+        )}
+        <IconButton icon="close" aria-label={touch ? 'Close Layers' : 'Close Layers (Alt+1)'} title="Close Layers (Alt+1)" size={28} iconSize={14} onClick={onClose} />
       </div>
       {tab === 'assets' && assets ? (
         <div role="tabpanel" aria-labelledby={assetsTabId} className="flex-1 min-h-0 flex flex-col">
@@ -283,7 +293,7 @@ export function LayersPanel({ tree, selected, also = [], onSelect, onSelectRange
                   list.current?.querySelector<HTMLElement>(`[data-row="${rows[0]}"]`)?.focus();
                 }
               }}
-              className="w-full h-6 pl-6 pr-2 rounded-md border border-line-3 bg-card text-ink text-[12px] placeholder:text-ink-3 outline-none focus:border-accent"
+              className="w-full h-6 touch:min-h-11 pl-6 pr-2 rounded-md border border-line-3 bg-card text-ink text-[12px] placeholder:text-ink-3 outline-none focus:border-accent"
             />
           </div>
           {hiddenCount > 0 && (
@@ -291,7 +301,7 @@ export function LayersPanel({ tree, selected, also = [], onSelect, onSelectRange
               <Icon name="eye-off" size={12} className="shrink-0" />
               <span>{hiddenCount} hidden in the preview</span>
               <span aria-hidden="true">·</span>
-              <button type="button" onClick={() => onShowAll?.()} className="h-5 px-1 rounded-sm border-0 bg-transparent text-link text-[11.5px] cursor-pointer hover:underline">
+              <button type="button" onClick={() => onShowAll?.()} className="h-5 touch:min-h-11 px-1 rounded-sm border-0 bg-transparent text-link text-[11.5px] cursor-pointer hover:underline">
                 Show all
               </button>
             </div>
@@ -324,7 +334,8 @@ export function LayersPanel({ tree, selected, also = [], onSelect, onSelectRange
                   aria-selected={sel}
                   aria-label={`${nameOf(n)}, ${KIND_LABEL[n.kind]}${n.hidden ? ', hidden in preview' : ''}`}
                   tabIndex={tab ? 0 : -1}
-                  draggable={renaming !== i && !blocked}
+                  // A finger held on a row opens its menu, which also moves it.
+                  draggable={renaming !== i && !blocked && !touch}
                   onClick={(e) => {
                     setFocus(i);
                     if (e.shiftKey && onSelectRange) {
@@ -355,7 +366,7 @@ export function LayersPanel({ tree, selected, also = [], onSelect, onSelectRange
                   }}
                   onDragEnd={endDrag}
                   className={cn(
-                    'group/row relative h-7 flex items-center gap-1.5 pr-1 text-[12.5px] cursor-default outline-none select-none focus-visible:shadow-[inset_0_0_0_1px_var(--color-accent)]',
+                    'group/row relative h-7 touch:h-11 flex items-center gap-1.5 pr-1 touch:pr-0 text-[12.5px] cursor-default outline-none select-none focus-visible:shadow-[inset_0_0_0_1px_var(--color-accent)]',
                     sel ? 'bg-selected text-ink' : 'text-ink-2 hover:bg-raised hover:text-ink',
                     drop === 'into' && 'shadow-[inset_0_0_0_1px_var(--color-accent)]',
                     n.hidden && 'opacity-60',
@@ -370,7 +381,7 @@ export function LayersPanel({ tree, selected, also = [], onSelect, onSelectRange
                   <span
                     aria-hidden="true"
                     title={kids && !filtering ? `${open ? 'Close' : 'Open'} (Alt+click: all)` : undefined}
-                    className="w-4 h-4 shrink-0 flex items-center justify-center text-ink-3"
+                    className="w-4 h-4 touch:w-7 touch:h-11 touch:-mr-1.5 shrink-0 flex items-center justify-center text-ink-3"
                     onClick={(e) => {
                       if (!kids || filtering) return;
                       e.stopPropagation();
@@ -408,13 +419,13 @@ export function LayersPanel({ tree, selected, also = [], onSelect, onSelectRange
                     }}
                     onKeyDown={(e) => e.stopPropagation()}
                     className={cn(
-                      'w-5 h-5 shrink-0 flex items-center justify-center rounded-sm border-0 bg-transparent text-ink-3 cursor-pointer hover:bg-raised hover:text-ink',
-                      !n.hidden && !sel && 'opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100',
+                      'w-5 h-5 touch:w-11 touch:h-11 shrink-0 flex items-center justify-center rounded-sm border-0 bg-transparent text-ink-3 cursor-pointer hover:bg-raised hover:text-ink',
+                      !n.hidden && !sel && 'opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 touch:opacity-100',
                     )}
                   >
                     <Icon name={n.hidden ? 'eye-off' : 'eye'} size={13} />
                   </button>
-                  <span onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()} className={cn(!sel && 'opacity-0 group-hover/row:opacity-100 focus-within:opacity-100')}>
+                  <span onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()} className={cn(!sel && 'opacity-0 group-hover/row:opacity-100 focus-within:opacity-100 touch:opacity-100')}>
                     <Menu
                       label={`Actions for ${nameOf(n)}`}
                       align="end"
@@ -467,7 +478,7 @@ function RenameInput({ initial, label, onDone }: { initial: string; label: strin
       }}
       onBlur={() => finish(value)}
       onClick={(e) => e.stopPropagation()}
-      className="flex-1 min-w-0 h-5 px-1 rounded-sm border border-accent bg-card text-ink text-[12.5px] outline-none"
+      className="flex-1 min-w-0 h-5 touch:h-10 px-1 rounded-sm border border-accent bg-card text-ink text-[12.5px] outline-none"
     />
   );
 }
