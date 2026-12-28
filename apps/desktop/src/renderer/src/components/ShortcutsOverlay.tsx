@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Dialog, Kbd, TextField } from '@oide/ui';
 import { keymap, type Keymap } from '../lib/keymap';
 import { shortcutGroups } from '../lib/shortcuts';
+import { useTouch } from '../lib/phone';
 import { useKeymapScope, useKeymapVersion } from '../lib/useKeymap';
 import { navigate, useRouter } from '../stores/router';
 import { useShortcutsOverlay } from '../stores/shortcutsOverlay';
@@ -10,11 +11,13 @@ import { useShortcutsOverlay } from '../stores/shortcutsOverlay';
  * Keyboard shortcuts overlay: `?` anywhere outside a text field (or "Keyboard shortcuts" in the
  * command bar) lists every shortcut with the user's rebinds applied, grouped by screen with the
  * current screen first. Filter to narrow it, "Edit in Settings" opens Settings › Keyboard shortcuts.
+ * By touch it first says that the keys need a keyboard, and no field takes the focus.
  * Esc or × closes. A modal keymap scope keeps keys from reaching the screen underneath.
  */
 export function ShortcutsOverlay({ km = keymap }: { km?: Keymap }) {
   const open = useShortcutsOverlay((s) => s.open);
   const screen = useRouter((s) => s.route.screen);
+  const touch = useTouch();
   const [filter, setFilter] = useState('');
   const filterRef = useRef<HTMLInputElement>(null);
   useKeymapVersion(km);
@@ -27,8 +30,13 @@ export function ShortcutsOverlay({ km = keymap }: { km?: Keymap }) {
   const groups = shortcutGroups(km, screen, filter);
 
   return (
-    <Dialog open={open} onClose={hide} title="Keyboard shortcuts" position="top" width={560} initialFocus={filterRef}>
+    <Dialog open={open} onClose={hide} title="Keyboard shortcuts" position="top" width={560} initialFocus={touch ? undefined : filterRef}>
       <div className="flex flex-col gap-3 px-5 py-4">
+        {touch && (
+          <p className="m-0 text-[13px] leading-[1.45] text-ink-2">
+            Shortcuts need a hardware keyboard connected to this device.
+          </p>
+        )}
         <div className="flex items-end gap-3">
           <TextField
             ref={filterRef}
@@ -44,7 +52,7 @@ export function ShortcutsOverlay({ km = keymap }: { km?: Keymap }) {
           />
           <button
             type="button"
-            className="shrink-0 h-7 px-1 border-0 bg-transparent text-link text-[12.5px] hover:underline focus-visible:underline"
+            className="shrink-0 h-7 touch:min-h-11 px-1 border-0 bg-transparent text-link text-[12.5px] hover:underline focus-visible:underline"
             onClick={() => {
               hide();
               navigate('settings', { section: 'keys' });
@@ -70,7 +78,7 @@ export function ShortcutsOverlay({ km = keymap }: { km?: Keymap }) {
                       {r.label}
                       {r.custom && <span className="ml-2 text-[11px] text-ink-3">changed</span>}
                     </span>
-                    <span className="flex items-center gap-1.5 shrink-0">
+                    <span className="flex items-center gap-1.5 shrink-0 phone:shrink phone:max-w-[55%] phone:flex-wrap phone:justify-end phone:py-1">
                       {r.combos.map((c) => (
                         <Kbd key={c} className="text-[12px] px-2 py-0.5">
                           {c}

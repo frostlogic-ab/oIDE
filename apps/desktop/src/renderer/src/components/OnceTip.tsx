@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react';
 import type { TipId } from '@oide/protocol';
-import { TeachingTip, type TeachingTipPlacement } from '@oide/ui';
+import { TeachingTip, isInView, type TeachingTipPlacement } from '@oide/ui';
+import { useTouch } from '../lib/phone';
 import { useSettings } from '../stores/settings';
 import { markTipSeen, releaseTip, requestTip, useTips } from '../stores/tips';
 import { trackTipClosed } from '../lib/telemetry';
@@ -20,6 +21,11 @@ export interface OnceTipProps {
   placement?: TeachingTipPlacement;
   title: ReactNode;
   children: ReactNode;
+  /**
+   * What it says where the pointer is a finger (default: `children`), for a tip that speaks of clicking, hovering,
+   * right-clicking or keys. `null`: it is only about those, and never shows by touch.
+   */
+  byTouch?: ReactNode;
   /** Ms to wait after `when` turns true (default `TIP_DELAY_MS`). */
   delayMs?: number;
   /** Clicking the anchor (doing what the tip teaches) closes the tip. On by default. */
@@ -55,7 +61,7 @@ function onScreen(el: HTMLElement | null): boolean {
  * Appearance › Show tips again clears it: then it shows once more). It stays until closed
  * (×, Got it, Esc), the anchor is clicked, or `when` turns false. Only one tip shows at a time
  * (stores/tips.ts); later ones wait their turn. It waits while a modal dialog covers the page and
- * until its anchor is on screen and its window has focus (with several windows open, one shows it). One tip may be mounted many times (one per Wall tile): the first
+ * until its anchor is on screen (not scrolled away either) and its window has focus (with several windows open, one shows it). One tip may be mounted many times (one per Wall tile): the first
  * copy to get a turn shows it, the others never do.
  *
  * Usage: `<OnceTip id="…" anchorRef={ref} when={…} placement="top" title="…">Body</OnceTip>`.
@@ -63,16 +69,19 @@ function onScreen(el: HTMLElement | null): boolean {
 export function OnceTip({
   id,
   anchorRef,
-  when = true,
+  when: due = true,
   placement = 'top',
   title,
   children,
+  byTouch = children,
   delayMs = TIP_DELAY_MS,
   closeOnAnchorClick = true,
   width,
   inDialog = false,
 }: OnceTipProps) {
   const owner = useId();
+  const touch = useTouch();
+  const when = due && !(touch && byTouch === null);
   const seen = useSettings((s) => (s.settings ? s.settings.ui.tipsSeen.includes(id) : undefined));
   const active = useTips((s) => s.active?.id === id && s.active.owner === owner);
   // Closed in this window: never asks again, even when saving `tipsSeen` failed.
@@ -109,7 +118,7 @@ export function OnceTip({
       const anchor = anchorRef.current;
       // Another window's turn: with several windows open, the focused one shows the tip and saves it.
       const unfocused = typeof document !== 'undefined' && !document.hasFocus();
-      if (unfocused || modalOpen(anchor, inDialog) || !onScreen(anchor)) timer = setTimeout(attempt, TIP_MODAL_RETRY_MS);
+      if (unfocused || modalOpen(anchor, inDialog) || !anchor || !onScreen(anchor) || !isInView(anchor)) timer = setTimeout(attempt, TIP_MODAL_RETRY_MS);
       else requestTip(id, owner);
     };
     timer = setTimeout(attempt, delayMs);
@@ -182,7 +191,7 @@ export function OnceTip({
       width={width}
       layer={inDialog ? 'dialog' : 'page'}
     >
-      {children}
+      {touch ? byTouch : children}
     </TeachingTip>
   );
 }
