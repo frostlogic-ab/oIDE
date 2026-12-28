@@ -186,6 +186,22 @@ export const FILE_MINIMAP: monaco.editor.IEditorMinimapOptions = {
   maxColumn: 100,
 };
 
+/**
+ * What the Files editor changes in a phone's window and by touch (docs/wiki/pages/screen-files.md › On a phone). The first
+ * follows the width, the text size the finger: an iPhone zooms the page when a field with text under 16px gets the focus,
+ * and Monaco's field has the size of its text. Every key is always set, so turning the phone takes it back.
+ */
+export function windowOptions(phone: boolean, touch: boolean): monaco.editor.IEditorOptions {
+  return {
+    fontSize: touch ? 16 : BASE_OPTIONS.fontSize,
+    lineHeight: touch ? 24 : BASE_OPTIONS.lineHeight,
+    wordWrap: phone ? 'on' : 'off',
+    folding: !phone,
+    lineNumbersMinChars: phone ? 3 : BASE_OPTIONS.lineNumbersMinChars,
+    lineDecorationsWidth: phone ? 8 : BASE_OPTIONS.lineDecorationsWidth,
+  };
+}
+
 const EXT_LANG: Record<string, string> = {
   json: 'javascript',
   jsonc: 'javascript',

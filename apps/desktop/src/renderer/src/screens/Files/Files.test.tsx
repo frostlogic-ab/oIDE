@@ -14,11 +14,22 @@ import FilesScreen from './index';
 import { useSearch } from './searchStore';
 import { useChanges } from './changesStore';
 import type { EditorPaneProps } from './EditorPane';
+import { placeSelectionBar } from './selectionBar';
+import { useTerminals } from '../../stores/terminals';
+
+/** What the file bar's buttons call. */
+const pane = vi.hoisted(() => ({ nextProblem: vi.fn(), undo: vi.fn(), find: vi.fn(), save: vi.fn(async () => {}) }));
 
 // Monaco does not run in jsdom: a stand-in pane that can "type" into the active tab.
 vi.mock('./EditorPane', () => ({
-  default: ({ active, onDirty, onStatus, mdView, onOpenFile, diff, onUpgradeDependency }: EditorPaneProps) => (
+  default: ({ active, onDirty, onStatus, mdView, onOpenFile, diff, onUpgradeDependency, onAsk, actionsRef, saveRef }: EditorPaneProps) => {
+    if (saveRef) saveRef.current = pane.save;
+    if (actionsRef) actionsRef.current = { ...pane, ask: () => onAsk({ path: active.path, startLine: 3, endLine: 3, text: '' }) };
+    return (
     <>
+      <button type="button" onClick={() => onStatus({ line: 3, column: 7, language: 'Markdown', dirty: true, saving: false, readOnly: false, canUndo: true })}>
+        Report an edit
+      </button>
       <button
         type="button"
         onClick={() => onUpgradeDependency?.({ path: active.path, name: 'eslint', lookup: 'eslint', section: 'devDependencies', spec: '^9.0.0', to: '10.15.0', bump: 'major' }, 'click')}
@@ -43,7 +54,8 @@ vi.mock('./EditorPane', () => ({
         Follow a link
       </button>
     </>
-  ),
+    );
+  },
 }));
 
 afterEach(cleanup);
@@ -929,6 +941,23 @@ describe('Files images', () => {
   });
 });
 
+describe('the selection toolbar', () => {
+  const bar = { width: 200, height: 52 };
+  const box = { width: 390, height: 600 };
+
+  it('stands above the selection with a mouse, whole inside the editor also at its right edge', () => {
+    expect(placeSelectionBar(bar, box, { start: { top: 200, left: 60 }, bottom: 220 }, false)).toEqual({ top: 160, left: 60 });
+    expect(placeSelectionBar(bar, box, { start: { top: 10, left: 380 }, bottom: 30 }, false)).toEqual({ top: 4, left: 182 });
+  });
+
+  it('by touch it stands at the lower edge, or at the upper one when the selection ends down there', () => {
+    expect(placeSelectionBar(bar, box, { start: { top: 200, left: 380 }, bottom: 220 }, true)).toEqual({ top: 540, left: 182 });
+    expect(placeSelectionBar(bar, box, { start: { top: 540, left: 0 }, bottom: 560 }, true)).toEqual({ top: 8, left: 8 });
+    // Everything is selected: neither end is in view.
+    expect(placeSelectionBar(bar, box, {}, true)).toEqual({ top: 540, left: 8 });
+  });
+});
+
 describe('Files on a phone', () => {
   beforeEach(() => void vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} })));
   afterEach(async () => {
@@ -946,6 +975,15 @@ describe('Files on a phone', () => {
     return { ...app, tree: await screen.findByRole('tree', { name: 'billing-api (main)' }) };
   };
   const readme = (tree: HTMLElement) => within(tree).findByRole('treeitem', { name: /^README\.md/ });
+  const ROOT = '/Users/you/code/billing-api';
+  /** The file on disk differs from the last commit, for this test only. */
+  const change = async (path: string) => {
+    const tree = mockFiles.get(ROOT)!;
+    const before = tree.get(path)!;
+    onTestFinished(() => void tree.set(path, before));
+    tree.set(path, `${before}\n`);
+    await act(() => useChanges.getState().load(ROOT));
+  };
 
   it('shows the tree first, the opened file with Back, and the same tree after it', async () => {
     const { tree } = await setup();
@@ -994,5 +1032,84 @@ describe('Files on a phone', () => {
     expect(screen.getByRole('complementary', { name: 'Search' })).toBe(panel);
     fireEvent.click(within(panel).getByRole('button', { name: 'Close search' }));
     expect(screen.getByRole('tree', { name: 'billing-api (main)' })).toBe(tree);
+  });
+
+  it('shows a diff in one column when Split is saved, and keeps Split for a wide window', async () => {
+    // Its own matchMedia, to turn the phone into a wide window.
+    let narrow = true;
+    const listeners = new Set<() => void>();
+    vi.stubGlobal('matchMedia', () => ({ get matches() { return narrow; }, addEventListener: (_: string, l: () => void) => void listeners.add(l), removeEventListener: (_: string, l: () => void) => void listeners.delete(l) }));
+    localStorage.setItem('oide.files.diffLayout', 'split');
+    onTestFinished(() => localStorage.removeItem('oide.files.diffLayout'));
+    await setup();
+    act(() => {
+      useFiles.setState({ diffLayout: 'split' });
+      useFiles.getState().openFile('billing-api', ROOT, 'src/invoices/invoice.ts');
+    });
+    await change('src/invoices/invoice.ts');
+    const group = await screen.findByRole('group', { name: 'Changes view' });
+    const shown = () => screen.getByLabelText('Changes shown').textContent;
+    expect(shown()).toBe('unified');
+    expect(within(group).queryByRole('button', { name: 'Split' })).toBeNull();
+    fireEvent.click(within(group).getByRole('button', { name: 'File' }));
+    expect(shown()).toBe('off');
+    fireEvent.click(within(group).getByRole('button', { name: 'Unified' }));
+    expect(shown()).toBe('unified');
+    // An edit pins the view the tab shows, not the phone's one.
+    fireEvent.click(screen.getByRole('button', { name: /^Type in/ }));
+    expect(localStorage.getItem('oide.files.diffLayout')).toBe('split');
+
+    act(() => {
+      narrow = false;
+      for (const l of [...listeners]) l();
+    });
+    expect(shown()).toBe('split');
+    expect(within(group).getByRole('button', { name: 'Split' }).getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('has Undo, Find, Save and, in a diff, Ask an agent in the file bar', async () => {
+    const { tree } = await setup();
+    fireEvent.click(await readme(tree));
+    const bar = await screen.findByLabelText('File status');
+    fireEvent.click(screen.getByRole('button', { name: 'Report status' }));
+    // Nothing to edit in the rendered page.
+    expect(within(bar).queryByRole('button', { name: 'Undo' })).toBeNull();
+    fireEvent.click(within(bar).getByRole('button', { name: 'Edit' }));
+    expect(within(bar).getByRole('button', { name: 'Undo' })).toHaveProperty('disabled', true);
+    expect(within(bar).getByRole('button', { name: 'Save' })).toHaveProperty('disabled', true);
+    expect(within(bar).queryByRole('button', { name: 'Ask an agent about this' })).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Type in README.md' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Report an edit' }));
+    for (const [name, fn] of [['Undo', pane.undo], ['Find in this file', pane.find], ['Save', pane.save]] as const) {
+      const button = within(bar).getByRole('button', { name });
+      // The press leaves the focus, and with it the keyboard, where it is.
+      expect(fireEvent.mouseDown(button)).toBe(false);
+      fireEvent.click(button);
+      expect(fn).toHaveBeenCalledTimes(1);
+    }
+
+    await change('README.md');
+    fireEvent.click(await within(bar).findByRole('button', { name: 'Unified' }));
+    fireEvent.click(within(bar).getByRole('button', { name: 'Ask an agent about this' }));
+    expect(useRouter.getState().route).toMatchObject({ screen: 'spawn' });
+  });
+
+  it('the terminal panel has a handle, full height and Hide', async () => {
+    await setup();
+    act(() => useTerminals.getState().openShell('files', OIDE));
+    onTestFinished(() => useTerminals.setState({ groups: {}, sessions: {} }));
+    const handle = await screen.findByRole('separator', { name: 'Resize the terminal panel' });
+    fireEvent.pointerDown(handle, { clientY: 400, pointerId: 1 });
+    fireEvent.pointerMove(handle, { clientY: 300, pointerId: 1 });
+    fireEvent.pointerUp(handle, { pointerId: 1 });
+    expect(handle.getAttribute('aria-valuenow')).toBe('360');
+    const full = () => screen.getByRole('button', { name: 'Full height' });
+    fireEvent.click(full());
+    expect(full().getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(full());
+    expect(screen.getByRole('separator', { name: 'Resize the terminal panel' }).getAttribute('aria-valuenow')).toBe('360');
+    fireEvent.click(screen.getByRole('button', { name: 'Hide the terminal panel' }));
+    expect(screen.queryByRole('separator', { name: 'Resize the terminal panel' })).toBeNull();
   });
 });

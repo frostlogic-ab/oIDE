@@ -60,8 +60,8 @@ The rules are in [phone](phone.md). One part shows at a time, all of them mounte
   that is open already. A new or shown terminal does the same, because the terminal panel is under the editor. **‹ Files** (or
   **‹ Search**) in the tab bar leads back, and so does the browser's Back (`useBackStep`), which then closes the search. With the
   last tab and the terminal closed the tree shows by itself.
-- Hidden, `<main>` is `visibility: hidden`, see-through and `inert`: Monaco's minimap sets its own visibility and would lie over
-  the tree, and take its taps.
+- Hidden, `<main>` is `visibility: hidden`, see-through and `inert`: the editor's box and parts of Monaco set their own visibility
+  and would lie over the tree, and take its taps.
 - **File activity** (history, problems, mentions) is a sheet, opened by the clock button at the end of the tab bar, which shows the
   number of problems. A tap on a problem closes it and shows the line, without opening the keyboard.
 - **The place in the tree** is kept in `TreePanel.tsx` (`phonePlace`), also over a visit to another screen. A file to reveal
@@ -81,8 +81,37 @@ active tab is scrolled into view inside the tab strip. Search: the whole panel s
 just before its match, and the replace buttons always show by touch while Replace is open. The replace dialog wraps its lines and
 cuts the unchanged text to 24 characters beside each change (`aroundChanges` in `searchModel.ts`).
 
-How the editor, images and the terminal panel themselves fit a phone is another card (c_26qdl4y7q2). No new telemetry event:
-`context_menu_opened` has `via: touch` for the "…" buttons too.
+No new telemetry event: `context_menu_opened` has `via: touch` for the "…" buttons too.
+
+### An open file on a phone
+
+Monaco does not officially support mobile browsers: reading, small edits and saving are the goal, and selecting more than a word,
+the keyboard's suggestions and long typing stay weak. Tested in Chromium with touch and Android's user agent, never on a real
+iPhone or Android phone.
+
+- **The editor** (`windowOptions` in `monaco/setup.ts`, over `BASE_OPTIONS`, which Review and the artifact editors keep): on a phone
+  no minimap and no folding, long lines wrap, narrow line numbers. By touch the text is 16px, also on a tablet: Monaco's own field
+  has the size of its text, and an iPhone zooms the page for less. Turning the phone switches live.
+- **A diff is always one column on a phone** (`shownDiffView` in `diffView.ts`), also when Split is the saved choice, and Split is
+  not offered. The saved choice is for wide windows: neither picking Unified on a phone nor an edit there overwrites it
+  (`tabDiffView`), and the same tab is side by side again in a wide window.
+- **The file bar by touch** has **Undo**, **Find in this file** and **Save** while there is text to edit; Save is always there and
+  is enabled while something is unsaved, also with Auto save on. In a diff it has **Ask an agent about this** too, for the selection
+  or the cursor's line. A press on these buttons leaves the focus alone, so the keyboard stays as it is. The language server, the
+  problem counts, Ln/Col and "vs last commit" are at the top of the File activity sheet. Toasts stand above the bar.
+- **Find** is Monaco's, as a bar over the whole width with 44px buttons (`monaco/monaco.css`). Match case, Whole word and Regex are
+  hidden there: the Search panel has them.
+- **The selection toolbar** (`selectionBar.ts`; a double tap selects a word) stands at the editor's lower edge by touch, away from
+  the phone's own menu, which stands on the selection; at the upper edge when the selection ends down there. It stays while the
+  keyboard opens and the text scrolls. With a mouse it is above the selection. Always whole inside the editor.
+- **Markdown and SVG** show Preview or Edit, not both (`showsPreview` in `markdownLinks.ts`).
+- **Images**: the name and size have their own line, given to the image while the tools are open; no file bar. Two fingers zoom around
+  the point between them and move the image, by touch in any window. The tools are a low sheet under the image with one part at a
+  time (Crop, Resize, Format, Save), all mounted, so nothing typed is lost; the sheet shrinks first, so the image keeps half of the
+  screen. A crop handle is 44px for a finger and moves as far as the finger does; a tap beside the crop does not replace it. Back
+  closes the tools.
+- **The terminal panel** by touch has a 44px bar on top: drag it, or press **Full height** (over the whole editor; Back or a drag
+  ends it) or Hide. With the keyboard open it takes at most 70% of what is left of the window.
 
 ## Tree (`filesStore.ts`)
 
@@ -234,7 +263,7 @@ Like the VS Code explorer's git decorations, each shown checkout marks what it c
   selection, keywords `#C4A7E7`, strings `#A8E0C6`, types `#9DBBFA`, comments `#7A8494`).
 - Minimap on the right of the Files editor (`FILE_MINIMAP` in `monaco/setup.ts`): the whole file in
   miniature with the slider always shown over the lines in view; click to jump, drag the slider to
-  scroll. Themed from the tokens (editor ground, soft `#9AA3AE` slider, accent selection, amber find
+  scroll. None [on a phone](#an-open-file-on-a-phone). Themed from the tokens (editor ground, soft `#9AA3AE` slider, accent selection, amber find
   matches). Diff editors and artifact source editors keep `BASE_OPTIONS`' minimap off.
 - At most one live editor; one model per tab with saved view state; models of closed tabs are disposed.
 - Ctrl/Cmd+S or Save → `files.write`. Files over 5 MB open read only; binary files other than
@@ -321,7 +350,8 @@ Like the VS Code explorer's git decorations, each shown checkout marks what it c
   "Ask an agent about this" (context menu) work as in the plain editor; the left side is read only.
   The status bar's "Changes view" buttons (`aria-pressed`): **File** (the plain editor), **Unified**
   (one column, removed lines above added ones) and **Split** (side by side;
-  `useInlineViewWhenSpaceIsLimited` off, so a narrow pane keeps the pick). The choice is per tab in
+  `useInlineViewWhenSpaceIsLimited` off, so a narrow pane of a wide window keeps the pick; a phone is
+  the exception and [always shows one column](#an-open-file-on-a-phone)). The choice is per tab in
   `filesStore.diffView` (follows a rename, forgotten on close); picking a layout also makes it the
   default for the next changed file (`filesStore.diffLayout`, saved in `localStorage`
   `oide.files.diffLayout`, Unified at first). A changed Markdown file opens on its changes too; its
@@ -614,7 +644,9 @@ semver precedence, bump size, prerelease channels, the goal), `main/services/npm
 registry and scopes, concurrency), `Files.test.tsx` (a hint click opens Spawn with the goal),
 `test/integration/deps.test.ts` (IPC validation, path guard, package.json only, off switch).
 
-On a phone: `e2e/phone-files.spec.ts` (tapping only, two projects), `Files.test.tsx` › Files on a phone, `TreeActions.test.tsx` ›
+On a phone: `e2e/phone-files.spec.ts` (tapping only, two projects), `e2e/phone-files-editor.spec.ts` (an open file: edit, undo and
+save, Find, the selection toolbar, a diff with Split saved, Markdown, an image, the terminal panel), `Files.test.tsx` › Files on a
+phone and the selection toolbar, `ImageViewer.test.tsx` › Files images by touch, `Lsp.test.tsx`, `TreeActions.test.tsx` ›
 Naming by touch, `searchModel.test.ts` (`aroundChanges`).
 
 ## Deviations
