@@ -1,0 +1,56 @@
+# ADR 0068: The Vault
+
+- Status: accepted (the storage and the log are built; commands, screens, grants and use by agents follow)
+- Date: 2026-12-27
+- Departs from: the build brief, which keeps secrets only in the OS keychain through `safeStorage`
+
+## Context
+Agents need credentials: deploy keys, tokens, logins. `SecretStore` cannot keep them from agents. An agent runs as the
+same OS user as oIDE, and on a server ([ADR 0025](0025-web-mode.md)) it can read both `oide.db` and the key file beside
+it. Any key on that disk is a key the agent has.
+
+## Decision
+A separate, encrypted place, the Vault. Decided with the person on 2026-12-27:
+
+- **After a restart it stays locked** until someone enters the passphrase, with no exception for single entries. Once
+  open it stays open, with no time limit, until oIDE stops or someone locks it.
+- **A forgotten passphrase** is replaced with a recovery code, shown once. Without both, the entries are lost.
+- **An agent uses an entry only with a grant**: once, this session or always. Always for unattended agents is per project.
+  Permission modes, Bypass included, do not matter, and the orchestrator cannot approve or read.
+- **No agent can ask for a value.** oIDE uses it for the agent: SSH signing, web requests, then commands.
+- **Every request and use is logged**, encrypted like the rest.
+- Alerts on a phone come right after the Vault; model keys and MCP tokens move into it in a later step.
+
+### Format (version 1)
+Only `node:crypto`; no new dependency.
+
+- **Vault key**: 32 random bytes. On disk only wrapped, twice, in the header row (`vault_header`, readable JSON).
+- **Passphrase slot**: key from `scrypt` (N = 2^17, r = 8, p = 1, 16-byte salt) over the passphrase in Unicode NFC. The
+  cost is stored beside it, so it can be raised for new passphrases while old ones still open.
+- **Recovery slot**: key from HKDF-SHA256 with its own 16-byte salt. The code is 160 random bits, which cannot be guessed,
+  so a slow function would add nothing. It is 32 characters in eight groups, from `2`-`9` and `A`-`Z` without `I` and `O`.
+  Reading it ignores case, spaces and dashes.
+- **Blob**: format (1 byte), nonce (12), tag (16), ciphertext; AES-256-GCM with a fresh random nonce for each write. The
+  associated data is the JSON array `["oide-vault", 1, <table>, <row id>]`, so a blob opens only in its own row. The wrapped
+  keys are blobs too, with the table `vault_header` and the slot's name (`passphrase`, `recovery`) as id.
+- **Rows** (`vault_entries`, `vault_grants`, `vault_log`): a random id or a sequence number, and one blob. Kind, name, note,
+  hosts, times, project and agent are inside it.
+- **Log**: row n's blob holds its time, the event and `prev`, an HMAC-SHA256 (base64) over `<n-1>:` and the stored blob of row
+  n-1. The first row's `prev` is the HMAC of `start`. The HMAC key comes from the vault key by HKDF-SHA256 (no salt, info
+  `oide-vault log chain`). Number 0 is the head, a blob with the id `head`: number, hash and time of the newest row. With the
+  head lost, the next row's `prev` is empty, which the check always reports.
+
+### Checks against memory
+Agents can also write to the database. While the Vault is open, a passphrase or code counts only if it unwraps the very key
+that is in memory. Otherwise an agent could put a key wrapped with its own passphrase in the header and pass as the person.
+
+## Consequences
+- A stolen disk or a copied database gives away that a Vault exists, how many rows it has and about how long each is.
+- A weak passphrase can be guessed offline. The recovery code opens the Vault for anyone who also has the files.
+- While it is open, someone who controls the OS account can read the key from oIDE's memory. Buffers with keys are
+  overwritten after use; JavaScript strings (a passphrase, a value) cannot be.
+- An older copy of a row, or of the whole database, can be put back and is not noticed. A row can be deleted. The log
+  shows changed, moved and missing rows of its own, but not an older copy of all of it.
+- Database backups keep the old wrapped keys: an old passphrase or code still opens an old backup, and a removed entry may
+  still be in one.
+- Unattended agents that need the Vault wait after each restart.

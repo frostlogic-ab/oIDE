@@ -1,0 +1,326 @@
+import { randomBytes, timingSafeEqual } from 'node:crypto';
+import type { z } from 'zod';
+import type { Database } from '../db.js';
+import { newId, type Row } from '../util.js';
+import { KEY_BYTES, keyFromCode, keyFromPassphrase, newRecoveryCode, readRecoveryCode, SCRYPT_COST, seal, unseal, type ScryptCost } from './crypto.js';
+import { StoredVaultEntry, summaryOf, VaultEntryContent, type VaultEntry, type VaultEntryInput, type VaultEntryPatch, type VaultEntrySummary } from './entries.js';
+import { VaultError } from './errors.js';
+import { passphraseSlot, recoverySlot, VaultHeader } from './header.js';
+import { VaultLog } from './log.js';
+
+export type VaultState = 'none' | 'locked' | 'open';
+
+/**
+ * The Vault's storage (ADR 0068, wiki vault.md): credentials encrypted with a random vault key that is on disk only
+ * wrapped, by a passphrase and by a recovery code. While open, the key is in this object and nowhere else.
+ * It shares nothing with `SecretStore`, whose key an agent on a server can read.
+ *
+ * What needs a passphrase or code runs one at a time (each try takes 128 MB). `lock` never waits: it also ends an
+ * unlock that is still under way.
+ */
+export class VaultStore {
+  private key: Buffer | undefined;
+  private openedWith: 'passphrase' | 'code' | undefined;
+  /** Goes up at each `lock`, so an unlock that began before it does not open the Vault after it. */
+  private locks = 0;
+  private queue: Promise<unknown> = Promise.resolve();
+  private readonly cost: ScryptCost;
+  private readonly now: () => number;
+  /** The audit log. The callers write to it: the store does not know who asked, or why. */
+  readonly log: VaultLog;
+
+  /** `scryptCost` is for tests, which would otherwise wait for every passphrase. */
+  constructor(
+    private readonly d: Database,
+    opts: { scryptCost?: ScryptCost; now?: () => number } = {},
+  ) {
+    this.cost = opts.scryptCost ?? SCRYPT_COST;
+    this.now = opts.now ?? Date.now;
+    this.log = new VaultLog(d, { current: () => this.key, require: () => this.requireKey() }, this.now);
+  }
+
+  state(): VaultState {
+    if (this.key) return 'open';
+    return this.d.db.prepare('SELECT 1 FROM vault_header').get() ? 'locked' : 'none';
+  }
+
+  /** Makes the Vault and leaves it open. The recovery code is given here once and kept nowhere. */
+  create(passphrase: string): Promise<{ recoveryCode: string }> {
+    const locks = this.locks;
+    return this.inTurn(async () => {
+      this.checkNew();
+      checkPassphraseText(passphrase);
+      const key = randomBytes(KEY_BYTES);
+      try {
+        const recoveryCode = newRecoveryCode();
+        const header: VaultHeader = {
+          format: 1,
+          createdAt: this.now(),
+          passphrase: await passphraseSlot(() => key, passphrase, this.cost),
+          recovery: recoverySlot(key, readRecoveryCode(recoveryCode)!),
+        };
+        this.assertNotLockedSince(locks);
+        this.d.transaction(() => {
+          this.checkNew();
+          this.d.db.prepare('INSERT INTO vault_header (id, data) VALUES (1, ?)').run(JSON.stringify(header));
+          this.log.start(key);
+        });
+        this.open(key, 'passphrase');
+        return { recoveryCode };
+      } catch (e) {
+        key.fill(0);
+        throw e;
+      }
+    });
+  }
+
+  unlock(passphrase: string): Promise<void> {
+    const locks = this.locks;
+    return this.inTurn(async () => {
+      const key = await this.keyByPassphrase(passphrase);
+      this.openUnlessLockedSince(locks, key, 'passphrase');
+    });
+  }
+
+  /** Opens with the recovery code; `setPassphrase` is allowed from then until it is used or the Vault is locked. */
+  unlockWithCode(code: string): Promise<void> {
+    const locks = this.locks;
+    return this.inTurn(async () => {
+      const key = this.keyByCode(code);
+      this.openUnlessLockedSince(locks, key, 'code');
+    });
+  }
+
+  /** Overwrites the vault key. Reads and writes of entries fail until the next unlock. */
+  lock(): void {
+    this.locks++;
+    this.key?.fill(0);
+    this.key = undefined;
+    this.openedWith = undefined;
+  }
+
+  /** A new passphrase after opening with the recovery code; the old one stops working, the code stays. */
+  setPassphrase(passphrase: string): Promise<void> {
+    return this.inTurn(async () => {
+      this.requireKey();
+      if (this.openedWith !== 'code') throw new VaultError('needs_code', 'Open the Vault with the recovery code to set a new passphrase.');
+      checkPassphraseText(passphrase);
+      const slot = await passphraseSlot(() => this.requireKey(), passphrase, this.cost);
+      this.saveHeader({ ...this.header(), passphrase: slot });
+      this.openedWith = 'passphrase';
+    });
+  }
+
+  /** A new recovery code, given once; the old one stops working. Needs the Vault open and its passphrase. */
+  replaceRecoveryCode(passphrase: string): Promise<{ recoveryCode: string }> {
+    return this.inTurn(async () => {
+      this.requireKey();
+      (await this.keyByPassphrase(passphrase)).fill(0);
+      const recoveryCode = newRecoveryCode();
+      this.saveHeader({ ...this.header(), recovery: recoverySlot(this.requireKey(), readRecoveryCode(recoveryCode)!) });
+      return { recoveryCode };
+    });
+  }
+
+  /** Whether this is the open Vault's passphrase. Fails while locked: there, `unlock` is the check. */
+  checkPassphrase(passphrase: string): Promise<boolean> {
+    return this.inTurn(async () => {
+      this.requireKey();
+      try {
+        (await this.keyByPassphrase(passphrase)).fill(0);
+      } catch (e) {
+        if (e instanceof VaultError && e.code === 'wrong_passphrase') return false;
+        throw e;
+      }
+      this.requireKey();
+      return true;
+    });
+  }
+
+  /** Every entry without its secret, by name, and the ids of rows that cannot be read (`removeEntry` takes them). */
+  listEntries(): { entries: VaultEntrySummary[]; damaged: string[] } {
+    const key = this.requireKey();
+    const entries: VaultEntrySummary[] = [];
+    const damaged: string[] = [];
+    for (const r of this.d.db.prepare('SELECT id, data FROM vault_entries').all() as Row[]) {
+      const id = String(r.id);
+      try {
+        entries.push(summaryOf(unsealEntry(key, id, r.data)));
+      } catch {
+        damaged.push(id);
+      }
+    }
+    entries.sort((a, b) => a.name.localeCompare(b.name) || a.createdAt - b.createdAt);
+    return { entries, damaged };
+  }
+
+  /** One entry with its secret. */
+  readEntry(id: string): VaultEntry {
+    const key = this.requireKey();
+    const r = this.d.db.prepare('SELECT data FROM vault_entries WHERE id = ?').get(id) as Row | undefined;
+    if (!r) throw notFound();
+    return unsealEntry(key, id, r.data);
+  }
+
+  addEntry(input: VaultEntryInput): VaultEntrySummary {
+    const key = this.requireKey();
+    const entry = parseEntry(input);
+    const id = newId();
+    const at = this.now();
+    this.d.db.prepare('INSERT INTO vault_entries (id, data) VALUES (?, ?)').run(id, sealEntry(key, id, { createdAt: at, updatedAt: at, entry }));
+    return summaryOf({ ...entry, id, createdAt: at, updatedAt: at });
+  }
+
+  updateEntry(id: string, patch: VaultEntryPatch): VaultEntrySummary {
+    const key = this.requireKey();
+    return this.d.transaction(() => {
+      const old = this.readEntry(id);
+      const entry = parseEntry({
+        kind: old.kind,
+        name: patch.name ?? old.name,
+        note: patch.note ?? old.note,
+        hosts: patch.hosts ?? old.hosts,
+        commands: patch.commands ?? old.commands,
+        secret: patch.secret ?? old.secret,
+      });
+      const at = this.now();
+      this.d.db.prepare('UPDATE vault_entries SET data = ? WHERE id = ?').run(sealEntry(key, id, { createdAt: old.createdAt, updatedAt: at, entry }), id);
+      return summaryOf({ ...entry, id, createdAt: old.createdAt, updatedAt: at });
+    });
+  }
+
+  /** False when there is no such entry. Database backups may still hold the encrypted row. */
+  removeEntry(id: string): boolean {
+    this.requireKey();
+    return this.d.db.prepare('DELETE FROM vault_entries WHERE id = ?').run(id).changes > 0;
+  }
+
+  private inTurn<T>(work: () => Promise<T>): Promise<T> {
+    const run = this.queue.then(work);
+    this.queue = run.catch(() => undefined);
+    return run;
+  }
+
+  private requireKey(): Buffer {
+    if (this.key) return this.key;
+    if (this.state() === 'none') throw noVault();
+    throw new VaultError('locked', 'The Vault is locked.');
+  }
+
+  private open(key: Buffer, how: 'passphrase' | 'code'): void {
+    if (this.key !== key) this.key?.fill(0);
+    this.key = key;
+    this.openedWith = how;
+  }
+
+  private assertNotLockedSince(locks: number): void {
+    if (this.locks !== locks) throw new VaultError('locked', 'The Vault was locked in the meantime.');
+  }
+
+  private openUnlessLockedSince(locks: number, key: Buffer, how: 'passphrase' | 'code'): void {
+    try {
+      this.assertNotLockedSince(locks);
+      // Before it opens: nothing is used while a row of the log cannot be written.
+      this.log.writeWaiting(key);
+    } catch (e) {
+      key.fill(0);
+      throw e;
+    }
+    this.open(key, how);
+  }
+
+  /** No header, and no rows of a Vault whose header is gone: a new key could never read those. */
+  private checkNew(): void {
+    if (this.d.db.prepare('SELECT 1 FROM vault_header').get()) throw new VaultError('exists', 'There is a Vault already.');
+    for (const table of ['vault_entries', 'vault_grants', 'vault_log']) {
+      if (this.d.db.prepare(`SELECT 1 FROM ${table} LIMIT 1`).get()) {
+        throw new VaultError('damaged', 'The Vault has lost its header. Restore it from a backup of the database.');
+      }
+    }
+  }
+
+  private header(): VaultHeader {
+    const r = this.d.db.prepare('SELECT data FROM vault_header').get() as Row | undefined;
+    if (!r) throw noVault();
+    try {
+      return VaultHeader.parse(JSON.parse(String(r.data)));
+    } catch {
+      throw new VaultError('damaged', 'The header of the Vault is damaged.');
+    }
+  }
+
+  private saveHeader(header: VaultHeader): void {
+    this.d.db.prepare('UPDATE vault_header SET data = ?').run(JSON.stringify(header));
+  }
+
+  private async keyByPassphrase(passphrase: string): Promise<Buffer> {
+    const { cost, salt, wrappedKey } = this.header().passphrase;
+    return this.unwrap('passphrase', await keyFromPassphrase(passphrase, Buffer.from(salt, 'base64'), cost), wrappedKey);
+  }
+
+  private keyByCode(code: string): Buffer {
+    const { salt, wrappedKey } = this.header().recovery;
+    const bare = readRecoveryCode(code);
+    if (!bare) throw wrong('recovery');
+    return this.unwrap('recovery', keyFromCode(bare, Buffer.from(salt, 'base64')), wrappedKey);
+  }
+
+  /**
+   * The vault key from one of its wrapped copies. While the Vault is open it must also be the key in memory: an agent
+   * can write to the database, and could put a key wrapped with its own passphrase in the header to pass the check.
+   */
+  private unwrap(slot: 'passphrase' | 'recovery', slotKey: Buffer, wrapped: string): Buffer {
+    let key: Buffer;
+    try {
+      key = unseal(slotKey, { table: 'vault_header', id: slot }, Buffer.from(wrapped, 'base64'));
+    } catch {
+      throw wrong(slot);
+    } finally {
+      slotKey.fill(0);
+    }
+    if (key.length !== KEY_BYTES || (this.key && !timingSafeEqual(key, this.key))) {
+      key.fill(0);
+      throw wrong(slot);
+    }
+    return key;
+  }
+}
+
+const noVault = () => new VaultError('none', 'There is no Vault yet.');
+const notFound = () => new VaultError('not_found', 'There is no such entry in the Vault.');
+const wrong = (slot: 'passphrase' | 'recovery') =>
+  slot === 'passphrase' ? new VaultError('wrong_passphrase', 'That is not the passphrase.') : new VaultError('wrong_code', 'That is not the recovery code.');
+
+/** How strong it is, is for the caller to say; an empty one is never meant. */
+function checkPassphraseText(passphrase: string): void {
+  if (!passphrase.trim()) throw new VaultError('invalid', 'The passphrase is empty.');
+}
+
+/** Names the fields that do not fit, never what they hold. */
+function parseEntry(input: z.input<typeof VaultEntryContent> | Record<string, unknown>): VaultEntryContent {
+  const r = VaultEntryContent.safeParse(input);
+  if (r.success) return r.data;
+  const fields = [...new Set(r.error.issues.map((i) => i.path.join('.') || 'entry'))].join(', ');
+  throw new VaultError('invalid', `The entry cannot be saved. Check: ${fields}.`);
+}
+
+function sealEntry(key: Uint8Array, id: string, stored: StoredVaultEntry): Buffer {
+  const plain = Buffer.from(JSON.stringify(stored), 'utf8');
+  try {
+    return seal(key, { table: 'vault_entries', id }, plain);
+  } finally {
+    plain.fill(0);
+  }
+}
+
+function unsealEntry(key: Uint8Array, id: string, blob: unknown): VaultEntry {
+  const plain = unseal(key, { table: 'vault_entries', id }, blob instanceof Uint8Array ? blob : new Uint8Array());
+  try {
+    const { createdAt, updatedAt, entry } = StoredVaultEntry.parse(JSON.parse(plain.toString('utf8')));
+    return { ...entry, id, createdAt, updatedAt };
+  } catch {
+    throw new VaultError('damaged', 'This entry of the Vault cannot be read by this version of oIDE.');
+  } finally {
+    plain.fill(0);
+  }
+}
