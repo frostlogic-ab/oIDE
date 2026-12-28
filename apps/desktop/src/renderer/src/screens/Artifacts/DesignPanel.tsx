@@ -23,12 +23,13 @@
  */
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { PreviewMeasure, PreviewSelected } from '@oide/protocol';
-import { Button, cn, Icon, type IconName } from '@oide/ui';
+import { Button, cn, Icon, IconButton, type IconName } from '@oide/ui';
 import { ResizableAside } from '../../components/ResizableAside';
 import { AskAgentForm } from './AskAgentForm';
 import { ClassChips, type ClassChipsProps } from './ClassChips';
 import { DesignEditor, type DesignEditorProps } from './DesignEditor';
 import { PANELS } from '../../lib/panels';
+import { usePhone, useTouch } from '../../lib/phone';
 import { trackDesignSelect } from '../../lib/telemetry';
 import { toast } from '../../stores/ui';
 import { borderOf, colourLabel, cssHex, gapOf, isTransparent, selectionCss, selectionTailwind, sizeLabel } from './designInspect';
@@ -57,6 +58,10 @@ export interface DesignPanelProps {
   note?: ReactNode;
   /** Variable edits (Styles) not saved yet: their strip in the footer. */
   vars?: VariablesBarProps;
+  /** On a phone the panel is the lower half of the screen (a sheet), open while the caller says so. */
+  sheet: { open: boolean; onClose: () => void };
+  /** On a phone: show Layers instead (one of the two sheets is open at a time). */
+  onLayers?: () => void;
 }
 
 /** The footer's strip for the Styles tab's variable edits (shown whatever is selected). */
@@ -136,7 +141,7 @@ function PendingList({ edit }: { edit: DesignPanelEdit }) {
     <ul aria-label="Pending changes" className="m-0 p-0 list-none flex flex-col gap-1.5 max-h-[220px] overflow-auto">
       {edit.groups.map((g) => (
         <li key={g.key} className="flex flex-col gap-0.5 min-w-0">
-          <button type="button" onClick={() => edit.onPick(g)} title={`Select ${g.selector} on ${g.page}`} className="self-start max-w-full truncate text-left font-mono text-[11.5px] text-link hover:underline rounded-[4px]">
+          <button type="button" onClick={() => edit.onPick(g)} title={`Select ${g.selector} on ${g.page}`} className="self-start max-w-full touch:min-h-11 truncate text-left font-mono text-[11.5px] text-link hover:underline rounded-[4px]">
             {g.page} › {g.selector}
           </button>
           <ul className="m-0 p-0 list-none flex flex-col">
@@ -155,7 +160,7 @@ function PendingList({ edit }: { edit: DesignPanelEdit }) {
                     title="Take this change back"
                     disabled={edit.pending.saving}
                     onClick={() => edit.onRevert(e)}
-                    className="h-5 w-5 shrink-0 inline-flex items-center justify-center rounded-[4px] text-ink-3 hover:bg-raised hover:text-ink disabled:opacity-50"
+                    className="h-5 w-5 touch:h-11 touch:w-11 shrink-0 inline-flex items-center justify-center rounded-[4px] text-ink-3 hover:bg-raised hover:text-ink disabled:opacity-50"
                   >
                     <Icon name="close" size={12} />
                   </button>
@@ -207,7 +212,7 @@ function PendingBar({ edit }: { edit: DesignPanelEdit }) {
             aria-controls={listId}
             onClick={() => setOpen(!open)}
             title={open ? 'Hide the pending changes' : 'Show the pending changes'}
-            className="flex-1 min-w-0 flex items-center gap-1 text-left text-[12px] text-ink-2 hover:text-ink rounded-[4px]"
+            className="flex-1 min-w-0 touch:min-h-11 flex items-center gap-1 text-left text-[12px] text-ink-2 hover:text-ink rounded-[4px]"
           >
             <Icon name={open ? 'chevron-down' : 'chevron-right'} size={13} />
             <span aria-live="polite" className="truncate">
@@ -325,7 +330,7 @@ function ArrangeSection({ arrange, blocked, editing }: { arrange: ArrangeProps; 
               aria-disabled={off ? true : undefined}
               title={off ? `${ARRANGE_LABELS[op]}: ${off}` : ARRANGE_LABELS[op]}
               onClick={() => (blocked ? toast(blocked, 'info') : arrange.onArrange(op))}
-              className={cn('h-7 w-7 inline-flex items-center justify-center rounded-md border border-line-3 text-ink-2', off ? 'opacity-50 cursor-not-allowed' : 'hover:bg-raised hover:text-ink', i === 6 && 'ml-2')}
+              className={cn('h-7 w-7 touch:h-11 touch:w-11 inline-flex items-center justify-center rounded-md border border-line-3 text-ink-2', off ? 'opacity-50 cursor-not-allowed' : 'hover:bg-raised hover:text-ink', i === 6 && 'ml-2')}
             >
               <Icon name={ARRANGE_ICON[op]} size={15} />
             </button>
@@ -565,7 +570,9 @@ const MEASURE_SIDES = [
   ['left', 'Left'],
 ] as const;
 
-export function DesignPanel({ selection: sel, measure, onNav, styles = null, stylesTab, edit, arrange, vars, note }: DesignPanelProps) {
+export function DesignPanel({ selection: sel, measure, onNav, styles = null, stylesTab, edit, arrange, vars, note, sheet, onLayers }: DesignPanelProps) {
+  const phone = usePhone();
+  const touch = useTouch();
   const headingId = useId();
   const hintId = useId();
 
@@ -601,8 +608,10 @@ export function DesignPanel({ selection: sel, measure, onNav, styles = null, sty
   return (
     <ResizableAside
       panel={PANELS.artifactsDesign}
+      sheet={{ ...sheet, half: true, title: 'Design' }}
       aria-labelledby={headingId}
-      className="min-h-0 flex flex-col rounded-xl border border-line-2 bg-panel box-border overflow-hidden"
+      // On a phone all of it scrolls under the heading: half a screen has no room for footers that stay.
+      className="min-h-0 flex flex-col rounded-xl border border-line-2 bg-panel box-border overflow-hidden phone:overflow-y-auto phone:relative"
       onKeyDown={(e: KeyboardEvent<HTMLElement>) => {
         // F2: edit the selection's text in place, from anywhere in the panel but a field being typed in.
         if (e.key !== 'F2' || !edit?.onEditText || edit.blocked || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -611,10 +620,23 @@ export function DesignPanel({ selection: sel, measure, onNav, styles = null, sty
         edit.onEditText();
       }}
     >
-      <div className="h-10 shrink-0 px-3 flex items-center border-b border-line">
-        <h2 id={headingId} className="m-0 text-[12.5px] font-semibold text-ink">
+      <div className="h-10 phone:h-11 shrink-0 px-3 phone:pr-0 flex items-center border-b border-line phone:sticky phone:top-0 phone:z-20 phone:bg-panel">
+        <h2 id={headingId} className="m-0 phone:flex-1 text-[12.5px] font-semibold text-ink">
           Design
         </h2>
+        {phone && (
+          <>
+            {edit && (edit.pending.canUndo || edit.pending.canRedo) && (
+              <IconButton icon="undo" aria-label="Undo the last change" disabled={!edit.pending.canUndo || edit.pending.saving} onClick={edit.onUndo} />
+            )}
+            {onLayers && (
+              <Button size={28} variant="ghost" onClick={onLayers}>
+                Layers
+              </Button>
+            )}
+            <IconButton icon="close" aria-label="Close Design" onClick={sheet.onClose} />
+          </>
+        )}
       </div>
       {note && (
         <p role="note" className="m-0 px-3 py-2 text-[11.5px] leading-[1.45] text-ink-2 border-b border-line">
@@ -622,9 +644,11 @@ export function DesignPanel({ selection: sel, measure, onNav, styles = null, sty
         </p>
       )}
       {!sel ? (
-        <div className="flex-1 min-h-0 overflow-auto">
+        <div className="flex-1 min-h-0 overflow-auto phone:flex-none phone:overflow-visible">
           <p className="m-0 px-3 pt-3 pb-2 text-[12.5px] text-ink-3 leading-[1.5] border-b border-line">
-            Click an element in the preview to see its size, layout, type and colours. With one selected, hold Alt over another to measure the distance between them; Esc or a click on the empty page clears it.
+            {touch
+              ? 'Tap an element in the preview to see its size, layout, type and colours. A tap on the empty page clears it.'
+              : 'Click an element in the preview to see its size, layout, type and colours. With one selected, hold Alt over another to measure the distance between them; Esc or a click on the empty page clears it.'}
           </p>
           {stylesTab && (
             <div role="region" aria-label="Styles">
@@ -633,14 +657,14 @@ export function DesignPanel({ selection: sel, measure, onNav, styles = null, sty
           )}
         </div>
       ) : (
-        <div className="flex-1 min-h-0 overflow-auto">
+        <div className="flex-1 min-h-0 overflow-auto phone:flex-none phone:overflow-visible">
           {arrange && <ArrangeSection arrange={arrange} {...(edit?.blocked ? { blocked: edit.blocked } : {})} {...(edit ? { editing: sel.tag } : {})} />}
           {sel.path.length > 0 && (
             <nav aria-label="Ancestors" className="px-3 pt-2.5">
               <ol className="m-0 p-0 list-none flex flex-wrap items-center gap-x-1 gap-y-0.5 text-[11.5px] font-mono">
                 {sel.path.map((c, i) => (
                   <li key={i} className="flex items-center gap-1">
-                    <button type="button" className="text-link hover:underline rounded-[4px] px-0.5" onClick={() => onNav('up', sel.path.length - i)}>
+                    <button type="button" className="text-link hover:underline rounded-[4px] px-0.5 touch:min-h-11 touch:px-1.5" onClick={() => onNav('up', sel.path.length - i)}>
                       {c.tag}
                       {c.label}
                     </button>
@@ -677,7 +701,7 @@ export function DesignPanel({ selection: sel, measure, onNav, styles = null, sty
                     type="button"
                     onClick={edit.source.onShow}
                     disabled={!!edit.source.off}
-                    className="shrink-0 text-[11.5px] text-link hover:underline disabled:text-ink-3 disabled:no-underline rounded-[4px] px-0.5"
+                    className="shrink-0 touch:min-h-11 text-[11.5px] text-link hover:underline disabled:text-ink-3 disabled:no-underline rounded-[4px] px-0.5"
                     title={edit.source.off ?? `Open Code at ${edit.source.label}`}
                   >
                     Show in Code
@@ -689,6 +713,15 @@ export function DesignPanel({ selection: sel, measure, onNav, styles = null, sty
               Enter selects the first child, Shift+Enter the parent, Tab and Shift+Tab the next and previous sibling. Escape clears the selection; Escape again stops selecting.
             </span>
           </div>
+
+          {/* By touch the way in to the text is the first thing under the element: there is no double click to know about. */}
+          {touch && sel.textOnly && edit?.onEditText && (
+            <div className="mx-3 mb-2.5">
+              <Button size={28} icon="pencil" disabled={!!edit.blocked} onClick={edit.onEditText}>
+                Edit text
+              </Button>
+            </div>
+          )}
 
           {measure && (
             <Section title="Distance">

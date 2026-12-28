@@ -10,6 +10,8 @@ import {
   MAX_RECHECKS,
   frameBoxHeight,
   resizeFrame,
+  revealRect,
+  roomAbove,
   restoreFrame,
   setFullHeight,
   wheelView,
@@ -23,6 +25,7 @@ import {
   frameRectToScreen,
   nextZoomStep,
   parseCanvasLayout,
+  pinchView,
   reconcileFrames,
   screenToFrame,
   visibleFrameIds,
@@ -259,5 +262,36 @@ describe('design canvas layout', () => {
     expect(judgeHeight({ ...f, pageHeight: undefined }, 3244, 2044, none).action).toBe('ignore');
     // At most MAX_RECHECKS per load.
     expect(judgeHeight(f, 3244, 2044, { rechecks: MAX_RECHECKS }).action).toBe('ignore');
+  });
+});
+
+describe('by finger', () => {
+  const view = { zoom: 0.5, x: 20, y: 40 };
+  it('two fingers zoom around their middle: the point between them stays there, and moves with them', () => {
+    const from = [{ x: 100, y: 200 }, { x: 200, y: 200 }] as const;
+    const under = { x: (150 - view.x) / view.zoom, y: (200 - view.y) / view.zoom };
+    const wider = pinchView(view, from, [{ x: 50, y: 230 }, { x: 290, y: 230 }]);
+    expect(wider.zoom).toBeCloseTo(1.2);
+    expect(wider.x + under.x * wider.zoom).toBeCloseTo(170);
+    expect(wider.y + under.y * wider.zoom).toBeCloseTo(230);
+    // As far apart as before: only moved. On one point: no division by zero.
+    expect(pinchView(view, from, [{ x: 110, y: 190 }, { x: 210, y: 190 }])).toEqual({ zoom: 0.5, x: 30, y: 30 });
+    expect(Number.isFinite(pinchView(view, [from[0], from[0]], [from[0], from[1]]).zoom)).toBe(true);
+  });
+  it('moves the view no more than it takes to show a rect', () => {
+    const box = { w: 390, h: 300 };
+    expect(revealRect(view, { x: 40, y: 40, w: 100, h: 50 }, box)).toBe(view);
+    expect(revealRect(view, { x: 40, y: 400, w: 100, h: 50 }, box)).toEqual({ ...view, y: view.y - 162 });
+    expect(revealRect(view, { x: -30, y: 40, w: 100, h: 50 }, box)).toEqual({ ...view, x: view.x + 42 });
+    // Taller than the room: its top.
+    expect(revealRect(view, { x: 40, y: 100, w: 100, h: 900 }, box)).toEqual({ ...view, y: view.y - 88 });
+  });
+  it('measures the gap between a frame and the one above it', () => {
+    const r = { x: 0, y: 200, w: 100, h: 50 };
+    expect(roomAbove(r, [r], 44)).toBe(Infinity);
+    expect(roomAbove(r, [r, { x: 20, y: 0, w: 100, h: 187 }, { x: 0, y: 0, w: 100, h: 50 }, { x: 60, y: 0, w: 100, h: 199 }], 44)).toBe(13);
+    // Under it, or over it: nothing above is free.
+    expect(roomAbove(r, [{ x: 0, y: 300, w: 100, h: 50 }], 44)).toBe(Infinity);
+    expect(roomAbove(r, [{ x: 0, y: 150, w: 100, h: 90 }], 44)).toBe(0);
   });
 });

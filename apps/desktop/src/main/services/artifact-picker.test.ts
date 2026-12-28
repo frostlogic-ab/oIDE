@@ -20,8 +20,8 @@ type Dom = {
  * Runs the picker the way a preview frame does: its own script tag (with `data-oide-map`), a parent
  * that receives what it posts, and the parent's messages (pick mode on).
  */
-function startPicker(body: string, map: string) {
-  const { window }: Dom = new JSDOM(`<!doctype html><body>${body}</body>`);
+function startPicker(body: string, map: string, { finger = false, path }: { finger?: boolean; path?: string } = {}) {
+  const { window }: Dom = new JSDOM(`<!doctype html><body>${body}</body>`, path ? { url: `http://localhost${path}` } : {});
   const document = window.document;
   const posted: unknown[] = [];
   const host = { postMessage: (m: unknown) => posted.push(m) };
@@ -31,6 +31,8 @@ function startPicker(body: string, map: string) {
     innerWidth: 1280,
     innerHeight: 800,
     CSS: window.CSS,
+    ...(finger ? { matchMedia: (q: string) => ({ matches: q.includes('coarse') }) } : {}),
+    scrollBy: vi.fn(),
     getComputedStyle: (el: unknown) => window.getComputedStyle(el),
     addEventListener: (type: string, fn: (e: never) => void, capture?: boolean) => {
       if (type === 'message') onMessage = fn as typeof onMessage;
@@ -921,5 +923,60 @@ describe('picker: canvas handles, guides, reorder and multiple selection', () =>
     expect(tree?.success && tree.data.type === 'oide-tree' && tree.data.nodes.map((n) => n.tag)).toEqual(['main', 'div']);
     // What leaves the frame is a CSS edit of the element, nothing about the handles.
     expect(p.edits().at(-1)).toMatchObject({ action: 'resize', styles: [{ prop: 'width', value: '198px' }] });
+  });
+});
+
+describe('picker: by finger (screen-artifacts.md › A design on a phone)', () => {
+  type Badge = El & { style: Record<string, string>; textContent: string; getBoundingClientRect: () => object };
+  const badge = (p: ReturnType<typeof startPicker>) => [...(p.document.querySelectorAll('[data-oide-picker]') as unknown as Iterable<Badge>)].find((el) => el.textContent === '1')!;
+  const rect = (el: unknown, top: number, height: number) => ((el as Badge).getBoundingClientRect = () => ({ left: 0, top, right: 100, bottom: top + height, width: 100, height, x: 0, y: top }));
+
+  it('names the file of the page the web server serves, not its address', () => {
+    for (const [path, file] of [['/_frame/k3y/artifact/a1/pages/about.html', 'pages/about.html'], ['/_frame/k3y/artifact/a1/__oide/draft/index.html', 'index.html'], ['/index.html', 'index.html']] as const) {
+      expect(startPicker('<h1>Hi</h1>', 'off', { path }).posted[0]).toMatchObject({ type: 'oide-picker-ready', page: file });
+    }
+  });
+
+  it("a pin's number is 44px on the screen, whatever the canvas's zoom; with a mouse it stays 18px", () => {
+    const pins = [{ n: 1, selector: 'h1' }];
+    const p = startPicker('<h1>Hi</h1>', 'off', { finger: true });
+    p.send({ type: 'oide-pins', pins });
+    expect(badge(p).style.height).toBe('44px');
+    p.send({ type: 'oide-pins', pins, scale: 0.5 });
+    expect(badge(p).style.height).toBe('88px');
+    const mouse = startPicker('<h1>Hi</h1>', 'off');
+    mouse.send({ type: 'oide-pins', pins });
+    expect(badge(mouse).style.height).toBe('18px');
+  });
+
+  it("a tap the Canvas passes on picks the element there, or opens the pin's comment; only in a canvas frame", () => {
+    const p = startPicker('<main><h1>Hi</h1></main>', 'off', { finger: true });
+    const at = p.document as unknown as { elementFromPoint: (x: number, y: number) => unknown };
+    at.elementFromPoint = (x) => (x < 50 ? p.document.querySelector('h1') : badge(p));
+    p.send({ type: 'oide-tap', x: 10, y: 10 });
+    expect(p.posted.some((m) => (m as { type: string }).type === 'oide-picked')).toBe(false);
+    p.send({ type: 'oide-canvas-frame', on: true });
+    p.send({ type: 'oide-tap', x: 10, y: 10 });
+    expect(PreviewPickerMessage.parse(p.posted.at(-1))).toMatchObject({ type: 'oide-picked', tag: 'h1' });
+    p.send({ type: 'oide-pins', pins: [{ n: 1, selector: 'h1' }] });
+    p.send({ type: 'oide-tap', x: 60, y: 10 });
+    expect(PreviewPickerMessage.parse(p.posted.at(-1))).toMatchObject({ type: 'oide-pin-clicked', n: 1 });
+  });
+
+  it('scrolls an element above what covers the lower part, with room added below the last one', () => {
+    const p = startPicker('<main><h1>Hi</h1><h2>Last</h2></main>', 'off', { finger: true });
+    const [h1, h2] = [p.document.querySelector('h1')!, p.document.querySelector('h2')!];
+    for (const el of [h1, h2]) (el as unknown as { scrollIntoView: () => void }).scrollIntoView = () => {};
+    const added = () => [...(p.document.querySelectorAll('html > [data-oide-picker]') as unknown as Iterable<Badge>)];
+    rect(h1, 20, 40);
+    p.send({ type: 'oide-show', selector: 'h1', cover: 300 });
+    expect(p.frame.scrollBy).not.toHaveBeenCalled();
+    // 800px high, 300 of them covered.
+    rect(h2, 700, 40);
+    p.send({ type: 'oide-show', selector: 'h2', cover: 300 });
+    expect(p.frame.scrollBy).toHaveBeenCalledWith({ left: 0, top: 248, behavior: 'instant' });
+    expect(added()).toHaveLength(1);
+    p.send({ type: 'oide-show', selector: null });
+    expect(added()).toHaveLength(0);
   });
 });

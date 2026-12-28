@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type ComponentPropsWithoutRef, type
 import { IconButton, cn } from '@oide/ui';
 import { MAIN_MIN_WIDTH, clampPanelWidth, dragPanelWidth, keyPanelWidth, type PanelSpec } from '../lib/panels';
 import { usePhone } from '../lib/phone';
+import { useBackStep } from '../lib/backStep';
 import { useSheet } from '../lib/useSheet';
 import { useSettings } from '../stores/settings';
 
@@ -261,6 +262,12 @@ export interface PanelSheet {
   title: string;
   /** Icon buttons before Close, for a panel whose own header a phone hides. */
   actions?: ReactNode;
+  /**
+   * The lower half of the screen area only, for a panel about something the person must keep in view and can still tap
+   * (a design's element): under the main area, in a parent that is `phone:flex-col`. It is no dialog: the focus stays
+   * where it is. The panel shows its own header, with its own Close; `title` and `actions` are not used.
+   */
+  half?: boolean;
 }
 
 type AsideProps = Omit<ComponentPropsWithoutRef<'aside'>, 'style' | 'part'> & {
@@ -294,8 +301,10 @@ export function ResizableAside({ panel: spec, style, handleClassName, id, childr
   const narrow = usePhone();
   const phone = narrow && sheet !== undefined;
   const asPart = narrow && part !== undefined;
-  const over = phone && sheet.open;
+  const half = phone && sheet.open && !!sheet.half;
+  const over = phone && sheet.open && !half;
   const onSheetKeyDown = useSheet(ref, over, () => sheet?.onClose());
+  useBackStep(half, () => sheet?.onClose());
   const aside = (
     <aside
       {...rest}
@@ -308,7 +317,7 @@ export function ResizableAside({ panel: spec, style, handleClassName, id, childr
         onSheetKeyDown(e);
       }}
       hidden={asPart && !part.shown}
-      className={over ? 'absolute inset-0 z-30 flex flex-col bg-panel outline-none' : phone ? 'hidden' : asPart ? cn(className, 'absolute inset-0 border-0!') : className}
+      className={over ? 'absolute inset-0 z-30 flex flex-col bg-panel outline-none' : half ? 'order-last flex-1 min-h-0 flex flex-col bg-panel border-t border-line-3' : phone ? 'hidden' : asPart ? cn(className, 'absolute inset-0 border-0!') : className}
       style={phone || asPart ? style : { ...style, flex: `0 1 ${panel.width}px`, width: panel.width, minWidth: spec.min }}
     >
       {over && (
@@ -321,7 +330,7 @@ export function ResizableAside({ panel: spec, style, handleClassName, id, childr
         </div>
       )}
       {/* One box in every layout, or the content would be mounted again. Beside the main area it draws nothing itself. */}
-      {sheet ? <div className={phone ? cn(className, 'flex-1 min-h-0 border-0! overflow-y-auto!') : 'contents'}>{children}</div> : children}
+      {sheet ? <div className={half ? cn(className, 'flex-1 border-0! m-0! rounded-none!') : phone ? cn(className, 'flex-1 min-h-0 border-0! overflow-y-auto!') : 'contents'}>{children}</div> : children}
     </aside>
   );
   const handle = phone || asPart ? null : <ResizeHandle panel={panel} className={handleClassName} />;

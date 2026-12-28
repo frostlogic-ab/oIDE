@@ -9,6 +9,10 @@
  *   the active frame, Shift+0 100%, the zoom % menu (with Reset layout). Frames are live `DesignFrame`s
  *   laid out at their CSS width and scaled by the canvas's CSS transform. A frame more than
  *   `MOUNT_MARGIN` px off screen is unloaded (paused) until it comes back.
+ * - By finger: one finger moves the canvas wherever it goes down (a label or an edge too), two zoom around their middle.
+ *   The frames then take no touch of their own, whatever tool is on: a tap is passed on to the frame's picker
+ *   (`oide-tap`). A frame shows one button, its menu, with Open in Preview and Remove in it; moving a frame and
+ *   dragging its edge need a mouse.
  * - Frames: "Add frame" (page and size, at most 12), drag a label to move a frame, double-click it (or
  *   its Open in Preview button) to open that page and size in Preview. Its menu (`···`, or a right
  *   click on the label, which adds Open in Preview on top) changes the size (Desktop, Tablet, Mobile,
@@ -26,19 +30,20 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { PreviewPickerMessage, type ArtifactMeta, type PreviewMeasure, type PreviewPicked, type PreviewSelected, type PreviewTool } from '@oide/protocol';
-import { Button, Dialog, Icon, Menu, Select, TextField, cn, useContextMenu, type ContextMenuEntry, type MenuItem } from '@oide/ui';
+import { Button, Dialog, Icon, Menu, Select, TextField, cn, isPhone, isTouch, useContextMenu, type ContextMenuEntry, type MenuItem } from '@oide/ui';
 import { invokeOr, isMac } from '../../lib/bridge';
 import { trackContextMenuOpened, trackDesignCanvasFrame, trackDesignCanvasOpened, trackDesignSelect } from '../../lib/telemetry';
+import { usePhone, useTouch } from '../../lib/phone';
 import { useKeymapScope } from '../../lib/useKeymap';
 import { toast } from '../../stores/ui';
-import { CommentForm } from './Comments';
+import { CommentForm, formCover } from './Comments';
 import { splitEdits } from './designEdits';
 import { useArtifactDrafts } from './draftStore';
 import { DesignPanel, type SelectNav } from './DesignPanel';
 import { useArtifactFeedback, useMarkerPins } from './feedbackStore';
 import { PHONE_EDGES } from './phoneClasses';
 import { DesignFrame, type DesignSource } from './Preview';
-import { pinWhere, snippet, type FeedbackPin } from './model';
+import { pinWhere, snippet, unsentPins, type FeedbackPin } from './model';
 import {
   CANVAS_MAX_FRAMES,
   CANVAS_SIZES,
@@ -47,16 +52,21 @@ import {
   clampWidth,
   duplicateFrame,
   forgetStaleHeights,
+  frameAt,
   frameBoxHeight,
   frameLabel,
   frameOnScreen,
   judgeHeight,
   frameRectToScreen,
   nextZoomStep,
+  pinchView,
   reconcileFrames,
   defaultLayout,
   resizeFrame,
   restoreFrame,
+  revealRect,
+  roomAbove,
+  screenToFrame,
   setFullHeight,
   sizeLabel,
   useCanvasLayouts,
@@ -97,6 +107,8 @@ const MAX_FRAME_PINS = 100;
 const FORM_W = 300;
 const FORM_H = 168;
 const LABEL_H = 22;
+/** A button's height for a finger (wiki phone.md). */
+const FINGER = 44;
 
 const EDGE_W = 8;
 const ORIGIN: CanvasView = { zoom: 1, x: 0, y: 0 };
@@ -116,7 +128,16 @@ function writing(target: EventTarget | null): boolean {
 }
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
+/** A finger that moved less than this (px) taps. */
+const TAP_SLOP = 8;
+/** The controls that lie over the canvas: a finger on one is theirs. */
+const OVER_CANVAS = 'button, a, input, textarea, select, [role="dialog"], [role="menu"]';
+
 export function DesignCanvas({ meta, saved, pages, tool, onTool, onPickable, onOpenInPreview, codeDirty = false, onSave, saving = false }: DesignCanvasProps) {
+  const phone = usePhone();
+  const touch = useTouch();
+  /** On a phone: whether the Design sheet is open. */
+  const [designOpen, setDesignOpen] = useState(false);
   const stored = useCanvasLayouts((s) => s.byArtifact[meta.id]);
   const setLayout = useCanvasLayouts((s) => s.setLayout);
   const pageKey = pages.join('\n');
@@ -249,7 +270,64 @@ export function DesignCanvas({ meta, saved, pages, tool, onTool, onPickable, onO
     drag.current = { kind: 'pan', x: e.clientX, y: e.clientY };
     setPanning(true);
   };
+  // Fingers: one moves the canvas, two zoom around their middle. Each time a finger comes or goes the gesture starts
+  // again from the view and the places of that moment, so nothing jumps.
+  const fingers = useRef(new Map<number, Point>());
+  const gesture = useRef<{ view: CanvasView; from: Point[]; now: CanvasView; moved: boolean; label: boolean } | null>(null);
+  const restart = (g: NonNullable<typeof gesture.current>) => {
+    g.view = g.now;
+    g.from = [...fingers.current.values()];
+  };
+  const pointIn = (e: ReactPointerEvent<HTMLElement>): Point => {
+    const r = viewport.current!.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  };
+  const onFingerDown = (e: ReactPointerEvent<HTMLElement>) => {
+    const t = e.target as Element;
+    // A menu in a portal bubbles here too, though it lies elsewhere.
+    if (!viewport.current?.contains(t) || t.closest(OVER_CANVAS) || fingers.current.size >= 2) return;
+    fingers.current.set(e.pointerId, pointIn(e));
+    const g = (gesture.current ??= { view: ORIGIN, from: [], now: viewRef.current ?? ORIGIN, moved: false, label: !!t.closest('[data-frame-label]') });
+    if (fingers.current.size > 1) g.moved = true;
+    restart(g);
+  };
+  const onFingerMove = (e: ReactPointerEvent<HTMLElement>) => {
+    const g = gesture.current;
+    if (!g || !fingers.current.has(e.pointerId)) return;
+    const at = pointIn(e);
+    if (!g.moved && Math.hypot(at.x - g.from[0]!.x, at.y - g.from[0]!.y) < TAP_SLOP) return;
+    fingers.current.set(e.pointerId, at);
+    if (!g.moved) {
+      g.moved = true;
+      restart(g);
+      // What was under the finger may go (a label off screen): the moves keep coming here.
+      viewport.current?.setPointerCapture?.(e.pointerId);
+      return;
+    }
+    const [a, b] = [...fingers.current.values()];
+    const [fromA, fromB] = g.from;
+    g.now = b && fromB ? pinchView(g.view, [fromA!, fromB], [a!, b]) : { ...g.view, x: g.view.x + a!.x - fromA!.x, y: g.view.y + a!.y - fromA!.y };
+    setView(g.now);
+  };
+  const onFingerUp = (e: ReactPointerEvent<HTMLElement>) => {
+    const g = gesture.current;
+    if (!g || !fingers.current.delete(e.pointerId)) return;
+    if (fingers.current.size) return restart(g);
+    gesture.current = null;
+    if (!g.moved && !g.label && e.type === 'pointerup') tapAt(g.from[0]!);
+  };
+  /** A tap with a tool on: a click in the frame there; beside the frames it clears the selection. */
+  const tapAt = (p: Point) => {
+    if (!tool) return;
+    const f = frameAt(p, framesRef.current, viewRef.current ?? ORIGIN);
+    if (!f) {
+      if (hasSelection.current) clearSelection();
+      return;
+    }
+    if (sources[f.id] === 'url') post(f.id, { type: 'oide-tap', ...screenToFrame(p, f, viewRef.current ?? ORIGIN) });
+  };
   const onViewportDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === 'touch') return onFingerDown(e);
     // The empty canvas (or the Space / pan overlay) pans with the left button; anything pans with the middle one.
     const onEmpty = e.target === e.currentTarget || (e.target as HTMLElement).dataset.canvasPan !== undefined;
     // A click on the empty canvas (not Space+drag) clears the selection; Select stays on.
@@ -261,6 +339,7 @@ export function DesignCanvas({ meta, saved, pages, tool, onTool, onPickable, onO
     }
   };
   const onMove = (e: ReactPointerEvent<HTMLElement>) => {
+    if (e.pointerType === 'touch') return onFingerMove(e);
     const d = drag.current;
     if (!d) return;
     const dx = e.clientX - d.x;
@@ -281,7 +360,8 @@ export function DesignCanvas({ meta, saved, pages, tool, onTool, onPickable, onO
       setDragged({ id: d.id, dx: dx / v.zoom, dy: dy / v.zoom });
     }
   };
-  const onUp = () => {
+  const onUp = (e: ReactPointerEvent<HTMLElement>) => {
+    if (e.pointerType === 'touch') return onFingerUp(e);
     const d = drag.current;
     drag.current = null;
     if (d?.kind === 'pan') setPanning(false);
@@ -297,7 +377,7 @@ export function DesignCanvas({ meta, saved, pages, tool, onTool, onPickable, onO
   // Pointer capture keeps the moves coming to the label; they bubble to the viewport's handlers.
   const startFrameDrag = (e: ReactPointerEvent<HTMLElement>, id: string) => {
     // The middle button and Space+drag pan instead (the viewport's handler, as the event bubbles).
-    if (e.button !== 0 || space) return;
+    if (e.button !== 0 || space || e.pointerType === 'touch') return;
     e.preventDefault();
     e.stopPropagation();
     e.currentTarget.setPointerCapture?.(e.pointerId);
@@ -305,7 +385,7 @@ export function DesignCanvas({ meta, saved, pages, tool, onTool, onPickable, onO
   };
   /** Drag a frame's right edge: any width within the custom bounds (its page is laid out again). */
   const startWidthDrag = (e: ReactPointerEvent<HTMLElement>, f: CanvasFrame) => {
-    if (e.button !== 0 || space) return;
+    if (e.button !== 0 || space || e.pointerType === 'touch') return;
     e.preventDefault();
     e.stopPropagation();
     e.currentTarget.setPointerCapture?.(e.pointerId);
@@ -346,8 +426,10 @@ export function DesignCanvas({ meta, saved, pages, tool, onTool, onPickable, onO
   const [selection, setSelection] = useState<PreviewSelected | null>(null);
   const [measure, setMeasure] = useState<PreviewMeasure | null>(null);
   const selecting = tool === 'select' && pickable;
-  const live = useRef({ tool, pins, active, version: saved.version });
-  live.current = { tool, pins, active, version: saved.version };
+  /** By touch a marker is a finger's size on the screen, however small its frame is drawn (told once the zoom rests). */
+  const [pinScale, setPinScale] = useState<{ scale?: number }>({});
+  const live = useRef({ tool, pins, active, version: saved.version, pinScale });
+  live.current = { tool, pins, active, version: saved.version, pinScale };
   const telemetry = useRef({ select: false, measure: false });
   /** Clear the selection and keep Select on (Esc with a selection, a click on the empty canvas). */
   const clearSelection = useCallback(() => {
@@ -388,7 +470,7 @@ export function DesignCanvas({ meta, saved, pages, tool, onTool, onPickable, onO
         }
         post(id, { type: 'oide-pick-mode', on: now === 'comment' });
         post(id, { type: 'oide-select-mode', on: now === 'select' });
-        post(id, { type: 'oide-pins', pins: pagePins(live.current.pins, m.page) });
+        post(id, { type: 'oide-pins', pins: pagePins(live.current.pins, m.page), ...live.current.pinScale });
       } else if (m.type === 'oide-pick-cancel') {
         setPicked(null);
         onTool(null);
@@ -410,6 +492,7 @@ export function DesignCanvas({ meta, saved, pages, tool, onTool, onPickable, onO
         setActive(id);
         setSelection(m);
         setMeasure(null);
+        if (isPhone()) setDesignOpen(true);
         if (!telemetry.current.select) {
           telemetry.current.select = true;
           trackDesignSelect('select');
@@ -426,6 +509,13 @@ export function DesignCanvas({ meta, saved, pages, tool, onTool, onPickable, onO
       } else if (m.type === 'oide-picked' && now === 'comment') {
         setActive(id);
         setPicked({ frame: id, m });
+      } else if (m.type === 'oide-pin-clicked') {
+        // By finger only: with a mouse the Canvas's pins are marks, as they always were.
+        const pin = isTouch() ? live.current.pins.find((x) => x.n === m.n && (x.page ?? '') === m.page) : undefined;
+        if (!pin) return;
+        const store = useArtifactFeedback.getState();
+        store.setPanelOpen(meta.id, true);
+        store.focusPin(meta.id, pin.id, 'marker');
       } else if (m.type === 'oide-wheel') {
         // Ctrl/Cmd+wheel over a frame with a tool on: the Canvas zooms around that point.
         const f = framesRef.current.find((x) => x.id === id);
@@ -477,7 +567,7 @@ export function DesignCanvas({ meta, saved, pages, tool, onTool, onPickable, onO
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [post, pagePins, onTool, wheelAt, cancelRecheck]);
+  }, [post, pagePins, onTool, wheelAt, cancelRecheck, meta.id]);
 
   useEffect(() => {
     for (const id of els.current.keys()) {
@@ -494,8 +584,37 @@ export function DesignCanvas({ meta, saved, pages, tool, onTool, onPickable, onO
     }
   }, [tool, post]);
   useEffect(() => {
-    for (const id of els.current.keys()) post(id, { type: 'oide-pins', pins: pagePins(pins, framePage.current.get(id) ?? '') });
-  }, [pins, post, pagePins]);
+    for (const id of els.current.keys()) post(id, { type: 'oide-pins', pins: pagePins(pins, framePage.current.get(id) ?? ''), ...pinScale });
+  }, [pins, post, pagePins, pinScale]);
+  useEffect(() => {
+    if (!touch) return setPinScale((cur) => (cur.scale ? {} : cur));
+    const t = setTimeout(() => setPinScale((cur) => (cur.scale === v.zoom ? cur : { scale: v.zoom })), 250);
+    return () => clearTimeout(t);
+  }, [touch, v.zoom]);
+
+  // On a phone the Design sheet is about one element: without it the sheet closes.
+  const nothingSelected = !selection;
+  useEffect(() => {
+    if (nothingSelected) setDesignOpen(false);
+  }, [nothingSelected]);
+  // The sheet, the comment form or the keyboard takes room from the canvas: the element it is about moves into view.
+  const about = picked ? { frame: picked.frame, rect: picked.m.rect } : selecting && selection && active ? { frame: active, rect: selection.rect } : null;
+  const aboutRef = useRef(about);
+  aboutRef.current = about;
+  const aboutKey = about ? `${about.frame} ${about.rect.x},${about.rect.y} ${picked ? 'comment' : 'select'}` : null;
+  useEffect(() => {
+    const a = aboutRef.current;
+    const f = a && framesRef.current.find((x) => x.id === a.frame);
+    if (!phone || !aboutKey || !a || !f || !box.h) return;
+    const room = { w: box.w, h: box.h - (picked ? formCover(viewport.current) : 0) };
+    setView((cur) => revealRect(cur ?? ORIGIN, frameRectToScreen(a.rect, f, cur ?? ORIGIN), room));
+  }, [phone, aboutKey, box]); // eslint-disable-line react-hooks/exhaustive-deps
+  // By finger nothing hovers: the outline of the element commented on goes with the form.
+  const pickedIn = picked?.frame;
+  useEffect(() => {
+    if (!touch || !pickedIn) return;
+    return () => post(pickedIn, { type: 'oide-show', selector: null });
+  }, [touch, pickedIn, post]);
   const nav = useCallback((to: SelectNav, levels?: number) => active && post(active, { type: 'oide-select-nav', to, ...(levels !== undefined ? { levels } : {}) }), [active, post]);
 
   const frameRef = useCallback(
@@ -676,6 +795,7 @@ export function DesignCanvas({ meta, saved, pages, tool, onTool, onPickable, onO
     : null;
   const mod = isMac() ? '\u2318' : 'Ctrl+';
 
+  const unsent = unsentPins(pins).length;
   const pickedFrame = picked ? frames.find((f) => f.id === picked.frame) : undefined;
   const activeFrame = active ? frames.find((f) => f.id === active) : undefined;
   const formStyle = () => {
@@ -687,11 +807,12 @@ export function DesignCanvas({ meta, saved, pages, tool, onTool, onPickable, onO
     return { left, top: Math.max(8, top) };
   };
 
-  const framesLive = tool !== null && !space && !panning && !dragged;
+  const framesLive = !touch && tool !== null && !space && !panning && !dragged;
   return (
-    <div className="flex-1 min-w-0 min-h-0 flex">
-      <div className={cn('flex-1 min-w-0 min-h-0 flex flex-col gap-1.5', selecting && 'mr-3')}>
-        <div className="flex items-center gap-2 flex-wrap">
+    <div className="flex-1 min-w-0 min-h-0 flex phone:flex-col">
+      <div className={cn('flex-1 min-w-0 min-h-0 flex flex-col gap-1.5', selecting && 'mr-3 phone:mr-0')}>
+        {/* On a phone a sheet or the comment form needs this row's room. */}
+        <div className={cn('flex items-center gap-2 flex-wrap phone:px-2', phone && (designOpen || picked) && 'hidden')}>
           <Button size={28} onClick={() => setAdding(true)} disabled={full} title={full ? `A canvas holds at most ${CANVAS_MAX_FRAMES} frames. Remove one first.` : 'Add a page at a size'}>
             <Icon name="plus" size={14} /> Add frame
           </Button>
@@ -715,7 +836,7 @@ export function DesignCanvas({ meta, saved, pages, tool, onTool, onPickable, onO
           </span>
         </div>
         {unsavedText && (
-          <div role="status" className="flex items-center gap-2 min-h-[30px] px-2.5 py-1 rounded-md border border-warn-line bg-raised text-[12px] text-ink-2">
+          <div role="status" className="phone:mx-2 flex items-center gap-2 min-h-[30px] px-2.5 py-1 rounded-md border border-warn-line bg-raised text-[12px] text-ink-2">
             <Icon name="info" size={14} className="shrink-0 text-warn" />
             <span className="min-w-0 flex-1">{unsavedText}</span>
             {onSave && (unsavedEdits > 0 || codeDirty) && (
@@ -773,18 +894,35 @@ export function DesignCanvas({ meta, saved, pages, tool, onTool, onPickable, onO
             if (r.x + r.w < -200 || r.x > box.w + 200 || r.y < -LABEL_H - 200 || r.y > box.h + 200) return null;
             const label = frameLabel(f);
             const menuOpen = frameMenu.open && frameMenu.target === f.id;
+            // With a tool on, a tap low in the frame above is for that frame: zoomed out, the button takes the gap only.
+            const menuH = tool ? Math.max(LABEL_H, Math.min(FINGER, roomAbove(r, frames.map((g) => frameOnScreen(shown(g), v)), FINGER))) : FINGER;
             return (
-              <div key={f.id} role="group" aria-label={label} className="group absolute flex items-center gap-1 text-[11.5px]" style={{ left: r.x, top: r.y - LABEL_H, width: Math.max(r.w, 150), height: LABEL_H }}>
+              <div key={f.id} role="group" aria-label={label} data-frame-label="" className="group absolute flex items-center gap-1 text-[11.5px]" style={{ left: r.x, top: r.y - LABEL_H, width: Math.max(r.w, 150), height: LABEL_H }}>
+                {/* By finger the menu is the frame's one button, first, so that a narrow frame's is on the screen too. */}
+                {touch && (
+                  <div className="shrink-0 self-end" style={{ height: menuH }}>
+                    <Menu
+                      portal
+                      label={`Frame options for ${label}`}
+                      className="h-full"
+                      triggerClassName="h-full touch:min-h-0! w-11 px-0 rounded-sm border-0 justify-center text-ink-2"
+                      // On the label's line, whatever the button's height.
+                      trigger={<Icon name="more" size={16} style={{ transform: `translateY(${(menuH - LABEL_H) / 2}px)` }} />}
+                      items={[{ id: 'preview', label: 'Open in Preview', icon: 'eye', onSelect: () => onOpenInPreview(f.page, f.width) }, ...frameItems(f)]}
+                    />
+                  </div>
+                )}
                 <span
                   className={cn('min-w-0 truncate cursor-move px-0.5 rounded-sm', active === f.id && tool ? 'text-accent' : 'text-ink-2', menuOpen && 'bg-selected')}
-                  title={`${label}. Drag to move; double-click to open in Preview; right-click for its actions.`}
+                  title={touch ? label : `${label}. Drag to move; double-click to open in Preview; right-click for its actions.`}
                   onPointerDown={(e) => startFrameDrag(e, f.id)}
                   onDoubleClick={() => onOpenInPreview(f.page, f.width)}
                   {...frameMenu.bind(f.id)}
                 >
                   {label}
                 </span>
-                <span className="absolute right-0 top-0 h-full flex items-center gap-0.5 pl-1 bg-ground opacity-0 group-hover:opacity-100 focus-within:opacity-100">
+                {/* Without a pointer over the label they are invisible, and then take no tap either. */}
+                {!touch && <span className="absolute right-0 top-0 h-full flex items-center gap-0.5 pl-1 bg-ground opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto focus-within:opacity-100 focus-within:pointer-events-auto">
                   <button type="button" aria-label={`Open ${label} in Preview`} title="Open in Preview" className="h-5 w-5 shrink-0 rounded-sm flex items-center justify-center text-ink-3 hover:text-ink hover:bg-raised" onClick={() => onOpenInPreview(f.page, f.width)}>
                     <Icon name="eye" size={12} />
                   </button>
@@ -800,13 +938,14 @@ export function DesignCanvas({ meta, saved, pages, tool, onTool, onPickable, onO
                   <button type="button" aria-label={`Remove ${label}`} title="Remove frame" className="h-5 w-5 shrink-0 rounded-sm flex items-center justify-center text-ink-3 hover:text-ink hover:bg-raised" onClick={() => remove(f.id)}>
                     <Icon name="close" size={12} />
                   </button>
-                </span>
+                </span>}
               </div>
             );
           })}
           {menuFrame && frameMenu.menu(frameMenuItems(menuFrame), `Frame options for ${frameLabel(menuFrame)}`)}
-          {/* The right edges: drag to any width (arrow keys too: 10px, Shift 100px). */}
+          {/* The right edges: drag to any width (arrow keys too: 10px, Shift 100px). By finger: Custom width in the menu. */}
           {!space &&
+            !touch &&
             !panning &&
             frames.map((f0) => {
               const f = shown(f0);
@@ -840,7 +979,7 @@ export function DesignCanvas({ meta, saved, pages, tool, onTool, onPickable, onO
             })}
           {!frames.length && (
             <div className="absolute inset-0 flex flex-col items-center justify-center gap-3">
-              <p className="m-0 text-[12.5px] text-ink-3">No frames. Put a page of the design here at a size, or every page at Desktop and Mobile.</p>
+              <p className="m-0 phone:px-4 text-center text-[12.5px] text-ink-3">No frames. Put a page of the design here at a size, or every page at Desktop and Mobile.</p>
               <div className="flex items-center gap-2">
                 <Button size={28} onClick={() => setAdding(true)}>
                   <Icon name="plus" size={14} /> Add frame
@@ -867,8 +1006,15 @@ export function DesignCanvas({ meta, saved, pages, tool, onTool, onPickable, onO
             />
           )}
         </div>
-        <span className="text-[11.5px] text-ink-3" aria-live="polite">
-          {tool === 'comment' && pickable
+        <div className={cn('contents phone:flex phone:items-center phone:gap-2 phone:min-h-11 phone:px-2', phone && (designOpen || picked) && 'phone:hidden')}>
+        <span className="phone:flex-1 phone:min-w-0 text-[11.5px] text-ink-3" aria-live="polite">
+          {touch
+            ? tool === 'comment' && pickable
+              ? 'Tap a part of any frame to comment on it.'
+              : selecting
+                ? 'Tap an element in any frame to see its styles. Open in Preview to edit.'
+                : `Showing saved v${saved.version}. One finger moves the canvas, two zoom.`
+            : tool === 'comment' && pickable
             ? 'Click a part of any frame to comment on it. Space+drag pans. Esc stops.'
             : selecting
               ? selection
@@ -876,12 +1022,25 @@ export function DesignCanvas({ meta, saved, pages, tool, onTool, onPickable, onO
                 : 'Inspect only on the Canvas: click an element in any frame to see its styles, hold Alt over another to measure. Open in Preview to edit. Space+drag pans. Esc stops.'
               : `Showing saved v${saved.version}. Drag, scroll or the arrow keys pan; ${mod}scroll, pinch or ${mod}= / - zoom; Shift+1 fits, Shift+2 zooms to a frame, Shift+0 is 100%.`}
         </span>
+        {phone && selecting && selection && (
+          <Button size={28} onClick={() => setDesignOpen(true)}>
+            Design
+          </Button>
+        )}
+        {phone && tool === 'comment' && unsent > 0 && (
+          // The Agent part has the comments and Send.
+          <Button size={28} variant="primary" onClick={() => useArtifactFeedback.getState().setPanelOpen(meta.id, true)}>
+            {plural(unsent, 'comment')} to send
+          </Button>
+        )}
+        </div>
       </div>
       {selecting && (
         <DesignPanel
           selection={selection}
           measure={measure}
           onNav={nav}
+          sheet={{ open: designOpen, onClose: () => setDesignOpen(false) }}
           note={
             <>
               Inspect only on the Canvas.{' '}
