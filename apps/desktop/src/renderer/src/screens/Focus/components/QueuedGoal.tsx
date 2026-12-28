@@ -11,7 +11,7 @@ import { ModelPickers } from '../../../components/ModelPickers';
 import { ipcErrorCode, ipcErrorMessage, modEnterLabel, oide } from '../../../lib/bridge';
 import { useAgents } from '../../../stores/agents';
 import { toast } from '../../../stores/ui';
-import { waitsForModelKey } from '../../../stores/vaultRequests';
+import { waitsToStart } from '../../../stores/vaultRequests';
 
 type Goal = { state: 'loading' } | { state: 'ready'; goal: string } | { state: 'failed'; message: string };
 
@@ -123,7 +123,7 @@ export function QueuedGoal({ agent }: Props) {
       <div className="flex items-center gap-3 flex-wrap">
         <div className="flex-1 min-w-[200px]">
           <h2 id={`${id}-title`} className="text-[12.5px] font-semibold text-ink">
-            {paused ? 'Paused before it started' : waitsForModelKey(agent) ? 'Waiting for the vault' : 'Waiting for a free slot'}
+            {paused ? 'Paused before it started' : waitsToStart(agent) ? 'Waiting for the vault' : 'Waiting for a free slot'}
           </h2>
           <p id={`${id}-hint`} className="text-ink-3">
             You can change its goal, model and effort until it starts.{agent.attemptGroup ? ' Other attempts keep their own.' : ''}

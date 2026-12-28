@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
-import type { VaultMovable, VaultSystemEntry, VaultSystemList } from '@oide/protocol';
+import type { VaultMovable, VaultSystemEntry, VaultSystemKind, VaultSystemList } from '@oide/protocol';
 import { Button, Icon, SectionLabel } from '@oide/ui';
 import { ipcErrorCode, ipcErrorMessage, oide } from '../../lib/bridge';
 import { VisibleText } from '../../lib/visibleText';
@@ -13,6 +13,61 @@ import { FormProblem } from './parts';
 import { usedText } from './time';
 import type { VaultEntries } from './useEntries';
 import { SystemLog } from './VaultLog';
+
+/** What each kind is called, what it means that it is here, and where the person enters a new one. */
+const WORDS: Record<
+  VaultSystemKind,
+  {
+    /** "Move your model key here"; `n`: how many things have one. */
+    title: (one: boolean) => string;
+    outside: (one: boolean) => string;
+    waits: (one: boolean) => string;
+    others: string;
+    renew: string;
+    button: (n: number) => string;
+    moved: (n: number) => string;
+    /** Of a name: "The key of Work gateway". */
+    of: string;
+    gone: string;
+    again: string;
+    without: string;
+    removed: string;
+    remove: string;
+  }
+> = {
+  'model-keys': {
+    title: (one) => `Move your model ${one ? 'key' : 'keys'} here`,
+    outside: (one) => (one ? 'key' : 'keys'),
+    waits: (one) => `agents on ${one ? 'this model' : 'these models'} wait until you unlock the vault.`,
+    others: 'Agents on your normal Claude Code sign-in start as before.',
+    renew: 'To be safe, make a new key at the provider and save it in Settings › Models after the move.',
+    button: (n) => (n === 1 ? 'the key' : `${n} keys`),
+    moved: (n) => (n === 1 ? '1 model key moved into the vault' : `${n} model keys moved into the vault`),
+    of: 'key',
+    gone: 'a model that is gone',
+    again: 'Enter it again in Settings › Models, or remove it.',
+    without: 'Agents on this model have no key then, until you save a new one in Settings › Models. The log is kept.',
+    removed: 'Key removed',
+    remove: 'Remove key',
+  },
+  'mcp-tokens': {
+    title: (one) => `Move your MCP ${one ? 'token' : 'tokens'} here`,
+    outside: () => 'tokens and secret variables',
+    waits: (one) => `agents that use ${one ? 'this MCP server' : 'one of these MCP servers'} wait until you unlock the vault. While it is locked, running agents cannot use a server they reach over the web.`,
+    others: 'Agents in projects without such a server start as before.',
+    renew: 'To be safe, end the old sign-in or token at each service after the move, and add the server again with a new one.',
+    button: (n) => (n === 1 ? 'it here' : `${n} servers’ tokens`),
+    moved: (n) => (n === 1 ? 'The token of 1 MCP server moved into the vault' : `The tokens of ${n} MCP servers moved into the vault`),
+    of: 'token',
+    gone: 'an MCP server that is gone',
+    again: 'Remove it, then remove the server in the Marketplace and add it again.',
+    without: 'This signs oIDE out of the server. Agents cannot use it then, until you remove it in the Marketplace and add it again. The log is kept.',
+    removed: 'Token removed',
+    remove: 'Remove token',
+  },
+};
+/** A damaged entry comes with its id only, which says what it was for. */
+const kindOf = (id: string): VaultSystemKind => (/^mcp:/.test(id) ? 'mcp-tokens' : 'model-keys');
 
 /**
  * What oIDE keeps in the Vault for itself, and the offer to move it here (wiki screen-vault.md › Used by oIDE). Agents
@@ -41,8 +96,8 @@ export function UsedByOide({ data }: { data: VaultEntries }) {
             {list.entries.map((e) => (
               <Entry key={e.id} entry={e} data={data} onRemove={() => setRemoving(e)} />
             ))}
-            {list.damaged.map(({ id, name = 'a model that is gone' }) => (
-              <Damaged key={id} name={name} onRemove={() => setRemoving({ id, name })} />
+            {list.damaged.map(({ id, name = WORDS[kindOf(id)].gone }) => (
+              <Damaged key={id} id={id} name={name} onRemove={() => setRemoving({ id, name })} />
             ))}
           </ul>
         </>
@@ -57,7 +112,7 @@ export function UsedByOide({ data }: { data: VaultEntries }) {
           onRemoved={() => {
             setRemoving(undefined);
             reload();
-            toast('Key removed', 'success');
+            toast(WORDS[kindOf(removing.id)].removed, 'success');
           }}
         />
       )}
@@ -105,35 +160,36 @@ function Offer({ movable, onMoved }: { movable: VaultMovable; onMoved: () => voi
   const id = useId();
   const button = useRef<HTMLButtonElement>(null);
   const one = movable.names.length === 1;
+  const words = WORDS[movable.kind];
   const form = useVaultForm({
     fields: { form: button },
     check: () => undefined,
     send: async () => {
       const { moved } = await asPerson(() => oide.invoke('vault.moveIn', { kind: movable.kind }));
-      toast(moved === 1 ? '1 model key moved into the vault' : `${moved} model keys moved into the vault`, 'success');
+      toast(words.moved(moved), 'success');
       onMoved();
     },
   });
   return (
     <form aria-labelledby={id} onSubmit={form.submit} className="mt-2.5 flex flex-col gap-2.5 p-3.5 rounded-xl border border-line-2 bg-card text-[12.5px] leading-[1.45] text-ink-2">
       <h3 id={id} className="m-0 text-[13px] font-semibold text-ink">
-        Move your model {one ? 'key' : 'keys'} here
+        {words.title(one)}
       </h3>
       <p className="m-0 wrap-anywhere">
-        oIDE keeps the {one ? 'key' : 'keys'} of{' '}
+        oIDE keeps the {words.outside(one)} of{' '}
         <b className="font-semibold text-ink">
           <VisibleText text={inWords(movable.names)} />
         </b>{' '}
-        outside the vault. Here only your passphrase opens {one ? 'it' : 'them'}.
+        outside the vault. Here only your passphrase opens {one && movable.kind === 'model-keys' ? 'it' : 'them'}.
       </p>
       <ul className="m-0 pl-4 list-disc flex flex-col gap-1">
-        <li>After a restart of oIDE, agents on {one ? 'this model' : 'these models'} wait until you unlock the vault.</li>
-        <li>Agents on your normal Claude Code sign-in start as before.</li>
-        <li>Old backups of oIDE’s database may still hold the old copy. To be safe, make a new key at the provider and save it in Settings › Models after the move.</li>
+        <li>After a restart of oIDE, {words.waits(one)}</li>
+        <li>{words.others}</li>
+        <li>Old backups of oIDE’s database may still hold the old copy. {words.renew}</li>
       </ul>
       <FormProblem text={form.errorAt('form')} />
       <Button ref={button} type="submit" size={32} variant="primary" loading={form.busy} className="self-start phone:self-stretch">
-        Move {one ? 'the key' : `${movable.names.length} keys`}
+        Move {words.button(movable.names.length)}
       </Button>
     </form>
   );
@@ -159,7 +215,7 @@ function Entry({ entry, data, onRemove }: { entry: VaultSystemEntry; data: Vault
         <Button aria-expanded={log} aria-controls={log ? id : undefined} aria-label={`Log of ${entry.name}`} onClick={() => setLog(!log)}>
           Log
         </Button>
-        <Button aria-label={`Remove the key of ${entry.name}`} onClick={onRemove}>
+        <Button aria-label={`Remove the ${WORDS[entry.kind].of} of ${entry.name}`} onClick={onRemove}>
           Remove…
         </Button>
       </div>
@@ -172,14 +228,15 @@ function Entry({ entry, data, onRemove }: { entry: VaultSystemEntry; data: Vault
   );
 }
 
-function Damaged({ name, onRemove }: { name: string; onRemove: () => void }) {
+function Damaged({ id, name, onRemove }: { id: string; name: string; onRemove: () => void }) {
+  const words = WORDS[kindOf(id)];
   return (
     <li className={`${ROW} rounded-lg border border-warn-line bg-warn-bg`}>
       <Icon name="warning" size={18} className="text-warn shrink-0" />
       <span className="flex-1 min-w-[160px] text-[12.5px] leading-[1.45] text-ink-2 wrap-anywhere">
-        The key of <VisibleText text={name} /> is damaged and cannot be read. Enter it again in Settings › Models, or remove it.
+        The {words.of} of <VisibleText text={name} /> is damaged and cannot be read. {words.again}
       </span>
-      <Button aria-label={`Remove the key of ${name}`} onClick={onRemove}>
+      <Button aria-label={`Remove the ${words.of} of ${name}`} onClick={onRemove}>
         Remove…
       </Button>
     </li>
@@ -187,6 +244,7 @@ function Damaged({ name, onRemove }: { name: string; onRemove: () => void }) {
 }
 
 function RemoveSystemDialog({ id, name, onClose, onRemoved }: { id: string; name: string; onClose: () => void; onRemoved: () => void }) {
+  const words = WORDS[kindOf(id)];
   const formId = useId();
   const submitRef = useRef<HTMLButtonElement>(null);
   const form = useVaultForm({
@@ -201,16 +259,16 @@ function RemoveSystemDialog({ id, name, onClose, onRemoved }: { id: string; name
     <FormDialog
       onClose={onClose}
       width={440}
-      title={`Remove the key of ${name}?`}
-      description="Agents on this model have no key then, until you save a new one in Settings › Models. The log is kept."
-      submit="Remove key"
+      title={`Remove the ${words.of} of ${name}?`}
+      description={words.without}
+      submit={words.remove}
       danger
       submitRef={submitRef}
       formId={formId}
       busy={form.busy}
     >
       <form id={formId} onSubmit={form.submit} className="flex flex-col gap-3">
-        <p className="m-0 text-[12.5px] leading-[1.45] text-ink-2">Older backups of oIDE’s database may still hold it. Revoke it at its provider too, so it stops working everywhere.</p>
+        <p className="m-0 text-[12.5px] leading-[1.45] text-ink-2">Older backups of oIDE’s database may still hold it. Revoke it where it came from too, so it stops working everywhere.</p>
         <FormProblem text={form.errorAt('form')} />
       </form>
     </FormDialog>

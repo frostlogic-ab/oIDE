@@ -13,7 +13,7 @@ import { useLandingBatchLine } from '../../../stores/landing';
 import { freshnessText, useMergePrediction } from '../../../stores/mergePrediction';
 import { useSetting } from '../../../stores/settings';
 import { openVaultDialog, useVault } from '../../../stores/vault';
-import { useVaultRequest, waitsForModelKey } from '../../../stores/vaultRequests';
+import { startNeeds, useVaultRequest, waitsToStart } from '../../../stores/vaultRequests';
 import { VisibleText } from '../../../lib/visibleText';
 import { AttachFileButton, AttachmentTray, SketchButton, useAttachments } from '../../../components/Attachments';
 import { PrButton, PrStatus } from '../../../components/PrLink';
@@ -191,10 +191,10 @@ function PermissionBody({ agent, request }: { agent: AgentSummary; request: Perm
 function VaultBody({ agent }: { agent: AgentSummary }) {
   const locked = useVault((s) => s.status?.state === 'locked');
   const found = useVaultRequest(agent);
-  if (waitsForModelKey(agent)) {
+  if (waitsToStart(agent)) {
     return (
       <div role="note" aria-label="Waits for the vault" className={`${BOX} p-2.5 flex flex-col gap-1.5 text-[12px] leading-normal text-ink-2`}>
-        <span>The key of its model is in the vault.</span>
+        <span>{startNeeds(agent)} in the vault.</span>
         <span className="text-ink-3">It starts once you unlock the vault, and takes no slot until then.</span>
       </div>
     );
@@ -441,7 +441,7 @@ export function TileFooter({ agent, projectName, focused }: { agent: AgentSummar
     case 'vault':
       return (
         <div className={FOOTER}>
-          {waitsForModelKey(agent) ? (
+          {waitsToStart(agent) ? (
             <Button variant="warn" onClick={() => openVaultDialog('unlock')} aria-label={`Unlock the vault for ${agent.title}`}>
               Unlock
             </Button>

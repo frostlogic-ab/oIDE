@@ -166,7 +166,7 @@ export class McpTokens implements VaultSystemSource, HostSecretStore {
         } catch {
           // Not what went wrong: it could quote the store.
         }
-        if (value === undefined) throw new IpcError(`What oIDE keeps for the MCP server ${name} cannot be read. Remove the server in Extensions and add it again, then move the tokens.`, 'unreadable');
+        if (value === undefined) throw new IpcError(`What oIDE keeps for the MCP server ${name} cannot be read. Remove the server in the Marketplace and add it again, then move the tokens.`, 'unreadable');
         values[part] = value;
       }
       return { id, name, values };
