@@ -570,13 +570,14 @@ test('Review: a merge that conflicts, the evidence and Compare with design', asy
 test('Files: the tree, search, an open file and a terminal', async () => {
   await go('Files');
   const tree = page.getByRole('tree');
-  await expect(button(`New file in ${WAREHOUSE}`)).toBeVisible();
+  await expect(button(`Folder actions for ${WAREHOUSE}`)).toBeVisible();
   await settle(500);
   await look('files', { sizes: ALL });
   await button(`Folder actions for ${WAREHOUSE}`).tap();
   await look('files-menu');
   await tapBeside(menu());
-  await button(`New file in ${WAREHOUSE}`).tap();
+  await button(`Folder actions for ${WAREHOUSE}`).tap();
+  await menuItem(/^New file/).tap();
   await look('files-new-file', { sizes: WITH_KEYBOARD });
   await button('Cancel', tree).tap();
   await button('Search in files').tap();
@@ -631,6 +632,7 @@ test('Files: Discard changes, and Stop a script that runs', async () => {
   // The first README is the warehouse's, whose tree is open from the start.
   const readme = page.getByRole('treeitem', { name: /README/ }).nth(1);
   await expect(readme).toBeVisible();
+  await readme.scrollIntoViewIfNeeded();
   const row = (await readme.boundingBox())!;
   await touch(page, { x: row.x + 80, y: row.y + row.height / 2 }, { holdMs: 700 });
   await ask(menuItem(/^Discard/), 'files-discard');

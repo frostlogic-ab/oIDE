@@ -63,7 +63,8 @@ const checkoutOf = (t: ProjectTreeInfo, checkout: Record<string, string>): strin
  * Left column: one tree per project in scope, each with its own branch / worktree menu. The toolbar
  * acts on every open tree (Search, Reveal active file, Expand loaded folders / to a depth, Collapse
  * all); with All projects each project also has its own folder menu. By touch and on a phone every project has that menu,
- * the rows are finger-sized and the chosen one has "…"; on a phone the tree is a part of the screen, hidden while not `shown`.
+ * the rows are finger-sized and the chosen one has "…"; on a phone the branch menu stands under the project's name, and the tree
+ * is a part of the screen, hidden while not `shown`.
  */
 export function TreePanel({
   trees,
@@ -83,7 +84,8 @@ export function TreePanel({
   const phone = usePhone();
   const handheld = useTouch() || phone;
   const rowH = handheld ? FINGER_H : ROW_H;
-  const headerH = handheld ? FINGER_H : HEADER_H;
+  /** On a phone an open project has its branch menu in a second row: the name gets the first one. */
+  const headerOf = (open: boolean) => (phone && open ? 2 * FINGER_H : handheld ? FINGER_H : HEADER_H);
   const visible = shown || !phone;
   const visibleRef = useRef(visible);
   visibleRef.current = visible;
@@ -225,6 +227,7 @@ export function TreePanel({
           const open = scoped || (s.openProjects[p.id] ?? i === 0);
           const changes = changesByRoot[root];
           const rows = open ? visibleRows(root, s, changes?.ghosts) : [];
+          const headerH = headerOf(open);
           const top = offset;
           offset += headerH + rows.length * rowH + SECTION_GAP;
           return (
@@ -268,6 +271,7 @@ export function TreePanel({
  * and the tree takes the room. It hides at once; if saving fails it stays hidden for this session.
  */
 function TreeLegend() {
+  const phone = usePhone();
   const saved = useSetting((st) => st.ui.filesLegendHidden, false);
   const [closed, setClosed] = useState(false);
   if (saved || closed) return null;
@@ -311,7 +315,7 @@ function TreeLegend() {
         <span aria-hidden="true" className="w-[7px] h-[2px] rounded-full bg-ink-4" />
         Greyed out: ignored by .gitignore
       </span>
-      <span className="leading-[1.45] mt-0.5">Each project shows its own branch or agent worktree. The menu next to a project switches it.</span>
+      <span className="leading-[1.45] mt-0.5">Each project shows its own branch or agent worktree. The menu {phone ? 'under an open project' : 'next to a project'} switches it.</span>
     </div>
   );
 }
@@ -551,11 +555,36 @@ function ProjectTree({
     { id: 'terminal', label: 'Open terminal here', icon: 'terminal', onSelect: () => openTerminalIn(p, root, checkoutLabel(info, root)) },
   ];
 
+  const checkoutSelect = (
+    <>
+      <select
+        ref={checkoutRef}
+        aria-label={`Branch or worktree shown for ${p.name}`}
+        // 96px wide (a phone's has its own row): a long branch name is cut off; the tooltip has it whole.
+        title={options.find((o) => o.root === root)?.label}
+        value={root}
+        onChange={(e) => s.setCheckout(p.id, e.target.value)}
+        className="font-mono h-5 touch:h-11 w-24 flex-[0_0_96px] phone:flex-1 phone:min-w-0 px-1 rounded-sm border border-line-3 bg-card text-ink-2 text-[10.5px]"
+      >
+        {options.map((o) => (
+          <option key={o.root} value={o.root}>
+            {o.label}
+          </option>
+        ))}
+      </select>
+      {/* Once an agent has a worktree here: the tree can show its files instead of main's. */}
+      <OnceTip id="files.checkout" anchorRef={checkoutRef} when={options.length > 1} placement="bottom" title="See an agent's files">
+        Pick an agent's branch here to browse and edit the files in its worktree, as the agent sees them. Pick main to
+        come back to your own checkout.
+      </OnceTip>
+    </>
+  );
+
   return (
     <section aria-label={`${p.name} files`} className="flex flex-col mb-1">
       <div
         className="flex items-center gap-1 pr-2 pl-1"
-        style={{ height: headerH, boxSizing: 'border-box' }}
+        style={{ height: phone ? FINGER_H : headerH, boxSizing: 'border-box' }}
         onContextMenu={menu.bind().onContextMenu}
       >
         <button
@@ -567,7 +596,7 @@ function ProjectTree({
           className="flex-1 min-w-0 h-full flex items-center gap-0.5 border-0 bg-transparent text-ink text-[11px] phone:text-[12px] font-bold uppercase tracking-[0.04em] px-0.5 text-left whitespace-nowrap cursor-pointer disabled:cursor-default"
         >
           <Icon name="chevron-right" size={14} className={`shrink-0 text-ink-3 transition-transform duration-100 ${open ? 'rotate-90' : ''}`} />
-          <span className="truncate" title={p.name}>
+          <span className={phone ? 'line-clamp-2 whitespace-normal break-words leading-[1.3]' : 'truncate'} title={p.name}>
             {p.name}
           </span>
           {agentCount > 0 && (
@@ -577,32 +606,7 @@ function ProjectTree({
             </span>
           )}
         </button>
-        <select
-          ref={checkoutRef}
-          aria-label={`Branch or worktree shown for ${p.name}`}
-          // 96px wide: a long branch name is cut off; the tooltip has it whole.
-          title={options.find((o) => o.root === root)?.label}
-          value={root}
-          onChange={(e) => s.setCheckout(p.id, e.target.value)}
-          className="font-mono h-5 touch:h-11 w-24 flex-[0_0_96px] px-1 rounded-sm border border-line-3 bg-card text-ink-2 text-[10.5px]"
-        >
-          {options.map((o) => (
-            <option key={o.root} value={o.root}>
-              {o.label}
-            </option>
-          ))}
-        </select>
-        {/* Once an agent has a worktree here: the tree can show its files instead of main's. */}
-        <OnceTip id="files.checkout" anchorRef={checkoutRef} when={options.length > 1} placement="bottom" title="See an agent's files">
-          Pick an agent's branch here to browse and edit the files in its worktree, as the agent sees them. Pick main to
-          come back to your own checkout.
-        </OnceTip>
-        {phone && (
-          <>
-            <IconButton icon="file-plus" aria-label={`New file in ${p.name}`} title="New file" className="-mr-1" onClick={() => newAtRoot('file')} />
-            <IconButton icon="folder-plus" aria-label={`New folder in ${p.name}`} title="New folder" className="-mr-1" onClick={() => newAtRoot('dir')} />
-          </>
-        )}
+        {!phone && checkoutSelect}
         {(!scoped || handheld) && (
           <Menu
             label={`Folder actions for ${p.name}`}
@@ -615,6 +619,11 @@ function ProjectTree({
           />
         )}
       </div>
+      {phone && open && (
+        <div className="flex items-center pl-[19px] pr-2" style={{ height: FINGER_H }}>
+          {checkoutSelect}
+        </div>
+      )}
       {open && (
         <div
           id={treeId}
