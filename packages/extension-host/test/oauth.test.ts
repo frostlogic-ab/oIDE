@@ -3,7 +3,8 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { authorize, oauthKeys, saveHeaderToken, TokenSource } from '../src/oauth.js';
-import { memorySecrets } from './helpers.js';
+import { SecretsLockedError } from '../src/interfaces.js';
+import { lockableSecrets, memorySecrets } from './helpers.js';
 
 /** A fake MCP authorization server + protected resource (RFC 9728, RFC 8414, RFC 7591, PKCE). */
 let server: Server;
@@ -122,5 +123,67 @@ describe('MCP authorization', () => {
     // Credentials with no recorded origin are sent nowhere.
     secrets.data.delete(oauthKeys.origin('s4'));
     expect(await new TokenSource({ serverId: 's4', url: 'https://mcp.example.com/mcp', secrets }).headers()).toEqual({});
+  });
+});
+
+describe('MCP authorization with a store that can be locked', () => {
+  const signedIn = async (serverId: string) => {
+    const secrets = lockableSecrets();
+    expect(await authorize({ serverId, url: `${base}/mcp`, secrets, openExternal: browser, timeoutMs: 10_000 })).toEqual({ ok: true });
+    return secrets;
+  };
+  const source = (serverId: string, secrets: ReturnType<typeof lockableSecrets>, over: { fetch?: typeof fetch; now?: () => number } = {}) => new TokenSource({ serverId, url: `${base}/mcp`, secrets, ...over });
+
+  it('unlocked, it signs in and gives the token; locked, it says so instead of going on without one', async () => {
+    const secrets = await signedIn('l1');
+    const src = source('l1', secrets);
+    expect(await src.headers()).toEqual({ authorization: 'Bearer at-cid-dyn' });
+    secrets.lock();
+    await expect(src.headers()).rejects.toThrow(SecretsLockedError);
+    await expect(src.refresh()).rejects.toThrow(/Vault, which is locked/);
+    await expect(saveHeaderToken(secrets, 'l1', 'X-Api-Key', 'k', `${base}/mcp`)).rejects.toThrow(SecretsLockedError);
+    secrets.unlock();
+    expect(await src.headers()).toEqual({ authorization: 'Bearer at-cid-dyn' });
+  });
+
+  it('locked while a token is refreshed: the new one is kept, with the refresh token, and used after the unlock', async () => {
+    const secrets = await signedIn('l2');
+    let asked = 0;
+    const src = source('l2', secrets, {
+      now: () => Date.now() + (asked ? 0 : 2 * 3600 * 1000),
+      fetch: async (input, init) => {
+        const res = await fetch(input, init);
+        if (String(input).endsWith('/token')) {
+          asked++;
+          secrets.lock();
+        }
+        return res;
+      },
+    });
+    // The refresh itself works; the request that asked for it cannot read the token any more.
+    await expect(src.headers()).rejects.toThrow(SecretsLockedError);
+    expect(JSON.parse(secrets.data.get(oauthKeys.tokens('l2'))!).access_token).toBe('at-cid-dyn');
+    secrets.unlock();
+    expect(await src.headers()).toEqual({ authorization: 'Bearer at-refreshed' });
+    expect(JSON.parse(secrets.data.get(oauthKeys.tokens('l2'))!).refresh_token).toBe('rt-1');
+    expect(asked).toBe(1);
+  });
+
+  it('locked during a sign-in: it says so, or keeps what the server gave until the unlock', async () => {
+    const secrets = lockableSecrets();
+    const signIn = (openExternal: (url: string) => Promise<void>, fetchFn: typeof fetch = fetch) => authorize({ serverId: 'l3', url: `${base}/mcp`, secrets, clientId: 'pasted-id', openExternal, fetch: fetchFn, timeoutMs: 10_000 });
+    const before = await signIn((url) => (secrets.lock(), browser(url)));
+    expect(before).toEqual({ ok: false, error: expect.stringMatching(/Vault, which is locked/) });
+    secrets.unlock();
+
+    const during = await signIn(browser, async (input, init) => {
+      const res = await fetch(input, init);
+      if (String(input).endsWith('/token')) secrets.lock();
+      return res;
+    });
+    expect(during).toEqual({ ok: true });
+    expect(secrets.data.has(oauthKeys.tokens('l3'))).toBe(false);
+    secrets.unlock();
+    expect(await source('l3', secrets).headers()).toEqual({ authorization: 'Bearer at-pasted-id' });
   });
 });

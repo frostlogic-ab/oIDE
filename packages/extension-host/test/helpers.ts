@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { gzipSync } from 'node:zlib';
 import type { InstalledExtension } from '@oide/protocol';
-import type { CustomServerRepository, ExtensionRepository, SecretStore } from '../src/interfaces.js';
+import { SecretsLockedError, type CustomServerRepository, type ExtensionRepository, type SecretStore } from '../src/interfaces.js';
 
 export function tempDir(prefix = 'oide-ext-'): { dir: string; cleanup(): void } {
   const dir = mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -102,6 +102,32 @@ export function memorySecrets(): SecretStore & { data: Map<string, string> } {
       data.delete(k);
     },
   };
+}
+
+/** A `SecretStore` the person can lock, like the one main makes out of the Vault. */
+export function lockableSecrets() {
+  const inner = memorySecrets();
+  const kept = new Map<string, string>();
+  let locked = false;
+  const requireOpen = () => {
+    if (locked) throw new SecretsLockedError("It is kept in oIDE's Vault, which is locked.");
+  };
+  return {
+    data: inner.data,
+    lock: () => void (locked = true),
+    unlock: () => {
+      locked = false;
+      for (const [k, v] of kept) inner.data.set(k, v);
+      kept.clear();
+    },
+    get: (k: string) => (requireOpen(), inner.get(k)),
+    set: (k: string, v: string) => {
+      if (locked && /\/(?:oauth\/.+|origin)$/.test(k)) return void kept.set(k, v);
+      requireOpen();
+      return inner.set(k, v);
+    },
+    delete: (k: string) => (requireOpen(), inner.delete(k)),
+  } satisfies SecretStore & Record<string, unknown>;
 }
 
 export const samplePkg = (over: Record<string, unknown> = {}, oide: Record<string, unknown> = {}) => ({

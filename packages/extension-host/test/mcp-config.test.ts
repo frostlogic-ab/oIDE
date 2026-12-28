@@ -1,9 +1,9 @@
 import path from 'node:path';
 import { CustomServer, ExtensionManifest, type InstalledExtension } from '@oide/protocol';
 import { describe, expect, it } from 'vitest';
-import { buildMcpConfig, mcpConfigFile, mcpToolName, resolveAgentMcpConfig, secretEnvName } from '../src/mcp-config.js';
+import { buildMcpConfig, mcpConfigFile, mcpToolName, resolveAgentMcpConfig, secretEnvName, usesStoredSecret } from '../src/mcp-config.js';
 import { resolveManifest } from '../src/manifest.js';
-import { memorySecrets, samplePkg } from './helpers.js';
+import { lockableSecrets, memorySecrets, samplePkg } from './helpers.js';
 
 const dir = path.resolve('/ext/sample');
 const manifest = ExtensionManifest.parse(samplePkg());
@@ -228,5 +228,35 @@ describe('buildMcpConfig', () => {
     const cfg = buildMcpConfig({ projectId: 'p1', extensions: [{ record: record(), loaded }], customServers: [s, o] });
     expect(Object.keys(cfg.mcpServers)).toEqual(['sample']);
     expect(cfg.warnings).toHaveLength(2);
+  });
+});
+
+describe('secrets that can be locked', () => {
+  const search = custom({ name: 'search', route: 'command', transport: { kind: 'stdio', command: 'npx', args: [], envKeys: ['KEY'] } });
+  const plain = custom({ id: 'c2', name: 'plain', route: 'command', transport: { kind: 'stdio', command: 'npx', args: [], envKeys: [] } });
+  const remote = (auth: 'none' | 'oauth' | 'header', over: Record<string, unknown> = {}) => custom({ transport: { kind: 'http', url: 'https://x.example/mcp', auth }, ...over });
+
+  it('an agent gets the variable while unlocked, and no config without it while locked', async () => {
+    const secrets = lockableSecrets();
+    secrets.set('custom/c1/env/KEY', 'v');
+    const resolve = (customServers: CustomServer[]) => resolveAgentMcpConfig({ projectId: 'p1', extensions: [], customServers, secretStore: secrets });
+    expect((await resolve([search])).env).toEqual({ [secretEnvName('search', 'KEY')]: 'v' });
+    secrets.lock();
+    await expect(resolve([search])).rejects.toMatchObject({ code: 'locked' });
+    expect(Object.keys((await resolve([plain])).mcpServers)).toEqual(['plain']);
+    secrets.unlock();
+    expect((await resolve([search])).env).toEqual({ [secretEnvName('search', 'KEY')]: 'v' });
+  });
+
+  it('usesStoredSecret: a variable or a sign-in, in a project that gets the server from oIDE', () => {
+    const uses = (s: CustomServer, projectId = 'p1', trusted = true) => usesStoredSecret(s, projectId, trusted);
+    expect([search, plain, remote('none'), remote('oauth'), remote('header')].map((s) => uses(s))).toEqual([true, false, false, true, true]);
+    expect(uses({ ...search, allProjects: false, projects: ['p2'] })).toBe(false);
+    expect(uses({ ...search, allProjects: false, projects: ['p2'] }, 'p2')).toBe(true);
+    // In the project's own file: its variables still come from oIDE once the project is trusted, its sign-in never does.
+    const inFile = { savedTo: 'project-mcp-json' as const };
+    expect(uses({ ...search, ...inFile })).toBe(true);
+    expect(uses({ ...search, ...inFile }, 'p1', false)).toBe(false);
+    expect(uses(remote('oauth', inFile))).toBe(false);
   });
 });

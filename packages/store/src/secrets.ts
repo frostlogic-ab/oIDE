@@ -8,7 +8,8 @@ import type { Row } from './util.js';
  * Never Claude credentials: keys are restricted to the namespaces below, and the CLI's own sign-in
  * is never read (see CLAUDE.md, hard rule 3).
  *
- * The person can move the custom model keys into the Vault: only `security/model-keys.ts` in main knows where they are.
+ * The person can move the custom model keys and what MCP servers need into the Vault: only `security/model-keys.ts` and
+ * `security/mcp-tokens.ts` in main know where they are. Every other kind stays here.
  *
  * Key shapes: `model:<id>`, `ext:<extension>:<key>`, `mcp:<server>:token`, `mcp:<server>:env:<VAR>`,
  * `voice:<provider>` (the person's own OpenAI Realtime or Gemini Live key; never a CLI's credentials),
