@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { MAX_CONNECTIONS, MAX_MESSAGE, startSshAgent, type SshAgent, type SshAgentOptions } from './agent.js';
 import { generateSshKey, readSshPrivateKey, signSsh, type SshKey } from './keys.js';
-import { bindsSessions, openssh, run } from './openssh.fixtures.js';
+import { bindsSessions, noPenalties, openssh, run } from './openssh.fixtures.js';
 import { readHostKey, verifySshSignature } from './public-key.js';
 import { string, uint32 } from './wire.js';
 
@@ -456,7 +456,7 @@ describe('SSH agent: logging in to a local sshd', () => {
     port = (probe.address() as AddressInfo).port;
     await new Promise((resolve) => probe.close(resolve));
     lines.push(`HostCertificate ${file('ed25519-cert.pub')}`, `AuthorizedKeysFile ${file('authorized')}`, 'StrictModes no', 'PidFile none');
-    lines.push(`Port ${port}`, 'ListenAddress 127.0.0.1', 'PasswordAuthentication no', 'KbdInteractiveAuthentication no', 'AllowAgentForwarding yes');
+    lines.push(`Port ${port}`, 'ListenAddress 127.0.0.1', 'PasswordAuthentication no', 'KbdInteractiveAuthentication no', 'AllowAgentForwarding yes', ...noPenalties);
     writeFileSync(file('config'), `${lines.join('\n')}\n`);
     const known = Object.keys(hostKinds).map((kind) => `[127.0.0.1]:${port} ${readFileSync(file(`${kind}.pub`), 'utf8')}`);
     writeFileSync(file('known'), known.join(''));

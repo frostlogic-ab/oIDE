@@ -15,7 +15,7 @@ import { VaultService } from '../vault.js';
 import { AgentSockets, type AgentSocketsOptions, type SshLoginOutcome } from './agent-sockets.js';
 import { findHostKeys } from './host-keys.js';
 import { generateSshKey } from './keys.js';
-import { bindsSessions, openssh, run, type Ran } from './openssh.fixtures.js';
+import { bindsSessions, noPenalties, openssh, run, type Ran } from './openssh.fixtures.js';
 
 const windows = process.platform === 'win32';
 const PASS = 'correct horse battery staple';
@@ -49,7 +49,8 @@ async function setup(hosts: string[], over: Partial<AgentSocketsOptions> = {}) {
     access,
     available: () => vault.status().state !== 'none',
     agent: (id) => agents.get(id),
-    pid: () => undefined,
+    // Linux tells which socket an `ssh` was given. Elsewhere it has to be below the agent's CLI: here this process starts it.
+    pid: () => (process.platform === 'linux' ? undefined : process.pid),
     changed: () => {},
     login: (_id, outcome) => void outcomes.push(outcome),
     log,
@@ -67,7 +68,8 @@ async function setup(hosts: string[], over: Partial<AgentSocketsOptions> = {}) {
   const entry = entries.makeSshKey({ name: 'Deploy key', note: '', hosts });
   const allow = async (how: 'session' | 'once', host = hosts[0]!, agent = 'a') => {
     const asked = asks.ask({ agentId: agent }, { entry: 'deploy key', use: { host }, reason: 'To push the branch' });
-    await expect.poll(() => access.listRequests(desktop).length).toBe(1);
+    // Reading the server's key can take a while. When it fails there is no request, and `asked` says why.
+    await Promise.race([asked, expect.poll(() => access.listRequests(desktop).length, { timeout: 10_000 }).toBe(1)]);
     const [request] = access.listRequests(desktop);
     await access.answer({ id: request!.id, decision: how }, desktop);
     return { request: request!, answer: await asked };
@@ -76,7 +78,7 @@ async function setup(hosts: string[], over: Partial<AgentSocketsOptions> = {}) {
   return { store, vault, access, entries, sockets, asks, agents, entry, allow, logged, outcomes, open: (id: string, patch?: Partial<AgentSpec>) => sockets.open(spec(patch), id, home) };
 }
 
-const listed = async (socket: string) => (await run(openssh.add!, ['-L'], { env: { SSH_AUTH_SOCK: socket } })).stdout.replace('The agent has no identities.\n', '');
+const listed = async (socket: string) => (await run(openssh.add!, ['-L'], { env: { SSH_AUTH_SOCK: socket } })).stdout.replaceAll('\r\n', '\n').replace('The agent has no identities.\n', '');
 
 describe('a socket for each agent', () => {
   it('is the same at each start, only this user can open its folder, and it goes when the agent is archived', async (ctx) => {
@@ -203,7 +205,7 @@ describe('with a real sshd', () => {
     await new Promise((resolve) => probe.once('listening', resolve));
     const { port } = probe.address() as AddressInfo;
     await new Promise((resolve) => probe.close(resolve));
-    const lines = [`HostKey ${file}`, `AuthorizedKeysFile ${authorized}`, 'StrictModes no', 'PidFile none', `Port ${port}`, 'ListenAddress 127.0.0.1', 'PasswordAuthentication no', 'KbdInteractiveAuthentication no'];
+    const lines = [`HostKey ${file}`, `AuthorizedKeysFile ${authorized}`, 'StrictModes no', 'PidFile none', `Port ${port}`, 'ListenAddress 127.0.0.1', 'PasswordAuthentication no', 'KbdInteractiveAuthentication no', ...noPenalties];
     writeFileSync(`${file}.conf`, `${lines.join('\n')}\n`);
     const child = spawn(openssh.sshd!, ['-D', '-e', '-f', `${file}.conf`], { stdio: ['ignore', 'ignore', 'pipe'] });
     await new Promise<void>((resolve, reject) => {
@@ -293,7 +295,8 @@ describe('with a real sshd', () => {
   });
 
   it('another agent with the path of the socket gets no signature', async () => {
-    const t = await agent();
+    // This process starts the `ssh`, so it stands for the CLI of the other agent.
+    const t = await agent({ pid: (id) => (id === 'b' ? process.pid : 999_999_999) });
     await t.allow('session');
     const mine = join(home, 'config-b');
     writeFileSync(mine, `IdentityAgent ${t.socket}\n`);
@@ -301,7 +304,7 @@ describe('with a real sshd', () => {
     const args = t.args(t.first, 'echo in');
     args[1] = mine;
     expect((await run(openssh.ssh!, args, { env: { SSH_AUTH_SOCK: other } })).code).toBe(255);
-    expect(t.outcomes).toEqual(process.platform === 'linux' ? ['no_process'] : expect.anything());
+    expect(t.outcomes).toEqual(['no_process']);
   });
 
   it('a known limit (L3 of the security review): a program that sets SSH_AUTH_SOCK to the path counts as the agent', async (ctx) => {

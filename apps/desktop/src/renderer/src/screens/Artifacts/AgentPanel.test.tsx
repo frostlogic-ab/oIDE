@@ -3912,7 +3912,8 @@ describe('When Auto mode blocked an action', () => {
     const a = withAgent({ mode: 'auto', status: 'ready-for-review', autoBlocked: blocked('toolu_0003') });
     await open(/Pricing page/);
     fireEvent.click(within(banner()!).getByRole('button', { name: 'Dismiss' }));
-    expect(banner()).toBeNull();
+    // Not at once on a slow machine: the panel is drawn before it listens to the store.
+    await waitFor(() => expect(banner()).toBeNull());
     expect(calls('agents.setMode')).toEqual([]);
     expect(calls('agents.send')).toEqual([]);
     // The person's next message clears autoBlocked; a block in that turn is a new banner.

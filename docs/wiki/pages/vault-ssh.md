@@ -68,8 +68,8 @@ the same OS user and could write its own server into `known_hosts` just before, 
 ### Ending a session (`processes.ts`)
 
 `ssh` needs the agent only for the login, so closing the socket ends no session. oIDE therefore finds the `ssh` that a login is for
-**before** it signs: among the processes under the agent's CLI, or with this `SSH_AUTH_SOCK` (Linux), the one connected to the socket
-(`ss` on Linux, `lsof` on macOS). Where that does not tell, all that could be it count. **When there is none, it does not sign**
+**before** it signs: among the processes under the agent's CLI, or with this `SSH_AUTH_SOCK` (Linux), the one connected to the socket,
+found by its path (`ss` on Linux, `lsof` on macOS). Where that does not tell, all that could be it count. **When there is none, it does not sign**
 (`no_process`), since it could not end it later.
 
 Revoke, removing the entry, archive and lock stop signing at once, close the socket's connections (all of that agent's, also a login with another
@@ -78,7 +78,7 @@ and sockets it kept.
 
 ### Limits
 
-- **Not tried on macOS or Windows.** The tests with a real `sshd` ran on Linux only.
+- **Not tried by hand on macOS or Windows.** The tests with a real `sshd` run on Linux and, in CI, on macOS. On Windows it needs an administrator.
 - **The person's `~/.ssh/config`** still counts. `IdentityAgent` there takes another agent, and `IdentitiesOnly yes` leaves out keys that
   are not named by a file, so the Vault's key is not used. With a `ControlMaster` there, a plain `ssh` (not `git`) can
   share its login with later commands, also after a `once`; on Linux a revoke ends it.
@@ -126,3 +126,6 @@ RFC 9987 (the agent protocol), RFC 4252 section 7 (the login request), OpenSSH's
 `PROTOCOL.key` and `ssh-agent.c`. The tests log in to a real local `sshd` with every kind of key, and were also run once
 with Electron's Node, whose cryptography is BoringSSL. `agent-sockets.test.ts` pushes with real `git` through a local `sshd`, tries a second
 server, a second login after a `once`, and a revoke during a session; it skips those, and says so, where `sshd` is missing.
+Their `sshd` runs with `PerSourcePenalties no`: from 9.8 on it shuts an address out for a while after a few refused logins, and
+the tests are refused on purpose, all from 127.0.0.1. How `lsof` names a Unix socket on macOS is from Apple's source (`dsock.c`): an
+accepted connection has the path of the socket, the other end `->` and an address.
