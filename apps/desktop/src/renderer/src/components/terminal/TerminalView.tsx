@@ -14,6 +14,7 @@ import { terminalKeyAction } from './clipboardKeys';
 import { KeyBar } from './KeyBar';
 import { linkAt, linksInView, visibleText } from './terminalLinks';
 import { barKeyBytes, controlChar, type BarKey } from './touchKeys';
+import { scrollBySwipe } from './touchScroll';
 
 /**
  * One terminal session drawn with xterm.js (loaded lazily with this module). Each session keeps its
@@ -28,7 +29,7 @@ import { barKeyBytes, controlChar, type BarKey } from './touchKeys';
  * that ask for bracketed paste get it and line endings become carriage returns.
  *
  * On touch (docs/wiki/pages/phone.md, Terminals) there is a bar with the missing keys under the terminal (KeyBar.tsx), a tap opens
- * a link, and where the page has no direct access to the clipboard ClipboardBox.tsx takes its place.
+ * a link, a swipe scrolls (touchScroll.ts), and where the page has no direct access to the clipboard ClipboardBox.tsx takes its place.
  */
 
 const THEME = {
@@ -365,13 +366,14 @@ export function TerminalView({ session, visible, autoFocus = true, label }: { se
     return () => clearTimeout(t);
   }, [visible, session.key]);
 
-  // By touch: the bar's Ctrl, the link in view, and a tap that opens a link.
+  // By touch: the bar's Ctrl, swipes, the link in view, and a tap that opens a link.
   useEffect(() => {
     const el = host.current;
     const inst = instRef.current;
     if (!touch || !el || !inst) return;
     inst.onCtrl = showCtrl;
     const stopLongPress = watchLongPress();
+    const stopSwipes = scrollBySwipe(el, inst.term, () => sendComposing(inst));
     let timer: ReturnType<typeof setTimeout> | undefined;
     const look = () => {
       timer ??= setTimeout(() => {
@@ -406,6 +408,7 @@ export function TerminalView({ session, visible, autoFocus = true, label }: { se
       clearTimeout(timer);
       rendered.dispose();
       stopLongPress();
+      stopSwipes();
       setCtrl(inst, false);
       inst.onCtrl = undefined;
       el.removeEventListener('mousedown', onDown, true);

@@ -49,3 +49,14 @@
 
 /* Sketch (components/SketchDialog.tsx): a throwaway drawing, so no library. */
 .oide-sketch .excalidraw .default-sidebar-trigger { display: none; }
+
+/* On a phone its toolbar is wider than the canvas (390px: 373 in 356), which cuts off the button at each end. There the
+   buttons share the width instead, with no gap between them. It cannot scroll: that would clip the menu of its last button. */
+@media (width < 700px) and (pointer: coarse) {
+  .oide-sketch .excalidraw .App-top-bar { --editor-container-padding: 4px; }
+  .oide-sketch .excalidraw .App-toolbar-container { width: 100%; grid-auto-columns: minmax(0, 412px); justify-content: center; }
+  .oide-sketch .excalidraw .App-toolbar--mobile .Stack_horizontal { display: flex; gap: 0; }
+  .oide-sketch .excalidraw .App-toolbar--mobile .ToolIcon { flex: 1 1 0; min-width: 0; }
+  .oide-sketch .excalidraw .App-toolbar--mobile .ToolIcon__icon { width: 100%; }
+  .oide-sketch .excalidraw .App-toolbar__extra-tools-trigger { flex: none; }
+}
