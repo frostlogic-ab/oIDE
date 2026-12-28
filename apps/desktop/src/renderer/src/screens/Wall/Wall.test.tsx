@@ -24,6 +24,7 @@ import { GATE_TIPS, REVIEWER_TIP } from '../../lib/badgeTips';
 import { useGit } from '../SourceControl/gitStore';
 import { trackWallLimitOpened, trackWallSearch } from '../../lib/telemetry';
 import { useUi } from '../../stores/ui';
+import { useVault } from '../../stores/vault';
 
 vi.mock('../../lib/telemetry', async (orig) => ({ ...(await orig<typeof import('../../lib/telemetry')>()), trackWallSearch: vi.fn(), trackWallLimitOpened: vi.fn() }));
 // The Sketch canvas (a lazy chunk with Excalidraw) as a light stand-in: plain text, a canvas and Cancel.
@@ -85,6 +86,53 @@ afterEach(() => {
 
 /** A badge's tooltip text: its accessible description (the kit's `Tooltip`). */
 const tipOf = (el: Element) => document.getElementById(el.getAttribute('aria-describedby') ?? '')?.textContent;
+
+describe('a request for the Vault', () => {
+  const REQUEST = {
+    id: 'v1', at: 1, agent: { id: 'a-vault', name: 'Publish' }, project: { id: 'oide', name: 'oide' }, startedBy: { kind: 'person' }, unattended: false,
+    entry: { id: 'e1', name: 'npm publish token', kind: 'token' }, use: { command: 'npm publish' }, outside: false, reason: 'Last step.',
+  };
+  const show = async (state: 'locked' | 'unlocked', patch: Partial<AgentSummary> = {}) => {
+    const a = { ...structuredClone(agents[0]!), id: 'a-vault', title: 'Publish', status: 'needs-permission' as const, pendingPermission: undefined, subagents: [], vaultWait: { since: Date.now() - 60_000, locked: state === 'locked', ...(state === 'locked' ? {} : { requestId: 'v1' }) }, ...patch };
+    useVault.setState({ status: state === 'locked' ? { state, runningSince: 1 } : { state, unlockedSince: 1, runningSince: 1 } });
+    useAgents.setState((s) => ({ byId: { ...s.byId, [a.id]: a }, order: [...s.order, a.id] }));
+    invoke.mockImplementation(async (command: string) => {
+      if (command === 'vault.listRequests') return [REQUEST];
+      if (command === 'vault.listEntries') return { entries: [], damaged: [] };
+      if (command === 'vault.listAccess') return { access: [], damaged: [] };
+      throw new Error(`[not_implemented] ${command}`);
+    });
+    render(<WallScreen />);
+    await act(async () => {});
+    return within(tile('a-vault'));
+  };
+  const original = invoke.getMockImplementation()!;
+  afterEach(() => {
+    invoke.mockImplementation(original);
+    useVault.setState({ status: null });
+  });
+
+  it('shows what for, and only opens Focus: no button, Y or D answers it', async () => {
+    const t = await show('unlocked');
+    expect(t.getByRole('note', { name: 'Vault request' }).textContent).toBe('Wants to use npm publish tokennpm publish');
+    expect(t.getAllByText(/^Waits for the vault/).length).toBeGreaterThan(0);
+    expect(t.queryByRole('button', { name: /Allow|Deny|Always/ })).toBeNull();
+    act(() => tile('a-vault').focus());
+    press('y');
+    press('d');
+    expect(invoke.mock.calls.filter(([c]) => c === 'vault.answerRequest' || c === 'agents.answerPermission')).toEqual([]);
+    fireEvent.click(t.getByRole('button', { name: 'Answer the vault request of Publish' }));
+    expect(useRouter.getState().route).toMatchObject({ screen: 'focus', params: { agentId: 'a-vault' } });
+  });
+
+  it('a locked vault says so and names nothing; an ended turn still shows its request', async () => {
+    const t = await show('locked');
+    expect(t.getByRole('note', { name: 'Vault request' }).textContent).toBe('Wants to use something from the vault.The vault is locked. Unlock it to see what for.');
+    cleanup();
+    const ended = await show('unlocked', { status: 'turn-ended', vaultWait: { since: 1, locked: false, requestId: 'v1', noAnswer: true } });
+    expect(ended.getByRole('note', { name: 'Vault request' }).textContent).toContain('npm publish token');
+  });
+});
 
 describe('Wall tiles', () => {
   it('an agent that worked in the project folder offers Review diff but no Open PR (no branch of its own)', () => {

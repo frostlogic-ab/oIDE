@@ -22,6 +22,7 @@ import { projectName as nameOf, useProjects } from '../../stores/projects';
 import { useRouter } from '../../stores/router';
 import { useScope } from '../../stores/scope';
 import { useSetting } from '../../stores/settings';
+import { vaultCallWaits, waitsForVault } from '../../stores/vaultRequests';
 import { toast } from '../../stores/ui';
 import { copyTranscript, renameAgent, runAgain, stopSubagent, worktreeAction } from './actions';
 import { CardChangeNote, StoppedForNote } from '../../components/CardChangeNote';
@@ -387,6 +388,7 @@ function FocusBody({ agent, subagentId, commandId, stops, projectName, warnAt, d
 
   const commands = useMemo(() => reportedSlashCommands(leadEvents) ?? [...DEFAULT_SLASH_COMMANDS], [leadEvents]);
   const pending = agent.pendingPermission;
+  const vaultWaits = vaultCallWaits(agent);
 
   const ctx = useMemo<RowContext>(
     () => ({
@@ -394,6 +396,7 @@ function FocusBody({ agent, subagentId, commandId, stops, projectName, warnAt, d
       subagents: agent.subagents.length ? subs : EMPTY_SUBS,
       subEvents,
       pendingToolUseId: pending?.toolUseId,
+      waitsForVault: vaultWaits,
       autoBlockedToolUseId: agent.autoBlocked?.last.toolUseId,
       now,
       onOpenSubagent: (id) => onSelectSub(id),
@@ -401,7 +404,7 @@ function FocusBody({ agent, subagentId, commandId, stops, projectName, warnAt, d
       commandByToolUse,
       onOpenCommand: onSelectCommand,
     }),
-    [agent.id, agent.subagents.length, subs, subEvents, pending?.toolUseId, agent.autoBlocked?.last.toolUseId, now, onSelectSub, commandByToolUse, onSelectCommand],
+    [agent.id, agent.subagents.length, subs, subEvents, pending?.toolUseId, vaultWaits, agent.autoBlocked?.last.toolUseId, now, onSelectSub, commandByToolUse, onSelectCommand],
   );
 
   // Polite announcement of new assistant text (not history loaded on open).
@@ -438,7 +441,7 @@ function FocusBody({ agent, subagentId, commandId, stops, projectName, warnAt, d
   const find = () => transcriptRef.current?.find();
   const asksRef = useRef<HTMLDivElement>(null);
   const dockRef = useRef<HTMLDivElement>(null);
-  usePhoneDock({ session: sessionRef, asks: asksRef, dock: dockRef, askId: pending?.requestId });
+  usePhoneDock({ session: sessionRef, asks: asksRef, dock: dockRef, askId: pending?.requestId ?? (!readOnly && waitsForVault(agent) ? 'vault' : undefined) });
   // The answered card goes away with its button. The keyboard focus then goes to the message field, unless the person
   // already moved on to something else.
   const onAnswered = useCallback(() => {

@@ -1,5 +1,6 @@
 /** What the line's rows and the Focus header say next to an agent's status text: its colour, and how long it has had it. Pure. */
 import { isOverBudget, type AgentSummary } from '@oide/protocol';
+import { heldByVault } from '../stores/vaultRequests';
 import { formatDuration, formatResetTime } from './format';
 import type { LineMark } from './line';
 
@@ -40,6 +41,7 @@ export function statusTime(agent: AgentSummary, mark: LineMark, now: number): st
 }
 
 function statusSince(agent: AgentSummary, mark: LineMark): number | undefined {
+  if (heldByVault(agent)) return agent.vaultWait!.since;
   const gate = agent.verification;
   switch (mark) {
     case 'permission':

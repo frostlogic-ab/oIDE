@@ -102,10 +102,12 @@ import { useCli } from '../../stores/cli';
 import { useProjects } from '../../stores/projects';
 import { navigate } from '../../stores/router';
 import { useSettings } from '../../stores/settings';
+import { vaultCallWaits, waitsForVault } from '../../stores/vaultRequests';
 import { toast } from '../../stores/ui';
 import { CompactDialog } from '../Focus/components/CompactDialog';
 import { COMPACT_COMPOSER, Composer } from '../Focus/components/Composer';
 import { PermissionPrompt } from '../Focus/components/PermissionPrompt';
+import { VaultCard } from '../Focus/components/VaultCard';
 import { AutoBlockedBanner } from '../Focus/components/AutoBlockedBanner';
 import type { RowContext } from '../Focus/components/rows';
 import { Streaming } from '../Focus/components/Streaming';
@@ -1037,6 +1039,7 @@ function useConversationRows(agent: AgentSummary) {
   const leadEvents = useMemo(() => eventsFor(events), [events]);
   const rows = useMemo(() => buildRows(leadEvents), [leadEvents]);
   const pendingToolUseId = agent.archived ? undefined : agent.pendingPermission?.toolUseId;
+  const vaultWaits = !agent.archived && vaultCallWaits(agent);
   const autoBlockedToolUseId = agent.autoBlocked?.last.toolUseId;
   const ctx = useMemo<RowContext>(
     () => ({
@@ -1044,12 +1047,13 @@ function useConversationRows(agent: AgentSummary) {
       subagents: agent.subagents.length ? subs : EMPTY_SUBS,
       subEvents,
       pendingToolUseId,
+      waitsForVault: vaultWaits,
       autoBlockedToolUseId,
       now,
       onOpenSubagent: (id) => navigate('focus', { agentId: agent.id, subagentId: id }),
       onOpenReview: () => navigate('review', { agentId: agent.id }),
     }),
-    [agent.id, agent.subagents.length, subs, subEvents, pendingToolUseId, autoBlockedToolUseId, now],
+    [agent.id, agent.subagents.length, subs, subEvents, pendingToolUseId, vaultWaits, autoBlockedToolUseId, now],
   );
   return { rows, ctx, hasMore, loading, leadEvents };
 }
@@ -1189,7 +1193,7 @@ function AgentSession({
 
   const sessionBox = useRef<HTMLDivElement>(null);
   const asksBox = useRef<HTMLDivElement>(null);
-  usePhoneDock({ session: sessionBox, asks: asksBox, dock: composerBox, askId: pending?.requestId });
+  usePhoneDock({ session: sessionBox, asks: asksBox, dock: composerBox, askId: pending?.requestId ?? (waitsForVault(agent) ? 'vault' : undefined) });
 
   return (
     <div ref={sessionBox} className={PHONE_COLUMN}>
@@ -1242,6 +1246,7 @@ function AgentSession({
             <PermissionPrompt agentId={agent.id} request={pending} projectName={projectName} />
           </div>
         )}
+        {!pending && waitsForVault(agent) && <VaultCard agent={agent} onAnswered={() => composerBox.current?.querySelector('textarea')?.focus()} />}
         {!pending && <AutoBlockedBanner agent={agent} surface="artifact_panel" />}
         <FeedbackTray artifactId={meta.id} kind={meta.kind} pins={pins} versions={versions} onSend={() => void sendFeedback()} sending={sending} {...(onCompare ? { onCompare } : {})} />
         {meta.kind === 'design' && <ExploreVariationsButton onClick={exploreVariations} />}
