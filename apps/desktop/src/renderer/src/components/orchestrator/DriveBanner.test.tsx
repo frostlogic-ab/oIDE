@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_ORCHESTRATOR_SETTINGS } from '@oide/protocol';
 
@@ -246,5 +246,29 @@ describe('the highlight', () => {
     );
     useOrchestrator.getState().apply({ kind: 'highlight', highlight: { kind: 'card', cardId: 'c_2' }, ms: 200 });
     expect(document.querySelector('[data-card-id="c_2"]')!.hasAttribute('data-drive-pulse')).toBe(true);
+  });
+});
+
+describe('the banner on a phone', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('wraps its text, keeps its buttons whole and names no key on touch', () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: () => undefined, removeEventListener: () => undefined }));
+    mount();
+    drive('paused');
+    const banner = screen.getByTestId('drive-banner');
+    expect(within(banner).getByText(/You have the window/).className).toContain('phone:whitespace-normal');
+    const buttons = within(banner).getAllByRole('button');
+    expect(buttons.map((b) => b.textContent)).toEqual(['Show me again', 'Stop']);
+    for (const b of buttons) expect(b.className).toContain('shrink-0');
+    expect(banner.outerHTML).not.toMatch(/Esc/);
+    fireEvent.click(buttons[1]!);
+    expect(invoke).toHaveBeenLastCalledWith('orchestrator.drive', { action: 'stop' });
+  });
+
+  it('names Esc twice with a keyboard', () => {
+    mount();
+    drive('driving');
+    expect(screen.getByRole('button', { name: 'Stop' }).title).toBe('Stop (Esc twice)');
   });
 });

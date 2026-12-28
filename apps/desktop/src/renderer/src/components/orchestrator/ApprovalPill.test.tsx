@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { OideBridge, OrchestratorEvent } from '@oide/protocol';
+import { TOUCH_QUERY } from '@oide/ui';
 import { useOrchestrator } from '../../stores/orchestrator';
 import { ApprovalPill, ApprovalPillHost } from './ApprovalPill';
 
@@ -138,5 +139,30 @@ describe('ApprovalPillHost', () => {
     act(() => useOrchestrator.setState({ confirms: ['confirm-2'] }));
     expect(screen.queryByRole('group')).toBeNull();
     act(() => useOrchestrator.setState({ confirms: [] }));
+  });
+});
+
+describe('ApprovalPill by touch', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.each([true, false])('names Esc only where there are keys (touch: %s)', (touch) => {
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: touch && query === TOUCH_QUERY, addEventListener: () => undefined, removeEventListener: () => undefined }));
+    const { onCancel } = pill();
+    const cancel = screen.getByRole('button', { name: /Cancel/ });
+    expect(cancel.textContent).toBe(touch ? 'Cancel' : 'CancelEsc');
+    fireEvent.click(cancel);
+    expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+
+  it('on a phone it stands in the column of lines, whatever the panel does, with buttons of 44px', () => {
+    for (const panel of ['closed', 'open'] as const) {
+      act(() => useOrchestrator.setState({ panel }));
+      pill();
+      // `static`: the place beside the desktop's panel (`right`) does not count.
+      expect(screen.getByRole('group').className).toMatch(/phone:static phone:w-full phone:max-w-none/);
+      for (const b of screen.getAllByRole('button')) expect(b.className).toContain('phone:min-h-11');
+      cleanup();
+    }
+    act(() => useOrchestrator.setState({ panel: 'closed' }));
   });
 });

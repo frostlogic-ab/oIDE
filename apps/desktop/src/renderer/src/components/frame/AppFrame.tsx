@@ -46,8 +46,8 @@ export function AppFrame() {
               <Base />
             </Suspense>
           </ScreenErrorBoundary>
-          {/* Drive mode: "The orchestrator is driving · Stop" over the top of the content area. */}
-          <DriveBanner />
+          {/* Drive mode: "The orchestrator is driving · Stop" over the top of the content area. A phone has it in BottomLines (App.tsx). */}
+          {!phone && <DriveBanner />}
         </div>
         <OrchestratorSidebar />
       </div>
