@@ -16,6 +16,11 @@ export const VAULT_EVENTS = {
     question: 'Do people who have a Vault go on using it, and how often do they need the recovery code because the passphrase is forgotten? One each time a locked Vault opens; never for the one just made.',
     props: z.object({ how: z.enum(['passphrase', 'code']) }),
   }),
+  vault_removed: def({
+    from: 'main',
+    question: 'Do people have to remove a whole Vault because nobody can open it? One per Vault removed.',
+    props: z.object({}),
+  }),
   vault_entry_added: def({
     from: 'main',
     question: 'What do people keep in the Vault, and do they let oIDE make an SSH key or paste their own? One per entry added.',

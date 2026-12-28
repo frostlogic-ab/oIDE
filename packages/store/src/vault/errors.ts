@@ -4,6 +4,8 @@ export type VaultErrorCode =
   /** There is one already. */
   | 'exists'
   | 'locked'
+  /** Only a locked Vault is removed. */
+  | 'unlocked'
   | 'wrong_passphrase'
   | 'wrong_code'
   /** A new passphrase is only set after opening with the recovery code. */

@@ -23,6 +23,9 @@ export const VaultCreateInput = z.object({ passphrase: VaultNewPassphrase });
 export const VaultUnlockInput = z.object({ passphrase: VaultPassphrase });
 export const VaultRecoverInput = z.object({ code: VaultRecoveryCode, passphrase: VaultNewPassphrase });
 export const VaultReplaceRecoveryCodeInput = z.object({ passphrase: VaultPassphrase });
+/** `confirm`: the word the person typed. No passphrase: it is for a Vault nobody can open. */
+export const VAULT_REMOVE_WORD = 'remove';
+export const VaultRemoveInput = z.strictObject({ confirm: z.literal(VAULT_REMOVE_WORD) });
 export const VaultConfirmTabInput = z.object({ passphrase: VaultPassphrase });
 
 /** `runningSince`: when oIDE started, which is why the Vault is locked if nobody unlocked it since (epoch ms). */
@@ -63,6 +66,10 @@ export const VaultCreated = z.strictObject({ recoveryCode: z.string(), status: V
 export type VaultCreated = z.infer<typeof VaultCreated>;
 export const VaultRecoveryCodeReplaced = z.strictObject({ recoveryCode: z.string() });
 export type VaultRecoveryCodeReplaced = z.infer<typeof VaultRecoveryCodeReplaced>;
+
+/** `copy`: the file name, in the `backups` folder of oIDE's data, of the copy of the database made before. */
+export const VaultRemoved = z.strictObject({ status: VaultStatus, copy: z.string() });
+export type VaultRemoved = z.infer<typeof VaultRemoved>;
 
 /** On a server: `proof` says that the passphrase was given in this tab. For that tab alone, and only in its memory. */
 export const VaultTabConfirmed = z.strictObject({ proof: z.string(), validUntil: z.number().int() });
@@ -383,6 +390,7 @@ export const VAULT_WORDS = {
   howLong: { once: 'once', session: 'for the rest of this session', always: 'until the user takes it back' },
   denied: (name: string): string => `${name} was denied. Do not ask for the same thing again. Carry on without it, or say what is blocked.`,
   gone: (name: string): string => `Nobody can answer this request any more: ${name} was removed from the Vault. Carry on without it, or say what is blocked.`,
+  removed: 'Nobody can answer this any more: the Vault was removed, with everything in it. Carry on without it, or say what is blocked.',
   noAnswer: (name: string): string =>
     `There is no answer yet for ${name}. Carry on with work that does not need it. If nothing is left, end your turn and say what is blocked. The request stays open, and I will tell you when it is answered.`,
   locked: 'The Vault is still locked. Carry on with work that does not need it. If nothing is left, end your turn and say what is blocked. I will tell you when it is unlocked.',
