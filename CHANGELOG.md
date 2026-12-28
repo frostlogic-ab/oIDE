@@ -10,6 +10,46 @@ Conventional Commit titles of merged pull requests, in the release pull request 
 `main`. Do not add entries by hand; give your pull request a good title instead. The pipeline is
 described in [docs/wiki/pages/release-pipeline.md](docs/wiki/pages/release-pipeline.md).
 
+## [1.16.0](https://github.com/frostlogic-ab/oIDE/compare/v1.15.0...v1.16.0) (2026-12-28)
+
+
+### Added
+
+* **phone:** a phone turned on its side gets the phone layout ([cd86db8](https://github.com/frostlogic-ab/oIDE/commit/cd86db8ba1fbb5ea0394eb8fb7c7724bd8e825e9))
+* **vault:** get an alert on your phone when the Vault of a server is locked or an agent asks for an entry ([8ce9fca](https://github.com/frostlogic-ab/oIDE/commit/8ce9fca77715628e32c97b02a26c3791d8f704c7))
+* **vault:** keep tokens, logins, SSH keys and small files in an encrypted Vault that agents can use only when you allow it ([8ce9fca](https://github.com/frostlogic-ab/oIDE/commit/8ce9fca77715628e32c97b02a26c3791d8f704c7))
+* **vault:** move the API keys of your own models into the Vault ([8ce9fca](https://github.com/frostlogic-ab/oIDE/commit/8ce9fca77715628e32c97b02a26c3791d8f704c7))
+* **vault:** remove a Vault you cannot open, from its locked screen ([8ce9fca](https://github.com/frostlogic-ab/oIDE/commit/8ce9fca77715628e32c97b02a26c3791d8f704c7))
+* **vault:** the tokens of your MCP servers can move into the vault ([a330ea6](https://github.com/frostlogic-ab/oIDE/commit/a330ea6909579aad39308b5d7b8593048aff6466))
+
+
+### Fixed
+
+* **agents:** write Conventional Commits where the project uses them ([5993a39](https://github.com/frostlogic-ab/oIDE/commit/5993a39466e3d3325f692b0426568fc90ba70c13))
+* **artifacts:** on a phone, a design's On cards strip is one 44px button ([e78370c](https://github.com/frostlogic-ab/oIDE/commit/e78370cdb3306440e4c46b378efccbc0e820ba1c))
+* **artifacts:** on a phone, show fewer rows of controls above the artifacts and above an open one ([8ce9fca](https://github.com/frostlogic-ab/oIDE/commit/8ce9fca77715628e32c97b02a26c3791d8f704c7))
+* **artifacts:** stop an iPhone from zooming the page when you edit an artifact's source ([8ce9fca](https://github.com/frostlogic-ab/oIDE/commit/8ce9fca77715628e32c97b02a26c3791d8f704c7))
+* **board:** Esc in a card's title puts the old title back and saves nothing ([4bc984c](https://github.com/frostlogic-ab/oIDE/commit/4bc984c2bcb58b0e6435074e10069b1020e8141b))
+* **boards:** on a phone, show a card's description right after its properties ([8ce9fca](https://github.com/frostlogic-ab/oIDE/commit/8ce9fca77715628e32c97b02a26c3791d8f704c7))
+* **checks:** don't ask you to accept a project's checks while you are saving them ([8ce9fca](https://github.com/frostlogic-ab/oIDE/commit/8ce9fca77715628e32c97b02a26c3791d8f704c7))
+* **desktop:** the Back timer does nothing once the page is gone ([32bbfbd](https://github.com/frostlogic-ab/oIDE/commit/32bbfbd21359a241d70087d2014286cd5ff3f5c3))
+* **dialogs:** give the focus back when a dialog with a focused field closes ([8ce9fca](https://github.com/frostlogic-ab/oIDE/commit/8ce9fca77715628e32c97b02a26c3791d8f704c7))
+* **files:** on a phone, show whole project names and leave room for search results ([8ce9fca](https://github.com/frostlogic-ab/oIDE/commit/8ce9fca77715628e32c97b02a26c3791d8f704c7))
+* **focus:** on a phone, show the whole branch name in the Inspector's Details and keep the text in view during Find ([8ce9fca](https://github.com/frostlogic-ab/oIDE/commit/8ce9fca77715628e32c97b02a26c3791d8f704c7))
+* **git:** cancel a clone while the git server does not answer ([33b4bdf](https://github.com/frostlogic-ab/oIDE/commit/33b4bdfb436821a81ae63b6e4d6b8f5b905bd40d))
+* **line:** the answer strip also says what waits on no card while it shows cards ([f446d8e](https://github.com/frostlogic-ab/oIDE/commit/f446d8ece211ffcf569d2b56fe56225d6b35d349))
+* **marketplace:** a token that expires at this moment counts as expired ([11935b3](https://github.com/frostlogic-ab/oIDE/commit/11935b3556828fbac62a1ac3e38dc0f422c553de))
+* **marketplace:** agents no longer lose the sign-in to an MCP server when several renew it at once ([614d416](https://github.com/frostlogic-ab/oIDE/commit/614d416a93d214560ed7aa049043be9acbaa3748))
+* **orchestrator:** offer one voice download at a time ([8ce9fca](https://github.com/frostlogic-ab/oIDE/commit/8ce9fca77715628e32c97b02a26c3791d8f704c7))
+* **scripts:** do not offer npm init's placeholder "test" script ([19f03cb](https://github.com/frostlogic-ab/oIDE/commit/19f03cbae505a640b2b1d43ed29795645968d805))
+* **settings:** keep the search field 34px high in a low window ([94cd1cb](https://github.com/frostlogic-ab/oIDE/commit/94cd1cb6609dd0cf67a57fa7b4a1c80d521470f1))
+* **sketch:** a new sketch opens with the pen by touch, and its toolbar fits a phone ([beb4575](https://github.com/frostlogic-ab/oIDE/commit/beb45756ff4c26e8a56c24c3a1891c04de4afbfc))
+* **terminal:** scroll back in a terminal with a finger ([8ce9fca](https://github.com/frostlogic-ab/oIDE/commit/8ce9fca77715628e32c97b02a26c3791d8f704c7))
+* **wall:** on a phone, keep a new agent in view after Spawn ([8ce9fca](https://github.com/frostlogic-ab/oIDE/commit/8ce9fca77715628e32c97b02a26c3791d8f704c7))
+* **wall:** say that an agent has a question instead of needing permission, and correct other words on Agents and Review ([8ce9fca](https://github.com/frostlogic-ab/oIDE/commit/8ce9fca77715628e32c97b02a26c3791d8f704c7))
+* **wall:** the banner for checks nobody accepted is two lines on a phone ([79137d4](https://github.com/frostlogic-ab/oIDE/commit/79137d4bbda5fcb3821bc06219f40d92aaddba8b))
+* **web:** give the folder picker its padding on a wide window ([8ce9fca](https://github.com/frostlogic-ab/oIDE/commit/8ce9fca77715628e32c97b02a26c3791d8f704c7))
+
 ## [1.15.0](https://github.com/frostlogic-ab/oIDE/compare/v1.14.0...v1.15.0) (2026-12-28)
 
 
