@@ -46,8 +46,9 @@
  */
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { PreviewPickerMessage, type ArtifactMeta, type DesignAssets, type DesignBlock, type PreviewDropPlace, type PreviewMeasure, type PreviewMultiSelected, type PreviewPicked, type PreviewSelected, type PreviewSourceMap, type PreviewTool } from '@oide/protocol';
-import { Button, cn } from '@oide/ui';
+import { Button, cn, isPhone } from '@oide/ui';
 import { trackArtifactPinReview, trackDesignCheck, trackDesignSelect } from '../../lib/telemetry';
+import { usePhone, useTouch } from '../../lib/phone';
 import { useKeymapScope } from '../../lib/useKeymap';
 import { toast } from '../../stores/ui';
 import { DesignPanel, type SelectNav } from './DesignPanel';
@@ -57,7 +58,7 @@ import { useArtifactFeedback, useMarkerPins } from './feedbackStore';
 import { PHONE_EDGES } from './phoneClasses';
 import { DesignFrame, MarkdownView, type DesignSource } from './Preview';
 import { jumpToHeading } from './DocOutline';
-import { findingCounts, findingPin, pinWhere, scanDesignStyles, snippet, validVariableValue, type FeedbackPin, type FrameFit } from './model';
+import { findingCounts, findingPin, pinWhere, scanDesignStyles, snippet, unsentPins, validVariableValue, type FeedbackPin, type FrameFit } from './model';
 import { CheckFindings, type CheckState } from './DesignCheck';
 import { isImeComposing } from '../../lib/ime';
 import { useDesignEditing, type InsertAt, type InsertOptions, type SourceAt } from './useDesignEditing';
@@ -90,26 +91,30 @@ export function SelectIcon({ size = 14, className }: { size?: number; className?
 }
 
 /** One toggle of the preview toolbar (icon, text and its key, aria-pressed). */
-function ToolToggle({ on, label, keyHint, icon, title, hintId, disabledReason, onClick }: { on: boolean; label: string; keyHint: string; icon: ReactNode; title: string; hintId: string; disabledReason?: string; onClick: () => void }) {
+function ToolToggle({ on, label, compact, keyHint, icon, title, hintId, disabledReason, onClick }: { on: boolean; label: string; compact?: boolean; keyHint: string; icon: ReactNode; title: string; hintId: string; disabledReason?: string; onClick: () => void }) {
   return (
     <button
       type="button"
       aria-pressed={on}
       aria-keyshortcuts={keyHint}
+      aria-label={compact ? label : undefined}
       aria-describedby={disabledReason ? hintId : undefined}
       disabled={!!disabledReason}
       title={disabledReason ?? (on ? `Stop (Esc)` : `${title} (${keyHint})`)}
       onClick={onClick}
       className={cn(
         'h-7 touch:min-h-11 px-2.5 rounded-md border text-[12px] flex items-center gap-1.5 shrink-0 disabled:opacity-50',
+        compact && 'min-w-11 justify-center',
         on ? 'border-accent bg-selected text-ink' : 'border-line-3 bg-transparent text-ink-2 hover:bg-raised',
       )}
     >
       {icon}
-      {label}
-      <span aria-hidden className="touch:hidden text-[10.5px] text-ink-3 font-mono">
-        {keyHint}
-      </span>
+      {!compact && label}
+      {!compact && (
+        <span aria-hidden className="touch:hidden text-[10.5px] text-ink-3 font-mono">
+          {keyHint}
+        </span>
+      )}
     </button>
   );
 }
@@ -124,6 +129,7 @@ export function PreviewToolSwitch({
   select,
   disabledReason,
   commentDisabledReason,
+  compact,
 }: {
   tool: PreviewTool | null;
   onTool: (tool: PreviewTool | null) => void;
@@ -131,15 +137,17 @@ export function PreviewToolSwitch({
   disabledReason?: string;
   /** Comment only (Select stays on): the preview shows unsaved edits, which comments cannot point at. */
   commentDisabledReason?: string;
+  /** Icons only (a phone's row of tools). */
+  compact?: boolean;
 }) {
   const hintId = useId();
   const toggle = (t: PreviewTool) => onTool(tool === t ? null : t);
   return (
     <div role="group" aria-label="Preview tool" className="flex items-center gap-1.5">
       {select && (
-        <ToolToggle on={tool === 'select'} label="Select" keyHint="V" icon={<SelectIcon />} title="Click an element to inspect its size, layout, type and colours" hintId={hintId} disabledReason={disabledReason} onClick={() => toggle('select')} />
+        <ToolToggle on={tool === 'select'} compact={compact} label="Select" keyHint="V" icon={<SelectIcon />} title="Click an element to inspect its size, layout, type and colours" hintId={hintId} disabledReason={disabledReason} onClick={() => toggle('select')} />
       )}
-      <ToolToggle on={tool === 'comment'} label="Comment" keyHint="C" icon={<CommentIcon />} title="Point at the preview and say what should change" hintId={hintId} disabledReason={disabledReason ?? commentDisabledReason} onClick={() => toggle('comment')} />
+      <ToolToggle on={tool === 'comment'} compact={compact} label="Comment" keyHint="C" icon={<CommentIcon />} title="Point at the preview and say what should change" hintId={hintId} disabledReason={disabledReason ?? commentDisabledReason} onClick={() => toggle('comment')} />
       {(disabledReason ?? commentDisabledReason) && (
         <span id={hintId} className="sr-only">
           {disabledReason ?? commentDisabledReason}
@@ -152,20 +160,33 @@ export function PreviewToolSwitch({
 const FORM_W = 300;
 const FORM_H = 168;
 
-/** "What should change here?": a small form at the picked point. Esc or Cancel closes it. */
-export function CommentForm({ where, quote, style, onAdd, onCancel }: { where: string; quote: string; style: CSSProperties; onAdd: (comment: string) => void; onCancel: () => void }) {
+/** Marks the comment form, so what it covers can be measured (`formCover`). */
+const FORM_ATTR = 'data-comment-form';
+/** On a phone: how much of `box` the open comment form covers from below, with its margins. */
+export const formCover = (box: HTMLElement | null) => (box?.querySelector<HTMLElement>(`[${FORM_ATTR}]`)?.offsetHeight ?? 0) + 16;
+
+/**
+ * "What should change here?": a small form at the picked point. Esc or Cancel closes it. On a phone it lies along the
+ * lower edge of its box, which ends above the keyboard; `inScroll`: that box is the one that scrolls (a doc).
+ */
+export function CommentForm({ where, quote, style, inScroll, onAdd, onCancel }: { where: string; quote: string; style: CSSProperties; inScroll?: boolean; onAdd: (comment: string) => void; onCancel: () => void }) {
+  const phone = usePhone();
   const [text, setText] = useState('');
   const ref = useRef<HTMLTextAreaElement>(null);
   const id = useId();
-  useEffect(() => ref.current?.focus(), []);
+  useEffect(() => ref.current?.focus({ preventScroll: isPhone() }), []);
   const add = () => text.trim() && onAdd(text.trim());
   return (
     <div
       role="dialog"
       aria-label="Comment on the preview"
       aria-describedby={`${id}-where`}
-      style={{ width: FORM_W, ...style }}
-      className="absolute z-30 flex flex-col gap-2 p-3 rounded-[10px] border border-line-3 bg-card shadow-dialog text-[12.5px]"
+      {...{ [FORM_ATTR]: '' }}
+      style={phone ? undefined : { width: FORM_W, ...style }}
+      className={cn(
+        'absolute z-30 flex flex-col gap-2 p-3 rounded-[10px] border border-line-3 bg-card shadow-dialog text-[12.5px] phone:max-h-[calc(100%-16px)] phone:overflow-y-auto',
+        inScroll ? 'phone:sticky phone:bottom-2 phone:mx-2 phone:mb-2' : 'phone:inset-x-2 phone:bottom-2',
+      )}
       onKeyDown={(e) => {
         if (isImeComposing(e)) return;
         if (e.key === 'Escape') {
@@ -286,6 +307,7 @@ function useDesignAssetList(id: string, version: number, on: boolean): DesignAss
 /** How long a tray row's outline stays on its element. */
 const PIN_OUTLINE_MS = 2500;
 const NO_VARS: VariableEdits = {};
+const NO_SCALE: { scale?: number } = {};
 
 /** How long the frame has to answer a check before the list says it did not. */
 const CHECK_TIMEOUT_MS = 5000;
@@ -316,6 +338,10 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
     },
     [onFit],
   );
+  const phone = usePhone();
+  const touch = useTouch();
+  /** On a phone: whether the Design sheet is open. It is one of two: with Layers open it is closed. */
+  const [designOpen, setDesignOpen] = useState(false);
   const pickable = source === 'url';
   const commenting = tool === 'comment';
   const selecting = tool === 'select' && pickable;
@@ -358,8 +384,10 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
   const running = check?.status === 'running';
   useEffect(() => onChecking?.(running), [running, onChecking]);
 
-  const live = useRef({ tool, pins, page, check, drafting, width });
-  live.current = { tool, pins, page, check, drafting, width };
+  /** How large the frame draws the page: by touch a marker is a finger's size on the screen. */
+  const pinScale = touch ? { scale: fit?.scale || 1 } : NO_SCALE;
+  const live = useRef({ tool, pins, page, check, drafting, width, pinScale, layersOpen });
+  live.current = { tool, pins, page, check, drafting, width, pinScale, layersOpen };
   /** Re-pin (the tray's Re-pin on a lost pin): the next Comment pick moves this pin. */
   const repin = useArtifactFeedback((s) => (s.repin?.artifactId === meta.id ? s.repin.id : null));
   const repinRef = useRef(repin);
@@ -572,7 +600,7 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
         }
         post({ type: 'oide-pick-mode', on: now === 'comment' });
         post({ type: 'oide-select-mode', on: now === 'select' });
-        post({ type: 'oide-pins', pins: pagePins(live.current.pins, m.page) });
+        post({ type: 'oide-pins', pins: pagePins(live.current.pins, m.page), ...live.current.pinScale });
         setReady((n) => n + 1);
         if (recheckOnReady.current) {
           recheckOnReady.current = false;
@@ -618,6 +646,8 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
         setPage(m.page);
         setSelection(m);
         setMeasure(null);
+        // On a phone the element tapped opens the Design sheet, unless Layers is the sheet in use (it shows its row).
+        if (isPhone() && !live.current.layersOpen) setDesignOpen(true);
         if (!tracked.current.select) {
           tracked.current.select = true;
           trackDesignSelect('select');
@@ -713,8 +743,30 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
   }, [tool]);
   const nav = useCallback((to: SelectNav, levels?: number) => post({ type: 'oide-select-nav', to, ...(levels !== undefined ? { levels } : {}) }), [post]);
   useEffect(() => {
-    if (pickable) post({ type: 'oide-pins', pins: pagePins(pins, page) });
-  }, [pins, page, pickable, post, pagePins]);
+    if (pickable) post({ type: 'oide-pins', pins: pagePins(pins, page), ...(pinScale.scale ? { scale: pinScale.scale } : {}) });
+  }, [pins, page, pickable, post, pagePins, pinScale.scale]);
+
+  // On a phone Design and Layers are sheets over the lower half, one at a time; without its element the Design sheet closes.
+  const nothingSelected = !selection;
+  useEffect(() => {
+    if (layersOpen || nothingSelected) setDesignOpen(false);
+  }, [layersOpen, nothingSelected]);
+  const showDesign = () => {
+    onLayersOpen?.(false);
+    if (tool !== 'select') onTool('select');
+    setDesignOpen(true);
+  };
+  // A sheet, the comment form or the keyboard takes room from the page: the element it is about stays in view.
+  const selectionAt = selecting && selection ? `${selection.page} ${selection.selector}` : null;
+  useEffect(() => {
+    if (phone && selectionAt) post({ type: 'oide-show' });
+  }, [phone, selectionAt, designOpen, layersOpen, fit?.h, fit?.scale, post]);
+  useEffect(() => {
+    if (!commenting || !(phone || touch)) return;
+    if (!picked) post({ type: 'oide-show', selector: null });
+    else if (phone) post({ type: 'oide-show', selector: picked.selector.slice(0, 500), cover: Math.round(formCover(box.current) / (fit?.scale || 1)) });
+  }, [phone, touch, commenting, picked, fit?.h, fit?.scale, post]);
+  const unsent = unsentPins(savedPins).length;
 
   // Preview › Check: ask the frame, at its current width, and give it a few seconds to answer.
   // Only a number this preview has not seen: coming back from Code does not run the last check again.
@@ -818,11 +870,12 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
 
   const where = picked ? pinWhere({ page: picked.page || meta.entry, selector: picked.selector, tag: picked.tag }) : '';
   return (
-    <div className="flex-1 min-w-0 min-h-0 flex" onKeyDown={selecting || (layersOpen && pickable) ? design.onKeyDown : undefined}>
+    <div className="flex-1 min-w-0 min-h-0 flex phone:flex-col" onKeyDown={selecting || (layersOpen && pickable) ? design.onKeyDown : undefined}>
     {layersOpen && pickable && (
       <LayersPanel
         {...layers.panel}
         onClose={() => onLayersOpen?.(false)}
+        onDesign={showDesign}
         tab={layersTab}
         onTab={setLayersTab}
         assets={
@@ -846,7 +899,7 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
         }
       />
     )}
-    <div className={cn('flex-1 min-w-0 min-h-0 flex flex-col gap-1.5', selecting && 'mr-3')}>
+    <div className={cn('flex-1 min-w-0 min-h-0 flex flex-col gap-1.5', selecting && 'mr-3 phone:mr-0')}>
       <div ref={box} className={cn('relative flex-1 min-h-0 rounded-xl border bg-raised overflow-hidden', PHONE_EDGES, tool && pickable ? 'border-accent' : 'border-line-2')}>
         <DesignFrame artifactId={meta.id} title={meta.title} html={saved.content} version={saved.version} reload={reloads} draft={draftRev} className="w-full h-full" frameRef={frame} onSource={setSource} width={width} onFit={fitChanged} {...(openPage ? { page: openPage, fallback: <PageNotice page={openPage} /> } : {})} />
         {assetDrag && (
@@ -910,29 +963,53 @@ export function DesignCommentPreview({ meta, saved, dirty, draftRev, tool, onToo
           />
         )}
       </div>
-      <span className="text-[11.5px] text-ink-3" aria-live="polite">
-        {placing && selecting
+      {/* On a phone a sheet or the comment form needs this line's room. */}
+      <div className={cn('contents phone:flex phone:items-center phone:gap-2 phone:min-h-11 phone:px-2', phone && (designOpen || layersOpen || picked) && 'phone:hidden')}>
+      <span className="phone:flex-1 phone:min-w-0 text-[11.5px] text-ink-3" aria-live="polite">
+        {placing && selecting && touch
+          ? `Tap where the new ${placing === 'frame' ? 'frame' : 'text'} goes: before or after an element, or inside a frame from its middle.`
+          : placing && selecting
           ? `Click where the new ${placing === 'frame' ? 'frame' : 'text'} goes: before or after an element, or inside a frame from its middle. Esc cancels.`
+          : commenting && pickable && touch
+          ? repin
+            ? `Tap the element comment ${pins.find((x) => x.id === repin)?.n ?? ''} should point at now.`
+            : 'Tap a part of the page to comment on it.'
           : commenting && pickable && repin
           ? `Click the element comment ${pins.find((x) => x.id === repin)?.n ?? ''} should point at now. Esc cancels.`
           : commenting && pickable
           ? 'Click a part of the page to comment on it. Esc stops.'
+          : selecting && touch
+            ? 'Tap an element to change it, or the empty page to clear the selection.'
           : selecting
             ? 'Click an element to inspect and edit it; drag its handles to resize it or change its padding and gaps, drag it to reorder; Shift+click selects several; double-click text to change it; hold Alt over another to measure. Enter, Shift+Enter, Tab move the selection. Esc stops.'
             : drafting && pickable
               ? 'Previewing your unsaved changes.'
               : (design.pending || varCount) && pickable
-                ? 'Showing your unsaved Design panel edits. Select (V) lists them; Save writes them.'
+                ? `Showing your unsaved Design panel edits. Select${touch ? '' : ' (V)'} lists them; Save writes them.`
               : dirty
                 ? `Showing v${saved.version}. Save to refresh the preview.`
               : `v${saved.version}, sandboxed: no access to oIDE, no network but the sites you allow.`}
       </span>
+      {phone && selecting && (
+        <Button size={28} onClick={showDesign}>
+          Design
+        </Button>
+      )}
+      {phone && commenting && unsent > 0 && (
+        // The Agent part has the comments and Send.
+        <Button size={28} variant="primary" onClick={() => useArtifactFeedback.getState().setPanelOpen(meta.id, true)}>
+          {unsent} {unsent === 1 ? 'comment' : 'comments'} to send
+        </Button>
+      )}
+      </div>
     </div>
     {selecting && (
       <DesignPanel
         selection={selection}
         measure={measure}
         onNav={nav}
+        sheet={{ open: designOpen, onClose: () => setDesignOpen(false) }}
+        {...(onLayersOpen ? { onLayers: () => onLayersOpen(true) } : {})}
         styles={styles}
         edit={design.edit}
         {...(canvas.arrange ? { arrange: canvas.arrange } : {})}
@@ -1051,6 +1128,24 @@ export function DocCommentPreview({ meta, source, commenting, onCommenting, jump
   const pins = useMarkerPins(meta.id);
   const [pick, setPick] = useState<DocPick | null>(null);
   useStopOnEscape(commenting, () => onCommenting(false));
+  const phone = usePhone();
+  const touch = useTouch();
+  // On a phone the form lies along the lower edge, over the text: the block it is about moves above it.
+  useEffect(() => {
+    const s = scroller.current;
+    if (!phone || !pick || !s) return;
+    const show = () => {
+      const room = s.clientHeight - formCover(s);
+      const over = Math.min(pick.at.y + pick.at.h - (s.scrollTop + room), pick.at.y - s.scrollTop - 8);
+      if (over > 0) s.scrollTop += over;
+    };
+    show();
+    if (typeof ResizeObserver === 'undefined') return;
+    // The keyboard opens after the form.
+    const ro = new ResizeObserver(show);
+    ro.observe(s);
+    return () => ro.disconnect();
+  }, [phone, pick]);
   // A tray row asked to show its pin: scroll its block into view and outline it a moment.
   const focus = useArtifactFeedback((s) => (s.focus?.artifactId === meta.id && s.focus.from === 'tray' ? s.focus : null));
   const flashTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -1126,6 +1221,7 @@ export function DocCommentPreview({ meta, source, commenting, onCommenting, jump
             where={pinWhere({ heading: pick.heading, block: pick.block })}
             quote={snippet(pick.text, 80)}
             style={formStyle()}
+            inScroll
             onCancel={() => setPick(null)}
             onAdd={(comment) => {
               useArtifactFeedback.getState().add(meta.id, { heading: pick.heading, block: pick.block, blockIndex: pick.blockIndex, text: pick.text, comment });
@@ -1135,8 +1231,8 @@ export function DocCommentPreview({ meta, source, commenting, onCommenting, jump
         )}
       </div>
       {commenting && (
-        <span className="text-[11.5px] text-ink-3" aria-live="polite">
-          Click a paragraph, heading or list item to comment on it. Esc stops.
+        <span className="phone:px-2 phone:py-1 text-[11.5px] text-ink-3" aria-live="polite">
+          {touch ? 'Tap a paragraph, heading or list item to comment on it.' : 'Click a paragraph, heading or list item to comment on it. Esc stops.'}
         </span>
       )}
     </div>

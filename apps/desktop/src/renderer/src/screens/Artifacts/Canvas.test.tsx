@@ -469,3 +469,112 @@ describe('design Canvas', () => {
     expect(canvasPages('index.html', null, isPagePath)).toEqual(['index.html']);
   });
 });
+
+describe('design Canvas by finger', () => {
+  beforeEach(() => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} }));
+    useCanvasLayouts.getState().setLayout('d1', { frames: [{ id: 'm', page: 'about.html', width: 390, x: 100, y: 100 }], view: { zoom: 0.5, x: 0, y: 0 } });
+  });
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+  const canvas = () => screen.getByTestId('design-canvas');
+  const finger = (type: 'pointerDown' | 'pointerMove' | 'pointerUp', x: number, y: number, id = 1, on: Element = canvas()) =>
+    fireEvent[type](on, { pointerId: id, pointerType: 'touch', button: 0, clientX: x, clientY: y });
+  const zoom = () => screen.getByRole('button', { name: /Zoom, \d+%/ }).getAttribute('aria-label') ?? screen.getByRole('button', { name: /Zoom, \d+%/ }).textContent;
+  const label = () => screen.getByRole('group', { name: 'about.html · Mobile' });
+  const at = () => ({ left: parseFloat(label().style.left), top: parseFloat(label().style.top) });
+
+  it('one finger moves the canvas, on a frame label too, and never the frame', () => {
+    renderCanvas();
+    const start = at();
+    finger('pointerDown', 200, 200);
+    finger('pointerMove', 210, 220);
+    finger('pointerMove', 240, 260);
+    finger('pointerUp', 240, 260);
+    expect(at()).toEqual({ left: start.left + 30, top: start.top + 40 });
+    const text = screen.getByText('about.html · Mobile');
+    finger('pointerDown', 100, 100, 1, text);
+    finger('pointerMove', 100, 120, 1, text);
+    finger('pointerMove', 100, 170, 1, text);
+    finger('pointerUp', 100, 170, 1, text);
+    expect(at()).toEqual({ left: start.left + 30, top: start.top + 90 });
+    expect(useCanvasLayouts.getState().byArtifact.d1!.frames[0]).toMatchObject({ x: 100, y: 100, width: 390 });
+  });
+
+  it('two fingers zoom around their middle', () => {
+    renderCanvas();
+    expect(zoom()).toContain('50%');
+    finger('pointerDown', 100, 200, 1);
+    finger('pointerDown', 200, 200, 2);
+    finger('pointerMove', 50, 200, 1);
+    finger('pointerMove', 250, 200, 2);
+    expect(zoom()).toContain('100%');
+    finger('pointerUp', 50, 200, 1);
+    finger('pointerUp', 250, 200, 2);
+    // (150, 200) was over (300, 400) of the canvas, and still is.
+    expect(at().left).toBeCloseTo(100 + (150 - 300));
+  });
+
+  it('a tap goes to the frame under it when a tool is on, a finger that moved does not', async () => {
+    renderCanvas({ tool: 'comment' });
+    await waitFor(() => expect(frames()).toHaveLength(1));
+    await act(async () => {});
+    const sent = vi.spyOn(document.querySelector('iframe')!.contentWindow!, 'postMessage');
+    const taps = () => sent.mock.calls.map((c) => c[0] as { type: string }).filter((m) => m.type === 'oide-tap');
+    finger('pointerDown', 100, 100);
+    finger('pointerMove', 140, 100);
+    finger('pointerUp', 140, 100);
+    expect(taps()).toEqual([]);
+    const { left } = at();
+    finger('pointerDown', left + 50, 150);
+    finger('pointerUp', left + 50, 150);
+    // The frame lies at (100, 100) of the canvas, at half its size.
+    expect(taps()).toEqual([{ type: 'oide-tap', x: 100, y: 200 }]);
+  });
+
+  it('a tap on a pin opens its comment in the Agent part', async () => {
+    useArtifactFeedback.getState().add('d1', { page: 'about.html', selector: '#buy', tag: 'button', text: 'Buy', comment: 'Bigger' });
+    renderCanvas({ tool: 'comment' });
+    await waitFor(() => expect(frames()).toHaveLength(1));
+    await act(async () => {});
+    const focus = vi.spyOn(useArtifactFeedback.getState(), 'focusPin');
+    const source = document.querySelector('iframe')!.contentWindow;
+    act(() => void window.dispatchEvent(new MessageEvent('message', { source, data: { type: 'oide-pin-clicked', n: 1, page: 'about.html' } })));
+    expect(focus).toHaveBeenCalledWith('d1', useArtifactFeedback.getState().pins.d1![0]!.id, 'marker');
+  });
+
+  it("a frame's menu is its one button, always visible, with Remove in it; no edge or hidden × takes a tap", async () => {
+    const { onOpenInPreview } = renderCanvas();
+    expect(within(label()).getAllByRole('button').map((b) => b.getAttribute('aria-label') ?? b.title)).toEqual(['Frame options for about.html · Mobile']);
+    expect(screen.queryByRole('button', { name: /^Remove / })).toBeNull();
+    expect(screen.queryByRole('separator')).toBeNull();
+    for (let el: Element | null = within(label()).getByRole('button'); el; el = el.parentElement) expect(el.className).not.toContain('opacity-0');
+    fireEvent.click(within(label()).getByRole('button'));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Open in Preview' }));
+    expect(onOpenInPreview).toHaveBeenCalledWith('about.html', 390);
+    fireEvent.click(within(label()).getByRole('button'));
+    fireEvent.click(await screen.findByRole('menuitem', { name: /Remove/ }));
+    expect(labels()).toEqual([]);
+  });
+
+  it('zoomed out with a tool on, the menu leaves the frame above it its taps', () => {
+    const layout: CanvasLayout = { frames: [{ id: 'm', page: 'index.html', width: 390, x: 0, y: 0 }, { id: 'n', page: 'about.html', width: 390, x: 0, y: 964 }], view: { zoom: 0.1, x: 50, y: 50 } };
+    useCanvasLayouts.getState().setLayout('d1', layout);
+    const height = () => screen.getByRole('button', { name: 'Frame options for about.html · Mobile' }).parentElement!.parentElement!.style.height;
+    const { unmount } = renderCanvas();
+    expect(height()).toBe('44px');
+    unmount();
+    renderCanvas({ tool: 'select' });
+    expect(height()).toBe('22px');
+  });
+
+  it('with a mouse the label keeps its buttons and edge, which take no click until the pointer is over them', () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }));
+    renderCanvas();
+    const remove = screen.getByRole('button', { name: 'Remove about.html · Mobile' });
+    expect(remove.parentElement!.className).toMatch(/opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto/);
+    expect(screen.getByRole('separator', { name: 'Width of about.html · Mobile' })).toBeTruthy();
+  });
+});

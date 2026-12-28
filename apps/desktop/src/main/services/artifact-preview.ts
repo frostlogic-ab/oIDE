@@ -179,6 +179,13 @@ export const NET_SOURCE = String.raw`(function () {
  *   zoom keys post `oide-canvas-key`, and the page posts `oide-page-height` (its body's height and the
  *   viewport height it was measured at) now, after the page or the frame changes size, and again when
  *   the Canvas sends `oide-canvas-frame` (as it does after a frame's width changes).
+ * - By finger (`pointer: coarse`): a marker's number has a hit area of 44 px on the screen (`oide-pins` with
+ *   `scale`: how large the frame is drawn), and the drag handles are not drawn, as only a mouse drags them.
+ *   `{ type: 'oide-tap', x, y }` (a Canvas frame, which takes no touch of its own: the Canvas pans and pinches
+ *   over it) is a click at that point of the page. `{ type: 'oide-show', selector?, cover? }` scrolls that
+ *   element, else the selection, into the part of the page above the lowest `cover` CSS pixels (a comment form
+ *   lies there) and keeps it there when the frame is resized (a sheet or the keyboard opened), until the
+ *   person moves the page; `selector: null` ends it.
  * - Scroll: the page posts `oide-scroll` (the document's scroll offset in CSS pixels) at most every
  *   150 ms, or once per animation frame after `{ type: 'oide-scroll-sync', on: true }` (Compare ›
  *   Visual); `{ type: 'oide-scroll-to', x, y }` scrolls it there at once (`behavior: 'instant'`,
@@ -202,6 +209,12 @@ export const PICKER_SOURCE = String.raw`(function () {
   if (!host || host === window) return;
   var on = false;
   var hover = null;
+  var hoverEl = null;
+  // A finger is the main pointer (the renderer's touch: variant asks the same).
+  var finger = false;
+  try { finger = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches); } catch (e) { finger = false; }
+  // How large the parent draws this frame (oide-pins): a marker is a finger's size on the screen, not in the page.
+  var pinScale = 1;
   // Select tool: its own hover outline, the selection's box and size label, the measure layers.
   var selOn = false;
   var selected = null;
@@ -241,7 +254,8 @@ export const PICKER_SOURCE = String.raw`(function () {
   var map = String((me && me.getAttribute('data-oide-map')) || 'off');
   if (map !== 'on' && map !== 'too-large') map = 'off';
   function post(m) { try { host.postMessage(m, '*'); } catch (e) { /* parent gone */ } }
-  function page() { try { return decodeURIComponent(location.pathname.replace(/^\/+/, '')).replace(/^__oide\/draft\//, '').slice(0, 500); } catch (e) { return ''; } }
+  // The file's path in the design: the web server serves it under /_frame/<key>/artifact/<id>/ (server/http.ts).
+  function page() { try { return decodeURIComponent(location.pathname.replace(/^\/+/, '')).replace(/^_frame\/[^/]+\/artifact\/[^/]+\//, '').replace(/^__oide\/draft\//, '').slice(0, 500); } catch (e) { return ''; } }
   function esc(v) { return window.CSS && CSS.escape ? CSS.escape(v) : String(v).replace(/[^a-zA-Z0-9_-]/g, '\\$&'); }
   function ours(el) { return !!(el && el.closest && el.closest('[data-oide-picker]')); }
   function selectorOf(el) {
@@ -306,6 +320,7 @@ export const PICKER_SOURCE = String.raw`(function () {
     if (!el) return;
     if (on) {
       if (!hover) hover = layer('border:2px solid #7AA2F7;border-radius:4px;background:rgba(122,162,247,0.12);');
+      hoverEl = el;
       place(hover, el, 2);
       return;
     }
@@ -631,6 +646,15 @@ export const PICKER_SOURCE = String.raw`(function () {
       var box = layer('border:2px dashed #F2C078;border-radius:4px;');
       // The badge takes clicks (the only picker layer that does): a click opens its comment in the tray.
       var badge = layer('min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:#F2C078;color:#0E1013;font:600 11px/18px Inter,system-ui,sans-serif;text-align:center;pointer-events:auto;cursor:pointer;');
+      if (finger) {
+        // 22px to look at and a clear border around it that takes the tap: 44px in all.
+        var u = 1 / pinScale;
+        badge.style.minWidth = badge.style.height = 44 * u + 'px';
+        badge.style.border = 11 * u + 'px solid transparent';
+        badge.style.backgroundClip = 'padding-box';
+        badge.style.borderRadius = 22 * u + 'px';
+        badge.style.font = '600 ' + 13 * u + 'px/' + 22 * u + 'px Inter,system-ui,sans-serif';
+      }
       badge.textContent = String(p.n);
       badge.title = 'Comment ' + p.n;
       var n = p.n;
@@ -648,11 +672,15 @@ export const PICKER_SOURCE = String.raw`(function () {
   function reposition() {
     drawSelection();
     if (measuring) { var m = measuring; clearMeasure(); measuring = null; measureTo(m); }
+    if (finger && hover && hoverEl && hover.style.display !== 'none') place(hover, hoverEl, 2);
+    // By finger the badge has a clear border: that may lie outside the page, the number may not.
+    var edge = finger ? 11 / pinScale : 0;
+    var off = finger ? 22 / pinScale : 9;
     marks.forEach(function (m) {
       place(m.box, m.el, 2);
       var r = m.el.getBoundingClientRect();
-      m.badge.style.left = Math.max(0, r.left - 9) + 'px';
-      m.badge.style.top = Math.max(0, r.top - 9) + 'px';
+      m.badge.style.left = Math.max(-edge, r.left - off) + 'px';
+      m.badge.style.top = Math.max(-edge, r.top - off) + 'px';
       m.badge.style.display = 'block';
     });
     if (flash && flashEl && flash.style.display !== 'none') place(flash, flashEl, 3);
@@ -1268,7 +1296,7 @@ export const PICKER_SOURCE = String.raw`(function () {
   }
 
   // ---- drawing the handles
-  function showHandles() { return selOn && !canvasFrame && !!selected && selected.isConnected && !extras.length && !editing && !(drag && drag.kind === 'reorder'); }
+  function showHandles() { return selOn && !canvasFrame && !finger && !!selected && selected.isConnected && !extras.length && !editing && !(drag && drag.kind === 'reorder'); }
   function drawHandles() {
     var show = showHandles();
     if (!show) {
@@ -1943,6 +1971,60 @@ export const PICKER_SOURCE = String.raw`(function () {
     else if (selHover) selHover.style.display = 'none';
   }
 
+  // ---- By finger: a tap the Canvas passes on, and an element kept in the part of the page that is seen.
+  function tapAt(d) {
+    if (!canvasFrame || (!on && !selOn) || typeof d.x !== 'number' || typeof d.y !== 'number' || !isFinite(d.x) || !isFinite(d.y)) return;
+    var el = null;
+    try { el = document.elementFromPoint(d.x, d.y); } catch (e) { el = null; }
+    if (!el) return;
+    // A pin's number opens its comment.
+    if (ours(el)) { if (el.click) el.click(); return; }
+    var none = function () { /* no event to stop */ };
+    var e = { type: 'click', target: el, clientX: d.x, clientY: d.y, shiftKey: false, altKey: false, preventDefault: none, stopPropagation: none };
+    if (on) onMove(e);
+    onClick(e);
+  }
+  var showing = null;
+  // Room below the page's end while something covers the lower part, so that its last element can be scrolled above it.
+  var below = null;
+  function clearBelow() { if (below) below.remove(); below = null; }
+  function addBelow(dy) {
+    var de = document.documentElement;
+    if (below || !showing.cover || dy <= de.scrollHeight - (window.innerHeight || 0) - (window.scrollY || 0)) return;
+    below = document.createElement('div');
+    below.setAttribute('data-oide-picker', '');
+    below.setAttribute('aria-hidden', 'true');
+    below.style.cssText = 'position:absolute;pointer-events:none;visibility:hidden;left:0;width:1px;top:' + de.scrollHeight + 'px;height:' + (showing.cover + 8) + 'px;';
+    de.appendChild(below);
+  }
+  function showNow() {
+    var el = showing && (showing.el || selected);
+    if (!el || !el.isConnected) return;
+    var r = el.getBoundingClientRect();
+    var room = Math.max(0, (window.innerHeight || 0) - showing.cover);
+    if (r.top >= 0 && r.bottom <= room) return;
+    // Inside boxes that scroll first, then the page: its lower end above what covers it, its top always in view.
+    try { el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' }); } catch (e) { /* old engine */ }
+    r = el.getBoundingClientRect();
+    var dy = r.bottom > room - 8 ? r.bottom - room + 8 : 0;
+    dy = Math.min(dy, r.top - 8);
+    if (dy > 0) addBelow(dy);
+    if (dy) try { window.scrollBy({ left: 0, top: dy, behavior: 'instant' }); } catch (e) { window.scrollBy(0, dy); }
+    reposition();
+  }
+  function show(d) {
+    showing = null;
+    clearBelow();
+    if (d.selector === null) { hoverEl = null; if (hover) hover.style.display = 'none'; return; }
+    var el = null;
+    if (typeof d.selector === 'string') {
+      if (d.selector.length <= 500) try { el = document.querySelector(d.selector); } catch (e) { el = null; }
+      if (!el) return;
+    }
+    showing = { el: el, cover: typeof d.cover === 'number' && isFinite(d.cover) ? Math.max(0, Math.min(100000, d.cover)) : 0, left: 5 };
+    showNow();
+  }
+
   function setVars(list) {
     var root = document.documentElement;
     list.slice(0, 200).forEach(function (v) {
@@ -1961,7 +2043,10 @@ export const PICKER_SOURCE = String.raw`(function () {
     else if (d.type === 'oide-canvas-frame') { canvasFrame = d.on === true; if (canvasFrame) { cancelDrag(); lastHeight = ''; postHeight(); heightSoon(); } drawSelection(); }
     else if (d.type === 'oide-select-clear') { if (selOn && selected) clearSelection(); }
     else if (d.type === 'oide-select-nav' && typeof d.to === 'string') go(d.to, typeof d.levels === 'number' && isFinite(d.levels) ? Math.max(0, Math.min(50, Math.floor(d.levels))) : 0);
+    else if (d.type === 'oide-tap') tapAt(d);
+    else if (d.type === 'oide-show') show(d);
     else if (d.type === 'oide-pins' && Array.isArray(d.pins)) {
+      pinScale = typeof d.scale === 'number' && isFinite(d.scale) ? Math.max(0.1, Math.min(4, d.scale)) : 1;
       pins = d.pins.filter(function (p) { return p && typeof p.selector === 'string' && p.selector.length <= 500 && typeof p.n === 'number' && p.n >= 1 && p.n <= 1e6 && Math.floor(p.n) === p.n; }).slice(0, 100);
       drawPins();
     } else if (d.type === 'oide-check') {
@@ -2084,6 +2169,12 @@ export const PICKER_SOURCE = String.raw`(function () {
   window.addEventListener('blur', function () { endMeasure(); if (drag) finishDrag(null); });
   window.addEventListener('scroll', reposition, true);
   window.addEventListener('resize', reposition);
+  // The frame got its new size a moment after the message that asked to show an element.
+  // The keyboard and a sheet change the frame's height: the element stays in view until the person moves the page.
+  // Around a resize the browser may scroll once more on its own: put right too, a few times at most (a page may scroll itself).
+  window.addEventListener('resize', function () { if (showing) showing.left = 5; showNow(); });
+  window.addEventListener('scroll', function () { if (showing && showing.left-- > 0) showNow(); });
+  ['touchmove', 'wheel'].forEach(function (t) { window.addEventListener(t, function () { showing = null; }, { capture: true, passive: true }); });
   // React designs render after load: draw the pins again once the page has settled.
   window.addEventListener('load', function () {
     setTimeout(function () {

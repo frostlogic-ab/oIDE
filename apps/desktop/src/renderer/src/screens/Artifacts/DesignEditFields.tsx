@@ -14,7 +14,7 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent, type PointerEve
 import { cn } from '@oide/ui';
 import { cssHex } from './designInspect';
 
-const INPUT = 'h-7 min-w-0 rounded-md border border-line-3 bg-chrome text-ink text-[12px] font-mono px-1.5 outline-none focus:border-accent disabled:opacity-60';
+const INPUT = 'h-7 touch:min-h-11 min-w-0 rounded-md border border-line-3 bg-chrome text-ink text-[12px] font-mono px-1.5 outline-none focus:border-accent disabled:opacity-60';
 
 /** A CSS length or number as a number and its unit (`16px` → 16, 'px'; `1.5` → 1.5, ''); null for keywords. */
 export function splitNumber(v: string | undefined): { n: number; unit: string } | null {
@@ -127,7 +127,8 @@ export function NumberField({ label, hideLabel, name, value, unit = 'px', min, m
   // Drag on the label: 1 step per 2 px, Shift for 10.
   const drag = useRef<{ x: number; n: number; last: string | null } | null>(null);
   const onPointerDown = (e: ReactPointerEvent<HTMLLabelElement>) => {
-    if (disabled || !parsed || e.button !== 0) return;
+    // By finger the label only focuses its field: a drag there scrolls the panel.
+    if (disabled || !parsed || e.button !== 0 || e.pointerType === 'touch') return;
     e.preventDefault();
     drag.current = { x: e.clientX, n: parsed.n, last: null };
     e.currentTarget.setPointerCapture?.(e.pointerId);
@@ -279,7 +280,7 @@ export function ChoiceButtons<T extends string>({ name, value, options, disabled
           disabled={disabled}
           onClick={() => onChange(o.value)}
           className={cn(
-            'h-7 min-w-7 px-1.5 rounded-md border text-[11.5px] flex items-center justify-center gap-1 disabled:opacity-60',
+            'h-7 min-w-7 touch:min-h-11 touch:min-w-11 px-1.5 rounded-md border text-[11.5px] flex items-center justify-center gap-1 disabled:opacity-60',
             value === o.value ? 'border-accent bg-selected text-ink' : 'border-line-3 text-ink-2 hover:bg-raised',
           )}
         >
@@ -362,7 +363,7 @@ export function ColourField({ name, value, alpha, swatches = [], vars = [], colo
             latest.current = v;
             onPreview?.(v);
           }}
-          className="w-7 h-7 shrink-0 rounded-md border border-line-3 bg-chrome p-0.5 cursor-pointer disabled:opacity-60"
+          className="w-7 h-7 touch:w-11 touch:h-11 shrink-0 rounded-md border border-line-3 bg-chrome p-0.5 cursor-pointer disabled:opacity-60"
         />
         <TextValueField
           name={`${name}: hex`}
@@ -378,7 +379,7 @@ export function ColourField({ name, value, alpha, swatches = [], vars = [], colo
         />
         {alpha && (
           <NumberField
-            className="w-[76px] shrink-0"
+            className="w-[76px] touch:w-[92px] shrink-0"
             label="%"
             name={`${name}: opacity`}
             value={`${pct}%`}
@@ -409,7 +410,7 @@ export function ColourField({ name, value, alpha, swatches = [], vars = [], colo
                 onClick={() => {
                   if (!pick(`var(${v.name})`)) onVariable?.();
                 }}
-                className={cn('h-[18px] pl-0.5 pr-1 rounded-[4px] border border-line-3 bg-card inline-flex items-center gap-1 font-mono text-[10.5px] text-link max-w-[120px] disabled:opacity-60 hover:bg-raised', on && 'ring-2 ring-accent')}
+                className={cn('h-[18px] touch:h-11 pl-0.5 pr-1 touch:px-2 rounded-[4px] border border-line-3 bg-card inline-flex items-center gap-1 font-mono text-[10.5px] text-link max-w-[120px] disabled:opacity-60 hover:bg-raised', on && 'ring-2 ring-accent')}
               >
                 <span aria-hidden className="w-3 h-3 shrink-0 rounded-[3px] border border-line-3" style={{ background: v.hex }} />
                 <span className="truncate">{v.name}</span>
@@ -428,7 +429,7 @@ export function ColourField({ name, value, alpha, swatches = [], vars = [], colo
               title={s}
               disabled={disabled}
               onClick={() => pick(s)}
-              className={cn('w-[18px] h-[18px] rounded-[4px] border border-line-3 disabled:opacity-60', hex && hexPart(hex) === hexPart(s) && 'ring-2 ring-accent')}
+              className={cn('w-[18px] h-[18px] touch:w-11 touch:h-11 rounded-[4px] border border-line-3 disabled:opacity-60', hex && hexPart(hex) === hexPart(s) && 'ring-2 ring-accent')}
               style={{ background: s }}
             />
           ))}
@@ -465,7 +466,7 @@ export function AlignGrid({ direction, justify, align, disabled, onPick }: { dir
   const j = posOf(justify);
   const a = posOf(align);
   return (
-    <div role="group" aria-label="Alignment" className="grid grid-cols-3 gap-0.5 w-[84px] p-1 rounded-md border border-line-3 bg-chrome">
+    <div role="group" aria-label="Alignment" className="grid grid-cols-3 gap-0.5 w-[84px] touch:w-[146px] p-1 rounded-md border border-line-3 bg-chrome">
       {POS.map((y, yi) =>
         POS.map((x, xi) => {
           const on = column ? a === x && j === y : j === x && a === y;
@@ -478,7 +479,7 @@ export function AlignGrid({ direction, justify, align, disabled, onPick }: { dir
               title={`Align ${ROW_NAMES[yi]} ${COL_NAMES[xi]}`}
               disabled={disabled}
               onClick={() => (column ? onPick(cssPos(y), cssPos(x)) : onPick(cssPos(x), cssPos(y)))}
-              className={cn('h-[22px] rounded-[4px] flex items-center justify-center hover:bg-raised disabled:opacity-60', on && 'bg-selected')}
+              className={cn('h-[22px] touch:h-11 rounded-[4px] flex items-center justify-center hover:bg-raised disabled:opacity-60', on && 'bg-selected')}
             >
               <span aria-hidden className={cn('block rounded-full', on ? 'w-2 h-2 bg-accent' : 'w-1 h-1 bg-ink-4')} />
             </button>
@@ -519,7 +520,7 @@ export function SpacingBox({
       name={`${box === 'margin' ? 'Margin' : 'Padding'} ${side} (Alt: all sides)`}
       value={String(round(s[side]))}
       disabled={disabled}
-      className="w-[38px] gap-0"
+      className="w-[38px] touch:w-[52px] gap-0"
       inputClassName={cn('h-6 text-center px-0 text-[11px]', changed?.(box, side) && 'border-accent text-accent')}
       onCommit={(v, { alt }) => onCommit(box, alt ? 'all' : side, v)}
     />
