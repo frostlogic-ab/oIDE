@@ -117,7 +117,7 @@ export async function startSshAgent(options: SshAgentOptions): Promise<SshAgent>
 
 /** Answers one connection's requests in order, one at a time: nothing more is read while one waits. */
 async function serve(socket: Socket, options: SshAgentOptions): Promise<void> {
-  const connection = new Connection(options, () => socket.destroyed);
+  const connection = new Connection(options);
   try {
     let buffered: Buffer = Buffer.alloc(0);
     for await (const chunk of socket as AsyncIterable<Buffer>) {
@@ -128,7 +128,7 @@ async function serve(socket: Socket, options: SshAgentOptions): Promise<void> {
         if (buffered.length < 4 + length) break;
         const answer = await connection.answer(buffered.subarray(4, 4 + length));
         buffered = buffered.subarray(4 + length);
-        if (socket.destroyed) return;
+        if (socket.destroyed) return; // closed while it waited: the signature goes nowhere
         await new Promise<void>((resolve, reject) => socket.write(string(answer), (e) => (e ? reject(e) : resolve())));
       }
     }
@@ -145,10 +145,7 @@ type Binding = { state: 'none' } | { state: 'bound'; hostKey: HostKey; sessionId
 class Connection {
   private binding: Binding = { state: 'none' };
 
-  constructor(
-    private readonly options: SshAgentOptions,
-    private readonly gone: () => boolean,
-  ) {}
+  constructor(private readonly options: SshAgentOptions) {}
 
   /** The answer to one message; throws WireError for a malformed one. */
   async answer(message: Buffer): Promise<Buffer> {
@@ -214,9 +211,8 @@ class Connection {
     if (!key) return this.refuse('the key is not in this agent');
     if (!isLogin(data, key, sessionId, hostKey)) return this.refuse('the data is not a login for this session');
     try {
-      // The two callbacks belong to the caller: what they throw is not logged, as it may name anything.
+      // What the caller's callback throws is not logged: it may name anything.
       if ((await this.options.maySign(key, hostKey)) !== true) return this.refuse('not allowed');
-      if (this.gone()) return undefined;
       return (await signSsh(key, data, flags)) ?? this.refuse('the signature type is not supported');
     } catch {
       return this.refuse('signing failed');

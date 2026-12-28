@@ -50,6 +50,11 @@ Tables (migration 20): `vault_header`, `vault_entries`, `vault_grants`, `vault_l
 **Left to the callers** (the commands that come next): how strong a passphrase must be, the wait after wrong tries, that an
 entry has at least one host or command and what those look like, and refusing Claude sign-in credentials (hard rule 3).
 
+## SSH keys
+
+`git` and `ssh` can log in with a key that stays in oIDE's memory: [vault-ssh](vault-ssh.md) (built, not connected to the
+Vault or to agents yet). It needs OpenSSH 8.9 or later as the client; on Windows, only Windows' own OpenSSH.
+
 ## What it does not protect against
 
 - A weak passphrase, guessed on a copy of the files; a recovery code kept on the same computer.
