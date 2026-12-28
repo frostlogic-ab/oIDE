@@ -114,6 +114,10 @@ const select = (item) => { …; if (isPhone()) setDetailsOpen(true); };
   phone:w-full! phone:min-w-0!` on the panel (they beat its own width), `handleClassName="phone:hidden"`.
 - Something that scrolls and holds `sr-only` text needs `relative`: that text is absolute, and otherwise makes the app itself scrollable.
 - Focus goes to the sheet, Tab stays in it, and it returns to what opened it, without scrolling there (`lib/useSheet.ts`).
+- **`half: true`** is for a panel about something the person must keep in view (a design's Design and Layers,
+  [screen-artifacts](screen-artifacts.md#a-design-on-a-phone)): the lower half of the area, the rest of the screen still there and usable
+  above it. Focus stays where it is, Back closes it, and the panel keeps its own header, with a 44px Close. The box around panel and
+  main has to be `phone:flex-col`.
 
 Something that is no panel elsewhere (a doc's outline, an artifact's files) goes in `Sheet` (`components/Sheet.tsx`: `title`, `onClose`).
 Mount it only while it is open, outside positioned boxes: it fills the nearest one.
@@ -198,7 +202,8 @@ toasts and the banner.
 `phone-spawn.spec.ts` covers [Spawn and Save as schedule](screen-spawn.md#on-a-phone).
 `phone-marketplace.spec.ts` covers the [Marketplace](screen-marketplace.md#on-a-phone) and Add custom.
 `phone-artifacts.spec.ts` covers the Artifacts grid ([screen-artifacts](screen-artifacts.md#on-a-phone)), `phone-artifact-viewer.spec.ts`
-[an open artifact and its agent](screen-artifacts.md#an-open-artifact-on-a-phone).
+[an open artifact and its agent](screen-artifacts.md#an-open-artifact-on-a-phone), `phone-design.spec.ts`
+[a design](screen-artifacts.md#a-design-on-a-phone): comments, the Design and Layers sheets, the canvas with one and two fingers.
 `phone-board.spec.ts` covers [a kanban board](kanban-boards.md#on-a-phone).
 `phone-orchestrator.spec.ts` covers [the orchestrator](orchestrator.md#on-a-phone): its panel, countdown, driving banner and voice lines.
 `phone-settings.spec.ts` covers [Settings](screen-settings.md#on-a-phone).

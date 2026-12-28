@@ -617,7 +617,8 @@ A Figma-style inspector for designs, whose fields edit an HTML design directly (
   Enter selects the first child, Shift+Enter the parent, Tab / Shift+Tab the next / previous sibling
   (Tab is left to the browser when there is no sibling, so focus can still leave the frame). With a
   selection, holding **Alt** over another element draws red distance lines with their px values
-  (gaps when the two are apart, insets when one holds the other) until Alt is released.
+  (gaps when the two are apart, insets when one holds the other) until Alt is released. Measuring needs a
+  mouse and a keyboard: it has no touch counterpart.
 - **Design panel** (`DesignPanel.tsx`, a `ResizableAside` right of the preview, panel id
   `artifacts.design`, 280px by default, 240-520): shown while Select is on. Empty, it says what to do
   and shows the design's **Styles** ([below](#styles-and-variables)).
@@ -1608,7 +1609,37 @@ An artifact and its Agent panel do not fit beside each other in 390px, so a phon
 - **Agent**: a conversation's × always shows by touch, Enter makes a new line, and the message box with the ask above it stays at the
   lower edge, above the keyboard (`usePhoneDock`, as in Focus). The box for a new conversation does the same.
 - A board has the switch too. Its header buttons and cards on a phone are other cards.
+- A design's tools, panels, comments and canvas: [below](#a-design-on-a-phone).
 - **Tests**: "On a phone" in `AgentPanel.test.tsx` and `Editors.test.tsx`, and `apps/desktop/e2e/phone-artifact-viewer.spec.ts`.
+
+### A design on a phone
+
+A person taps an element, says what should change and sends it, or changes its colour and text themselves, with the element in
+view. What follows the finger holds on any touch screen; what follows the width holds on a phone only
+([phone](phone.md)). With a mouse in a wide window nothing below applies.
+
+- **Preview tools** are one row that fits 360px: Files, the size as a `Select`, Layers, Select and Comment (icons), and "…"
+  (`PhonePreviewMenu.tsx`) with Landscape, Check and the Insert tools. The row goes while the keyboard is open.
+- **Design and Layers are [half sheets](phone.md#side-panels-are-sheets)**, one at a time, each with a button to the other. An element
+  tapped opens Design, or stays a row in Layers when that is open. Saving loads the page anew, which closes Design.
+- **The chosen element stays in view**: the preview asks the frame for it (`oide-show`, with what the comment form covers), and the
+  picker scrolls it there again when a sheet or the keyboard changes the height, until the person moves the page. Under the last
+  element of a page the picker adds the room this takes. On the Canvas the view moves instead (`revealRect`).
+- **Text**: "Edit text" is a button right under the selected element, and the text is edited in the page. A field in the panel would
+  be wrong: the text the frame reports is shortened.
+- **The comment form** lies along the lower edge of the preview, above the keyboard. A pin's number is 22px to look at and 44px to
+  tap, at any zoom (`scale` in `oide-pins`). "N comments to send" under the preview opens the Agent part, where Send is.
+- **Canvas**: one finger moves it wherever it goes down, two zoom around their middle (`pinchView`). The frames take no touch of
+  their own; a tap is passed on to the one under it (`oide-tap`): it chooses the element there or opens a pin's comment.
+- **A frame has one button by touch, its "…"**, always visible, with Open in Preview, the sizes and Remove. With a tool on and zoomed
+  out it is as low as the gap above it, so that it does not take taps meant for the frame above. The hidden buttons a mouse finds on a label
+  take no click before they show.
+- **Layers**: a row's eye and "…" always show. Rows and Assets are not dragged; their menus move and insert.
+- **Variations** are one below the other.
+- **With a mouse only**: measuring with Alt, the handles for size, padding and gaps, dragging elements, Layers rows and frames, and a
+  frame's right edge (its menu has Custom width).
+- **Tests**: "by finger" in `Canvas.test.tsx`, `canvasModel.test.ts` and `artifact-picker.test.ts`, "a design" under "On a phone" in
+  `AgentPanel.test.tsx`, and `apps/desktop/e2e/phone-design.spec.ts` (390 × 844, 360 × 800, 390 × 420, and a mouse at 1280px).
 
 ### Drag and drop
 
