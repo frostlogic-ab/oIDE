@@ -72,7 +72,7 @@ there (`MAIN_MIN_CLASS`, and `phone:min-w-0` on the Line's box).
   and, in the room left beside them, the lines added and removed over the files and the cost: numbers too long for that room take a second line
   there, never a line of the row. The merge commit and "worktree deleted" are not on it.
 
-`e2e/phone-agents.spec.ts` covers all of it by tapping at 390 × 844 and 360 × 800. The Line's own columns and cards have a card of their own.
+`e2e/phone-agents.spec.ts` covers all of it by tapping at 390 × 844 and 360 × 800. The Line's own columns, chips and cards: [the Line on a phone](#the-line-on-a-phone).
 
 ## Tile
 
@@ -551,6 +551,27 @@ and stacks:
 The cards stay after the columns in the DOM and move with CSS `order`; `reading-flow: flex-visual` on the Line makes Tab
 follow the screen. The strip has a box around it for that: Chromium's Tab passes by a `reading-flow` item with
 `tabindex="-1"` and everything in it.
+
+### The Line on a phone
+
+Two questions, as everywhere ([phone](phone.md#two-questions-two-variants)), and one hook that asks both: `useRowText()` (`lib/phone.ts`) is
+true by touch, where nothing hovers, and in a window under 480px. With a mouse from 480px on nothing differs from the section above.
+
+- **One agent per row** under 480px (`max-[480px]:columns-1!` in `LineColumn.tsx`). The query is the window's, not the box's: with the
+  sidebar beside it a window of 700px leaves the box less than 480px too.
+- **A row says what its tooltip says elsewhere** (`RowReason` in `components/LineRow.tsx`): the title in up to two lines, then the status with its
+  time, the gate's reason, why it cannot merge from the Line, and what it waits for: the request, the question (two lines of them) or the
+  error's first line (`errorLine` in `asks.ts`). Not the latest activity of work that goes on. A landed row says when it merged.
+- **The menu** opens from a visible "…" beside the row (`openFrom`) and by a long press. Landed rows have no menu, so no "…".
+- **44px** by touch: rows, landed rows, "…" and chips, in [Focus's list](screen-focus.md#the-agent-list) too.
+- **The river's chips** are not on the river but in a row under it (`RiverChips` in `River.tsx`), all of them, Running and Checking's too,
+  each with its mark and full words. The row scrolls sideways and fades out at the right edge, so it shows that it goes on.
+- **Answer cards** are 84% of the row wide under 480px, so the edge of the next one shows; a card alone has the whole row.
+- **An alarm's** button stands under its text (`phone:flex-wrap` in `LineAlarms.tsx`).
+- **A tablet with the wide line** (a box from 705px) has narrow columns: its rows are 44px high with the title in two lines, without
+  status text and "…"; the menu opens by a long press, and the river is 84px high to leave the columns room for the chips' row.
+
+`e2e/phone-line.spec.ts` covers it by tapping at 390 × 844 and 360 × 800. `?wall=line-held` in a phone-sized window shows every state at once.
 
 ## Tests
 
