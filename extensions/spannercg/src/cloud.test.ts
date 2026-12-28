@@ -301,23 +301,35 @@ describe('Cloud Spanner: secrets', () => {
 });
 
 describe('Cloud Spanner: read or publish', () => {
-  it('runs no index or sync against it for a project without the yes', { timeout: TIMEOUT }, async () => {
+  // `shop` has an index, so oIDE syncs it once by itself after the start. A press during that sync adds nothing; one after it syncs again.
+  it.each([
+    ['during', ['billing', 'shop']],
+    ['after', ['billing', 'shop', 'shop']],
+  ] as const)('runs no index or sync against it for a project without the yes (Sync now %s the first sync)', { timeout: TIMEOUT }, async (press, synced) => {
     const pc = connected(['billing', 'shop']);
     const [billing, shop] = pc.projects as [ProjectInfo, ProjectInfo];
     mkdirSync(path.join(shop.path, '.spannercg'));
+    const syncs = () => pc.work().filter((j) => j.args === 'sync').map((j) => j.project).sort();
+    pc.jobsDo('hold', true);
     const o = pc.oide((q) => q.title !== 'Publish to Cloud Spanner');
+    await vi.waitFor(() => expect(syncs()).toEqual(['shop']), soon);
+    if (press === 'during') await o.press(SYNC, shop);
+    pc.jobsDo('hold', false);
     await vi.waitFor(() => expect([commands(o.of(billing)), commands(o.of(shop))]).toEqual([[INDEX, PUBLISH], [PUBLISH]]), soon);
     expect(o.of(billing)?.actions?.map((a) => a.title)).toEqual(['Index on this computer', 'Publish to Cloud Spanner']);
     // Asked, and said no; and whatever else the person can start.
     expect((await o.press(PUBLISH, billing))?.message).toBe('Nothing was published.');
     await o.press('spannercg.setupProject', billing);
     await vi.waitFor(() => expect(o.projectState.get(billing.id)).toBe('ready'), soon);
-    for (const p of [billing, shop]) await o.press(SYNC, p);
-    await vi.waitFor(() => expect(pc.work().filter((j) => j.args === 'sync').map((j) => j.project).sort()).toEqual(['billing', 'shop']), soon);
+    // One job runs at a time, so the first sync of `shop` ended before `billing` was indexed.
+    await o.press(SYNC, billing);
+    if (press === 'after') await o.press(SYNC, shop);
+    await vi.waitFor(() => expect(syncs()).toEqual(synced), soon);
     await vi.waitFor(() => expect(o.projectState.get(shop.id)).toBe('ready'), soon);
     await o.press('spannercg.rebuildProject', shop);
     await vi.waitFor(() => expect(pc.work().some((j) => j.project === 'shop' && j.args === 'index')).toBe(true), soon);
     await quiet();
+    expect(syncs()).toEqual(synced);
     // All of it stayed on this computer: an empty id, and no database.
     expect(pc.work().length).toBeGreaterThanOrEqual(4);
     expect(pc.work().every((j) => j.repoId === '' && j.into === '')).toBe(true);
