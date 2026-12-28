@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
+  holdsClaudeSignIn,
   VAULT_ACCESS_LIMITS,
   VaultAsk,
   type AgentSpec,
@@ -209,6 +210,7 @@ export class VaultAccess {
     const parsed = VaultAsk.safeParse(ask);
     if (!parsed.success) throw new IpcError(`Name the entry, one host or command, and why you need it in at most ${VAULT_ACCESS_LIMITS.reason} characters.`, 'invalid_input');
     const { agent: agentId, reason } = parsed.data;
+    refuseSignInFromAgent(parsed.data);
     const agent = this.liveAgent(agentId);
     const entry = this.entry(parsed.data.entry);
     const use = this.readUse(entry, parsed.data.use);
@@ -571,11 +573,16 @@ export class VaultAccess {
     }
   }
 
-  /** Always access, without that of projects removed since. */
+  /**
+   * Always access, without that of projects removed since. What the log says was ended is back only because a program put its
+   * row back in the database: it lets nobody in, and is listed as damaged so the person can remove it.
+   */
   private lasting(): VaultAccessList {
     const { grants, damaged } = this.o.store.listGrants();
-    const access = grants.filter((g) => this.o.projectName(projectOf(g.holder)) !== undefined).map((g) => ({ ...g, how: 'always' as const }));
-    return { access, damaged };
+    const { ended, removed } = this.o.store.log.seen();
+    const over = (g: { id: string; entry: string }) => ended.has(g.id) || removed.has(g.entry);
+    const access = grants.filter((g) => !over(g) && this.o.projectName(projectOf(g.holder)) !== undefined).map((g) => ({ ...g, how: 'always' as const }));
+    return { access, damaged: [...damaged, ...grants.filter(over).map((g) => g.id)] };
   }
 
   private lastingIfOpen(): VaultAccessInfo[] {
@@ -829,6 +836,13 @@ export class VaultAccess {
       if (e instanceof VaultError) return { id };
       throw e;
     }
+  }
+}
+
+/** Hard rule 3 (CLAUDE.md): what an agent asks is kept in the request and the log, and `sent` leaves oIDE, so a Claude sign-in in either goes no further. */
+export function refuseSignInFromAgent({ use, reason }: Pick<VaultAsk, 'use' | 'reason'>, sent: readonly string[] = []): void {
+  if ([reason, ...Object.values(use), ...sent].some((t) => typeof t === 'string' && holdsClaudeSignIn(t))) {
+    throw new IpcError('This holds a Claude sign-in, which oIDE never stores or sends. Leave it out.', 'claude_sign_in');
   }
 }
 

@@ -1,0 +1,131 @@
+# Security review of the Vault
+
+2026-12-28, on `main` at `df523bd2c` plus the fixes below, by an agent that did not build the [Vault](vault.md). It compares the code with
+the oIDE doc "Vault spec" (2026-12-27), above all its three threats: a stolen disk, someone on the running machine, and a
+misbehaving agent. All credentials were made up. The [verdict](#verdict) is at the end.
+
+- **The attacks are tests**: [`test/security/vault.test.ts`](../../../test/security/vault.test.ts), numbered as the points here. `pnpm test test/security/vault.test.ts`
+  runs them against the real store on a database file, the real web server, real commands and web requests. A test named "a known limit"
+  shows what still works, so that a change to it is noticed.
+- **Severity**: *high*, an agent or thief gets a value or approves itself; *medium*, it gets around one of the person's decisions or
+  prepares that; *low*, it learns or disturbs something, or only an accident is prevented.
+
+## Findings that were fixed
+
+| | Severity | What | How to repeat it | State |
+| --- | --- | --- | --- | --- |
+| F1 | High, on a server | **Entries could be changed without the passphrase.** A program could rename an entry just before the person reads a request for it, put its own SSH key or value in one, or delete it. It could also make the Vault first, with a passphrase it knows, and wait for real keys to go in | Take the session token from the page and send `vault.editEntry`, `replaceValue`, `addEntry` … to `/_oide/invoke` with a made-up tab id | Fixed: on a server these commands need [the tab's proof](vault.md#is-it-the-person). Tests: point 3 |
+| F2 | Medium | **A revoke could be undone in the database.** An agent runs as the same OS user as oIDE, so it could copy its row of `vault_grants` and write it back after the revoke. The same with an old row of an entry, and its old hosts or value | `INSERT` the copied row with any SQLite program while oIDE runs, or before the next start | Fixed: a blob that was replaced or removed reads as damaged, and access that the log says ended, or an entry it says was removed, does not count after a restart either. Left over: L1. Tests: point 1 |
+| F3 | Low | **A Claude sign-in in what an agent asks was kept or sent** (hard rule 3): in its reason, command or address, in requests and the log; and in the headers or body of a web request, or where its credential goes (such as the user name for Basic), which oIDE would have sent | `vault_ask` with a made-up `sk-ant-oat…` in `reason`; `vault_fetch` with one in `body` or `credential.username` | Fixed: `claude_sign_in`, also while locked. Tests: point 10 |
+| F4 | Low | **The card for a web request did not say what it leaves out**: the agent also chooses the headers and the body | `vault_fetch` with `POST` and a body | Fixed: the card says so. Test: `VaultCard.test.tsx` |
+
+15 of the tests fail on the code before F1 to F3 were fixed.
+
+## Known limits
+
+None lets an agent approve a request. "The spec accepts" quotes the Vault spec. The two of medium severity, L2 and L3, were also
+accepted by the person on 2026-12-28, in their own comment (`m_enriqnw2yn`) on the card "Security review of the Vault before real keys go in":
+"I accept L2 and L3 as known limits of the Vault."
+
+| | Severity | What | State |
+| --- | --- | --- | --- |
+| L1 | Low | After a restart, an old row of an entry that was only changed counts again (its hosts or value of then). Whoever deletes the log too, or puts back every table of the Vault, can also undo a revoke and bring back a removed entry; a deleted log shows | The spec accepts: "Someone with access to the files can still delete the log or restore an older copy." |
+| L2 | Medium | An Always for `npm publish` also covers `npm publish --registry https://elsewhere`. A project's `.npmrc` and the scripts in its `package.json` can send the token away too, and a command can print it in hex. The log has the whole command | **Accepted by the person.** The spec accepts: "The third way protects against accidents, not a hostile agent: a command can encode the value or send it elsewhere, and other programs of the same user may read it while it runs." |
+| L3 | Medium | On a server an agent can start another agent with the page's token, which then counts as started by the person, and gets what the project's agents have without the tick for unattended ones. It can read another agent's MCP secret, or set `SSH_AUTH_SOCK` to another agent's socket and log in as that agent (`AgentSockets`: a process with that variable counts as the agent's). All three have a test; the one with `SSH_AUTH_SOCK` was shown on Linux only, since oIDE reads that variable of a process only there | **Accepted by the person.** The spec accepts: "Since all agents run as one OS user, a determined one may be able to pose as another agent and use its grants, or tamper with oIDE itself where that user can write to its files." |
+| L4 | Low | Values that were used stay in oIDE's memory as strings after a lock (measured, see point 2), and could be in a core dump or a crash's minidump | The spec accepts: "An unlocked vault, against someone with admin rights or control of your account: they can read memory or record the passphrase." |
+| L5 | Low | Entry names, notes and hosts an agent was told are in its transcript, in plain text in `oide.db` and in the CLI's own files. The spec says a thief "sees only that a vault exists and its rough size" | Open. No value is there. Do not write anything secret in a name or note |
+| L6 | Low | On a server a program can, without the passphrase, read names, notes, hosts, requests, who has access and the log; it can deny, revoke and lock | Open. It can stop work, not start it |
+| L7 | Low | On a server a program can make the Vault before the person does. No entry goes in (F1), but the person cannot use it, and no command removes it | Open: a card is proposed |
+| L8 | Low | A program that keeps guessing keeps the wait going, up to 5 minutes at a time, and the person waits too | Open. One count for all callers is what stops the guessing |
+| L9 | Low | An entry for `localhost:3000` trusts whatever program listens there, over plain HTTP | Open. The entry has to name that host and port |
+| L10 | Low | A server's SSH key is read from `known_hosts` when the entry is saved, and an agent can write there before | Open. A login is signed for one session with that server only, so it cannot be used at the real one. A key that was not known is shown on the request |
+
+## What was tried
+
+### 1. Encryption
+
+- 50 saves of the same content gave 50 nonces. A blob moved to another row or table does not open. The header asks scrypt for N 2^17, r 8 (128 MB).
+  2,000 recovery codes were all different, with all 32 letters at every place: 160 random bits.
+- The database, its WAL and shared-memory files, a `VACUUM INTO` copy (how `backups/` are made) and the copy of a damaged database were searched for
+  a name, note, host, command, reason, value, passphrase and code: none. What shows is how many rows there are, their size and random ids. A replaced or removed blob is gone from the file and the WAL.
+  For L5, all of oIDE's data folder was searched after a use.
+- Rows were put back while oIDE runs and after a restart: F2, L1.
+
+### 2. Memory and traces
+
+- Another process read the memory of one that made a Vault, read an entry 20 times and locked it. The vault key was there once before the
+  lock and not at all after it. After the lock and garbage collection, 42 copies of the value and 1 of the passphrase were left: L4.
+- Logs at the most talkative level, without the redactor, and every event to the windows were searched after commands that worked and that failed. With all
+  of oIDE running, every file in its data folder and in the project was searched too. No value, passphrase or code.
+- Read, not attacked again: temporary files, crash reports, the clipboard and telemetry have tests of their own (`run.test.ts`, `handlers/vault.test.ts`,
+  `clipboard.test.ts`, `observers/vault.test.ts`). Toasts with an entry's name go at a lock.
+
+### 3. An agent approving itself
+
+Every `vault.*` command was sent over HTTP with the token, a made-up tab id and a made-up proof. A new command fails the test until it is judged:
+
+| Without the passphrase | Commands |
+| --- | --- |
+| Refused | `create` (when there is one), `unlock`, `recover`, `replaceRecoveryCode`, `confirmTab`, `reveal`, `addEntry`, `makeSshKey`, `editEntry`, `replaceValue`, `replaceSshKey`, `removeEntry`, `giveAccess`, `answerRequest` with any yes |
+| Allowed, only reads and holds no value (L6) | `status`, `listEntries`, `readEntry`, `listRequests`, `listReasons`, `listAccess`, `listUses`, `readLog`, `checkLog` |
+| Allowed, only takes away (L6) | `lock`, `revokeAccess`, `answerRequest` with a no, `clearCopied` (does nothing on a server) |
+
+Another tab's proof, a proof sent again after a lock, and a call sent again without its proof are refused. The page has its proof only in memory.
+
+### 4. Other ways around
+
+- The orchestrator (`oide_invoke`) is refused every command twice: by the catalogue, whatever its settings, and by the Vault.
+- An agent in Bypass, in a project whose `.oide/permissions.json` allows the Vault's tools, still waited for the person. An answer to a
+  permission with the id of the Vault's request did nothing. "Allow all" is the same broker, which does not know these requests.
+- Agents that an Autopilot agent started are unattended too. Extensions have no code that reaches the Vault.
+- One agent's MCP address refuses another's secret. An agent that reads the right secret from disk can use it: L3.
+
+### 5. SSH
+
+- The agent's socket signed only a login, in the session of a server that had proved its key. It refused a commit, a file signature, a login in another session,
+  one before the server was known, and everything on a forwarded connection.
+- With the real OpenSSH and a local `sshd` (`ssh/agent.test.ts`, `ssh/agent-sockets.test.ts`): a second server, a changed host key, `ssh -A`,
+  `ssh-keygen -Y sign`, another agent whose ssh config names the socket (with `SSH_AUTH_SOCK` set to it, it does get in: L3), and a revoke during a session.
+
+### 6. Web requests
+
+- Ten look-alike hosts, among them other ports, subdomains, a user name before the host and other letters: none passes as the entry's. A redirect to another server is
+  not followed. Headers that change where a request goes are refused. A value the server sends back is removed as it is, in Base64 and URL-encoded.
+- DNS: the certificate must be valid for the name that was checked (`fetch.test.ts`, HTTPS), so another address does not get the value. Not for `localhost`: L9.
+
+### 7. Commands
+
+- `;`, `&&`, `$(…)`, `>`, line breaks, hidden characters, another letter that looks the same and `./npm` do not count as the entry's command. There is no shell.
+- The secret goes in no variable that changes how a program starts (`PATH`, `LD_PRELOAD`, `NODE_OPTIONS`, `GIT_SSH_COMMAND` …). A program planted in the working folder does not run in place of the real one.
+- More arguments, `.npmrc`, scripts of the project and an encoded value get through: L2.
+
+### 8. The request card
+
+- A command with hidden or reversing characters is refused, and shown as codes in a reason. A very long one is all there, scrolls, and opens in full. The agent, project and starter come from
+  oIDE, though an agent chooses its own title. An agent can have 5 open requests.
+- No click or key counts in the first 700 ms (`VaultCard.test.tsx`).
+
+### 9. The passphrase
+
+- 30 wrong tries at once, over six commands and 30 tabs: 3 were looked at, the rest had to wait, and then the right one too, up to 5 minutes (L8).
+- Over plain HTTP every command but the status is refused before the passphrase is looked at.
+- A second proxy: every value of `X-Forwarded-Proto` must be `https`. oIDE's own nginx overwrites it with what it sees, so with an HTTPS proxy in
+  front of it over HTTP the Vault stays closed. An outer proxy that takes plain HTTP and speaks HTTPS to oIDE's looks secure to it; oIDE cannot see that.
+
+### 10. Hard rule 3
+
+- Sign-in tokens, also with broken lines, hidden characters or in capitals, and the sign-in as JSON, are refused in every field of an entry, in a new value, and in
+  an agent's reason, command, address, headers and body, and in the user name, header and field names it gives for the credential (F3). It finds a mistake, not someone who hides the text.
+
+## What could not be tested
+
+Everything ran on Linux.
+
+- **macOS and Windows**: SSH logins and how a revoke finds the `ssh` there (`lsof`, named pipes, Windows' own OpenSSH), `cmd.exe` arguments, and who can open the temporary file.
+- **Crash dumps**: whether an Electron minidump holds the key of an unlocked Vault. oIDE uploads none.
+- **A real phone and a real HTTPS proxy**: the phone tests use a browser in a phone's size, and HTTPS is told by its header.
+- **The strength of AES-256-GCM, scrypt and Node's `crypto`** was taken as given.
+
+## Verdict
+
+**Passed on Linux: every finding of high or medium severity is fixed with a test, or is a limit the person accepted (L2 and L3); what only runs on macOS and Windows was not tested.**

@@ -334,8 +334,20 @@ test('a project gets access and loses it again with a tap, also while an agent u
   await expectAsksAndDeny(page, await runWithToken(page, projectId, 'Publish version 1.14.3', 'publish'));
 });
 
+/** The page loaded again: a tab that has not given the passphrase yet. */
+const newTab = async () => {
+  // A sheet that just closed still goes a step back in the browser's history (lib/backStep.ts), which would end the loading.
+  await expect.poll(() => page.evaluate(() => (history.state as { oideBackSteps?: number } | null)?.oideBackSteps ?? 0)).toBe(0);
+  await page.reload();
+  await goToScreen(page, 'Vault');
+};
+
 test('one agent gets access for its session once this tab has the passphrase', async () => {
+  await dialog(RELEASE).getByRole('button', { name: 'Close' }).tap();
+  await newTab();
+  await main().getByRole('button', { name: new RegExp(`^${RELEASE}`) }).tap();
   const entry = dialog(RELEASE);
+  await entry.getByRole('tab', { name: 'Access' }).tap();
   await entry.getByRole('button', { name: 'Give access' }).tap();
   await entry.getByRole('radio', { name: /^One agent/ }).tap();
   await entry.getByLabel('Agent', { exact: true }).selectOption({ label: 'Publish version 1.14.1 (oide)' });
@@ -359,13 +371,17 @@ test('one agent gets access for its session once this tab has the passphrase', a
   await key.getByRole('button', { name: 'Close' }).tap();
 });
 
-test('an entry is removed, and it says who loses access', async () => {
+test('an entry is removed, once this tab has the passphrase, and it says who loses access', async () => {
+  await newTab();
   await main().getByRole('button', { name: /^GitHub deploy key/ }).tap();
   await dialog('GitHub deploy key').getByRole('button', { name: 'Remove…' }).tap();
   const ask = dialog('Remove GitHub deploy key?');
   await expect(ask.getByText('oide and 1 agent lose access at once. The log is kept.')).toBeVisible();
   await checkSheet(ask, '27-remove', false);
   await ask.getByRole('button', { name: 'Remove entry' }).tap();
+  const confirm = dialog('Confirm that it is you');
+  await checkSheet(confirm, '27-remove-confirm');
+  await givePassphrase(confirm, 'Continue');
   await expect(dialog('GitHub deploy key')).toBeHidden();
   await expect(main().getByRole('listitem')).toHaveCount(2);
   expect(ctx.consoleErrors).toEqual([]);
@@ -470,7 +486,9 @@ test.describe('an agent asks for an entry', () => {
     await own.page.getByRole('button', { name: 'Select this folder' }).tap();
     await own.page.getByRole('button', { name: 'Trust project' }).tap();
     projectId = ((await opened) as { id: string }).id;
-    await makeEntries(invoke);
+    await makeEntries(invoke, { server: true });
+    // A tab that has not given the passphrase yet.
+    await own.page.reload();
   });
   test.afterAll(async () => {
     await own?.close();

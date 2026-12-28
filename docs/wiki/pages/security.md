@@ -871,7 +871,7 @@ on, text from agents, cards and files that steers the orchestrator meets no coun
   command but `vault.status` is refused (`insecure`) before the passphrase is looked at. This keeps the person from sending it in
   the clear. It proves nothing about the sender: a program on the server can send `X-Forwarded-Proto` itself.
 - **Is it the person?** ([`requirePerson`](vault.md#is-it-the-person)) On a server a program, an agent included, can load the page
-  and send commands with its session token. So an approval there needs a random proof that `vault.confirmTab` gives one tab for the
+  and send commands with its session token. So an approval or a change to an entry there needs a random proof that `vault.confirmTab` gives one tab for the
   passphrase. It is valid for 12 hours, until the tab is gone or the Vault locks. The tab id alone proves nothing. What
   lasts needs the passphrase each time, on the desktop too. The orchestrator never passes.
 - **What the proof does not stop**: whoever reads the memory of the browser page has it, and whoever controls the server's OS

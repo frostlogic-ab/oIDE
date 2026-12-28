@@ -31,6 +31,10 @@ export function seal(key: Uint8Array, place: BlobPlace, plain: Uint8Array): Buff
   return Buffer.concat([Buffer.of(VAULT_FORMAT), nonce, cipher.getAuthTag(), body]);
 }
 
+/** What names one sealed blob: its nonce. Undefined for what is no blob. */
+export const nonceOf = (blob: unknown): string | undefined =>
+  blob instanceof Uint8Array && blob.length >= HEAD_BYTES ? Buffer.from(blob.subarray(1, 1 + NONCE_BYTES)).toString('base64') : undefined;
+
 /** The plain bytes; the caller overwrites them after use. Throws `damaged` for anything not sealed with this key for this place. */
 export function unseal(key: Uint8Array, place: BlobPlace, blob: Uint8Array): Buffer {
   let plain: Buffer | undefined;

@@ -49,6 +49,8 @@ export function secretInText(s: VaultSecretIn): string {
 export function whatOideDoes({ use, entry }: Pick<VaultRequest, 'use' | 'entry'>): string {
   if ('command' in use) return `oIDE runs the command and removes the ${SECRET[entry.kind]} from its output. The command itself can still read it.`;
   if (entry.kind === 'ssh-key') return 'oIDE signs the connection. The agent does not see the key.';
+  // The person decides by the method and the address, so say what else the agent chooses and they do not see.
+  if ('url' in use) return 'oIDE sends the request. The agent chose its headers and body, which are not shown here, and sees only the answer.';
   return 'oIDE sends the request. The agent sees only the answer.';
 }
 

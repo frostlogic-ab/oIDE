@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { VaultEntryKind, VaultEntrySummary } from '@oide/protocol';
 import { Button } from '@oide/ui';
 import { oide } from '../../lib/bridge';
+import { asPerson } from '../../stores/vault';
 import { FormProblem, KINDS } from './parts';
 import { Choice, PlaceFields, ValueFields, WordsFields } from './fields';
 import { hasValue, listOf, NO_PLACES, NO_VALUE, placesProblem, problemFrom, valueOf, valueProblem, wordsProblem, type FormState, type PlacesDraft, type ValueDraft, type WordsDraft } from './draft';
@@ -43,7 +44,7 @@ export function EntryForm({ onState, onCancel, onAdded }: { onState: (state: For
     send: async () => {
       const [name, note, value] = [draft.name.trim(), draft.note.trim(), valueOf(kind, draft)];
       const [hosts, commands] = [listOf(kind, draft, 'hosts'), listOf(kind, draft, 'commands')];
-      const entry = value ? await oide.invoke('vault.addEntry', { name, note, hosts, commands, value }) : await oide.invoke('vault.makeSshKey', { name, note, hosts });
+      const entry = await asPerson(() => (value ? oide.invoke('vault.addEntry', { name, note, hosts, commands, value }) : oide.invoke('vault.makeSshKey', { name, note, hosts })));
       setDraft(EMPTY);
       onAdded(entry, !value);
     },

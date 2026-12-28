@@ -4,7 +4,7 @@ import { mayUseVault } from '@oide/agent-core';
 import type { VaultAskOutcome, VaultBackend, VaultListing } from '@oide/mcp-server';
 import type { VaultOpenRequest, VaultStore } from '@oide/store';
 import { IpcError, type Logger } from '../../ipc/router.js';
-import type { VaultAccess, VaultAgent, VaultRequestEnd } from './access.js';
+import { refuseSignInFromAgent, type VaultAccess, type VaultAgent, type VaultRequestEnd } from './access.js';
 import type { VaultService } from './vault.js';
 
 export interface VaultAsksOptions {
@@ -141,6 +141,8 @@ export class VaultAsks implements Omit<VaultBackend, 'fetch'> {
     if ([...this.calls].filter((c) => c.agent === agentId).length >= VAULT_ACCESS_LIMITS.openRequests) {
       throw new IpcError(`${VAULT_ACCESS_LIMITS.openRequests} of your calls wait for the person already. Wait for an answer to one of them.`, 'too_many');
     }
+    // Here too, since a locked Vault looks nothing up and still logs the reason.
+    refuseSignInFromAgent(input);
     if (signal?.aborted) return { outcome: 'dropped' };
     const call: Call = { agent: agentId, since: this.now(), asked: input, locked: this.locked(), settle: () => {}, cancelTimer: () => {} };
     if (!call.locked) {
