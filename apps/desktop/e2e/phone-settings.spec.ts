@@ -527,6 +527,11 @@ test('with a mouse at 1280px it is the two columns it was, the list at its saved
     const item = list(page).getByRole('button', { name: 'Agents', exact: true });
     expect((await box(item)).height).toBe(32);
     expect((await box(search(page))).height).toBe(34);
+    // In a lower window the list is taller than its column: the column scrolls, the field keeps its height.
+    await page.setViewportSize({ width: 1280, height: 800 });
+    expect(await aside.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+    expect((await box(search(page))).height).toBe(34);
+    await page.setViewportSize({ width: 1280, height: 900 });
     await item.click();
     await expect(item).toHaveAttribute('aria-current', 'page');
     expect((await box(page.getByRole('spinbutton', { name: 'Max agents running at once' }))).height).toBe(34);
