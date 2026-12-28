@@ -188,8 +188,12 @@ this holds for each of them. All of it is by touch only: with a mouse there is n
   meanwhile goes out together in the next.
 - The rules for sign-in hold: the CLI's own flow in the terminal; the bar and the boxes keep and log nothing. Telemetry:
   `terminal_bar_used`, the button only.
-- A swipe does not scroll a terminal back: xterm 6 has no touch scrolling. Not checked on a real phone: Safari's paste question, its
-  popup blocker on a tapped link, and Android keyboards other than through Chromium's composition events.
+- **Swipes** (`touchScroll.ts`): xterm 6 has no touch scrolling, so a vertical swipe scrolls the scrollback with the finger, without
+  going on after it lifts. A full-screen program (the alternate buffer, which has no scrollback) gets turns of the wheel instead, of
+  which xterm makes what the program asked for: an arrow key for each row, or a wheel report for every three rows. `touch-action`
+  leaves vertical swipes to the terminal. A finger that moves 10px or less is a tap or a long press.
+- Not checked on a real phone: swipes, Safari's paste question, its popup blocker on a tapped link, and Android keyboards other than
+  through Chromium's composition events.
 
 ## Notifications
 
@@ -255,7 +259,7 @@ Research, What's new, the shortcuts and the [teaching tips](design-system.md#tea
 `phone-focus.spec.ts` and `phone-focus-read.spec.ts` cover Focus: [writing and answering](screen-focus.md#writing-and-answering-on-a-phone),
 [reading and steering](screen-focus.md#reading-and-steering-on-a-phone).
 `phone-terminal.spec.ts` covers [terminals](#terminals): the bytes a real program gets, the clipboard and its box (on a plain HTTP host
-name), the size at 420px, the tabs, and a whole sign-in with a fake CLI.
+name), the size at 420px, swipes, the tabs, and a whole sign-in with a fake CLI.
 
 ## What is still wrong
 
@@ -319,7 +323,7 @@ Everything in `renderer/src/components` that opens, or stands over a screen.
 | `ResizableAside`, `Sheet` as a sheet | `focus-inspector-details`, `doc-outline`, `design-files`, `files-activity`, `marketplace-details` | Nothing | |
 | `ScheduleDialog` | `schedule`, `settings/schedule-edit` | Nothing | |
 | `ShortcutsOverlay` | `shortcuts` | Nothing | |
-| `SketchDialog` and its question | `focus-sketch`, `focus-sketch-drawn`, `focus-sketch-discard` | Opens with the selection tool, so the first stroke draws nothing; the toolbar's last button is cut off (c_sbfhfxxubr) | medium |
+| `SketchDialog` and its question | `focus-sketch`, `focus-sketch-drawn`, `focus-sketch-discard` | Nothing | |
 | `SlashMenu` | `focus-slash` | Nothing | |
 | `TelemetryConsent` | `first-question` | Nothing | |
 | `WebConnectionBanner` | `connection-banner` | Nothing | |
@@ -338,7 +342,7 @@ Everything in `renderer/src/components` that opens, or stands over a screen.
 | `orchestrator/VoicePill`, `VoiceOutPill`, `VoiceSetupLine` | `orchestrator-voice`, `orchestrator-countdown`, `orchestrator/voice-line`, `orchestrator/all-lines-panel-open` | Both offers at once (c_2vpyzvw8w6) | medium |
 | `orchestrator/OrchestratorStopNotice` | `orchestrator-stopped` | Nothing | |
 | `orchestrator/TurnedOnLine` | `task-orchestrator-turned-on` | Nothing | |
-| `terminal/TerminalView`, `KeyBar`, `TerminalTabs` | `files-terminal`, `focus-inspector-terminal`, `terminal/bar`, `terminal/tabs` | A finger cannot scroll back (c_vmquy0bkvp) | medium |
+| `terminal/TerminalView`, `KeyBar`, `TerminalTabs` | `files-terminal`, `focus-inspector-terminal`, `terminal/bar`, `terminal/tabs` | Nothing | |
 | `terminal/TerminalTabs`: Stop of a script or an install that runs | `files-stop-script`, from `files-run-menu` | Nothing | |
 | `terminal/TerminalView`'s menu, after a long press | `files-terminal-menu` | Nothing | |
 | `terminal/ClipboardBox` | `terminal/copy-box`, `terminal/paste-box` | Nothing | |
@@ -360,7 +364,7 @@ Every other dialog, in `renderer/src/screens` and `renderer/src/extensions`.
 | Artifacts, the grid | New, and Discard this design brief: `artifacts-new`, `artifacts-new-discard`. Research: `artifacts-research`. Rename, Delete one, Delete those selected: `artifacts-rename`, `-delete`, `-delete-selected`. Move to a folder, to the repository, to Personal: `-move-folder`, `-move-repository`, `-move-personal`. Delete folder: `-delete-folder` | Nothing | |
 | An open artifact | Discard your changes: `design-discard-edits` (the one for another file of it has the same words). Export without your unsaved changes: `design-export-unsaved`, from `design-export-menu`. Stop it and end the conversation: `artifact-agent-stop`. Comment: `doc-comment` | Nothing | |
 | An open artifact: Export video | None: the web server does not offer it, only the desktop app does (`Viewer.tsx`, `webExport`) | | |
-| A design | On cards: `design-cards`. Plan the build: `design-plan-build`. Design rules: `design-rules`. Add frame and Frame width: `design-add-frame`, `design-frame-width`. Discard a variant with a comment: `design-discard-variant` | In the strip On cards (`design-on-cards`), the links are 15px high, right under each other (c_kmgbotx59o) | low |
+| A design | On cards: `design-cards`. Plan the build: `design-plan-build`. Design rules: `design-rules`. Add frame and Frame width: `design-add-frame`, `design-frame-width`. Discard a variant with a comment: `design-discard-variant` | Nothing | |
 | A research record (told) | Create design, Write doc, Plan cards: `research-design`, `research-doc`, `research-plan` | Nothing | |
 | A board | Delete card, Delete column: `board-card-delete`, `board-column-delete`. Discard what you typed: `board-card-discard`. An image in full: `board-card-image`. Stop the agents (told): `board-stop-agents`. Plan, Columns and properties, Sources: `board-plan`, `board-settings`, `board-sources`. Approve cards: `board-header/approve`. Agents that wait for you: `board-header/waiting-agents` | Says Wall for Agents (c_8yzj4u5m9i) | low |
 | Marketplace | Install, Update: `marketplace-consent`, `marketplace/07-consent-update`. Uninstall, and Remove, which is the same dialog: `marketplace-uninstall`. Add custom: `marketplace-custom-*` | Nothing | |
@@ -388,7 +392,7 @@ On an iPhone (Safari, then from the home screen) and an Android phone (Chrome), 
 6. Open a board, drag through its columns, open a card, approve it.
 7. Draw a sketch, attach a photo from the camera, send both.
 8. Open a design's canvas: one finger moves it, two zoom it. The page itself does not zoom.
-9. Open a terminal: type fast, with autocorrect on, use Ctrl+C on the key bar, copy and paste.
+9. Open a terminal: type fast, with autocorrect on, use Ctrl+C on the key bar, copy and paste. Swipe back through long output, and in `less`.
 10. Talk to the orchestrator: allow the microphone, speak, hear the answer, stop it. Once with Bluetooth headphones, once with the ringer off.
 11. Lock the phone for two minutes, unlock: oIDE connects again by itself and nothing typed is lost.
 12. Turn the phone in Agents, an open doc and Review (known to be bad: c_acw1symb06).

@@ -5,13 +5,13 @@ import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { FAKE_CLAUDE } from './app';
 import { invoker, makeLineRepo, primaryNav } from './autopilot-setup';
-import { expectFieldText, expectFingerSize, expectInReach, goToScreen, phoneShot, touch } from './phone';
+import { expectFieldText, expectFingerSize, expectInReach, goToScreen, middleOf, phoneShot, touch } from './phone';
 import { launchWebApp, type LaunchedWebApp } from './web-app';
 
 /**
  * Terminals on a phone (wiki phone.md › Terminals), on the built web server in a real browser with touch: the key bar's
  * bytes as a real program gets them, Ctrl, copy and paste with and without the clipboard, the size with the keyboard open,
- * the tabs, and a whole sign-in with a fake CLI.
+ * swipes, the tabs, and a whole sign-in with a fake CLI.
  */
 
 const PHONE = { width: 390, height: 844 };
@@ -23,16 +23,17 @@ const TITLE = 'Phone terminal';
 /** A name that is not localhost: over plain HTTP the browser gives this page no clipboard. */
 const PLAIN_HOST = 'phone.test';
 
-/** Writes the bytes it gets to argv[2], as hex; `app` as argv[3] asks for application cursor keys. Ends on `q`. */
+/** Writes the bytes it gets to argv[2], as hex; `app` as argv[3] asks for application cursor keys, `mouse` for the mouse on the full screen. Ends on `q`. */
 const RECORDER = `const { appendFileSync, writeFileSync } = require('node:fs');
 const [file, mode] = process.argv.slice(2);
 writeFileSync(file, '');
 if (mode === 'app') process.stdout.write('\\x1b[?1h');
+if (mode === 'mouse') process.stdout.write('\\x1b[?1049h\\x1b[?1000h\\x1b[?1006h');
 process.stdin.setRawMode(true);
 process.stdin.on('data', (d) => {
   appendFileSync(file, d.toString('hex') + '\\n');
   if (d.toString() !== 'q') return;
-  process.stdout.write('\\x1b[?1l');
+  process.stdout.write('\\x1b[?1l' + (mode === 'mouse' ? '\\x1b[?1006l\\x1b[?1000l\\x1b[?1049l' : ''));
   process.exit(0);
 });
 console.log('recording ' + (mode ?? 'normal'));
@@ -106,15 +107,16 @@ async function run(command: string, p = page): Promise<void> {
 }
 
 /** Starts the recorder; the function waits until exactly these bytes, as text, reached it since the last call. */
-async function record(mode = ''): Promise<(bytes: string) => Promise<void>> {
+async function record(mode = ''): Promise<(bytes: string | RegExp) => Promise<void>> {
   const file = join(files, `bytes-${Date.now()}.txt`);
   await run(`clear; node ${join(files, 'recorder.cjs')} ${file} ${mode}`);
   await shows(`recording ${mode || 'normal'}`);
   let read = 0;
   return async (bytes) => {
     const fresh = () => Buffer.from(readFileSync(file, 'utf8').replace(/\n/g, ''), 'hex').toString().slice(read);
-    await expect.poll(fresh).toBe(bytes);
-    read += bytes.length;
+    if (typeof bytes === 'string') await expect.poll(fresh).toBe(bytes);
+    else await expect.poll(fresh).toMatch(bytes);
+    read += fresh().length;
   };
 }
 
@@ -245,6 +247,60 @@ test('the last line stays in view with the keyboard open and when the phone turn
     if (size === KEYBOARD) await expect.poll(async () => { const b = (await bar().boundingBox())!; return Math.round(b.y + b.height); }).toBe(size.height);
   }
   await phoneShot(page, AREA, 'short-window');
+});
+
+/** A finger goes `dy` px down (up when negative) over the terminal. */
+async function swipe(dy: number): Promise<void> {
+  const b = (await screenOf().boundingBox())!;
+  const from = { x: b.x + 150, y: b.y + b.height / 2 - dy / 2 };
+  await touch(page, from, { path: Array.from({ length: 12 }, (_, i) => ({ x: from.x, y: from.y + (dy * (i + 1)) / 12 })) });
+}
+/** The first number of a `line-<n>` row in view. */
+const firstLine = async () => Number(/line-(\d+)/.exec((await rows()).join('\n'))?.[1]);
+
+test('a swipe scrolls back through the output and to its end again, and opens no keyboard', async () => {
+  await run('PS1="$ "; clear; for i in $(seq 1 120); do echo line-$i; done');
+  await shows(/line-120/);
+  await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+  const before = await firstLine();
+  const rowHeight = (await page.locator('.oide-term .xterm-rows > div').first().boundingBox())!.height;
+  await swipe(240);
+  // With the finger: as many rows as it went.
+  await expect.poll(async () => Math.abs(before - (await firstLine()) - 240 / rowHeight)).toBeLessThanOrEqual(1);
+  expect((await rows()).join('\n')).not.toContain('line-120');
+  expect(await typing()).toBe(false);
+  await phoneShot(page, AREA, 'scrolled-back');
+  await swipe(-240);
+  await shows(/line-120/);
+  await expect.poll(firstLine).toBe(before);
+
+  // A tap still opens the keyboard, a long press the menu.
+  await screenOf().tap();
+  expect(await typing()).toBe(true);
+  await touch(page, await middleOf(screenOf()), { holdMs: 700 });
+  await expect(page.getByRole('menu', { name: 'Terminal actions' })).toBeVisible();
+  await page.keyboard.press('Escape');
+});
+
+test('in a full-screen program a swipe moves its text: by arrow keys, or by the wheel when it hears the mouse', async () => {
+  writeFileSync(join(files, 'long.txt'), Array.from({ length: 300 }, (_, i) => `line-${i + 1}`).join('\n'));
+  await run(`less ${join(files, 'long.txt')}`);
+  await expect.poll(firstLine).toBe(1);
+  await swipe(-240);
+  await expect.poll(firstLine).toBeGreaterThan(10);
+  await phoneShot(page, AREA, 'less');
+  await swipe(240);
+  await expect.poll(firstLine).toBe(1);
+  await page.keyboard.press('q');
+  await shows(/\$ less /);
+
+  const got = await record('mouse');
+  // 240px are 12 rows of 20px: a turn for every three. 65 is the wheel down, 64 up.
+  await swipe(-240);
+  await got(/^(.\[<65;\d+;\d+M){4}$/);
+  await swipe(240);
+  await got(/^(.\[<64;\d+;\d+M){4}$/);
+  await page.keyboard.press('q');
 });
 
 test('several tabs: the close button shows on each, 44px', async () => {
