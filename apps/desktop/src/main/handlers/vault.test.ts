@@ -5,7 +5,7 @@ import { inspect } from 'node:util';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Commands, Events, VAULT_ENTRY_LIMITS, VAULT_PASSPHRASE_LIMITS, type CustomModel, type VaultCreated, type VaultEntrySummary, type VaultLogRead, type VaultStatus, type VaultValue } from '@oide/protocol';
 import { openDatabase, SqliteSecretStore, VaultStore, type Database } from '@oide/store';
-import { IpcRouter, type InvokeMeta } from '../ipc/router.js';
+import { IpcRouter, ORCHESTRATOR_SENDER, type InvokeMeta } from '../ipc/router.js';
 import { CrashReports } from '../reliability/crash-reports.js';
 import { LogManager } from '../reliability/logger.js';
 import { Redactor } from '../reliability/redact.js';
@@ -47,7 +47,7 @@ function setup(opts: { web?: boolean } = {}) {
   const redactor = new NoRedaction();
   const logs = new LogManager({ dir: join(dir, 'logs'), level: 'debug', redactor });
   const crashes = new CrashReports({ dir: join(dir, 'crash-reports'), userDataDir: dir, enabled: true, redactor, appVersion: '0' });
-  const d = openDatabase(':memory:');
+  const d = openDatabase(':memory:', { backupDir: join(dir, 'backups') });
   databases.push(d);
   const told: VaultStatus[] = [];
   const failures: unknown[] = [];
@@ -93,6 +93,7 @@ const INPUTS: Record<string, unknown> = {
   'vault.create': { passphrase: PASS },
   'vault.unlock': { passphrase: PASS },
   'vault.lock': undefined,
+  'vault.remove': { confirm: 'remove' },
   'vault.recover': { code: 'x', passphrase: PASS },
   'vault.replaceRecoveryCode': { passphrase: PASS },
   'vault.confirmTab': { passphrase: PASS },
@@ -154,6 +155,18 @@ describe('the vault.* commands', () => {
     const again = t.start();
     expect(await ok(again.run('vault.status'))).toMatchObject({ state: 'locked' });
     expect(await ok(again.run('vault.unlock', { passphrase: PASS }))).toMatchObject({ state: 'unlocked' });
+  });
+
+  it('remove a locked Vault for the typed word, and nothing for another', async () => {
+    const t = setup();
+    await ok(t.run('vault.create', { passphrase: PASS }));
+    expect(await t.run('vault.remove', { confirm: 'remove' })).toMatchObject({ ok: false, error: { code: 'unlocked' } });
+    await ok(t.run('vault.lock'));
+    for (const input of [undefined, {}, { confirm: 'yes' }]) expect(await t.run('vault.remove', input)).toMatchObject({ ok: false, error: { code: 'invalid_input' } });
+    expect(await t.run('vault.remove', { confirm: 'remove' }, ORCHESTRATOR_SENDER)).toMatchObject({ ok: false, error: { code: 'forbidden' } });
+    expect(t.vault.status().state).toBe('locked');
+    expect(await ok(t.run('vault.remove', { confirm: 'remove' }))).toMatchObject({ status: { state: 'none' }, copy: expect.stringContaining('removed-vault') });
+    expect(await t.run('vault.unlock', { passphrase: PASS })).toMatchObject({ ok: false, error: { code: 'none' } });
   });
 
   it('wait after wrong tries', async () => {

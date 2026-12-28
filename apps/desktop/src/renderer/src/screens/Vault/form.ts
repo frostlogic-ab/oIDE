@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent, type RefObject } from 'rea
 import { VAULT_PASSPHRASE_LIMITS, VaultNewPassphrase } from '@oide/protocol';
 import { ipcErrorCode, ipcErrorMessage } from '../../lib/bridge';
 
-export type VaultFieldName = 'passphrase' | 'again' | 'code' | 'name' | 'note' | 'value' | 'username' | 'password' | 'hosts' | 'commands';
+export type VaultFieldName = 'passphrase' | 'again' | 'code' | 'name' | 'note' | 'value' | 'username' | 'password' | 'hosts' | 'commands' | 'confirm';
 
 /** What stopped a form, at the field it is about; `form` when it is about none. */
 export interface Problem {

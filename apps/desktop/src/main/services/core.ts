@@ -693,6 +693,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     ctx.emit('vault.changed', status);
     late.agents?.vaultChanged(status.state === 'locked');
     vaultAsks.vaultChanged();
+    // Removed, and the model keys in it too.
+    if (status.state === 'none') syncKeys();
     // Last: the unlock counts those that wait for their model's key before they start.
     late.agents?.supervisor.modelKeysChanged();
   };
@@ -705,12 +707,13 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     late.agents?.supervisor.modelKeysChanged();
   };
   const modelKeys = new ModelKeys({ secrets, vault: store.vault, models: () => settings.get().models.custom, onRead: (key) => ctx.reliability?.logs.redactor.addStoredSecret(key), changed: systemChanged });
-  const vaultSystem = new VaultSystem({ store: store.vault, secrets, sources: [modelKeys], changed: () => {
-    // The settings say which models have a key, and every window shows that.
+  /** The settings say which models have a key, and every window shows that. */
+  const syncKeys = () => {
     const custom = settings.get().models.custom.map((m) => ({ ...m, hasKey: modelKeys.has(m) }));
     if (custom.some((m, i) => m.hasKey !== settings.get().models.custom[i]!.hasKey)) settings.update({ models: { custom } });
     systemChanged();
-  } });
+  };
+  const vaultSystem = new VaultSystem({ store: store.vault, secrets, sources: [modelKeys], changed: syncKeys });
   const vaultClipboard = new VaultClipboard({ clipboard: platform.clipboard, log: ctx.log });
   const vaultAgent = (id: string): VaultAgent | undefined => {
     const live = late.agents?.supervisor;

@@ -178,6 +178,12 @@ export class VaultLog {
     this.known = undefined;
   }
 
+  /** For `VaultStore.removeAll`: rows that wait for an unlock belong to a Vault that is gone, and must not go in the next one. */
+  drop(): void {
+    this.forget();
+    this.waiting = [];
+  }
+
   /** Every place where the log is not as it was written, oldest first; empty when nothing is wrong. */
   check(): VaultLogProblem[] {
     return this.withKeys(this.key.require(), (keys) => {

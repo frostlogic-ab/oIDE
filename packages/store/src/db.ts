@@ -27,6 +27,11 @@ export interface Database {
   readonly version: number;
   /** Path of the backup taken before migrating, if one was taken. */
   readonly backupPath?: string;
+  /**
+   * Copies the whole database to `<file>.<tag>-<time>.bak` in the backup folder and returns its path. `pruneBackups` never
+   * takes it away, so a tag must not start with "v". Not inside a transaction. Throws when it could not be written, and leaves no part of it.
+   */
+  backup(tag: string): string;
   close(): void;
 }
 
@@ -104,13 +109,20 @@ function setUp(db: DatabaseSync, file: string, memory: boolean, existed: boolean
     throw new Error(`Database ${file} is at schema version ${current}, newer than this build (${newest}). Update oIDE.`);
   }
 
+  const backupDir = opts.backupDir ?? (memory ? undefined : dirname(file));
+  const copyTo = (name: string): string => {
+    if (backupDir === undefined) throw new Error('A database in memory has no folder for backups.');
+    mkdirSync(backupDir, { recursive: true });
+    const path = join(backupDir, name);
+    db.exec(`VACUUM INTO '${path.replace(/'/g, "''")}'`);
+    return path;
+  };
+  const base = memory ? 'memory.db' : basename(file);
+
   let backupPath: string | undefined;
   if (pending.length && existed && applied.size > 0) {
-    const dir = opts.backupDir ?? dirname(file);
-    mkdirSync(dir, { recursive: true });
-    backupPath = join(dir, `${basename(file)}.v${current}.${Date.now()}.bak`);
-    db.exec(`VACUUM INTO '${backupPath.replace(/'/g, "''")}'`);
-    pruneBackups(dir, basename(file), opts.keepBackups ?? 3);
+    backupPath = copyTo(`${base}.v${current}.${Date.now()}.bak`);
+    pruneBackups(dirname(backupPath), base, opts.keepBackups ?? 3);
   }
 
   for (const m of pending) {
@@ -128,6 +140,20 @@ function setUp(db: DatabaseSync, file: string, memory: boolean, existed: boolean
     transaction,
     version,
     backupPath,
+    backup: (tag) => {
+      const name = `${base}.${tag}-${Date.now()}.bak`;
+      const existedBefore = backupDir !== undefined && existsSync(join(backupDir, name));
+      try {
+        return copyTo(name);
+      } catch (e) {
+        if (backupDir !== undefined && !existedBefore) {
+          try {
+            unlinkSync(join(backupDir, name));
+          } catch {}
+        }
+        throw e;
+      }
+    },
     close: () => {
       if (db.isOpen) db.close();
     },

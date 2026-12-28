@@ -429,6 +429,7 @@ The [orchestrator](orchestrator.md) ([ADR 0059](../../adr/0059-an-orchestrator-a
 | --- | --- | --- | --- |
 | `vault_created` | main | none | Do people make a Vault? One per Vault made. |
 | `vault_unlocked` | main | `how` [passphrase, code] (`code`: the recovery code, with a new passphrase) | Do people who have a Vault go on using it, and how often do they need the recovery code because the passphrase is forgotten? One each time a locked Vault opens; not for the one just made, nor for a passphrase checked while it is open. |
+| `vault_removed` | main | none | Do people have to remove a whole Vault because nobody can open it? One per Vault removed. |
 | `vault_entry_added` | main | `kind` [token, login, ssh-key, file], `made` (true: oIDE made the SSH key) | What do people keep in the Vault, and do they let oIDE make an SSH key or paste their own? One per entry added. |
 | `vault_entry_managed` | main | `action` [edit, replace, new-key, remove, show, copy] (`new-key`: oIDE made another SSH key for it) | What do people come back to an entry for: a new value, other places or a note, to see or copy the value themselves, or to remove it? One per action that worked. |
 | `vault_system_moved` | main | `what` [model-keys], `moved` (count bucket) | Do people take the offer to move the keys that oIDE itself uses into the Vault, and how many do they have? One per move that worked; never a model's name, id or key. |

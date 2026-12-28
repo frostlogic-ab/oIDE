@@ -15,7 +15,8 @@ a program that gets a credential can pass it on, so give each entry a credential
 3. **Save the recovery code** that comes next, on paper or in a password manager on another device. It opens the vault if you forget the passphrase.
    oIDE shows it only this once.
 
-If you lose both the passphrase and the code, the entries are lost. Nobody can get them back for you. If only the code is lost, or
+If you lose both the passphrase and the code, the entries are lost. Nobody can get them back for you. You can then
+[remove the vault](#remove-a-vault-you-cannot-open) and create a new one. If only the code is lost, or
 someone else may have seen it, unlock the vault and choose **Replace code…** under **Recovery**. The old code stops working for the vault, but still
 opens [database backups](#edit-replace-show-and-remove) made before that.
 
@@ -137,6 +138,15 @@ The vault locks whenever oIDE stops: when you quit, after an update, after a reb
 - **Agents wait meanwhile.** The status bar says **Vault locked · 3 waiting**: click it to unlock. The agents carry on, or show their request.
 - **Forgot the passphrase?** Choose **Forgot it? Use the recovery code**, and set a new passphrase.
 - **After three wrong tries** you wait 5 seconds, then longer each time, up to 5 minutes.
+
+### Remove a vault you cannot open
+
+For when you lost both the passphrase and the recovery code, or when oIDE shows a vault you did not make. On the locked screen, choose
+**Remove this vault…**, type `remove` and choose **Remove vault**. All entries, who has access and the log are deleted, and you can create a new vault.
+The keys of your models go too if you moved them into the vault: enter them again in **Settings › Models**.
+
+oIDE first saves a copy of its database in the folder `backups` of its data; the message names the file. The vault in that copy still opens with its own
+passphrase or recovery code, so delete the file if you do not want to keep it. The credentials themselves still work: revoke them where they came from.
 
 ### Alerts on your phone
 

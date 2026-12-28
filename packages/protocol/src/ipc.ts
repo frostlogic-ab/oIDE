@@ -45,6 +45,7 @@ import { VoiceOutEvent, VoiceOutPlayedInput, VoiceOutStatus } from './voice-out.
 import { VoiceModelDownloadInput, VoiceSetupDismissInput, VoiceSetupEvent, VoiceSetupStatus } from './voice-setup.js';
 import { ProjectScript } from './scripts.js';
 // The Vault (ADR 0068). Its own line, so the lists above merge cleanly.
+import { VaultRemoved, VaultRemoveInput } from './vault.js';
 import { VaultConfirmTabInput, VaultCreated, VaultCreateInput, VaultRecoverInput, VaultRecoveryCodeReplaced, VaultReplaceRecoveryCodeInput, VaultStatus, VaultTabConfirmed, VaultUnlocked, VaultUnlockInput } from './vault.js';
 // Its entries.
 import { VaultAccessChanged, VaultAccessInfo, VaultAccessList, VaultAccessRevoked, VaultAnswerRequestInput, VaultGiveAccessInput, VaultLastUse, VaultRequest, VaultRequestAnswered, VaultRevokeAccessInput, VaultWaitReason } from './vault.js';
@@ -1880,6 +1881,8 @@ export const Commands = {
   'vault.unlock': cmd(VaultUnlockInput, VaultUnlocked),
   /** Lock it now, for everyone. An unlock still under way fails. */
   'vault.lock': cmd(Void, VaultStatus),
+  /** Remove a locked Vault nobody can open, with all it holds, after a copy of the database. No passphrase; `unlocked` while it is open. */
+  'vault.remove': cmd(VaultRemoveInput, VaultRemoved),
   /** Unlock with the recovery code and set a new passphrase; the old passphrase stops working, the code stays valid. */
   'vault.recover': cmd(VaultRecoverInput, VaultUnlocked),
   /** A new recovery code, given this one time; the old one stops working. Needs the Vault unlocked and its passphrase. */
@@ -2045,7 +2048,7 @@ export const Events = {
   'voiceOut.event': VoiceOutEvent,
   /** Voice setup: both models' state and the setup's combined progress. To every window. */
   'voiceSetup.event': VoiceSetupEvent,
-  /** The Vault was made, unlocked or locked, or wrong tries made it wait. To every window and tab; never a secret. */
+  /** The Vault was made, unlocked, locked or removed, or wrong tries made it wait. To every window and tab; never a secret. */
   'vault.changed': VaultStatus,
   /** An entry of the Vault was added, edited, replaced or removed. To every window and tab; only its id. */
   'vault.entryChanged': VaultEntryChanged,

@@ -254,6 +254,8 @@ interface AgentRecord {
   askWait?: AgentSummary['vaultWait'];
   /** Since when it waits in the queue for the Vault, which has its model's key. The summary's `vaultWait` is made of both. */
   keyWaitSince?: number;
+  /** It waited for that key, so its next launch does not start without one. */
+  needsKey?: boolean;
   /**
    * Codex / agy: lines for the agent's next text message saying the person stopped a background command (ADR
    * 0054); those CLIs do not tell the agent themselves. In memory only.
@@ -784,6 +786,12 @@ export class Supervisor {
         return;
       }
       const customModelSecret = customModel?.hasKey ? await this.deps.secrets?.customModelKey(customModel.id, { id: rec.id, name: rec.reducer.summary.title }) : undefined;
+      // Deleted while it waited, or gone with the whole Vault. Without this its requests would go out with no key, or another sign-in.
+      if (rec.needsKey && !customModelSecret) {
+        rec.needsKey = false;
+        throw new LaunchError('Its model has no key any more. Enter the key in Settings > Models, then resume this agent.');
+      }
+      rec.needsKey = false;
       // Asked at every launch (a resume too): the contract says what the gate runs now. A failure says nothing.
       const agentCwd = rec.worktree.path;
       // The prompt says the list as it is now: a note about an earlier change is not needed any more.
@@ -1444,6 +1452,7 @@ export class Supervisor {
   }
 
   private setKeyWait(rec: AgentRecord, waits: boolean): void {
+    if (waits) rec.needsKey = true;
     if (waits === (rec.keyWaitSince !== undefined)) return;
     rec.keyWaitSince = waits ? Date.now() : undefined;
     this.showVaultWait(rec);
@@ -2254,7 +2263,10 @@ export class Supervisor {
   private dropFromQueue(agentId: string): void {
     for (let i = this.queue.length - 1; i >= 0; i--) if (this.queue[i]!.id === agentId) this.queue.splice(i, 1);
     const rec = this.agents.get(agentId);
-    if (rec) this.setKeyWait(rec, false);
+    if (rec) {
+      this.setKeyWait(rec, false);
+      rec.needsKey = false;
+    }
   }
 
   // ------------------------------------------------------------------ restart
@@ -2290,7 +2302,7 @@ export class Supervisor {
       s.workIn = parsed.workIn;
       const rec = this.newRecord(parsed, s, (lastSeq ?? -1) + 1, started);
       if (askWait) rec.askWait = askWait;
-      if (keyWaitSince !== undefined) rec.keyWaitSince = keyWaitSince;
+      if (keyWaitSince !== undefined) Object.assign(rec, { keyWaitSince, needsKey: true });
       this.agents.set(rec.id, rec);
       if (wasQueued) this.queue.push({ id: rec.id, resume: started });
     }

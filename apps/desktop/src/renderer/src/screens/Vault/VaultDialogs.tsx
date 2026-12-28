@@ -1,9 +1,11 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { Button, Checkbox, Dialog, TextField } from '@oide/ui';
+import { VAULT_REMOVE_WORD } from '@oide/protocol';
+import { Button, Checkbox, Dialog, Icon, TextField } from '@oide/ui';
 import { useVaultLocked } from '../../components/frame/VaultStatus';
-import { closeVaultDialog, createVault, endConfirm, recoverVault, replaceRecoveryCode, useVault } from '../../stores/vault';
+import { closeVaultDialog, createVault, endConfirm, recoverVault, removeVault, replaceRecoveryCode, useVault } from '../../stores/vault';
 import { oide } from '../../lib/bridge';
 import { copyText } from '../Focus/actions';
+import { useModelKeys } from '../Settings/modelKeys';
 import { FormProblem, NEEDS_HTTPS, NEEDS_HTTPS_WHY } from './parts';
 import { alertText, PassphraseField } from './PassphraseField';
 import { FormDialog } from './FormDialog';
@@ -58,8 +60,8 @@ function OpenDialog() {
   const insecure = useVault((s) => s.status?.refused === 'insecure');
   const [code, setCode] = useState<string>();
 
-  // Unlocked meanwhile, here or in another window: there is nothing left to unlock.
-  const over = (dialog === 'unlock' || dialog === 'recover') && state !== 'locked';
+  // Unlocked or removed meanwhile, here or in another window: there is nothing left to unlock, or to remove.
+  const over = (dialog === 'unlock' || dialog === 'recover' || dialog === 'remove') && state !== 'locked';
   useEffect(() => {
     if (over) closeVaultDialog();
   }, [over]);
@@ -75,6 +77,7 @@ function OpenDialog() {
   if (dialog === 'create') return <CreateDialog onCode={showCode} />;
   if (dialog === 'replace') return <ReplaceCodeDialog onCode={showCode} />;
   if (dialog === 'recover') return <RecoverDialog />;
+  if (dialog === 'remove') return <RemoveVaultDialog />;
   return <UnlockDialog />;
 }
 
@@ -169,6 +172,52 @@ function RecoverDialog() {
         />
         <PassphraseField ref={passphraseRef} label="New passphrase" value={passphrase} onChange={form.typing(setPassphrase)} readOnly={form.busy} error={form.errorAt('passphrase')} />
         <PassphraseField ref={againRef} label="New passphrase again" value={again} onChange={form.typing(setAgain)} readOnly={form.busy} error={form.errorAt('again')} />
+        <FormProblem text={form.errorAt('form')} />
+      </form>
+    </FormDialog>
+  );
+}
+
+/** For a vault nobody can open. The only proof is the typed word, so it says what is lost and what is kept. */
+function RemoveVaultDialog() {
+  const id = useId();
+  const hasModelKeys = useModelKeys().inVault.size > 0;
+  const [word, setWord] = useState('');
+  const ref = useRef<HTMLInputElement>(null);
+  const form = useVaultForm({
+    fields: { confirm: ref },
+    secret: 'confirm',
+    check: () => (word.trim().toLowerCase() === VAULT_REMOVE_WORD ? undefined : { at: 'confirm', text: `Type ${VAULT_REMOVE_WORD} to go on.` }),
+    send: removeVault,
+  });
+  return (
+    <FormDialog
+      onClose={closeVaultDialog}
+      width={440}
+      title="Remove this vault?"
+      description="All its entries, who has access and the log are deleted. You can then create a new vault."
+      submit="Remove vault"
+      danger
+      formId={id}
+      busy={form.busy}
+    >
+      <form id={id} onSubmit={form.submit} noValidate autoComplete="off" className={FORM}>
+        <div className="flex gap-2.5 items-start text-[12.5px] leading-[1.45] text-ink-2">
+          <Icon name="warning" size={16} className="text-warn shrink-0 mt-px" />
+          <span>oIDE first saves a copy of its database in its backups folder. The vault in that copy opens only with its passphrase or recovery code.</span>
+        </div>
+        {hasModelKeys && <p className="m-0 text-[12.5px] leading-[1.45] text-ink-2">The API keys of your models are in this vault too. Agents on those models cannot start until you enter the keys again in Settings › Models.</p>}
+        <TextField
+          ref={ref}
+          label={`Type ${VAULT_REMOVE_WORD} to confirm`}
+          autoComplete="off"
+          autoCapitalize="none"
+          spellCheck={false}
+          value={word}
+          onChange={(e) => form.typing(setWord)(e.target.value)}
+          readOnly={form.busy}
+          error={alertText(form.errorAt('confirm'))}
+        />
         <FormProblem text={form.errorAt('form')} />
       </form>
     </FormDialog>

@@ -95,7 +95,7 @@ Injected interfaces (`ports.ts`):
 - `EventSink { append(event, raw?); appendRaw?(agentId, line); saveSummary?(summary, spec); removeAgent?(id) }` (packages/store).
 - `SettingsProvider { get(); cli(); techniques?(projectId); project?(projectId) → {path, trusted, rules}; extensionTools?(spec); extensionInstructions?(spec) (built-in extensions' system prompt text about their servers); extraMcpServers?(spec); customModel?(id); addAllowRule?(projectId, rule); resolveArtifact? }`.
 - `SecretProvider { customModelKey(id, agent), keyIsLocked?(id) }` (the keychain or [the Vault](vault.md#where-a-models-key-is-securitymodel-keysts); never Claude credentials). While `keyIsLocked` says yes, an agent on that model stays `queued` with `vaultWait.modelKey`,
-  takes no slot and is passed over by the queue. It is asked again right before the start. `modelKeysChanged()` tells the supervisor to look again: after an unlock, a lock, a move or a removed key.
+  takes no slot and is passed over by the queue. It is asked again right before the start. One that waited does not start when there is no key any more (`LaunchError`). `modelKeysChanged()` tells the supervisor to look again: after an unlock, a lock, a move or a removed key.
 - A launch or resume whose `spec.customModel` no longer resolves through `customModel?(id)` fails with a
   `LaunchError` (agent goes to `error`); it never runs against the Claude plan with the custom model's name.
 - `PermissionBroker { registerAgent(agentId, handlers, extraServers?, {projectId}?) → {mcpConfigPath}; unregisterAgent(id); answer(requestId, answer) → boolean }`. `OideMcpServer` from packages/mcp-server satisfies it as-is.
@@ -193,7 +193,8 @@ Injected interfaces (`ports.ts`):
 - Pause: interrupt the turn, status `paused`, hold messages; resume flushes them (or respawns if needed).
 - Restore: live statuses become `stopped` (their process is gone) with `summary.interrupted`
   (`restart`, `crash` or `mcp-down`, from `RestoreEntry.interruption`), cleared once it runs again;
-  queued agents re-enter the queue; archived summaries are skipped.
+  queued agents re-enter the queue, and one that had worked before it was queued (`summary.started`) goes on with `--resume` and
+  without its goal; archived summaries are skipped.
 - Archive: `archive(agentId, { reason, mergeCommit?, deleteWorktree? })` denies pending prompts, ends
   the process, optionally removes the worktree, stamps `summary.archived`, saves it and drops the
   agent (event `archived`). `unarchive({ spec, summary, lastSeq, resumeBlocked? })` brings it back

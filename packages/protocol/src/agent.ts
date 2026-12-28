@@ -2258,13 +2258,13 @@ export type ResumeNotice = z.infer<typeof ResumeNotice>;
 const VaultEntryName = z.string().min(1).max(VAULT_ENTRY_LIMITS.name);
 /**
  * What an agent hears of the Vault after its `vault_ask` call was over (wiki vault.md › No answer yet): `vault-allowed`,
- * `vault-denied` and `vault-gone` (the entry was removed) answer its request; `vault-unlocked` tells it to ask again.
+ * `vault-denied` and `vault-gone` (the entry was removed, or without `name` the whole Vault) answer its request; `vault-unlocked` tells it to ask again.
  * `vault-no-answer` only goes in its transcript, since the call itself told it (`name` is missing when the Vault was locked).
  */
 export const VaultAllowedNotice = z.object({ kind: z.literal('oide-notice'), notice: z.literal('vault-allowed'), name: VaultEntryName, how: z.enum(['once', 'session', 'always']), use: VaultUse });
 export type VaultAllowedNotice = z.infer<typeof VaultAllowedNotice>;
 export const VaultDeniedNotice = z.object({ kind: z.literal('oide-notice'), notice: z.literal('vault-denied'), name: VaultEntryName });
-export const VaultGoneNotice = z.object({ kind: z.literal('oide-notice'), notice: z.literal('vault-gone'), name: VaultEntryName });
+export const VaultGoneNotice = z.object({ kind: z.literal('oide-notice'), notice: z.literal('vault-gone'), name: VaultEntryName.optional() });
 export const VaultUnlockedNotice = z.object({ kind: z.literal('oide-notice'), notice: z.literal('vault-unlocked') });
 export const VaultNoAnswerNotice = z.object({ kind: z.literal('oide-notice'), notice: z.literal('vault-no-answer'), name: VaultEntryName.optional() });
 export type VaultNotice = VaultAllowedNotice | z.infer<typeof VaultDeniedNotice> | z.infer<typeof VaultGoneNotice> | z.infer<typeof VaultUnlockedNotice>;

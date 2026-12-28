@@ -1171,6 +1171,21 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
       expect(h.get(a!.id).vaultWait).toBeUndefined();
     }, 30_000);
 
+    it('does not start without the key when that is deleted while it waits; resumed after that, the model may have none', async () => {
+      let state: 'locked' | 'none' = 'locked';
+      const launches: unknown[] = [];
+      const h = await harness({ extraFlags: '--fake-scenario basic', customModels: [MODEL], secrets: { customModelKey: async () => undefined, keyIsLocked: () => state === 'locked' }, onLaunch: (l) => launches.push(l) });
+      const [a] = await h.sup.spawn(custom());
+      await waitFor(() => h.get(a!.id).vaultWait?.modelKey, 10_000, 'it waits for its key');
+      state = 'none';
+      h.sup.modelKeysChanged();
+      expect((await status(h, a!.id, 'error')).error).toMatch(/no key any more.*Settings > Models/);
+      expect(launches).toEqual([]);
+      await h.sup.resume(a!.id);
+      await status(h, a!.id, 'turn-ended');
+      expect(launches).toHaveLength(1);
+    }, 30_000);
+
     it('locked during its setup and stopped or removed then: it waits for nothing, and an unlock does not start it', async () => {
       for (const end of ['stop', 'remove'] as const) {
         const v = vault();

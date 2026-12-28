@@ -1,4 +1,4 @@
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -123,7 +123,9 @@ async function setup(more: Pick<Hooks, 'prepareSsh'> = {}) {
     stopped: (id) => held.get(id) === 'stopped',
     ...more,
   };
-  const d = openDatabase(':memory:');
+  const dir = mkdtempSync(join(tmpdir(), 'oide-vault-wait-'));
+  cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+  const d = openDatabase(':memory:', { backupDir: dir });
   cleanups.push(() => d.close());
   const t = vaultOn(d, clock, hooks);
   await t.vault.create(PASS);
@@ -282,6 +284,45 @@ describe('the answer that comes later is one message', () => {
     t.vault.lock();
     expect(await t.unlock()).toEqual({ carryOn: 0, needAnswer: 0 });
     expect([t.requests(), t.sent]).toEqual([[], []]);
+  });
+});
+
+describe('when the person removes the Vault', () => {
+  const GONE = 'Nobody can answer this any more: the Vault was removed, with everything in it. Carry on without it, or say what is blocked.';
+
+  it('calls that wait end and say so, an agent whose call was over gets one message, and nothing is left for the next Vault', async () => {
+    const t = await setup();
+    // a: its call is over and its request open. b: its call waits with a request. c: asked while it was locked.
+    await t.askInVain('a');
+    await t.access.give({ how: 'session', entry: t.entry, agent: 'c' }, desktop);
+    const b = expect(t.ask('b')).rejects.toMatchObject({ code: 'none', message: GONE });
+    t.vault.lock();
+    const c = expect(t.ask('c')).rejects.toMatchObject({ code: 'none', message: GONE });
+    await t.vault.remove();
+    await Promise.all([b, c]);
+    expect(t.texts()).toEqual([`a: ${GONE}`]);
+    expect([t.waits.size, t.clock.timers.size, t.access.agentsAsking().size]).toEqual([0, 0, 0]);
+
+    await t.vault.create(PASS);
+    expect(t.access.list(desktop).access).toEqual([]);
+    t.vault.lock();
+    expect(await t.unlock()).toEqual({ carryOn: 0, needAnswer: 0 });
+    expect(t.sent).toHaveLength(1);
+  });
+
+  it('also after a restart, and one that may not be woken hears it later', async () => {
+    const t = await setup();
+    await t.askInVain('a');
+    await t.askInVain('b');
+    t.held.set('b', 'stopped');
+    const next = t.restart();
+    await next.vault.remove();
+    expect(t.texts()).toEqual([`a: ${GONE}`]);
+    expect(t.waits.get('b')).toMatchObject({ locked: false, notWoken: 'stopped' });
+    t.held.clear();
+    next.asks.agentChanged('b');
+    expect(t.texts()).toEqual([`a: ${GONE}`, `b: ${GONE}`]);
+    expect(t.waits.size).toBe(0);
   });
 });
 

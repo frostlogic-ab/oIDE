@@ -109,6 +109,27 @@ export class VaultStore {
     this.log.forget();
   }
 
+  /**
+   * Removes a locked Vault with everything it holds, without its passphrase: whose Vault it is was asked before this. First
+   * the whole database is copied, and nothing is removed when that fails. Returns the path of the copy, which opens with the
+   * passphrase and the code of this Vault.
+   */
+  removeAll(): string {
+    const state = this.state();
+    if (state === 'none') throw noVault();
+    if (state === 'open') throw new VaultError('unlocked', 'The Vault is unlocked. Lock it before you remove it.');
+    const copy = this.d.backup('removed-vault');
+    // By name, so that a table a later version adds is not left behind: `checkNew` would then refuse a new Vault.
+    const tables = this.d.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name GLOB 'vault_*'").all() as Row[];
+    this.change(() => {
+      for (const { name } of tables) this.d.db.exec(`DELETE FROM "${String(name)}"`);
+    });
+    this.log.drop();
+    // Also ends an unlock under way: it read the header of the Vault that is gone.
+    this.lock();
+    return copy;
+  }
+
   /** A new passphrase after opening with the recovery code; the old one stops working, the code stays. */
   setPassphrase(passphrase: string): Promise<void> {
     return this.inTurn(async () => {

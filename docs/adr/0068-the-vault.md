@@ -91,3 +91,12 @@ The later step for model keys. MCP tokens follow the same way.
 - **One transaction** for the whole move, as both stores are in one database. So there is no state between, and nothing to repair after a crash.
 - **After the move `SecretStore` is not read for model keys any more**, not even as a fallback: else a program could plant one there.
 - **Each write has a `rev`** in the blob and in the log, so an older copy of a key does not count.
+
+## Amendment (2026-12-28): a Vault nobody can open can be removed
+A program on a server can make the Vault before the person does, and a person can lose both the passphrase and the recovery code. Neither
+leaves a proof of who asks. A terminal command that works only while oIDE is stopped was proposed for servers; the person chose **one behaviour
+everywhere**: a button on the locked screen, with a typed word.
+
+- **Only a locked Vault**, and first a copy of the whole database, so what was removed still opens with its passphrase or code. Without the copy nothing is removed.
+- **On a server this is no proof**: a program there can lock the Vault and remove it. It learns nothing by that, and it could already delete the rows in the
+  database, which left no copy.

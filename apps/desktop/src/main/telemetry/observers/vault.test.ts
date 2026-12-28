@@ -85,10 +85,12 @@ describe('vault observers', () => {
     o.command('vault.unlock', { passphrase: 'MARKER-PASS' }, unlocked(20));
     o.command('vault.recover', { code: 'MARKER-CODE', passphrase: 'MARKER-PASS' }, unlocked(30));
     o.command('vault.replaceRecoveryCode', { passphrase: 'MARKER-PASS' }, { recoveryCode: 'MARKER-CODE' });
+    o.command('vault.remove', { confirm: 'remove' }, { status: { state: 'none', runningSince: 1 }, copy: 'MARKER' });
     expect(events).toEqual([
       { name: 'vault_created', props: {} },
       { name: 'vault_unlocked', props: { how: 'passphrase' } },
       { name: 'vault_unlocked', props: { how: 'code' } },
+      { name: 'vault_removed', props: {} },
     ]);
   });
 });

@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { AgentSummary, CustomModel } from '../../packages/protocol/src/index.js';
@@ -134,6 +134,26 @@ describe('an agent whose model key is in the locked vault', { timeout: 60_000 },
     expect(get(h, custom)).toMatchObject({ status: 'stopped' });
     expect(get(h, custom).vaultWait).toBeUndefined();
     expect((await h.call('vault.unlock', { passphrase })).agents).toEqual({ carryOn: 0, needAnswer: 0 });
+  });
+
+  it('does not start without a key when the whole vault is removed, and starts once the key is entered again', async () => {
+    const { h, projectId, record } = await withMovedKey();
+    const custom = await spawn(h, projectId, 'On the gateway', true);
+    await waits(h, custom);
+    await h.call('vault.remove', { confirm: 'remove' });
+    await until(h, custom, 'error');
+    expect(get(h, custom).error).toContain('Enter the key in Settings > Models');
+    expect(get(h, custom).vaultWait).toBeUndefined();
+    expect(existsSync(record)).toBe(false);
+    expect((await h.call('settings.get', undefined)).models.custom[0]!.hasKey).toBe(false);
+    expect(h.eventsOf('settings.changed').at(-1)!.models.custom[0]!.hasKey).toBe(false);
+    expect(await h.call('settings.modelKeys', undefined)).toEqual({ place: 'keychain', inVault: [] });
+
+    expect((await h.call('settings.saveCustomModel', { model: MODEL, apiKey: KEY })).hasKey).toBe(true);
+    await h.call('agents.resume', { agentId: custom });
+    await until(h, custom, 'turn-ended');
+    expect(readFileSync(record, 'utf8')).toMatch(/ANTHROPIC_(?:AUTH_TOKEN|API_KEY)/);
+    expect(h.emitErrors).toEqual([]);
   });
 
   it('a new key needs the vault unlocked, and the settings say where the keys are', async () => {

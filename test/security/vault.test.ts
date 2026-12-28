@@ -367,6 +367,8 @@ const NO_PROOF: Record<string, Array<{ input?: (t: Setup, request: string) => un
   'vault.removeSystem': [{ input: () => ({ id: 'model:m1' }), is: 'needs_proof' }],
   'vault.lock': [{ is: 'ends' }],
   'vault.revokeAccess': [{ input: (t) => ({ id: t.access.list(desktop).access[0]!.id }), is: 'ends' }],
+  // While it is open. A locked one goes: the test "a known limit" below.
+  'vault.remove': [{ input: () => ({ confirm: 'remove' }), is: 'unlocked' }],
   'vault.clearCopied': [{ input: () => ({ text: 'x' }), is: 'ends' }],
   'vault.answerRequest': [
     { input: (_t, id) => ({ id, decision: 'denied' }), is: 'ends' },
@@ -439,6 +441,26 @@ describe('3. an agent that sends commands as if it were the page', () => {
     expect(await add()).toMatchObject({ error: { code: 'needs_proof' } });
     // The person's own tab cannot give a proof either: it is not their passphrase.
     expect(await t.send('vault.confirmTab', { passphrase: PASS }, { 'x-oide-tab': 'tab-person00' })).toMatchObject({ error: { code: 'wrong_passphrase' } });
+    // The person takes it away and makes their own.
+    await t.send('vault.lock');
+    expect(await t.send('vault.remove', { confirm: 'remove' })).toMatchObject({ ok: true });
+    expect(await t.send('vault.create', { passphrase: PASS })).toMatchObject({ ok: true });
+    expect(await t.send('vault.confirmTab', { passphrase: PASS }, { 'x-oide-tab': 'tab-person00' })).toMatchObject({ ok: true });
+  });
+
+  it('a known limit: a program can lock and remove the Vault, but it gets no value, and the copy still opens for the person', async () => {
+    const t = await vaultOn();
+    await t.send('vault.lock');
+    const r = await t.send('vault.remove', { confirm: 'remove' });
+    expect(r).toMatchObject({ ok: true, value: { status: { state: 'none' } } });
+    expect(JSON.stringify(r)).not.toContain('MARKER');
+    const db = openDatabase(join(t.dir, (r.value as { copy: string }).copy));
+    cleanups.push(() => db.close());
+    const old = new VaultStore(db);
+    await old.unlock(PASS);
+    expect(old.readEntry(t.entry).secret).toEqual({ value: 'MARKER-value' });
+    // Nothing of it stays in the live database.
+    expect(textOf(t.dir).filter((x) => !x.f.endsWith('.bak')).some((x) => x.text.includes('MARKER'))).toBe(false);
   });
 });
 

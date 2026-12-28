@@ -71,6 +71,7 @@ has at least one host or command and what those look like, and refusing Claude s
 | `vault.create` | `passphrase` | `{ recoveryCode, status }`: the only time that code is given. The Vault is left unlocked |
 | `vault.unlock` | `passphrase` | the status, with `agents: { carryOn, needAnswer }`: [what it did for the agents that waited](#after-an-unlock). While it is unlocked already, this only checks the passphrase |
 | `vault.lock` | | the status. At once, for everyone; an unlock under way fails |
+| `vault.remove` | `confirm`: `remove`, the word the person types | `{ status, copy }`, for [a Vault nobody can open](#removing-it). No passphrase; while it is unlocked `unlocked` |
 | `vault.recover` | `code`, `passphrase` (the new one) | as `vault.unlock`. The code stays valid. When the new passphrase cannot be set, the Vault is locked again |
 | `vault.replaceRecoveryCode` | `passphrase` | `{ recoveryCode }`, once. Needs the Vault unlocked |
 | `vault.confirmTab` | `passphrase` | `{ proof, validUntil }`, for [this browser tab](#is-it-the-person). Needs the Vault unlocked; on the desktop `unavailable` |
@@ -84,14 +85,28 @@ has at least one host or command and what those look like, and refusing Claude s
   5 minutes. During it even the right one is refused (`wait`). One count for all callers and commands, in memory; a right one
   or a restart ends it.
 - **Error codes**: `unavailable` (`vault.confirmTab` on the desktop), `insecure` (plain HTTP), `wait`, `needs_proof` and `needs_passphrase` ([below](#is-it-the-person)), and those of `VaultError`: `wrong_passphrase`, `wrong_code`, `locked`, `none`,
-  `exists`, `damaged`, `invalid`.
+  `unlocked` (only a locked Vault is removed), `exists`, `damaged`, `invalid`.
 - **Logged**: `create`, `unlock`, `lock`, `recovery-code-used`, `recovery-code-replaced`, and `restarted` with the time oIDE
   started, written by the next unlock. Wrong tries are not logged. An unlock that cannot be logged leaves the Vault locked;
   a new recovery code is answered even if its row fails, since it is given only once.
 - **The orchestrator** is refused all of them, and its feature file `vault.md` says so.
-- **Telemetry**: `vault_created`, `vault_unlocked`, `vault_entry_added`, `vault_entry_managed`, `vault_system_moved`, `vault_request_decided`, `vault_access_given`, `vault_access_revoked`, `vault_ask_waited`, `vault_agent_told`, `vault_fetch_ended`, `vault_command_run` and `vault_ssh_login` ([telemetry](telemetry.md)).
+- **Telemetry**: `vault_created`, `vault_unlocked`, `vault_removed`, `vault_entry_added`, `vault_entry_managed`, `vault_system_moved`, `vault_request_decided`, `vault_access_given`, `vault_access_revoked`, `vault_ask_waited`, `vault_agent_told`, `vault_fetch_ended`, `vault_command_run` and `vault_ssh_login` ([telemetry](telemetry.md)).
 
 More on what is protected: [security](security.md#the-vault). What was attacked, and what is left: [the security review](vault-security-review.md).
+
+## Removing it
+
+`vault.remove` is for a Vault nobody can open: a program on a server made it first, or both the passphrase and the recovery code are lost. It works the same
+on the desktop and on a server ([ADR 0068](../../adr/0068-the-vault.md), amendment about removing). It asks for no passphrase, so the Vault must be locked.
+
+- **First a copy**: `Database.backup('removed-vault')` writes the whole database to `backups/oide.db.removed-vault-<time>.bak`. When that fails, nothing is removed. oIDE never
+  deletes these copies. The Vault in one opens with its own passphrase or code; to look in it, start oIDE on a data folder where that file is `oide.db`.
+- **Then `VaultStore.removeAll`** empties every table named `vault_*`, overwriting the rows, and forgets log rows that waited for an unlock. A new Vault can be made at once.
+- **Agents**: `VaultAsks` ends each call that waits with an error that says so, and an agent whose call was over gets one `vault-gone` message. `VaultAccess` forgets requests and access.
+  One that waited for [its model's key](#where-a-models-key-is-securitymodel-keysts) stops with an error.
+- **The trace**: the Vault's log goes with it, so oIDE's own log has a line with the name of the copy.
+- **What it does not prove**: on a server any program can lock the Vault and send this too: [the review](vault-security-review.md#known-limits), L11.
+- A Vault whose header row is gone has the status `none`, so this does not reach it: `vault.create` then answers `damaged`.
 
 ## Is it the person?
 
@@ -203,9 +218,12 @@ come back the same stops it, and nothing is moved.
 for [what it was entered for](security.md#secrets-and-mcp), wherever it is.
 
 - **While the Vault is locked** a model with a moved key still counts as having one (`hasKey`). Its key can be removed, but not read, replaced or tested, and a new one cannot be saved (`locked`).
+- **Removed while locked**: the row is replaced by a note, `removed:model:<id>` with the time, not encrypted. The next unlock, also after a restart, writes the removal into the log and deletes the note. Without it the log
+  would still know the key, which would then count as damaged.
+- **When [the whole Vault is removed](#removing-it)** the keys in it go too: `hasKey` turns false, and new keys go to `SecretStore` again. The dialog says so.
 - **On a server**, `settings.saveCustomModel` with a key that goes to the Vault needs HTTPS and [the tab's proof](#is-it-the-person), as adding an entry does.
 - **An agent whose model key is in the locked Vault waits in the queue**: `queued` with `vaultWait: { locked, modelKey }`. It takes no slot, and agents behind it start. It counts as waiting for the locked Vault
-  wherever that is counted (Needs you, the status bar, alerts), and starts after the unlock when a slot is free. Agents on the normal Claude Code sign-in need nothing from the Vault. How: [supervisor](agent-supervisor.md#lifecycle-and-queue).
+  wherever that is counted (Needs you, the status bar, alerts), and starts after the unlock when a slot is free. Agents on the normal Claude Code sign-in need nothing from the Vault. When the key is deleted meanwhile, the agent stops with an error that says to enter it again, and does not start without one. How: [supervisor](agent-supervisor.md#lifecycle-and-queue).
 - **A running agent keeps its key** in its environment when the Vault is locked. It needs the Vault again only when its process starts anew.
 
 | Command | Input | Answer |
@@ -316,7 +334,7 @@ is blocked. This holds for every agent. The words are `VAULT_WORDS` (`packages/p
 - **The request stays open**, and the log gets `no-answer` with `stillOpen`, once per request. For a locked Vault the row has no entry, since what the agent called it was not looked up.
 - **`vaultWait` stays**, now with `noAnswer`, also after the turn ended. It says nothing about the status and holds no running slot. The transcript gets a `vault-no-answer` line.
 - **Asking the same again** waits another 10 minutes for the same request.
-- **The later answer is one message** to the agent, an [oIDE notice](agent-supervisor.md): `vault-allowed`, `vault-denied`, `vault-gone` (the entry was removed) or
+- **The later answer is one message** to the agent, an [oIDE notice](agent-supervisor.md): `vault-allowed`, `vault-denied`, `vault-gone` (the entry was removed, or without a name [the whole Vault](#removing-it)) or
   `vault-unlocked` ("Ask again for what you need and carry on"). It goes through `AgentsService.send`, so an agent whose turn ended is queued under
   Max running. At a permission prompt it goes out once that is answered. A call that still waits gets the answer itself, and then there is no message.
 - **Not woken** (`AgentsService.sendVaultNotice` answers why): `budget` (its card is over budget), `stopped` (by the person), `limit` (its plan limit) or `blocked` (`send` refused).
@@ -493,7 +511,7 @@ Schemas: `packages/protocol/src/vault.ts`. A row is `{ seq, at, event }`, and th
   the number, hash and time of the newest one, encrypted, so a cut-off end shows. Logging goes on after damage, and the
   break stays visible.
 - **While locked**, `append` keeps rows in memory, and the next unlock writes them with their own time. **They are lost if
-  oIDE stops before that unlock.** An unlock that cannot write them fails, and the Vault stays locked.
+  oIDE stops before that unlock**, except the removal of [a system entry](#where-a-models-key-is-securitymodel-keysts), which leaves a note in the database. An unlock that cannot write them fails, and the Vault stays locked.
 
 The person reads it on [the Vault's screen](screen-vault.md#the-log), with the Vault open and without the passphrase:
 
