@@ -139,6 +139,12 @@ describe('a request for the Vault', () => {
     fireEvent.click(t.getByRole('button', { name: 'Unlock the vault for Publish' }));
     expect(useVault.getState().dialog).toBe('unlock');
     useVault.setState({ dialog: null });
+    cleanup();
+    const token = await show('locked', { status: 'queued', vaultWait: { since: Date.now() - 60_000, locked: true, mcpTokens: true } });
+    expect(token.getByRole('note', { name: 'Waits for the vault' }).textContent).toContain('The token of an MCP server it uses is in the vault.');
+    cleanup();
+    const both = await show('locked', { status: 'queued', vaultWait: { since: Date.now() - 60_000, locked: true, modelKey: true, mcpTokens: true } });
+    expect(both.getByRole('note', { name: 'Waits for the vault' }).textContent).toContain('The key of its model and the token of an MCP server it uses are in the vault.');
   });
 });
 

@@ -22,6 +22,7 @@ import {
   mcpToolName,
   resolveAgentMcpConfig,
   upstreamFrom,
+  usesStoredSecret,
   type ConfirmRequest,
   type HostExtension,
   type HostServices,
@@ -36,6 +37,7 @@ import { readOideFile, type SecretStore, type Store } from '@oide/store';
 import type { MainContext } from '../context.js';
 import { IpcError } from '../ipc/router.js';
 import { confirmNative, confirmOwed, safeDialogText as q } from '../security/confirm.js';
+import type { McpTokens } from '../security/mcp-tokens.js';
 import { ExtensionDialogs } from './extension-dialogs.js';
 import { ExtensionStatuses } from './extension-status.js';
 import { clonePanelMessage, extensionOrigin, extensionUrl, panelFrameSrc, type ExtensionUiSite } from './extension-ui.js';
@@ -45,15 +47,29 @@ import type { ProjectsService } from './projects.js';
 /**
  * The extension host package writes keys like `extension/<name>/<key>` and `custom/<id>/…`; the
  * store's SecretStore only accepts its own namespaces (`ext:`, `mcp:`). This maps one onto the other.
+ * What MCP servers need goes to `mcp`, which knows whether it is in the Vault; the secrets of extensions stay in `s`.
  */
-export function hostSecretAdapter(s: SecretStore): HostSecretStore {
-  const key = (k: string) => k.replace(/^extension\//, 'ext:').replace(/^custom\//, 'mcp:');
+export function hostSecretAdapter(s: SecretStore, mcp: HostSecretStore): HostSecretStore {
+  const plain: HostSecretStore = {
+    get: (k) => s.get(k),
+    set: (k, v) => s.set(k, v),
+    delete: (k) => void s.delete(k),
+  };
+  const at = (k: string): [HostSecretStore, string] => (k.startsWith('custom/') ? [mcp, k.replace(/^custom\//, 'mcp:')] : [plain, k.replace(/^extension\//, 'ext:')]);
   return {
-    get: (k) => s.get(key(k)),
-    set: (k, v) => s.set(key(k), v),
-    delete: (k) => {
-      s.delete(key(k));
+    get: (k) => {
+      const [store, key] = at(k);
+      return store.get(key);
     },
+    set: (k, v) => {
+      const [store, key] = at(k);
+      return store.set(key, v);
+    },
+    delete: (k) => {
+      const [store, key] = at(k);
+      return store.delete(key);
+    },
+    deleteServer: (id) => mcp.deleteServer?.(id),
   };
 }
 
@@ -107,6 +123,10 @@ export class ExtensionsService {
       ctx: MainContext;
       store: Store;
       secrets: SecretStore;
+      /** Where the tokens and secret variables of MCP servers are: `SecretStore` or the Vault. */
+      mcpTokens: McpTokens;
+      /** A custom server was saved or removed: an agent that waited for its token may start now. */
+      serversChanged?: () => void;
       platform: Platform;
       projects: ProjectsService;
       agents: { list(): AgentSummary[]; send(agentId: string, text: string): void };
@@ -115,7 +135,7 @@ export class ExtensionsService {
     },
   ) {
     const { ctx, store, platform } = o;
-    this.hostSecrets = hostSecretAdapter(o.secrets);
+    this.hostSecrets = hostSecretAdapter(o.secrets, o.mcpTokens);
     const projectRef = (id: string): ProjectRef | undefined => {
       const p = o.projects.get(id);
       return p ? { id: p.id, name: p.name, root: p.path, trusted: p.trusted } : undefined;
@@ -143,7 +163,7 @@ export class ExtensionsService {
       ...(platform.fetch ? { fetch: platform.fetch } : {}),
     });
     this.custom = new CustomTools({
-      repo: { list: () => store.customServers.list(), upsert: (c) => void store.customServers.upsert(c), remove: (id) => void store.customServers.remove(id) },
+      repo: { list: () => store.customServers.list(), upsert: (c) => (store.customServers.upsert(c), o.serversChanged?.()), remove: (id) => (store.customServers.remove(id), o.serversChanged?.()) },
       secrets: this.hostSecrets,
       openExternal: (url) => platform.openExternal(url),
       project: projectRef,
@@ -554,7 +574,15 @@ export class ExtensionsService {
     if (hit && Date.now() - hit.at < 5_000) return hit.p;
     const p = this.computeConfig(spec, agentId);
     this.memo.set(agentId, { at: Date.now(), p });
+    // The Vault was locked, say: the next try must not get this failure again.
+    p.catch(() => this.memo.get(agentId)?.p === p && this.memo.delete(agentId));
     return p;
+  }
+
+  /** A token or a secret variable of an MCP server that this agent gets is in the locked Vault. */
+  secretIsLocked(spec: AgentSpec): boolean {
+    const trusted = this.o.projects.get(spec.projectId)?.trusted ?? false;
+    return this.o.store.customServers.list().some((s) => usesStoredSecret(s, spec.projectId, trusted) && this.o.mcpTokens.isLocked(s.id));
   }
 
   private async computeConfig(spec: AgentSpec, agentId: string): Promise<AgentExtensionConfig> {
@@ -574,6 +602,9 @@ export class ExtensionsService {
     // `${project.path}`: always the main checkout from oIDE's own project list, also for an agent in a worktree. The
     // CLIs expand `${…}` in their MCP config, so a folder with that in its name goes in through a variable instead.
     const viaEnv = project?.path.includes('${') ?? false;
+    // Before anything is read: what cannot be logged is not used. The proxy's requests later are not logged one by one.
+    const agent = { id: agentId, name: this.o.agents.list().find((a) => a.id === agentId)?.title ?? spec.title };
+    for (const s of customServers) if (usesStoredSecret(s, spec.projectId, project?.trusted ?? false)) this.o.mcpTokens.startedWith(s.id, agent);
     const cfg = await resolveAgentMcpConfig({
       projectId: spec.projectId,
       ...(project ? { projectPath: viaEnv ? `\${${PROJECT_PATH_ENV}}` : project.path } : {}),

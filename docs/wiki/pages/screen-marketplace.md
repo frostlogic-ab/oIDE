@@ -95,6 +95,10 @@ starts on the scrim itself, so a text selection dragged out of the dialog never 
 Placement for every route: "My settings (all my projects)" sets `allProjects` when every open
 project is ticked; "Project .mcp.json (shared through git)" saves `projects` = ticked ones.
 
+**Once the tokens of MCP servers are in [the Vault](vault.md#where-an-mcp-servers-tokens-are-securitymcp-tokensts)** (`useMcpTokens`, from `custom.tokens`) the dialog says "the vault" where it said "keychain". While the Vault is locked, a note
+with **Unlock the vault** says to unlock it first: in From a URL when the server needs a sign-in (Sign in and the token field are off until then), in Found on this computer, and in the command tab once a variable is entered. A server that
+needs no secret can be added as always. On a server the tab asks for the passphrase once (`asPerson`). When a token cannot be saved, Cancel also takes back the server that was just added.
+
 ## Security
 
 - Secrets (env values, header tokens) are sent to main once (`custom.save` secrets,

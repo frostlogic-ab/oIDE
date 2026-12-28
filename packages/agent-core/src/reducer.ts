@@ -3,6 +3,7 @@ import {
   PermissionMode,
   TodoItem,
   providerOf,
+  startsAfterUnlock,
   summarizeTool,
   type AgentProvider,
   type AgentPurpose,
@@ -60,7 +61,7 @@ function clip(s: string, n = MAX_LINE): string {
 }
 
 /** A `vault_ask` call of the agent is under way: its turn stands still until the call returns. */
-const vaultCallWaits = (s: Pick<AgentSummary, 'vaultWait'>): boolean => s.vaultWait !== undefined && !s.vaultWait.noAnswer && !s.vaultWait.modelKey;
+const vaultCallWaits = (s: Pick<AgentSummary, 'vaultWait'>): boolean => s.vaultWait !== undefined && !s.vaultWait.noAnswer && !startsAfterUnlock(s.vaultWait);
 
 const QUESTION_MARK = /\?(?=$|[\s"')\]*_.,:;!])/m;
 const ASKS_USER =

@@ -2,14 +2,15 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { Readable } from 'node:stream';
-import type { FetchFn, MaybePromise } from './interfaces.js';
+import { SecretsLockedError, type FetchFn, type MaybePromise } from './interfaces.js';
 import type { ProxyRoute } from './mcp-config.js';
 
 /**
  * Loopback proxy for remote MCP servers (build brief, Remote servers and tokens). Agents reach
  * `http://127.0.0.1:<port>/mcp/<server>` with their own secret header; the proxy adds the
  * stored OAuth or header token, refreshes it on 401, and streams the response (JSON or SSE).
- * Tokens never leave the main process.
+ * Tokens never leave the main process. While the token is locked away it answers 423 and says what to unlock: not 401,
+ * which an MCP client takes for a sign-in of its own.
  */
 
 export const AGENT_SECRET_HEADER = 'x-oide-agent-secret';
@@ -170,10 +171,17 @@ export class McpProxy {
         signal: abort.signal,
         redirect: 'manual',
       });
-    let up = await send();
-    if (up.status === 401 && upstream.refresh && (await upstream.refresh())) {
-      await up.body?.cancel().catch(() => undefined);
+    let up: Response | undefined;
+    try {
       up = await send();
+      if (up.status === 401 && upstream.refresh && (await upstream.refresh())) {
+        await up.body?.cancel().catch(() => undefined);
+        up = await send();
+      }
+    } catch (e) {
+      if (!(e instanceof SecretsLockedError)) throw e;
+      if (up && !up.bodyUsed) await up.body?.cancel().catch(() => undefined);
+      return this.deny(res, 423, e.message);
     }
     const outHeaders: Record<string, string> = {};
     up.headers.forEach((v, k) => {

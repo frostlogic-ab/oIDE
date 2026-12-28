@@ -103,7 +103,7 @@ on the desktop and on a server ([ADR 0068](../../adr/0068-the-vault.md), amendme
   deletes these copies. The Vault in one opens with its own passphrase or code; to look in it, start oIDE on a data folder where that file is `oide.db`.
 - **Then `VaultStore.removeAll`** empties every table named `vault_*`, overwriting the rows, and forgets log rows that waited for an unlock. A new Vault can be made at once.
 - **Agents**: `VaultAsks` ends each call that waits with an error that says so, and an agent whose call was over gets one `vault-gone` message. `VaultAccess` forgets requests and access.
-  One that waited for [its model's key](#where-a-models-key-is-securitymodel-keysts) stops with an error.
+  One that waited for [its model's key](#where-a-models-key-is-securitymodel-keysts) stops with an error; one that waited for [the token of an MCP server](#where-an-mcp-servers-tokens-are-securitymcp-tokensts) starts without it.
 - **The trace**: the Vault's log goes with it, so oIDE's own log has a line with the name of the copy.
 - **What it does not prove**: on a server any program can lock the Vault and send this too: [the review](vault-security-review.md#known-limits), L11.
 - A Vault whose header row is gone has the status `none`, so this does not reach it: `vault.create` then answers `damaged`.
@@ -193,12 +193,12 @@ mistake, not someone who hides the text, for example as base64.
 
 ## System entries
 
-What oIDE needs itself, such as the keys of custom models. In `SecretStore` an agent on a server can read them; here they need the passphrase. **Nothing is moved before the
-person says so**, on [the Vault's screen](screen-vault.md#used-by-oide). Without a vault, or without that yes, everything is as before. So far the only kind is `model-keys`.
+What oIDE needs itself: the keys of custom models (`model-keys`), and the tokens and secret variables of MCP servers (`mcp-tokens`). In `SecretStore` an agent on a server can read them; here they need the passphrase. **Nothing is moved before the
+person says so**, on [the Vault's screen](screen-vault.md#used-by-oide). Without a vault, or without that yes, everything is as before. Each kind has its own offer and is moved by itself. **The rest stays in `SecretStore`**: the secrets of extensions, the voice keys and the web server's push key. No one is there to unlock the Vault when those are needed.
 
 - **Apart from the person's entries**: a table of their own (`vault_system`) and calls of their own. `VaultAccess`, `VaultAsks` and the tools know only `vault_entries`, so no agent sees one in `vault_list`,
   can ask for it or be given access. The orchestrator is refused these commands too.
-- **The row id says what it is for** (`model:<id of the custom model>`). So oIDE knows while the Vault is locked that a model has a key, and that its agents must wait. The model's name, the key and what it is bound to are in the blob.
+- **The row id says what it is for** (`model:<id of the custom model>`, `mcp:<id of the server>`). So oIDE knows while the Vault is locked that a model has a key or a server a token, and that agents must wait. The name, the values and what they are bound to are in the blob.
 - **An older copy that is put back** does not count, also after a restart: each write has a new `rev`, in the blob and in the log, and the two must agree. Else the entry is `damaged`.
 
 ### The move (`services/vault/move.ts`)
@@ -210,7 +210,7 @@ come back the same stops it, and nothing is moved.
 - **From then on new keys go to the Vault**, and what is still or again in `SecretStore` is not used. The screen offers to move it.
 - **An entry the Vault has already** stays, and only the copy outside goes. A damaged one is written again.
 - **Old copies**: the deleted rows are overwritten in the database, but database backups made before may still hold them, and on a server their key file is beside them. The offer says so. A new key from the provider is the only cure.
-- **Another kind** (the tokens of MCP servers come next) is a `VaultSystemSource`: what it owns, what is still outside, and how to remove one. Add it to `VaultSystemKind` and to `VaultSystem` in `core.ts`.
+- **Another kind** is a `VaultSystemSource`: what it owns, what is still outside, and how to remove one. Add it to `VaultSystemKind` and to `VaultSystem` in `core.ts`.
 
 ### Where a model's key is (`security/model-keys.ts`)
 
@@ -226,16 +226,39 @@ for [what it was entered for](security.md#secrets-and-mcp), wherever it is.
   wherever that is counted (Needs you, the status bar, alerts), and starts after the unlock when a slot is free. Agents on the normal Claude Code sign-in need nothing from the Vault. When the key is deleted meanwhile, the agent stops with an error that says to enter it again, and does not start without one. How: [supervisor](agent-supervisor.md#lifecycle-and-queue).
 - **A running agent keeps its key** in its environment when the Vault is locked. It needs the Vault again only when its process starts anew.
 
+### Where an MCP server's tokens are (`security/mcp-tokens.ts`)
+
+`McpTokens` is the only code that knows, held to it by the same test. `packages/extension-host` reads and writes through its own `SecretStore` interface and does not import the Vault: `hostSecretAdapter`
+(`services/extensions.ts`) gives the keys of MCP servers (`custom/…`) to `McpTokens` and those of extensions to `SecretStore`. For the servers themselves: [marketplace](marketplace.md#add-custom-custom-toolsts-import-scants-oauthts).
+
+- **One entry per server**, with everything it needs: OAuth tokens, the registered client, what the server said about its sign-in, a header token, the address all that is for (SEC-09), and secret variables. So signing out or removing the server deletes one row.
+- **Refreshed tokens go back to the same entry.** While the Vault is locked nothing outside may hold them, and a server often gives a new refresh token only once. So what a server gives (`/oauth/…`, `/origin`) is **kept in
+  memory** and written at the unlock, before anything reads the old one. **If oIDE stops before that unlock, the new token is lost.** The Vault then still has the old one: where the server takes a refresh token more than once nothing
+  is noticed, else the person has to sign in again. If the write fails at the unlock, the token stays in memory, is used from there and is written at the next read.
+- **It remembers what the Vault had** while oIDE runs (`entries`, `moved`; noted at the start, at each lock and at each use). While the Vault is locked any program can delete the rows that say so, and a refresh under way must not write to `SecretStore` then.
+  A refresh that began with an entry of a Vault that was removed meanwhile saves nothing.
+- **What the person types is never kept that way**: `locked`, and they enter it again after the unlock.
+- **Only a sign-in, a header token or a variable begins an entry.** A refresh that ends after the server or its token was removed brings nothing back.
+- **While it is locked** `get` throws `SecretsLockedError`, whose message names the server and the Vault. The [proxy](marketplace.md#loopback-proxy) answers `423` with it, so an agent that runs gets an error it can pass on. It is not
+  `401`: the CLI would then try to sign in to the server itself. After the unlock the next request works.
+- **An agent that gets such a server waits in the queue**, as with a model's key: `queued` with `vaultWait: { locked, mcpTokens }`, without a slot. Only when the server serves its project and gets a token or variable from oIDE (`usesStoredSecret`).
+  Reviewers, planners and the orchestrator get no servers, so they never wait for one. When the server, its token or the whole Vault is gone, the agent starts without it, unlike with a model's key: it can work without.
+- **Damaged**: it reads as "nothing there", so agents start and the server refuses them until the person signs in again. The Vault's screen shows it.
+- **Its use is logged** once per agent that starts with the server, not per request through the proxy.
+- **On a server**, a sign-in, a header token, a save with variables and an import with secrets (`custom.authorize`, `setHeaderToken`, `save`, `importSelected`) need HTTPS and [the tab's proof](#is-it-the-person) once tokens go to the Vault. The orchestrator is refused. `authorize` and `setHeaderToken` also carry the address the person saw, and refuse when the server has another one by now.
+- **Signing out**: there is no command for it on the server itself. **Remove…** on the Vault's screen signs out and keeps the server; removing the server in the Marketplace deletes the entry too, also while the Vault is locked.
+
 | Command | Input | Answer |
 | --- | --- | --- |
 | `vault.listSystem` | | `{ entries, damaged, movable }`: what is here, what cannot be read, and what could be moved, by name. Never a value |
 | `vault.moveIn` | `kind` | `{ moved }`, how many. Needs the tab's proof on a server |
-| `vault.removeSystem` | `id` | the key is gone, the log stays. Needs the tab's proof on a server |
+| `vault.removeSystem` | `id` | the key or token is gone, the log stays. Needs the tab's proof on a server |
 | `settings.modelKeys` | | `{ place, inVault }`: where the next key goes, and the ids of the models whose key is in the Vault. Works while it is locked |
+| `custom.tokens` | | the same for MCP servers |
 
 **Event** `vault.systemChanged`: `{}`, after any of this changed.
 
-Tests: `security/model-keys.test.ts`, `services/vault/move.test.ts` (stopped at each step), `test/integration/vault-model-keys.test.ts` (agents that wait and start), `test/security/vault.test.ts` part 11.
+Tests: `security/model-keys.test.ts`, `security/mcp-tokens.test.ts`, `services/vault/move.test.ts` (stopped at each step; a lock during a token refresh), `test/integration/vault-model-keys.test.ts` and `vault-mcp-tokens.test.ts` (agents that wait and start, the proxy), `test/security/vault.test.ts` parts 11 and 12.
 
 ## Access
 
@@ -546,8 +569,8 @@ Revoke, archive and lock also end the `ssh` that logged in with the key. It need
 - An older copy of the whole Vault put back, or entries deleted. After a restart also an older copy of an entry that was only changed, and
   access that was revoked, or an entry that was removed, when the log was deleted too. For the log, see above.
 - Old database backups: they open with the passphrase and code of their time, and may hold entries removed since. Revoke a
-  removed credential at its provider too. Backups from before [the move](#the-move-servicesvaultmovets) hold model keys as `SecretStore` kept them.
-- A model key in a running agent: it is in that process's environment, which other programs of the same user can read.
+  removed credential at its provider too. Backups from before [the move](#the-move-servicesvaultmovets) hold model keys and MCP tokens as `SecretStore` kept them.
+- A model key in a running agent, or a secret variable in a running MCP server: it is in that process's environment, which other programs of the same user can read. The token of a remote server never leaves main.
 
 Tests: `packages/store/test/vault-log.test.ts` for the log, and `packages/store/test/vault.test.ts`, which also searches the raw bytes of the database, its WAL file and a
 `VACUUM INTO` copy for texts, passphrases, codes and the key. For the commands: `services/vault/vault.test.ts`,

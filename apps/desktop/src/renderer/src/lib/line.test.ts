@@ -310,8 +310,8 @@ describe('an agent that waits for the Vault', () => {
     for (const status of ['turn-ended', 'has-question'] as const) expect(placeOf(agent({ status, ...wait({ locked: false, requestId: 'r', noAnswer: true }) }))).toEqual(key);
   });
 
-  it('has it too while it is queued because the key of its model is in the Vault', () => {
-    expect(placeOf(agent({ status: 'queued', ...wait({ modelKey: true }) }))).toEqual({ step: 'working', mark: 'vault', text: 'Waits for the vault' });
+  it('has it too while it is queued because the key of its model or a token of its MCP servers is in the Vault', () => {
+    for (const needs of [{ modelKey: true }, { mcpTokens: true }, { modelKey: true, mcpTokens: true }] as const) expect(placeOf(agent({ status: 'queued', ...wait(needs) }))).toEqual({ step: 'working', mark: 'vault', text: 'Waits for the vault' });
     // An unlock starts it: no wait is left.
     expect(placeOf(agent({ status: 'queued' }))).toMatchObject({ mark: 'queued' });
   });

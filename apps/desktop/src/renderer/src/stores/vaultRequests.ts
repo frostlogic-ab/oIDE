@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { create } from 'zustand';
-import { waitsOnVault, type AgentSummary, type VaultAccessInfo, type VaultEntrySummary, type VaultRequest } from '@oide/protocol';
+import { startsAfterUnlock, waitsOnVault, type AgentSummary, type VaultAccessInfo, type VaultEntrySummary, type VaultRequest } from '@oide/protocol';
 import { ipcErrorCode, ipcErrorMessage, oide } from '../lib/bridge';
 import { onWebResumed } from '../lib/web/bridge';
 import { useVault } from './vault';
@@ -95,17 +95,24 @@ export function useVaultRequests(enabled = true): State {
 export const waitsForVault = (agent: Pick<AgentSummary, 'vaultWait'>): boolean => !!agent.vaultWait && !agent.vaultWait.notWoken;
 
 /** Its call of a Vault tool has no answer yet. After ten minutes it has one, and the request alone stays open. */
-export const vaultCallWaits = (agent: Pick<AgentSummary, 'vaultWait'>): boolean => !!agent.vaultWait && !agent.vaultWait.noAnswer && !agent.vaultWait.modelKey;
+export const vaultCallWaits = (agent: Pick<AgentSummary, 'vaultWait'>): boolean => !!agent.vaultWait && !agent.vaultWait.noAnswer && !startsAfterUnlock(agent.vaultWait);
 
 /** Statuses of a turn that is over, with nothing submitted. */
 const TURN_OVER: ReadonlySet<AgentSummary['status']> = new Set(['has-question', 'turn-ended']);
 
-/** It is queued and cannot start before the unlock: the key of its model is in the Vault. */
-export const waitsForModelKey = (agent: Pick<AgentSummary, 'status' | 'vaultWait'>): boolean => agent.status === 'queued' && agent.vaultWait?.modelKey === true;
+/** It is queued and cannot start before the unlock: something it starts with is in the Vault (`startNeeds`). */
+export const waitsToStart = (agent: Pick<AgentSummary, 'status' | 'vaultWait'>): boolean => agent.status === 'queued' && startsAfterUnlock(agent.vaultWait);
+
+/** What in the vault an agent cannot start without. `whose`: the agent as the text around it calls it. */
+export function startNeeds({ vaultWait }: Pick<AgentSummary, 'vaultWait'>, whose: 'its' | "this agent's" = 'its'): string {
+  const token = `the token of an MCP server ${whose === 'its' ? 'it' : 'this agent'} uses`;
+  if (!vaultWait?.modelKey) return `T${token.slice(1)} is`;
+  return vaultWait.mcpTokens ? `The key of ${whose} model and ${token} are` : `The key of ${whose} model is`;
+}
 
 /** The Vault is what the agent stands still for: its call waits, its turn ended without the answer, or it cannot start. */
 export const heldByVault = (agent: Pick<AgentSummary, 'status' | 'vaultWait' | 'pendingPermission'>): boolean =>
-  waitsForModelKey(agent) ||
+  waitsToStart(agent) ||
   (waitsForVault(agent) && ((agent.status === 'needs-permission' && !agent.pendingPermission) || (!!agent.vaultWait?.noAnswer && TURN_OVER.has(agent.status))));
 
 /** Every agent an unlock or an answer moves on, whatever project or screen it is on, the longest wait first. */

@@ -1714,10 +1714,14 @@ export function waitsAfterAutoBlock(a: Pick<AgentSummary, 'status' | 'autoBlocke
  * answer. Missing while nothing can be asked yet, because the Vault was locked when the agent called.
  * `noAnswer`: its `vault_ask` call is over without an answer. The agent goes on or has ended its turn, so this says nothing
  * about its status, and oIDE messages it later. `notWoken`: there is an answer, and why oIDE could not tell it yet.
- * `modelKey`: it is queued and cannot start before the unlock, because the key of its custom model is in the Vault.
+ * `modelKey`, `mcpTokens`: it is queued and cannot start before the unlock, because the key of its custom model, or the
+ * token or a secret variable of an MCP server it gets, is in the Vault.
  */
-export const VaultWait = z.object({ since: z.number(), locked: z.boolean(), requestId: Id.optional(), noAnswer: z.literal(true).optional(), notWoken: VaultNotWoken.optional(), modelKey: z.literal(true).optional() });
+export const VaultWait = z.object({ since: z.number(), locked: z.boolean(), requestId: Id.optional(), noAnswer: z.literal(true).optional(), notWoken: VaultNotWoken.optional(), modelKey: z.literal(true).optional(), mcpTokens: z.literal(true).optional() });
 export type VaultWait = z.infer<typeof VaultWait>;
+
+/** It cannot start before the Vault is unlocked: what it starts with is in there. */
+export const startsAfterUnlock = (wait: VaultWait | undefined): boolean => wait?.modelKey === true || wait?.mcpTokens === true;
 
 /**
  * An unlock or an answer moves this agent on: what "3 agents wait" counts everywhere, and what `VaultUnlocked.agents` adds up
@@ -1735,7 +1739,7 @@ const AT_REST: ReadonlySet<AgentStatus> = new Set<AgentStatus>(['has-question', 
  * Its turn is over, and the Vault still owes it an unlock or an answer, or it cannot start before an unlock: it needs the
  * person (Needs you, the app icon badge).
  */
-export const restsOnVault = (a: Pick<AgentSummary, 'vaultWait' | 'status' | 'budget'>): boolean => waitsOnVault(a) && (AT_REST.has(a.status) || a.vaultWait?.modelKey === true);
+export const restsOnVault = (a: Pick<AgentSummary, 'vaultWait' | 'status' | 'budget'>): boolean => waitsOnVault(a) && (AT_REST.has(a.status) || startsAfterUnlock(a.vaultWait));
 
 export const AgentSummary = z.object({
   id: Id,

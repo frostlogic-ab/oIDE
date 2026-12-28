@@ -266,9 +266,9 @@ export type VaultLogEditPart = z.infer<typeof VaultLogEditPart>;
  * What oIDE keeps in the Vault for itself (wiki vault.md › System entries), by the kind that is moved there together.
  * No agent sees these entries or can ask for them.
  */
-export const VaultSystemKind = z.enum(['model-keys']);
+export const VaultSystemKind = z.enum(['model-keys', 'mcp-tokens']);
 export type VaultSystemKind = z.infer<typeof VaultSystemKind>;
-/** Not random, as an entry's: it says what the entry is for, also while the Vault is locked (`model:<id of the custom model>`). */
+/** Not random, as an entry's: it says what the entry is for, also while the Vault is locked (`model:<id of the custom model>`, `mcp:<id of the MCP server>`). */
 export const VaultSystemId = z.string().min(1).max(200);
 export const VaultSystemRef = z.strictObject({ id: VaultSystemId, name: Name });
 export type VaultSystemRef = z.infer<typeof VaultSystemRef>;

@@ -1,6 +1,7 @@
 import { createServer, request, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { SecretsLockedError } from '../src/interfaces.js';
 import { AGENT_SECRET_HEADER, isLoopbackOrigin, McpProxy } from '../src/mcp-proxy.js';
 
 let upstream: Server;
@@ -163,6 +164,54 @@ describe('McpProxy', () => {
       expect(r.headers['content-type']).toBe('text/event-stream');
       expect(r.body).toContain('{"n":1}');
       expect(r.body).toContain('{"n":2}');
+    } finally {
+      await proxy.stop();
+    }
+  });
+});
+
+describe('McpProxy with locked tokens', () => {
+  const MESSAGE = "What the MCP server wiki needs is kept in oIDE's Vault, which is locked.";
+  const locks = (when: 'headers' | 'refresh') => {
+    const state = { locked: true };
+    const refuse = () => {
+      if (state.locked) throw new SecretsLockedError(MESSAGE);
+    };
+    let bearer = 'stale';
+    const proxy = new McpProxy({
+      resolve: () => ({
+        url: upstreamUrl,
+        headers: () => {
+          if (when === 'headers') refuse();
+          return { authorization: `Bearer ${when === 'headers' ? token : bearer}` };
+        },
+        refresh: () => {
+          refuse();
+          bearer = token;
+          return true;
+        },
+      }),
+    });
+    return { proxy, state };
+  };
+
+  it.each(['headers', 'refresh'] as const)('names the Vault when it is locked at %s, and works again after the unlock', async (when) => {
+    const { proxy, state } = locks(when);
+    const { port } = await proxy.start();
+    try {
+      const ask = (headers: Record<string, string>) => raw(port, { path: '/mcp/wiki', body: '{}', headers });
+      const h = { [AGENT_SECRET_HEADER]: proxy.issueAgentSecret('a') };
+      seen.length = 0;
+      const refused = await ask(h);
+      // Not 401: the CLI would try to sign in to the server itself.
+      expect(refused.status).toBe(423);
+      expect(refused.body).toContain(MESSAGE);
+      // Nothing went out without the token.
+      expect(seen).toHaveLength(when === 'headers' ? 0 : 1);
+      // Who has no secret does not learn it.
+      expect((await ask({})).body).not.toContain('Vault');
+      state.locked = false;
+      expect((await ask(h)).status).toBe(200);
     } finally {
       await proxy.stop();
     }

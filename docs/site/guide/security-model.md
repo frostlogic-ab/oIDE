@@ -96,7 +96,8 @@ remote MCP servers are stored with the OS keychain (Electron `safeStorage`). If 
 available, oIDE refuses to store them rather than storing them in plain text. Keys never come back to
 the interface, and reach only the agent process that needs them. Remote MCP tokens stay in oIDE: agents
 reach those servers through a loopback proxy that adds the token, and an agent can only reach the
-servers in its own configuration. The keys of custom models can be [moved into the Vault](/guide/screens/vault#move-your-model-keys-here),
+servers in its own configuration. The keys of custom models and
+the tokens of MCP servers can be moved into the Vault ([keys](/guide/screens/vault#move-your-model-keys-here), [tokens](/guide/screens/vault#move-your-mcp-tokens-here)),
 which is worth it above all on a server, where the key to the others is in a file that agents can read. These are tokens for third-party services you signed in to, never
 Claude credentials.
 

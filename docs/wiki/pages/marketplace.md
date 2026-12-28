@@ -67,7 +67,7 @@ servers and folder or git extensions carry the "not reviewed" badge.
 
 | Route | Implementation |
 | --- | --- |
-| From a URL | `probeUrl(url)`: MCP SDK client over Streamable HTTP, falling back to SSE; returns transport, `serverInfo` ("Metrics API v2.3"), tools with annotations and a suggested risk. A 401 sets `needsAuth`. `CustomTools.authorize(id)` then runs the MCP authorization flow with the SDK's `auth()`: protected-resource metadata, authorization-server metadata, dynamic client registration (or a pasted client id, open question 13), PKCE in the system browser via the injected `openExternal`, loopback redirect on `127.0.0.1:<random port>/callback` with a state check. Tokens, client info and discovery state go to the SecretStore (`custom/<id>/oauth/*`). `setHeaderToken` is the header-secret fallback. |
+| From a URL | `probeUrl(url)`: MCP SDK client over Streamable HTTP, falling back to SSE; returns transport, `serverInfo` ("Metrics API v2.3"), tools with annotations and a suggested risk. A 401 sets `needsAuth`. `CustomTools.authorize(id)` then runs the MCP authorization flow with the SDK's `auth()`: protected-resource metadata, authorization-server metadata, dynamic client registration (or a pasted client id, open question 13), PKCE in the system browser via the injected `openExternal`, loopback redirect on `127.0.0.1:<random port>/callback` with a state check. Tokens, client info and discovery state go to the SecretStore interface (`custom/<id>/oauth/*`), which main fills with the keychain or [the Vault](vault.md#where-an-mcp-servers-tokens-are-securitymcp-tokensts). `setHeaderToken` is the header-secret fallback. |
 | Found on this computer | `scanImports()` reads, read-only: Claude Desktop's `claude_desktop_config.json` (per-OS path), Claude Code's `~/.claude.json` (only top-level and per-project `mcpServers`), each open project's `.mcp.json`, `.vscode/mcp.json` and `.cursor/mcp.json`, VS Code's user `mcp.json` (JSONC), Cursor's and Windsurf's configs. Only the MCP servers key is kept; the rest of each file is dropped right after parsing, never logged, and parse errors carry no file content. Results hold env and header **names** only, mark already-added servers, and give a one-line `display`. `toPublic` masks secret-looking args
 (`--api-key=…`, `--token <v>`, `API_KEY=…`, token-shaped values like `sk-…`/`ghp_…`), URL passwords
 and every query value in `display`, `args` and `url` (SEC-24). `importSelected(items)` re-reads the files in main and moves env and header values straight to the SecretStore, so secrets never cross IPC. |
@@ -88,11 +88,13 @@ same command within 15 minutes. Declining throws `ConfirmDeclinedError` (IPC `fo
 only `envKeys`. "Project .mcp.json" also merges the standard Claude Code entry into each chosen
 project's `.mcp.json` (other entries and keys kept, atomic write) with `${KEY}` placeholders; oIDE
 supplies the values as env at spawn (guess: relies on the CLI's env expansion in MCP config).
+A `SecretStore` may be locked: `get` then throws `SecretsLockedError`, and `importSelected` calls `beforeSecrets` before it asks or saves anything. `remove` works while locked (`deleteServer`).
 `remove` cleans the record, the `.mcp.json` entries and all secrets. Secrets follow what they were
 entered for (SEC-09): a save that changes a stdio command deletes its stored env values (unless new
 ones come in the same call), and one that moves a remote server to another origin deletes its OAuth
 and header credentials. `authorize` and `setHeaderToken` bind credentials to the server's origin
-(`custom/<id>/origin`), and `TokenSource` attaches nothing when that origin is missing or differs.
+(`custom/<id>/origin`), and `TokenSource` attaches nothing when that origin is missing or differs. Both delete credentials for another origin first, and refuse when the
+server's URL is not the one the caller was shown (`url`).
 
 ## Loopback proxy
 
@@ -110,6 +112,10 @@ waited on it when the extension host stalled, and the agent's tool call failed w
 Each agent's secret is issued with an empty server list, and `ExtensionsService.agentConfig` then
 calls `setAgentServers(agentId, …)` with exactly the remote servers in that agent's config (SEC-10),
 so an agent cannot reach another project's server through the proxy (403).
+
+`TokenSource` refreshes a token a minute before it expires (half its life, when that is shorter): at most once per request, and one refresh at a time per server, since many services take a refresh token only once.
+
+While the token is in the locked [Vault](vault.md#where-an-mcp-servers-tokens-are-securitymcp-tokensts) it answers `423` with a message that names the server and the Vault, and sends nothing to the server.
 
 ## Distribution defaults
 

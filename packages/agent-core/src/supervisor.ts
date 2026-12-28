@@ -11,6 +11,7 @@ import {
   isRpcProvider,
   providerOf,
   RUNNING_SLOT_STATUSES,
+  startsAfterUnlock,
   takesRunningSlot,
   EXIT_PLAN_TOOL,
   type AgentProvider,
@@ -120,6 +121,12 @@ export type RenewResult = { renewed: true; sessionId: string } | { renewed: fals
 
 /** The idle statuses a session may be renewed in (`waiting-on-job` has a live command). */
 const RENEWABLE: ReadonlySet<AgentStatus> = new Set(['has-question', 'turn-ended', 'ready-for-review', 'done']);
+
+/** What an agent starts with and the locked Vault has: its model's key, a token or a variable of its MCP servers, or both. */
+type LockedAway = Pick<NonNullable<AgentSummary['vaultWait']>, 'modelKey' | 'mcpTokens'>;
+
+/** The agents that get extension and custom MCP servers: `launch` gives a reviewer, a planner and the orchestrator none. */
+const getsServers = mayUseVault;
 
 /** A renewal under way (`renewSession`). */
 interface Renewal {
@@ -252,9 +259,9 @@ interface AgentRecord {
   commandWaits?: Map<string, Array<(c: BackgroundCommandInfo) => void>>;
   /** What its `vault_ask` calls wait for, as main said it (`setVaultWait`). */
   askWait?: AgentSummary['vaultWait'];
-  /** Since when it waits in the queue for the Vault, which has its model's key. The summary's `vaultWait` is made of both. */
-  keyWaitSince?: number;
-  /** It waited for that key, so its next launch does not start without one. */
+  /** Since when it waits in the queue for the locked Vault, and what in it. The summary's `vaultWait` is made of both. */
+  keyWait?: { since: number } & LockedAway;
+  /** It waited for its model's key, so its next launch does not start without one. */
   needsKey?: boolean;
   /**
    * Codex / agy: lines for the agent's next text message saying the person stopped a background command (ADR
@@ -498,7 +505,7 @@ export class Supervisor {
         model,
         ...(s.provider ? { provider: s.provider } : {}),
         // An artifact agent takes no running slot: it never waits in the queue for one (ADR 0017 §1).
-        status: takesRunningSlot(s) || this.keyIsLocked(s) ? 'queued' : 'starting',
+        status: takesRunningSlot(s) || this.lockedAway(s) ? 'queued' : 'starting',
         // An ACP agent's session id is agy's own, known only once its session started (init). Until then the
         // summary has none, so a restart before that starts it afresh, with its goal, instead of resuming.
         ...(providerOf(s) === 'claude' ? { sessionId: randomUUID() } : {}),
@@ -595,10 +602,10 @@ export class Supervisor {
             this.queue.splice(i, 1);
             continue;
           }
-          // Without the key it cannot start: it holds no slot, and those behind it go first. One whose process is alive has it.
-          const noKey = !rec.handle?.alive && this.keyIsLocked(rec.spec);
-          this.setKeyWait(rec, noKey);
-          if (noKey) {
+          // Without the key or token it cannot start: it holds no slot, and those behind it go first. One whose process is alive has it.
+          const locked = rec.handle?.alive ? undefined : this.lockedAway(rec.spec);
+          this.setKeyWait(rec, locked);
+          if (locked) {
             i++;
             continue;
           }
@@ -740,6 +747,8 @@ export class Supervisor {
         }
       }
       if (this.launchAbandoned(rec, token)) return;
+      // The Vault was locked while the setup ran: its servers cannot be set up now.
+      if (!rec.renewal && this.queueForKey(rec, resume)) return;
       // Every launch: the broker writes fresh one-time launch nonces and returns the env the
       // agent needs for its mcp.json placeholders (no secret is written to the file).
       // A reviewer (ADR 0034) gets oIDE's MCP server only: no extension or custom server, no extension tools.
@@ -778,9 +787,9 @@ export class Supervisor {
       const sshAgent = mayUseVault(rec.spec)
         ? await this.deps.settings.sshAgent?.(rec.spec, rec.id, rec.worktree.path).catch((e: unknown) => void this.deps.log?.('no SSH agent for this agent', (e as { code?: unknown }).code))
         : undefined;
-      // The Vault was locked since, perhaps while the setup ran.
-      if (this.keyIsLocked(rec.spec)) {
-        if (rec.renewal) throw new LaunchError("Its model's key is in the Vault, which is locked.");
+      // The Vault was locked since.
+      if (this.lockedAway(rec.spec)) {
+        if (rec.renewal) throw new LaunchError('It needs a key or a token from the Vault, which is locked.');
         if (this.launchAbandoned(rec, token)) await this.dropAbandonedRegistration(rec);
         else this.queueForKey(rec, resume);
         return;
@@ -925,7 +934,8 @@ export class Supervisor {
       this.deps.log?.('agent launch failed', err);
       // A cancelled launch's failure must not mark the agent errored (it was stopped, or resumed since).
       if (rec.renewal) rec.renewal.error = (err as Error).message;
-      else if (!this.launchAbandoned(rec, token)) {
+      // The Vault was locked just before its key or a token was read: it waits like any other.
+      else if (!this.launchAbandoned(rec, token) && !((err as { code?: unknown }).code === 'locked' && this.queueForKey(rec, resume))) {
         this.emitDraft(rec, { type: 'error', message: (err as Error).message, code: 'spawn' });
         this.emitDraft(rec, { type: 'status', status: 'error' });
       }
@@ -1423,8 +1433,8 @@ export class Supervisor {
   /**
    * An artifact agent takes no running slot (ADR 0017 §1): start it (or hand its idle process its messages) now,
    * without the queue. False for any other agent, for one whose cancelled launch is still unwinding (that one waits
-   * in the queue until the launch ends, as pump() does, never two launches at once), and for one whose model's key is in
-   * the locked Vault.
+   * in the queue until the launch ends, as pump() does, never two launches at once), and for one that needs
+   * something from the locked Vault.
    */
   private startUnqueued(rec: AgentRecord, resume: boolean): boolean {
     if (takesRunningSlot(rec.spec) || rec.launching || this.closed) return false;
@@ -1435,34 +1445,40 @@ export class Supervisor {
       else this.emitDraft(rec, { type: 'status', status: idleStatusOf(rec), detail: 'resume' });
       return true;
     }
-    if (this.keyIsLocked(rec.spec)) return false;
+    if (this.lockedAway(rec.spec)) return false;
     rec.launching = true;
     void this.launch(rec, resume);
     return true;
   }
 
-  private keyIsLocked({ customModel }: Pick<AgentSpec, 'customModel'>): boolean {
-    return customModel !== undefined && this.deps.secrets?.keyIsLocked?.(customModel.id) === true;
+  /** What it cannot start without and the locked Vault has; undefined: nothing. */
+  private lockedAway(spec: AgentSpec): LockedAway | undefined {
+    const { secrets } = this.deps;
+    const modelKey = spec.customModel !== undefined && secrets?.keyIsLocked?.(spec.customModel.id) === true;
+    const mcpTokens = getsServers(spec) && secrets?.serverSecretIsLocked?.(spec) === true;
+    return modelKey || mcpTokens ? { ...(modelKey ? { modelKey } : {}), ...(mcpTokens ? { mcpTokens } : {}) } : undefined;
   }
 
-  /** A launch that cannot have its model's key yet goes (back) to the queue. False: there is nothing to wait for. */
+  /** A launch that cannot have its key or a token yet goes (back) to the queue. False: there is nothing to wait for. */
   private queueForKey(rec: AgentRecord, resume: boolean): boolean {
-    if (!this.keyIsLocked(rec.spec)) return false;
+    const locked = this.lockedAway(rec.spec);
+    if (!locked) return false;
     this.emitDraft(rec, { type: 'status', status: 'queued', ...(resume ? { detail: 'resume' } : {}) });
     if (!this.queue.some((q) => q.id === rec.id)) this.queue.push({ id: rec.id, resume });
-    this.setKeyWait(rec, true);
+    this.setKeyWait(rec, locked);
     return true;
   }
 
-  private setKeyWait(rec: AgentRecord, waits: boolean): void {
-    if (waits) rec.needsKey = true;
-    if (waits === (rec.keyWaitSince !== undefined)) return;
-    rec.keyWaitSince = waits ? Date.now() : undefined;
+  private setKeyWait(rec: AgentRecord, locked: LockedAway | undefined): void {
+    if (locked?.modelKey) rec.needsKey = true;
+    const { keyWait: was } = rec;
+    if (was?.modelKey === locked?.modelKey && was?.mcpTokens === locked?.mcpTokens) return;
+    rec.keyWait = locked && { since: was?.since ?? Date.now(), ...locked };
     this.showVaultWait(rec);
   }
 
-  /** The Vault was unlocked or locked, or the key of a custom model was saved, moved or deleted: queued agents may start now. */
-  modelKeysChanged(): void {
+  /** The Vault was unlocked or locked, or a model's key, an MCP server or one of its tokens changed: queued agents may start now. */
+  keysChanged(): void {
     void this.pump();
   }
 
@@ -1859,9 +1875,9 @@ export class Supervisor {
   }
 
   private showVaultWait(rec: AgentRecord): void {
-    const { askWait, keyWaitSince: since } = rec;
+    const { askWait, keyWait } = rec;
     const prevStatus = rec.reducer.summary.status;
-    const wait = since === undefined ? askWait : { since, ...askWait, locked: true, modelKey: true as const };
+    const wait = keyWait ? { ...keyWait, ...askWait, locked: true } : askWait;
     if (!rec.reducer.setVaultWait(wait, Date.now())) return;
     this.publishSummary(rec);
     this.afterStatus(rec, prevStatus);
@@ -2267,7 +2283,7 @@ export class Supervisor {
     for (let i = this.queue.length - 1; i >= 0; i--) if (this.queue[i]!.id === agentId) this.queue.splice(i, 1);
     const rec = this.agents.get(agentId);
     if (rec) {
-      this.setKeyWait(rec, false);
+      this.setKeyWait(rec, undefined);
       rec.needsKey = false;
     }
   }
@@ -2289,10 +2305,11 @@ export class Supervisor {
       delete s.pendingPermission;
       // Its call ended with the last run, and every start finds the Vault locked. Main says when it need not wait any more.
       const { vaultWait } = s;
-      const askWait = vaultWait && !(vaultWait.modelKey && !vaultWait.noAnswer) ? { since: vaultWait.since, locked: true, ...(vaultWait.requestId ? { requestId: vaultWait.requestId } : {}), noAnswer: true as const } : undefined;
-      // The queue looks again whether its model's key is there.
-      const keyWaitSince = wasQueued && vaultWait?.modelKey ? vaultWait.since : undefined;
-      if (keyWaitSince !== undefined) s.vaultWait = { since: keyWaitSince, ...askWait, locked: true, modelKey: true };
+      const askWait = vaultWait && !(startsAfterUnlock(vaultWait) && !vaultWait.noAnswer) ? { since: vaultWait.since, locked: true, ...(vaultWait.requestId ? { requestId: vaultWait.requestId } : {}), noAnswer: true as const } : undefined;
+      // The queue looks again whether what it needs is there.
+      const { since, modelKey, mcpTokens } = vaultWait ?? {};
+      const keyWait = wasQueued && since !== undefined && startsAfterUnlock(vaultWait) ? { since, ...(modelKey ? { modelKey } : {}), ...(mcpTokens ? { mcpTokens } : {}) } : undefined;
+      if (keyWait) s.vaultWait = { ...keyWait, ...askWait, locked: true };
       else if (askWait) s.vaultWait = askWait;
       else delete s.vaultWait;
       // It was working when oIDE went away (a live status, or the caller knows it was): "Interrupted"
@@ -2305,7 +2322,7 @@ export class Supervisor {
       s.workIn = parsed.workIn;
       const rec = this.newRecord(parsed, s, (lastSeq ?? -1) + 1, started);
       if (askWait) rec.askWait = askWait;
-      if (keyWaitSince !== undefined) Object.assign(rec, { keyWaitSince, needsKey: true });
+      if (keyWait) Object.assign(rec, { keyWait, needsKey: keyWait.modelKey === true });
       this.agents.set(rec.id, rec);
       if (wasQueued) this.queue.push({ id: rec.id, resume: started });
     }

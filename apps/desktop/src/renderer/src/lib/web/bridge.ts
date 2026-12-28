@@ -71,6 +71,9 @@ function openTab(url: string): void {
  */
 export type WebConnectionState = 'connecting' | 'live' | 'interrupted' | 'resumed' | 'offline' | 'restarted' | 'unavailable';
 
+/** They save a secret in the Vault once that kind was moved there. */
+const SAVES_TO_VAULT: ReadonlySet<string> = new Set(['settings.saveCustomModel', 'custom.save', 'custom.setHeaderToken', 'custom.authorize', 'custom.importSelected']);
+
 export function createWebBridge(marker: WebMarker, opts: { fetch?: typeof fetch; EventSource?: typeof EventSource; onState?: (state: WebConnectionState) => void } = {}): OideBridge {
   const doFetch = opts.fetch ?? window.fetch.bind(window);
   const ES = opts.EventSource ?? window.EventSource;
@@ -180,8 +183,8 @@ export function createWebBridge(marker: WebMarker, opts: { fetch?: typeof fetch;
   /** That the Vault's passphrase was given in this tab. Only here, in memory: a reload or another tab asks again. */
   let vaultProof: string | undefined;
 
-  /** Saving a model's key may put it in the Vault, which only the person does. */
-  const takesProof = (command: string): boolean => command.startsWith('vault.') || command === 'settings.saveCustomModel';
+  /** Saving a model's key or an MCP server's token may put it in the Vault, which only the person does. */
+  const takesProof = (command: string): boolean => command.startsWith('vault.') || SAVES_TO_VAULT.has(command);
 
   const call = async (command: string, input: unknown, signal?: AbortSignal): Promise<unknown> => {
     let res: Response;

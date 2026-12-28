@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import type { AgentSummary, VaultRequest } from '@oide/protocol';
+import { startsAfterUnlock, type AgentSummary, type VaultRequest } from '@oide/protocol';
 import { Button, SectionLabel } from '@oide/ui';
 import { StatusMark } from '../../components/StatusMark';
 import { invokeOr } from '../../lib/bridge';
@@ -9,7 +9,7 @@ import { VisibleText } from '../../lib/visibleText';
 import { useAgents } from '../../stores/agents';
 import { projectName, useProjects } from '../../stores/projects';
 import { useVault } from '../../stores/vault';
-import { useVaultRequests, vaultWaiters } from '../../stores/vaultRequests';
+import { startNeeds, useVaultRequests, vaultWaiters } from '../../stores/vaultRequests';
 import { askedUse } from '../Focus/model/vaultRequest';
 import { sinceTime } from './time';
 
@@ -64,7 +64,7 @@ export function WaitingForVault() {
           const reason = reasons.get(a.id);
           return (
             <Row key={a.id} title={a.title} facts={[projectName(projects, a.projectId), starterOf(a), `since ${sinceTime(a.vaultWait!.since)}`]}>
-              {a.vaultWait!.modelKey && <span className="block">The key of its model is in the vault. It starts once you unlock it.</span>}
+              {startsAfterUnlock(a.vaultWait) && <span className="block">{startNeeds(a)} in the vault. It starts once you unlock it.</span>}
               {reason && (
                 <span className="line-clamp-4 [overflow-wrap:anywhere]">
                   “<VisibleText text={reason} />”
@@ -74,7 +74,7 @@ export function WaitingForVault() {
           );
         })}
       </Waiting>
-      {agents.some((a) => !a.vaultWait!.modelKey) && (
+      {agents.some((a) => !startsAfterUnlock(a.vaultWait)) && (
         <p className="m-0 mt-3 text-[12.5px] text-ink-3 leading-[1.45]">
           {byHand ? 'When you unlock, agents that have access carry on. The others ask you.' : 'When you unlock, agents you gave Always carry on. The others ask you again, because access for one session ended with the restart.'}
         </p>

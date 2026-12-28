@@ -48,7 +48,7 @@ only add ones you trust.
 
 | Route | What you do |
 | --- | --- |
-| From a URL | Paste an MCP server URL. oIDE connects, lists its tools and, if the server needs it, signs you in through your browser (OAuth) or takes a header token. |
+| From a URL | Paste an MCP server URL. oIDE connects, lists its tools and, if the server needs it, signs you in through your browser (OAuth) or takes a header token. If you [moved your MCP tokens into the vault](/guide/screens/vault#move-your-mcp-tokens-here), unlock it first. |
 | Found on this computer | oIDE reads, read-only, the MCP servers configured in other apps (Claude Desktop, Claude Code's user settings and each project's `.mcp.json`, VS Code, Cursor, Windsurf) and copies only the ones you pick. Nothing in those apps changes. |
 | Local command or JSON | A command line such as `npx ...` with env variables, or pasted `mcpServers` JSON. **Test it** starts the server once to list its tools (after you confirm the exact command). |
 | Extension from folder or git | Load an extension you are developing, optionally with developer mode (reload on change). See [Developing extensions](/extensions/developing). |

@@ -96,7 +96,7 @@ through your package manager.
 | Projects, agents, events, settings | `oide.db` in oIDE's app data folder: `%APPDATA%\oIDE` (Windows), `~/Library/Application Support/oIDE` (macOS), `~/.config/oIDE` (Linux) |
 | Agent worktrees | `<app-data>/worktrees/` by default |
 | Team settings | Each project's `.oide/` folder |
-| Secrets for third-party services | Your OS keychain |
+| Secrets for third-party services | Your OS keychain, or [the vault](/guide/screens/vault#move-your-mcp-tokens-here) for what you put or moved there |
 | What extensions keep, such as the program that [SpannerCG](/guide/spannercg) installs | `<app-data>/extension-data/` |
 
 Events older than 30 days are compacted to summaries.

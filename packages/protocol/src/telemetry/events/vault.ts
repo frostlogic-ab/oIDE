@@ -33,7 +33,7 @@ export const VAULT_EVENTS = {
   }),
   vault_system_moved: def({
     from: 'main',
-    question: 'Do people take the offer to move the keys that oIDE itself uses into the Vault, and how many do they have? One per move that worked.',
+    question: 'Do people take the offers to move the model keys and the MCP tokens that oIDE itself uses into the Vault, and how many do they have? One per move that worked.',
     props: z.object({ what: VaultSystemKind, moved: CountBucket }),
   }),
   vault_log_checked: def({

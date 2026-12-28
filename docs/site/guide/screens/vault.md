@@ -130,6 +130,22 @@ After that:
 
 If something goes wrong during the move, all keys stay where they were. **Remove…** deletes a key; its log stays. A key cannot be moved back out: remove it, or replace it with a new one.
 
+## Move your MCP tokens here
+
+The same goes for the [MCP servers you added](/guide/screens/marketplace): their sign-ins, tokens and secret variables. The unlocked vault offers **Move your MCP tokens here** and names the
+servers. You can move these and leave your model keys, or the other way round.
+
+After that:
+
+- **After a restart, agents that use one of these servers wait** until you unlock the vault, without a slot. Agents in projects without such a server start as before.
+- **While the vault is locked, a running agent cannot use a server it reaches over the web.** It gets an error that says so. After you unlock, the next try works.
+- **To sign in to a server, or to add a token or a variable, unlock the vault first.** The dialog says so.
+- **To sign out**, choose **Remove…** beside the server under **Used by oIDE**. To sign in again, remove the server in the **Marketplace** and add it again. Removing a server there deletes its token too.
+- **If oIDE stops while the vault is locked**, a sign-in that was renewed just before may be lost. You then sign in to that server again.
+- **Old backups of oIDE's database may still hold the old copy.** To be safe, end the old sign-in or token at the service after the move, and add the server again.
+
+Secrets of extensions and your voice key stay outside the vault.
+
 ## Unlock after a restart
 
 The vault locks whenever oIDE stops: when you quit, after an update, after a reboot. Open **Vault**, enter the passphrase and choose
@@ -143,7 +159,7 @@ The vault locks whenever oIDE stops: when you quit, after an update, after a reb
 
 For when you lost both the passphrase and the recovery code, or when oIDE shows a vault you did not make. On the locked screen, choose
 **Remove this vault…**, type `remove` and choose **Remove vault**. All entries, who has access and the log are deleted, and you can create a new vault.
-The keys of your models go too if you moved them into the vault: enter them again in **Settings › Models**.
+The keys of your models go too if you moved them into the vault: enter them again in **Settings › Models**. So do the tokens of your MCP servers: remove each server in the Marketplace and add it again.
 
 oIDE first saves a copy of its database in the folder `backups` of its data; the message names the file. The vault in that copy still opens with its own
 passphrase or recovery code, so delete the file if you do not want to keep it. The credentials themselves still work: revoke them where they came from.

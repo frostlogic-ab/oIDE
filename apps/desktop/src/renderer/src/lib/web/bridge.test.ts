@@ -93,7 +93,7 @@ describe('createWebBridge', () => {
     expect(bridge.platform).toBe('linux');
   });
 
-  it("sends the proof from vault.confirmTab with this tab's later vault.* commands and a model that is saved, and with nothing else", async () => {
+  it("sends the proof from vault.confirmTab with this tab's later vault.* commands, a model that is saved and the tokens of MCP servers, and with nothing else", async () => {
     const proof = 'p'.repeat(43);
     const { bridge, fetchMock } = setup(async (_url, init) => jsonResponse({ ok: true, value: String(init.body).includes('vault.confirmTab') ? { proof, validUntil: 1 } : null }));
     const sent = async (command: Parameters<typeof bridge.invoke>[0]) => {
@@ -104,6 +104,8 @@ describe('createWebBridge', () => {
     expect(await sent('vault.confirmTab')).toBeUndefined();
     expect(await sent('vault.lock')).toBe(proof);
     expect(await sent('settings.saveCustomModel')).toBe(proof);
+    for (const command of ['custom.save', 'custom.setHeaderToken', 'custom.authorize', 'custom.importSelected'] as const) expect(await sent(command), command).toBe(proof);
+    expect(await sent('custom.remove')).toBeUndefined();
     expect(await sent('app.info')).toBeUndefined();
     expect(await sent('settings.update')).toBeUndefined();
     // Another page load has its own.

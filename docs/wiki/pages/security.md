@@ -816,7 +816,9 @@ on, text from agents, cards and files that steers the orchestrator meets no coun
   agent's env, and the CLI expands them (verified in the 2.1.325 binary: `--mcp-config` files are
   parsed with env expansion of url and headers). A process of the same OS user can still read
   another process's environment.
-- Custom stdio MCP server env values stay in the keychain. A server whose env or args use them is
+- What MCP servers need goes through `McpTokens` (`security/mcp-tokens.ts`): the keychain, or [the Vault](vault.md#where-an-mcp-servers-tokens-are-securitymcp-tokensts)
+  once the person moved it there. The secrets of extensions and the voice keys stay in the keychain.
+- Custom stdio MCP server env values are kept there and not in the record. A server whose env or args use them is
   started through `<app-data>/bin/oide-mcp-launch.cjs` (`packages/mcp-server/src/launcher.ts`): it
   fetches that one server's command, args and env from the oIDE MCP server with the agent's secret
   and a one-time nonce (fresh mcp.json on every launch), removes the agent secret from the child

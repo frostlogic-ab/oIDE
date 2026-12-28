@@ -93,6 +93,17 @@ export function customServerAppliesTo(server: CustomServer, projectId: string): 
 }
 
 /**
+ * Whether an agent of the project gets a token or a secret variable of this server from oIDE (`buildMcpConfig`). A remote
+ * server in the project's `.mcp.json` is the CLI's own: oIDE adds nothing to it.
+ */
+export function usesStoredSecret(server: CustomServer, projectId: string, projectTrusted: boolean): boolean {
+  if (!customServerAppliesTo(server, projectId)) return false;
+  const inProjectFile = server.savedTo === 'project-mcp-json';
+  if (inProjectFile && !projectTrusted) return false;
+  return server.transport.kind === 'stdio' ? server.transport.envKeys.length > 0 : !inProjectFile && server.transport.auth !== 'none';
+}
+
+/**
  * The command a `${setting:<key>}` placeholder stands for (`effectiveMcpCommand`). Secret settings
  * never fill a command (the command is written to the agent's mcp.json); the manifest loader
  * already rejects them.
@@ -239,7 +250,7 @@ export async function resolveAgentMcpConfig(
   }
   const secrets: Record<string, Record<string, string>> = {};
   for (const s of input.customServers) {
-    if (s.transport.kind !== 'stdio' || !customServerAppliesTo(s, input.projectId)) continue;
+    if (s.transport.kind !== 'stdio' || !usesStoredSecret(s, input.projectId, input.projectTrusted ?? true)) continue;
     const m: Record<string, string> = {};
     for (const key of s.transport.envKeys) {
       const v = await input.secretStore.get(customEnvSecretKey(s.id, key));

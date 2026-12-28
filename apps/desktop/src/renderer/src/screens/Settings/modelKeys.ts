@@ -2,23 +2,28 @@ import { useEffect, useState } from 'react';
 import { invokeOr, oide } from '../../lib/bridge';
 import { onWebResumed } from '../../lib/web/bridge';
 
-export interface ModelKeyPlaces {
+export interface KeyPlaces {
   /** Where the next key goes. */
   place: 'keychain' | 'vault';
-  /** The models whose key is in the Vault, also while it is locked. */
+  /** The models or servers whose key or token is in the Vault, also while it is locked. */
   inVault: ReadonlySet<string>;
 }
 
-const NOWHERE: ModelKeyPlaces = { place: 'keychain', inVault: new Set() };
+const NOWHERE: KeyPlaces = { place: 'keychain', inVault: new Set() };
 
-/** Where the keys of custom models are (wiki vault.md › System entries), asked for again when that may have changed. */
-export function useModelKeys(): ModelKeyPlaces {
+/** Where the keys of custom models are (wiki vault.md › System entries). */
+export const useModelKeys = (): KeyPlaces => useKeyPlaces('settings.modelKeys');
+/** Where the tokens and secret variables of MCP servers are. */
+export const useMcpTokens = (): KeyPlaces => useKeyPlaces('custom.tokens');
+
+/** Asked for again when it may have changed. */
+function useKeyPlaces(command: 'settings.modelKeys' | 'custom.tokens'): KeyPlaces {
   const [places, setPlaces] = useState(NOWHERE);
   useEffect(() => {
     let asked = 0;
     const load = () => {
       const mine = ++asked;
-      void invokeOr('settings.modelKeys', undefined, null).then((r) => {
+      void invokeOr(command, undefined, null).then((r) => {
         if (r && mine === asked) setPlaces({ place: r.place, inVault: new Set(r.inVault) });
       }, () => undefined);
     };
@@ -28,6 +33,6 @@ export function useModelKeys(): ModelKeyPlaces {
       asked = -1;
       offs.forEach((off) => off());
     };
-  }, []);
+  }, [command]);
   return places;
 }

@@ -1006,16 +1006,18 @@ export const Commands = {
   'custom.probeCommand': cmd(z.object({ command: z.string(), args: z.array(z.string()).default([]), env: z.record(z.string(), z.string()).default({}) }), z.object({ started: z.boolean(), tools: z.array(z.object({ name: z.string(), description: z.string().optional(), readOnlyHint: z.boolean().optional(), destructiveHint: z.boolean().optional() })).default([]), error: z.string().optional() })),
   /** MCP servers found in other tools' config files that can be imported. */
   'custom.scanImports': cmd(Void, z.array(z.object({ source: z.string(), file: z.string(), name: z.string(), alreadyAdded: z.boolean(), config: z.unknown(), display: z.string().optional(), kind: z.enum(['stdio', 'http']).optional() }))),
-  /** Copies the chosen scanned entries; env values go straight to the keychain and never cross IPC. */
+  /** Copies the chosen scanned entries; env values go straight to the keychain, or to the Vault once the tokens are there, and never cross IPC. */
   'custom.importSelected': cmd(z.object({ items: z.array(z.object({ file: z.string(), name: z.string() })), savedTo: z.enum(['my-settings', 'project-mcp-json']).default('my-settings'), projects: z.array(Id).default([]), allProjects: z.boolean().default(true) }), z.array(CustomServer)),
-  /** Open question 13 fallback: a token sent as a header secret for a remote server. */
-  'custom.setHeaderToken': cmd(z.object({ id: Id, header: z.string().default('Authorization'), token: z.string() }), Ok),
-  /** Saves a custom MCP server; its secrets go to the keychain. */
+  /** Open question 13 fallback: a token sent as a header secret for a remote server. `url`: the address the person saw; refused when the server has another one by now. */
+  'custom.setHeaderToken': cmd(z.object({ id: Id, url: z.string(), header: z.string().default('Authorization'), token: z.string() }), Ok),
+  /** Where the tokens and secret variables of MCP servers are: `place` for the next one, `inVault` the servers with one in the Vault. */
+  'custom.tokens': cmd(Void, z.object({ place: z.enum(['keychain', 'vault']), inVault: z.array(Id) })),
+  /** Saves a custom MCP server; its secrets go to the keychain, or to the Vault once the tokens are there. */
   'custom.save': cmd(z.object({ server: CustomServer, secrets: z.record(z.string(), z.string()).default({}) }), CustomServer),
   /** Removes a custom MCP server. */
   'custom.remove': cmd(z.object({ id: Id }), Ok),
-  /** Signs in to a remote MCP server through its OAuth flow in the system browser. */
-  'custom.authorize': cmd(z.object({ id: Id, clientId: z.string().optional() }), z.object({ ok: z.boolean(), error: z.string().optional() })),
+  /** Signs in to a remote MCP server through its OAuth flow in the system browser. `url` as in `custom.setHeaderToken`. */
+  'custom.authorize': cmd(z.object({ id: Id, url: z.string(), clientId: z.string().optional() }), z.object({ ok: z.boolean(), error: z.string().optional() })),
 
   // Artifacts
   /** Artifacts (designs, docs, whiteboards, boards, …), optionally of one project or kind. */

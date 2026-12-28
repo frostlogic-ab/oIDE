@@ -15,7 +15,10 @@ import { IpcRouter, ORCHESTRATOR_SENDER, type InvokeMeta } from '../../apps/desk
 import { backupDatabaseFiles } from '../../apps/desktop/src/main/reliability/db-recovery.js';
 import { LogManager } from '../../apps/desktop/src/main/reliability/logger.js';
 import { Redactor } from '../../apps/desktop/src/main/reliability/redact.js';
+import { registerExtensionHandlers } from '../../apps/desktop/src/main/handlers/extensions.js';
+import { McpTokens } from '../../apps/desktop/src/main/security/mcp-tokens.js';
 import { ModelKeys } from '../../apps/desktop/src/main/security/model-keys.js';
+import type { MainContext } from '../../apps/desktop/src/main/context.js';
 import type { Services } from '../../apps/desktop/src/main/services/index.js';
 import { VaultAccess, type VaultAgent } from '../../apps/desktop/src/main/services/vault/access.js';
 import { VaultAsks } from '../../apps/desktop/src/main/services/vault/ask.js';
@@ -32,7 +35,7 @@ import { string, uint32 } from '../../apps/desktop/src/main/services/vault/ssh/w
 import { VAULT_WAIT, VaultService } from '../../apps/desktop/src/main/services/vault/vault.js';
 import { createWebServer } from '../../apps/desktop/src/server/http.js';
 import { OideMcpServer, VaultFetchInput, type VaultFetchOutcome } from '../../packages/mcp-server/src/index.js';
-import { Commands, holdsClaudeSignIn, orchestratorLeftOut, type CustomModel, type VaultUse } from '../../packages/protocol/src/index.js';
+import { Commands, CustomServer, holdsClaudeSignIn, orchestratorLeftOut, type CustomModel, type VaultUse } from '../../packages/protocol/src/index.js';
 import { openDatabase, SqliteSecretStore, VaultStore } from '../../packages/store/src/index.js';
 import { newRecoveryCode, SCRYPT_COST } from '../../packages/store/src/vault/crypto.js';
 import { cleanup, makeRepo, startHarness, waitFor, type Harness } from '../integration/harness.js';
@@ -45,6 +48,7 @@ import { cleanup, makeRepo, startHarness, waitFor, type Harness } from '../integ
 const PASS = 'MARKER-passphrase of the person';
 const TOKEN = 'test-token-0123456789';
 const MODEL: CustomModel = { id: 'm1', name: 'MARKER-model', provider: 'compatible-api', baseUrl: 'https://llm.example.invalid/v1', model: 'm', hasKey: true, extraEnv: {} };
+const SERVER = CustomServer.parse({ id: 's1', name: 'MARKER-server', route: 'url', transport: { kind: 'http', url: 'https://mcp.example.invalid/mcp', auth: 'header' }, allProjects: true, savedTo: 'my-settings' });
 /** Built from parts, so nothing here looks like a real token. */
 const SIGN_IN = ['sk', 'ant', 'oat01', 'MADEUP0000'].join('-');
 /** The person's own window; `secure` counts only on a server. */
@@ -112,9 +116,14 @@ async function vaultOn({ web = true, create = true }: { web?: boolean; create?: 
     const clipboard = new VaultClipboard({ clipboard: undefined, log: logs.main });
     const secrets = new SqliteSecretStore(db, { encrypt: (s) => Buffer.from(s, 'utf8').reverse(), decrypt: (b) => Buffer.from(b).reverse().toString('utf8') });
     const modelKeys = new ModelKeys({ secrets, vault: store, models: () => [MODEL] });
-    const system = new VaultSystem({ store, secrets, sources: [modelKeys], changed: () => void events.push('system') });
+    const mcpTokens = new McpTokens({ secrets, vault: store, servers: () => [SERVER] });
+    const system = new VaultSystem({ store, secrets, sources: [modelKeys, mcpTokens], changed: () => void events.push('system') });
     registerVaultHandlers(router, { vault, vaultPerson: person, vaultEntries: entries, vaultClipboard: clipboard, vaultAccess: access, vaultAsks: asks, vaultSystem: system } as unknown as Services);
-    return { secrets, modelKeys, system, db, close, store, vault, person, entries, access, asks, fetches, router };
+    /** Only the commands that take a token of an MCP server; each notes that it got through. */
+    const saved: string[] = [];
+    const custom = { setHeaderToken: async () => void saved.push('token'), save: async () => (saved.push('save'), SERVER), authorize: async () => (saved.push('authorize'), { ok: true }), importSelected: async (_: unknown, o: { beforeSecrets: () => Promise<void> }) => (await o.beforeSecrets(), saved.push('import'), []) };
+    registerExtensionHandlers(router, { mcpTokens, vault, vaultPerson: person, extensions: { custom }, store: { customServers: { list: () => [SERVER] } } } as unknown as Services, {} as MainContext);
+    return { secrets, modelKeys, mcpTokens, saved, system, db, close, store, vault, person, entries, access, asks, fetches, router };
   };
   const t = start();
   const server = createWebServer({
@@ -921,5 +930,88 @@ describe('11. what oIDE keeps for itself', () => {
     // The log knows better: the key is not used, and the person is offered to move it.
     expect([t.modelKeys.savesTo(), t.modelKeys.has(MODEL)]).toEqual(['vault', false]);
     expect(t.system.list().movable).toEqual([{ kind: 'model-keys', names: ['MARKER-model'] }]);
+  });
+});
+
+describe('12. the tokens of MCP servers', () => {
+  const SYSTEM = 'mcp:s1';
+  async function withToken(opts?: Parameters<typeof vaultOn>[0]) {
+    const t = await vaultOn(opts);
+    t.mcpTokens.set(`${SYSTEM}/header`, 'MARKER-mcp-token');
+    t.mcpTokens.set(`${SYSTEM}/origin`, 'https://mcp.example.invalid');
+    t.system.moveIn('mcp-tokens');
+    return t;
+  }
+
+  it('no agent sees or gets one, and none of the commands for entries knows it', async () => {
+    const t = await withToken();
+    expect(JSON.stringify(t.asks.list())).not.toMatch(/mcp|MARKER-server/i);
+    for (const entry of [SYSTEM, SERVER.name, 'moved:mcp-tokens']) {
+      expect(await codeOf(t.asks.ask({ agentId: 'a' }, { entry, use: { host: 'mcp.example.invalid' }, reason: 'x' })), entry).toBe('not_found');
+      expect(await codeOf(t.fetches.fetch({ agentId: 'a' }, VaultFetchInput.parse({ entry, url: 'https://mcp.example.invalid/', reason: 'x' }))), entry).toBe('not_found');
+    }
+    const tab = await t.personTab('tab-person00');
+    expect(await t.send('vault.reveal', { id: SYSTEM, how: 'show', passphrase: PASS }, tab)).toMatchObject({ ok: false, error: { code: 'not_found' } });
+    expect(await t.send('vault.giveAccess', { how: 'session', entry: SYSTEM, agent: 'a' }, tab)).toMatchObject({ ok: false, error: { code: 'not_found' } });
+  });
+
+  it('no command, event, log file or plain byte of the database holds the token', async () => {
+    const t = await withToken();
+    const tab = await t.personTab('tab-person00');
+    t.mcpTokens.startedWith('s1', { id: 'a', name: 'Agent a' });
+    expect(t.mcpTokens.get(`${SYSTEM}/header`)).toBe('MARKER-mcp-token');
+    const answers = [await t.send('vault.listSystem', null, tab), await t.send('vault.readLog', {}, tab), await t.send('custom.tokens', null, tab)];
+    expect(answers.every((r) => r.ok)).toBe(true);
+    t.logs.flush();
+    for (const text of [JSON.stringify([answers, t.events]), ...textOf(t.dir).map((x) => x.text)]) {
+      expect(text).not.toContain('MARKER-mcp-token');
+      expect(text).not.toContain([...'MARKER-mcp-token'].reverse().join(''));
+    }
+  });
+
+  const PUTS: Array<[string, unknown]> = [
+    ['custom.setHeaderToken', { id: 's1', url: 'https://mcp.example.invalid/mcp', header: 'X-Key', token: 'planted' }],
+    ['custom.save', { server: { ...SERVER, transport: { kind: 'stdio', command: 'node', args: [], envKeys: ['KEY'] } }, secrets: { KEY: 'planted' } }],
+    ['custom.authorize', { id: 's1', url: 'https://mcp.example.invalid/mcp' }],
+    ['custom.importSelected', { items: [{ file: '/x', name: 'y' }], savedTo: 'my-settings', projects: [], allProjects: true }],
+  ];
+  it.each(PUTS)('%s puts nothing in the vault without the proof of the tab, nor for the orchestrator, nor while locked', async (command, input) => {
+    const t = await withToken();
+    const tab = await t.personTab('tab-person00');
+    const refused = async (r: Reply | Promise<Reply>) => expect(await r).toMatchObject({ ok: false });
+    await refused(t.send(command, input));
+    await refused(t.send(command, input, { 'x-oide-tab': 'tab-person00' }));
+    await refused(t.router.dispatch({ command, input }, { senderId: ORCHESTRATOR_SENDER, frameUrl: 'oide:orchestrator', secure: true }) as Promise<Reply>);
+    t.vault.lock();
+    expect(await t.send(command, input, tab)).toMatchObject({ ok: false, error: { code: 'locked' } });
+    expect(t.saved).toEqual([]);
+    await t.vault.unlock(PASS);
+    const fresh = await t.personTab('tab-person01');
+    expect(await t.send(command, input, fresh)).toMatchObject({ ok: true });
+    expect(t.saved).toHaveLength(1);
+  });
+
+  it('a token a program leaves outside the vault is not used, nor an old one put back', async () => {
+    const t = await withToken();
+    t.secrets.set(`${SYSTEM}/header`, 'planted');
+    expect(t.mcpTokens.get(`${SYSTEM}/header`)).toBe('MARKER-mcp-token');
+    const old = steal(t, 'vault_system');
+    t.mcpTokens.set(`${SYSTEM}/header`, 'MARKER-new-token');
+    putBack(t, 'vault_system', old);
+    expect(t.mcpTokens.get(`${SYSTEM}/header`)).toBeUndefined();
+    t.mcpTokens.deleteServer('s1');
+    t.secrets.set(`${SYSTEM}/header`, 'planted');
+    expect(t.mcpTokens.get(`${SYSTEM}/header`)).toBeUndefined();
+  });
+
+  it('what a server gave while the vault was locked is in no file and no log', async () => {
+    const t = await withToken();
+    t.vault.lock();
+    t.mcpTokens.set(`${SYSTEM}/oauth/tokens`, 'MARKER-kept-token');
+    t.logs.flush();
+    for (const { f, text } of textOf(t.dir)) for (const word of ['MARKER-kept-token', [...'MARKER-kept-token'].reverse().join('')]) expect(text.includes(word), f).toBe(false);
+    await t.vault.unlock(PASS);
+    t.mcpTokens.vaultChanged();
+    expect(t.mcpTokens.get(`${SYSTEM}/oauth/tokens`)).toBe('MARKER-kept-token');
   });
 });

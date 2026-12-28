@@ -140,7 +140,11 @@ export const inWords = (parts: readonly string[]): string => (parts.length > 1 ?
 /** What oIDE keeps in the Vault for itself, in words. */
 export const SYSTEM_KINDS: Record<VaultSystemKind, { one: string; many: string }> = {
   'model-keys': { one: 'Model key', many: 'the model keys' },
+  'mcp-tokens': { one: 'MCP token', many: 'the tokens of your MCP servers' },
 };
+
+/** A row of the log has only the entry's id, which says what it is for. */
+const systemWord = (id: string): string => (/^mcp:/.test(id) ? 'token' : 'key');
 
 function ownText(e: Exclude<VaultLogEvent, AccessEvent>): string {
   switch (e.action) {
@@ -173,11 +177,11 @@ function ownText(e: Exclude<VaultLogEvent, AccessEvent>): string {
     case 'moved':
       return `You moved ${SYSTEM_KINDS[e.what].many} into the vault`;
     case 'added':
-      return 'A key that oIDE uses was saved';
+      return `A ${systemWord(e.entry.id)} that oIDE uses was saved`;
     case 'replaced':
-      return 'A key that oIDE uses was replaced';
+      return `A ${systemWord(e.entry.id)} that oIDE uses was replaced`;
     case 'removed':
-      return 'A key that oIDE uses was removed';
+      return `A ${systemWord(e.entry.id)} that oIDE uses was removed`;
     case 'used':
       return e.agent ? `oIDE started ${e.agent.name} with it` : 'You tested the connection with it';
   }

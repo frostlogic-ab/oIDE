@@ -5,7 +5,7 @@ import { useVaultLocked } from '../../components/frame/VaultStatus';
 import { closeVaultDialog, createVault, endConfirm, recoverVault, removeVault, replaceRecoveryCode, useVault } from '../../stores/vault';
 import { oide } from '../../lib/bridge';
 import { copyText } from '../Focus/actions';
-import { useModelKeys } from '../Settings/modelKeys';
+import { useMcpTokens, useModelKeys } from '../Settings/modelKeys';
 import { FormProblem, NEEDS_HTTPS, NEEDS_HTTPS_WHY } from './parts';
 import { alertText, PassphraseField } from './PassphraseField';
 import { FormDialog } from './FormDialog';
@@ -182,6 +182,7 @@ function RecoverDialog() {
 function RemoveVaultDialog() {
   const id = useId();
   const hasModelKeys = useModelKeys().inVault.size > 0;
+  const hasTokens = useMcpTokens().inVault.size > 0;
   const [word, setWord] = useState('');
   const ref = useRef<HTMLInputElement>(null);
   const form = useVaultForm({
@@ -207,6 +208,7 @@ function RemoveVaultDialog() {
           <span>oIDE first saves a copy of its database in its backups folder. The vault in that copy opens only with its passphrase or recovery code.</span>
         </div>
         {hasModelKeys && <p className="m-0 text-[12.5px] leading-[1.45] text-ink-2">The API keys of your models are in this vault too. Agents on those models cannot start until you enter the keys again in Settings › Models.</p>}
+        {hasTokens && <p className="m-0 text-[12.5px] leading-[1.45] text-ink-2">So are the tokens of your MCP servers. Agents cannot use those servers until you remove them in the Marketplace and add them again.</p>}
         <TextField
           ref={ref}
           label={`Type ${VAULT_REMOVE_WORD} to confirm`}

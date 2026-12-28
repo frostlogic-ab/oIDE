@@ -36,12 +36,14 @@ describe('vault observers', () => {
     ]);
   });
 
-  it('reports that the model keys were moved and about how many, and nothing of them', () => {
+  it('reports that the model keys or the MCP tokens were moved and about how many, and nothing of them', () => {
     const { o, events } = make();
     o.command('vault.moveIn', { kind: 'model-keys' }, { moved: 3 });
+    o.command('vault.moveIn', { kind: 'mcp-tokens' }, { moved: 1 });
+    o.command('custom.tokens', undefined, { place: 'vault', inVault: ['MARKER'] });
     o.command('vault.listSystem', undefined, { entries: [{ id: 'model:MARKER', kind: 'model-keys', name: 'MARKER', at: 1 }], damaged: [], movable: [] });
     o.command('vault.removeSystem', { id: 'model:MARKER' }, null);
-    expect(events).toEqual([{ name: 'vault_system_moved', props: { what: 'model-keys', moved: '2-5' } }]);
+    expect(events).toEqual([{ name: 'vault_system_moved', props: { what: 'model-keys', moved: '2-5' } }, { name: 'vault_system_moved', props: { what: 'mcp-tokens', moved: '1' } }]);
   });
 
   it('reports how a request was answered: the kind of entry, the decision and whether someone was watching the agent', () => {

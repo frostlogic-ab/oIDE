@@ -4,7 +4,7 @@ import { SegmentedControl, cn } from '@oide/ui';
 import { ipcErrorMessage, oide } from '../../lib/bridge';
 import { toast } from '../../stores/ui';
 import { asPerson, openVaultDialog, useVault } from '../../stores/vault';
-import type { ModelKeyPlaces } from './modelKeys';
+import type { KeyPlaces } from './modelKeys';
 import { inp, inpSm, inpInvalid, outlineBtn } from './ui';
 
 type Provider = CustomModel['provider'];
@@ -30,7 +30,7 @@ const regionKey = (p: Provider) => (p === 'bedrock' ? 'AWS_REGION' : 'CLOUD_ML_R
  * `settings.saveCustomModel` the state is cleared and the form closes, so the key is never shown
  * again (the card says "Key stored").
  */
-export function CustomModelForm({ editing, keyPlaces: { inVault, place }, onClose }: { editing?: CustomModel; keyPlaces: ModelKeyPlaces; onClose: () => void }) {
+export function CustomModelForm({ editing, keyPlaces: { inVault, place }, onClose }: { editing?: CustomModel; keyPlaces: KeyPlaces; onClose: () => void }) {
   const [provider, setProvider] = useState<Provider>(editing?.provider ?? 'local');
   const [name, setName] = useState(editing?.name ?? '');
   const [modelId, setModelId] = useState(editing?.model ?? '');

@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { CustomServer, OideBridge, Project } from '@oide/protocol';
 import { followBackSteps } from '../../lib/backStep';
 import { installFallbackBridge } from '../../lib/bridge';
 import { stubMedia } from '../../lib/mediaTestHelper';
+import { useVault } from '../../stores/vault';
 import { AddCustomDialog } from './AddCustomDialog';
 
 const projects: Project[] = [
@@ -135,6 +136,88 @@ describe('Add custom › From a URL', () => {
     const save = invoke.mock.calls.find(([c]) => c === 'custom.save')![1] as { server: CustomServer };
     expect(save.server.transport).toMatchObject({ kind: 'http', auth: 'header' });
     expect(container.innerHTML).not.toContain('tok-SECRET-123');
+  });
+});
+
+describe('Add custom › the tokens of MCP servers are in the vault', () => {
+  let refused: Record<string, string>;
+  const found = [{ file: '/home/me/.cursor/mcp.json', app: 'Cursor', name: 'notes', transport: 'stdio', summary: 'node notes.js', secretCount: 1 }];
+  beforeEach(() => {
+    refused = {};
+    invoke.mockImplementation(async (command: string, input: unknown) => {
+      if (refused[command]) throw new Error(refused[command]);
+      if (command === 'custom.tokens') return { place: 'vault', inVault: [] };
+      if (command === 'custom.scanImports') return found;
+      if (command === 'custom.probeUrl') return { ...probe, needsAuth: true };
+      if (command === 'custom.save') return (input as { server: CustomServer }).server;
+      if (command === 'custom.setHeaderToken' || command === 'custom.authorize' || command === 'custom.remove') return { ok: true };
+      throw new Error(`[not_implemented] ${command}`);
+    });
+  });
+  afterEach(() => useVault.setState({ status: null, dialog: null, confirm: null }));
+  const setVault = (state: 'locked' | 'unlocked') => useVault.setState({ status: state === 'locked' ? { state, runningSince: 1 } : { state, runningSince: 1, unlockedSince: 1 } });
+  const connect = async () => {
+    fireEvent.change(screen.getByLabelText('MCP server URL'), { target: { value: 'https://mcp.example.com/mcp' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Connect' }));
+    return (await screen.findByRole('button', { name: /^Sign in/ })) as HTMLButtonElement;
+  };
+
+  it('locked: says to unlock first, and takes no sign-in and no token until then', async () => {
+    setVault('locked');
+    render(<AddCustomDialog projects={projects} onSaved={vi.fn()} onClose={vi.fn()} />);
+    const signIn = await connect();
+    expect(screen.getByRole('note').textContent).toContain('Unlock it to sign in or save a token.');
+    expect(signIn.disabled).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Use a token instead' }));
+    expect((screen.getByLabelText('Token') as HTMLInputElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Unlock the vault' }));
+    expect(useVault.getState().dialog).toBe('unlock');
+
+    act(() => setVault('unlocked'));
+    expect(screen.queryByRole('note')).toBeNull();
+    expect((screen.getByLabelText('Token') as HTMLInputElement).placeholder).toBe('Stored in the vault');
+    fireEvent.click(signIn);
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('custom.authorize', { id: expect.any(String), url: 'https://mcp.example.com/mcp' }));
+    expect(await screen.findByText(/Signed in\. oIDE keeps the token in the vault\./)).toBeTruthy();
+  });
+
+  it('on a server asks for the passphrase in this tab, then saves the token', async () => {
+    setVault('unlocked');
+    refused = { 'custom.setHeaderToken': '[needs_proof] Enter your passphrase.' };
+    const onSaved = vi.fn();
+    render(<AddCustomDialog projects={projects} onSaved={onSaved} onClose={vi.fn()} />);
+    await connect();
+    fireEvent.click(screen.getByRole('button', { name: 'Use a token instead' }));
+    fireEvent.change(screen.getByLabelText('Token'), { target: { value: 'tok' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add tool' }));
+    await waitFor(() => expect(useVault.getState().confirm).toBeTruthy());
+    expect(onSaved).not.toHaveBeenCalled();
+    refused = {};
+    act(() => useVault.getState().confirm!(true));
+    await waitFor(() => expect(onSaved).toHaveBeenCalled());
+  });
+
+  it('a token that could not be saved: Cancel takes the server back', async () => {
+    setVault('unlocked');
+    refused = { 'custom.setHeaderToken': '[locked] Unlock the Vault first, then try again.' };
+    render(<AddCustomDialog projects={projects} onSaved={vi.fn()} onClose={vi.fn()} />);
+    await connect();
+    fireEvent.click(screen.getByRole('button', { name: 'Use a token instead' }));
+    fireEvent.change(screen.getByLabelText('Token'), { target: { value: 'tok' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add tool' }));
+    expect((await screen.findByRole('alert')).textContent).toContain('Unlock the Vault first');
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('custom.remove', expect.anything()));
+  });
+
+  it('locked: the Command tab says so only once a variable is entered', async () => {
+    setVault('locked');
+    render(<AddCustomDialog projects={projects} onSaved={vi.fn()} onClose={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('tab', { name: /command/i }));
+    fireEvent.change(screen.getByLabelText(/^Command/), { target: { value: 'node server.js' } });
+    expect(screen.queryByRole('note')).toBeNull();
+    fireEvent.change(screen.getByLabelText('Variable 1 name'), { target: { value: 'KEY' } });
+    expect(screen.getByRole('note').textContent).toContain('Unlock it to save these variables.');
   });
 });
 

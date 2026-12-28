@@ -227,7 +227,7 @@ view draws it; the tiles above do not use it.
 | `rate-limited` | Working | limit | Waits for the plan limit |
 | `needs-permission` | Working | permission | Needs permission |
 | `needs-permission` whose request is an `AskUserQuestion` (`asksQuestion` in `Wall/logic.ts`; the tile says the same) | Working | question | Has a question |
-| waits for the [Vault](vault.md): `needs-permission` with `vaultWait`, or its turn is over and one unlock or answer sets it going (`waitsOnVault`); also `queued` while [the key of its model](vault.md#where-a-models-key-is-securitymodel-keysts) is in the locked Vault (its tile then has **Unlock**) | Working | vault | Waits for the vault |
+| waits for the [Vault](vault.md): `needs-permission` with `vaultWait`, or its turn is over and one unlock or answer sets it going (`waitsOnVault`); also `queued` while [the key of its model](vault.md#where-a-models-key-is-securitymodel-keysts) or [the token of an MCP server](vault.md#where-an-mcp-servers-tokens-are-securitymcp-tokensts) is in the locked Vault (its tile then has **Unlock**) | Working | vault | Waits for the vault |
 | `has-question` | Working | question | Has a question |
 | `turn-ended` | Working | ended | Turn ended, the tile's words: it asked nothing, so it has no question mark and no answer card |
 | `turn-ended` or `waiting-on-job` after Auto mode blocked an action | Working | question | Auto mode blocked an action |

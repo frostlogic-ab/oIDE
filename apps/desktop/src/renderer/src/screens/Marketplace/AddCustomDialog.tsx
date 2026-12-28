@@ -11,6 +11,8 @@ import type { CommandOutput, CustomServer, InstalledExtension, Project } from '@
 import { Badge, Button, Icon, IconButton, Spinner, cn } from '@oide/ui';
 import { ipcErrorMessage, oide } from '../../lib/bridge';
 import { toast } from '../../stores/ui';
+import { asPerson, openVaultDialog, useVault } from '../../stores/vault';
+import { useMcpTokens } from '../Settings/modelKeys';
 import { CHECK_LABEL, CheckButton, ModalShell, SaveFields, ToolRows, WRAPS, inputClass, type EditableTool, type SavedTo } from './parts';
 import { parsePastedJson, riskFromHints, sanitizeServerName, splitCommandLine } from './model';
 
@@ -25,6 +27,21 @@ const toCustomTools = (tools: EditableTool[]) => tools.map((t) => ({ name: t.nam
 const newServerId = () => `custom-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 const scanKey = (s: { file: string; name: string }) => `${s.file}\u0000${s.name}`;
 
+/** What the person typed, not what main answers: another program may have changed the record since. */
+const addressOf = ({ transport }: CustomServer): string => (transport.kind === 'http' ? transport.url : '');
+
+/** Tokens and variables go to the vault, which is locked. */
+function UnlockFirst({ to }: { to: string }) {
+  return (
+    <div role="note" className="flex gap-2 items-center flex-wrap p-2.5 rounded-md border border-warn-line bg-warn-bg text-[12.5px] leading-[1.45] text-ink-2">
+      <span className="flex-1 min-w-[220px]">The tokens of your MCP servers are kept in the vault, which is locked. Unlock it to {to}.</span>
+      <Button size={28} onClick={() => openVaultDialog('unlock')}>
+        Unlock the vault
+      </Button>
+    </div>
+  );
+}
+
 export interface AddCustomDialogProps {
   onClose: () => void;
   projects: Project[];
@@ -38,6 +55,8 @@ export interface AddCustomDialogProps {
 export function AddCustomDialog({ onClose, projects, onSaved, editing, initialTab = 'url' }: AddCustomDialogProps) {
   const [tab, setTab] = useState<AddCustomTab>(initialTab);
   const [busy, setBusy] = useState(false);
+  const toVault = useMcpTokens().place === 'vault';
+  const locked = useVault((s) => toVault && s.status?.state === 'locked');
   const [error, setError] = useState<string | null>(null);
 
   // Shared "save" fields (per route they start fresh when the tab changes).
@@ -189,9 +208,10 @@ export function AddCustomDialog({ onClose, projects, onSaved, editing, initialTa
     setAuth('signing');
     setError(null);
     try {
-      await oide.invoke('custom.save', { server: urlServer('oauth'), secrets: {} });
+      const server = urlServer('oauth');
+      await oide.invoke('custom.save', { server, secrets: {} });
       setDraftSaved(true);
-      const r = await oide.invoke('custom.authorize', { id: serverId.current });
+      const r = await asPerson(() => oide.invoke('custom.authorize', { id: server.id, url: addressOf(server) }));
       setAuth(r.ok ? 'signed' : 'failed');
       if (!r.ok) setError(r.error ?? 'Sign-in did not finish.');
     } catch (err) {
@@ -204,7 +224,11 @@ export function AddCustomDialog({ onClose, projects, onSaved, editing, initialTa
     const authKind = auth === 'signed' ? 'oauth' : useToken && token ? 'header' : probe?.needsAuth ? 'oauth' : 'none';
     const server = urlServer(authKind);
     const saved = await oide.invoke('custom.save', { server, secrets: {} });
-    if (authKind === 'header') await oide.invoke('custom.setHeaderToken', { id: saved.id, header: tokenHeader || 'Authorization', token });
+    if (authKind === 'header') {
+      // Cancel takes it back when the token cannot be saved.
+      setDraftSaved(true);
+      await asPerson(() => oide.invoke('custom.setHeaderToken', { id: saved.id, url: addressOf(server), header: tokenHeader || 'Authorization', token }));
+    }
     setToken('');
     finished.current = true;
     onSaved({ servers: [saved] });
@@ -215,7 +239,7 @@ export function AddCustomDialog({ onClose, projects, onSaved, editing, initialTa
 
   const doImport = async () => {
     const items = (scan ?? []).filter((s) => picked.includes(scanKey(s))).map((s) => ({ file: s.file, name: s.name }));
-    const servers = await oide.invoke('custom.importSelected', { items, ...placement() });
+    const servers = await asPerson(() => oide.invoke('custom.importSelected', { items, ...placement() }));
     setImported(servers);
     setPicked([]);
   };
@@ -277,9 +301,9 @@ export function AddCustomDialog({ onClose, projects, onSaved, editing, initialTa
         ...placement(),
         reviewed: false,
       };
-      saved.push(await oide.invoke('custom.save', { server, secrets: s.env }));
+      saved.push(await asPerson(() => oide.invoke('custom.save', { server, secrets: s.env })));
     }
-    // Secrets went to main (keychain); drop them from the form.
+    // Secrets went to main (keychain or vault); drop them from the form.
     setEnv([{ key: '', value: '' }]);
     setJson('');
     finished.current = true;
@@ -518,13 +542,13 @@ export function AddCustomDialog({ onClose, projects, onSaved, editing, initialTa
                         auth === 'signed' ? (
                           <>
                             <Icon name="check" size={14} className="text-ok" />
-                            <span className="flex-1 min-w-[220px]">Signed in. oIDE keeps the token in your system keychain.</span>
+                            <span className="flex-1 min-w-[220px]">Signed in. oIDE keeps the token in {toVault ? 'the vault' : 'your system keychain'}.</span>
                           </>
                         ) : (
                           <>
                             <span aria-hidden="true" className="w-2 h-2 mx-[3px] rounded-full bg-warn" />
                             <span className="flex-1 min-w-[220px]">It uses OAuth sign-in. No key to copy: sign in once in your browser.</span>
-                            <Button size={28} className="bg-selected" onClick={() => void signIn()} disabled={auth === 'signing'}>
+                            <Button size={28} className="bg-selected" onClick={() => void signIn()} disabled={auth === 'signing' || locked}>
                               {auth === 'signing' ? 'Waiting for the browser…' : 'Sign in in your browser'}
                             </Button>
                           </>
@@ -536,6 +560,7 @@ export function AddCustomDialog({ onClose, projects, onSaved, editing, initialTa
                         </>
                       )}
                     </div>
+                    {probe.needsAuth && auth !== 'signed' && locked && <UnlockFirst to="sign in or save a token" />}
                     {probe.needsAuth && auth !== 'signed' && (
                       <div className="flex flex-col gap-2">
                         <button type="button" className="self-start border-0 bg-transparent p-0 text-link text-[12px] touch:min-h-11 touch:text-[13px]" aria-expanded={useToken} onClick={() => setUseToken(!useToken)}>
@@ -549,7 +574,7 @@ export function AddCustomDialog({ onClose, projects, onSaved, editing, initialTa
                             </label>
                             <label className="flex flex-col gap-1 text-[12px] text-ink-2 flex-[2_1_240px]">
                               Token
-                              <input type="password" autoComplete="off" className={inputClass} placeholder="Stored in your OS keychain" value={token} onChange={(e) => setToken(e.target.value)} />
+                              <input type="password" autoComplete="off" className={inputClass} placeholder={toVault ? 'Stored in the vault' : 'Stored in your OS keychain'} disabled={locked} value={token} onChange={(e) => setToken(e.target.value)} />
                             </label>
                           </div>
                         )}
@@ -602,8 +627,9 @@ export function AddCustomDialog({ onClose, projects, onSaved, editing, initialTa
                   })}
                 </ul>
               )}
+              {locked && scan !== null && scan.length > 0 && <UnlockFirst to="import a server that has a token or a variable" />}
               <span className="text-[12px] text-ink-3">
-                Searched: Claude Desktop, Claude Code (your settings and each open project's .mcp.json), and other editors' MCP settings. Only server entries are read; secrets move to your keychain.
+                Searched: Claude Desktop, Claude Code (your settings and each open project's .mcp.json), and other editors' MCP settings. Only server entries are read; secrets move to {toVault ? 'the vault' : 'your keychain'}.
               </span>
               <SaveFields showName={false} savedTo={savedTo} onSavedTo={setSavedTo} projects={projects} selected={selected} onSelected={setSelected} />
             </>
@@ -685,7 +711,7 @@ export function AddCustomDialog({ onClose, projects, onSaved, editing, initialTa
                           type="password"
                           autoComplete="off"
                           className={cn(inputClass, 'flex-[1.4] phone:order-last phone:basis-full font-mono text-[12px]')}
-                          placeholder="stored in your keychain"
+                          placeholder={toVault ? 'stored in the vault' : 'stored in your keychain'}
                           value={row.value}
                           onChange={(e) => setEnv(env.map((r, j) => (j === i ? { ...r, value: e.target.value } : r)))}
                         />
@@ -730,11 +756,12 @@ export function AddCustomDialog({ onClose, projects, onSaved, editing, initialTa
                     {pasted?.error
                       ? pasted.error
                       : pasted?.servers.length
-                        ? `Recognised ${pasted.servers.length} ${pasted.servers.length === 1 ? 'server' : 'servers'} in the standard mcpServers format. Secrets move to your keychain.`
+                        ? `Recognised ${pasted.servers.length} ${pasted.servers.length === 1 ? 'server' : 'servers'} in the standard mcpServers format. Secrets move to ${toVault ? 'the vault' : 'your keychain'}.`
                         : ''}
                   </span>
                 </div>
               )}
+              {locked && cmdServers().some((s) => Object.keys(s.env).length > 0) && <UnlockFirst to="save these variables" />}
               <div className="flex items-center gap-2.5">
                 <Button size={32} onClick={() => void testCommand()} disabled={busy}>
                   Test it

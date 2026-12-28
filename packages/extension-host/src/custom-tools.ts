@@ -340,7 +340,7 @@ export class CustomTools {
   }
 
   /** Copy the chosen scanned entries. Env and header values move to the keychain. */
-  async importSelected(items: Array<{ file: string; name: string }>, where: { savedTo?: CustomServer['savedTo']; projects?: string[]; allProjects?: boolean } = {}): Promise<CustomServer[]> {
+  async importSelected(items: Array<{ file: string; name: string }>, where: { savedTo?: CustomServer['savedTo']; projects?: string[]; allProjects?: boolean; /** Called once, before anything is asked or saved, when a chosen entry has a secret. Throws to refuse. */ beforeSecrets?: () => MaybePromise<void> } = {}): Promise<CustomServer[]> {
     const existing = await this.o.repo.list();
     const projects = (await this.o.openProjects?.()) ?? [];
     const full = await scanImportsFull({ ...this.o.scan, existing, projects: projects.map((p) => ({ name: p.name, root: p.root })) });
@@ -366,6 +366,7 @@ export class CustomTools {
         picked.push({ server: CustomServer.parse({ ...base, transport: { kind: 'http', url: c.url, auth: headerKeys.length ? 'header' : 'none' } }), env: {}, headers: c.headers });
       }
     }
+    if (picked.some((p) => Object.keys(p.env).length || Object.keys(p.headers).length)) await where.beforeSecrets?.();
     // One confirmation for every command the import would let agents start (SEC-07).
     await this.ask({ kind: 'import', servers: picked.flatMap(({ server: s }) => (s.transport.kind === 'stdio' ? [{ name: s.name, command: s.transport.command, args: s.transport.args, envKeys: s.transport.envKeys, preAllowed: [] }] : [])) });
     const out: CustomServer[] = [];
@@ -456,12 +457,22 @@ export class CustomTools {
     const n = next.transport;
     if (p.kind === 'stdio') {
       const moved = n.kind !== 'stdio' || !sameCommand(prev, n.command, n.args);
+      // Nothing stays: that needs no look at the values, so it works while they are locked too.
+      if (moved && !Object.keys(fresh).length) return this.forget(prev);
       const kept = n.kind === 'stdio' ? new Set(n.envKeys) : new Set<string>();
       for (const k of p.envKeys) if ((moved || !kept.has(k)) && !(k in fresh)) await this.o.secrets.delete(customEnvSecretKey(prev.id, k));
     }
     if (p.kind === 'http' && (n.kind !== 'http' || originOf(n.url) !== originOf(p.url))) {
+      if (!Object.keys(fresh).length) return this.forget(prev);
       for (const key of credentialKeys(prev.id)) await this.o.secrets.delete(key);
     }
+  }
+
+  /** Every secret of the server, wherever it is kept. */
+  private async forget({ id, transport }: CustomServer): Promise<void> {
+    if (this.o.secrets.deleteServer) return this.o.secrets.deleteServer(id);
+    if (transport.kind === 'stdio') for (const k of transport.envKeys) await this.o.secrets.delete(customEnvSecretKey(id, k));
+    for (const key of credentialKeys(id)) await this.o.secrets.delete(key);
   }
 
   async remove(id: string): Promise<void> {
@@ -473,23 +484,29 @@ export class CustomTools {
         if (p) await writeProjectMcpJson(p.root, prev.name, null).catch(() => undefined);
       }
     }
-    if (prev.transport.kind === 'stdio') for (const k of prev.transport.envKeys) await this.o.secrets.delete(customEnvSecretKey(id, k));
-    for (const key of credentialKeys(id)) await this.o.secrets.delete(key);
+    await this.forget(prev);
     await this.o.repo.remove(id);
   }
 
-  /** Sign in to a remote server in the system browser (MCP authorization flow). */
-  async authorize(id: string, opts: { clientId?: string; clientSecret?: string; scope?: string; timeoutMs?: number } = {}): Promise<{ ok: boolean; error?: string }> {
+  /**
+   * Sign in to a remote server in the system browser (MCP authorization flow). `url`: the address the person was shown. Another
+   * program may have changed the record since, and then this refuses.
+   */
+  async authorize(id: string, opts: { url?: string; clientId?: string; clientSecret?: string; scope?: string; timeoutMs?: number } = {}): Promise<{ ok: boolean; error?: string }> {
     const server = (await this.o.repo.list()).find((s) => s.id === id);
     if (!server || server.transport.kind !== 'http') return { ok: false, error: 'Not a remote server' };
-    const r = await authorize({ serverId: id, url: server.transport.url, secrets: this.o.secrets, openExternal: this.o.openExternal, ...opts, ...(this.o.fetch ? { fetch: this.o.fetch } : {}) });
+    const { url = server.transport.url, ...rest } = opts;
+    if (url !== server.transport.url) return { ok: false, error: ADDRESS_CHANGED };
+    const r = await authorize({ serverId: id, url, secrets: this.o.secrets, openExternal: this.o.openExternal, ...rest, ...(this.o.fetch ? { fetch: this.o.fetch } : {}) });
     if (r.ok && server.transport.auth !== 'oauth') await this.o.repo.upsert({ ...server, transport: { ...server.transport, auth: 'oauth' } });
     return r;
   }
 
-  async setHeaderToken(id: string, header: string, token: string): Promise<void> {
+  /** `url`: as with `authorize`. */
+  async setHeaderToken(id: string, header: string, token: string, url?: string): Promise<void> {
     const server = (await this.o.repo.list()).find((s) => s.id === id);
     if (!server || server.transport.kind !== 'http') throw new Error('Not a remote server');
+    if (url !== undefined && url !== server.transport.url) throw new Error(ADDRESS_CHANGED);
     await saveHeaderToken(this.o.secrets, id, header, token, server.transport.url);
     if (server.transport.auth !== 'header') await this.o.repo.upsert({ ...server, transport: { ...server.transport, auth: 'header' } });
   }
@@ -500,6 +517,8 @@ export class CustomTools {
     return new TokenSource({ serverId: server.id, url: server.transport.url, secrets: this.o.secrets, ...(this.o.fetch ? { fetch: this.o.fetch } : {}) });
   }
 }
+
+const ADDRESS_CHANGED = 'The address of this server was changed meanwhile, so nothing was saved. Close this and add the server again.';
 
 function sameCommand(prev: CustomServer | undefined, command: string, args: string[]): boolean {
   const p = prev?.transport;
