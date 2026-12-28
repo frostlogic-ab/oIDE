@@ -5,7 +5,7 @@ import { ACCEPTANCE_CRITERIA_LIMITS } from './board.js';
 import { NeedsPerson } from './human-paths.js';
 import { EVIDENCE_LIMITS, ReviewEvidence } from './evidence.js';
 import { Id } from './id.js';
-import { VAULT_ENTRY_LIMITS, VaultLogTarget, VaultNotWoken } from './vault.js';
+import { VAULT_ENTRY_LIMITS, VaultNotWoken, VaultUse } from './vault.js';
 import { VideoExportState } from './video-export.js';
 
 /**
@@ -2236,7 +2236,7 @@ const VaultEntryName = z.string().min(1).max(VAULT_ENTRY_LIMITS.name);
  * `vault-denied` and `vault-gone` (the entry was removed) answer its request; `vault-unlocked` tells it to ask again.
  * `vault-no-answer` only goes in its transcript, since the call itself told it (`name` is missing when the Vault was locked).
  */
-export const VaultAllowedNotice = z.object({ kind: z.literal('oide-notice'), notice: z.literal('vault-allowed'), name: VaultEntryName, how: z.enum(['once', 'session', 'always']), use: VaultLogTarget });
+export const VaultAllowedNotice = z.object({ kind: z.literal('oide-notice'), notice: z.literal('vault-allowed'), name: VaultEntryName, how: z.enum(['once', 'session', 'always']), use: VaultUse });
 export type VaultAllowedNotice = z.infer<typeof VaultAllowedNotice>;
 export const VaultDeniedNotice = z.object({ kind: z.literal('oide-notice'), notice: z.literal('vault-denied'), name: VaultEntryName });
 export const VaultGoneNotice = z.object({ kind: z.literal('oide-notice'), notice: z.literal('vault-gone'), name: VaultEntryName });

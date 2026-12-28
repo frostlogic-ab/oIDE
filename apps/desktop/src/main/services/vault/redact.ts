@@ -1,6 +1,9 @@
 /**
  * Takes secret values out of text before an agent reads it: as they are, in Base64 (also inside a longer Base64 text and
- * wrapped over lines), URL-encoded and JSON-escaped. Of a value with several lines, each long line goes too.
+ * wrapped over lines), URL-encoded, and escaped in JSON or HTML, also twice. Of a value with several lines, each long line
+ * goes too.
+ *
+ * The time it takes grows with the length of the text and no faster: it runs in main, and the text can be 1 MB of anything.
  *
  * It finds accidents. A program that changes the value in another way (reversed, hex, compressed, one letter a line) gets
  * past it (wiki vault.md › Commands with a secret).
@@ -12,6 +15,9 @@ export const REMOVED = '[secret removed]';
 const PART = 8;
 /** Fewer characters of Base64 than this are found everywhere. */
 const BASE64_PART = 6;
+
+/** How often a text is read as escaped again: JSON in JSON in JSON has three. */
+const LEVELS = 4;
 
 /** `text` as another way to write it reads, and where each of its characters is in the original. */
 interface View {
@@ -31,17 +37,33 @@ export function valueRemover(secrets: readonly string[]): (text: string, cut?: b
 
   return (text, cut = false) => {
     const hide: Array<[number, number]> = cut ? [[0, Math.min(longest, text.length)]] : [];
-    plain(text, (from, to) => hide.push([from, to]));
-    const through = (view: View, find: Finder, wider = 0) =>
-      find(view.text, (from, to) => {
+    const through = (v: View, find: Finder, wider = 0) =>
+      find(v.text, (from, to) => {
         // The characters at both ends of a piece of Base64 hold some bits of the value too, and `==` can follow.
-        for (let i = 0; i < wider && BASE64_CHAR.test(view.text[from - 1] ?? ''); i++) from--;
-        for (let i = 0; i < wider && BASE64_CHAR.test(view.text[to] ?? ''); i++) to++;
-        hide.push([view.start[from]!, view.end[to - 1]!]);
+        for (let i = 0; i < wider && BASE64_CHAR.test(v.text[from - 1] ?? ''); i++) from--;
+        for (let i = 0; i < wider && BASE64_CHAR.test(v.text[to] ?? ''); i++) to++;
+        hide.push([v.start[from]!, v.end[to - 1]!]);
       });
-    if (text.includes('%') || text.includes('+')) through(view(text, /%[0-9a-f]{2}/gi, readPercent), url);
-    if (text.includes('\\')) through(view(text, /\\(?:u[0-9a-f]{4}|["\\/bfnrt])/gi, readEscape), plain);
-    through(view(text, /[\r\n_-]/g, readBase64), base64, 3);
+    const look = (v: View, find: Finder) => {
+      through(v, find);
+      // A line break in Base64 can be escaped too, so each reading is looked at again without them.
+      through(view(v, /[\r\n][ \t]*|[_-]/g, readBase64), base64, 3);
+    };
+    /** Reads it again and again, while there is something to read. */
+    const levels = (codes: RegExp, read: (code: string) => string, find: Finder) => {
+      let v = whole;
+      for (let i = 0; i < LEVELS; i++) {
+        const next = view(v, codes, read);
+        if (next === v) return;
+        look((v = next), find);
+      }
+    };
+    const whole = asItIs(text);
+    look(whole, plain);
+    if (text.includes('+')) through(whole, url);
+    if (text.includes('%')) levels(/%[0-9a-f]{2}/gi, readPercent, url);
+    if (text.includes('\\')) levels(/\\(?:u[0-9a-f]{4}|["\\/bfnrt])/gi, readEscape, plain);
+    if (text.includes('&')) levels(/&(?:amp|lt|gt|quot|apos|#\d{1,7}|#x[0-9a-f]{1,6});/gi, readHtml, plain);
     return without(text, hide);
   };
 }
@@ -109,29 +131,57 @@ const readPercent = (code: string): string => {
 };
 const ESCAPES: Record<string, string> = { b: '\b', f: '\f', n: '\n', r: '\r', t: '\t' };
 const readEscape = (code: string): string => (code.length > 2 ? String.fromCharCode(parseInt(code.slice(2), 16)) : (ESCAPES[code[1]!] ?? code[1]!));
-/** Without line breaks, and the URL-safe letters as the usual ones. */
+const NAMED: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
+function readHtml(code: string): string {
+  const name = code.slice(1, -1).toLowerCase();
+  if (!name.startsWith('#')) return NAMED[name]!;
+  const point = name[1] === 'x' ? parseInt(name.slice(2), 16) : Number(name.slice(1));
+  return point <= 0x10ffff ? String.fromCodePoint(point) : code;
+}
+/** Without line breaks and what indents the next line, and the URL-safe letters as the usual ones. */
 const readBase64 = (c: string): string => (c === '-' ? '+' : c === '_' ? '/' : '');
 
-function view(text: string, codes: RegExp, read: (code: string) => string): View {
+function asItIs(text: string): View {
   const start = new Uint32Array(text.length);
   const end = new Uint32Array(text.length);
-  const pieces: string[] = [];
+  for (let i = 0; i < text.length; i++) {
+    start[i] = i;
+    end[i] = i + 1;
+  }
+  return { text, start, end };
+}
+
+/** `of` read once more, or `of` itself when there is nothing to read. The places are still those in the original text. */
+function view(of: View, codes: RegExp, read: (code: string) => string): View {
+  const { text } = of;
+  codes.lastIndex = 0;
+  let m = codes.exec(text);
+  if (!m) return of;
+  const start = new Uint32Array(text.length);
+  const end = new Uint32Array(text.length);
+  let out = '';
   let length = 0;
-  const add = (piece: string, from: number, width: number) => {
-    pieces.push(piece);
-    for (let i = 0; i < piece.length; i++, length++) {
-      start[length] = width ? from : from + i;
-      end[length] = width ? from + width : from + i + 1;
+  let at = 0;
+  const same = (to: number) => {
+    if (to > at) out += text.slice(at, to);
+    for (; at < to; at++, length++) {
+      start[length] = of.start[at]!;
+      end[length] = of.end[at]!;
     }
   };
-  let at = 0;
-  for (const m of text.matchAll(codes)) {
-    add(text.slice(at, m.index), at, 0);
-    add(read(m[0]), m.index, m[0].length);
-    at = m.index + m[0].length;
+  for (; m; m = codes.exec(text)) {
+    same(m.index);
+    const code = m[0];
+    const piece = read(code);
+    out += piece;
+    for (let i = 0; i < piece.length; i++, length++) {
+      start[length] = of.start[at]!;
+      end[length] = of.end[at + code.length - 1]!;
+    }
+    at += code.length;
   }
-  add(text.slice(at), at, 0);
-  return { text: pieces.join(''), start, end };
+  same(text.length);
+  return { text: out, start, end };
 }
 
 type Finder = (text: string, found: (from: number, to: number) => void) => void;
@@ -149,10 +199,15 @@ function finder(needles: readonly string[]): Finder {
       else long.set(head, new Set([n]));
     }
   }
+  // Which three characters a long one can begin with: most places in a text are passed with one look at this.
+  const begins = new Uint8Array(1 << 16);
+  const hash = (text: string, i: number) => (text.charCodeAt(i) * 961 + text.charCodeAt(i + 1) * 31 + text.charCodeAt(i + 2)) & 0xffff;
+  for (const head of long.keys()) begins[hash(head, 0)] = 1;
   return (text, found) => {
     for (const n of short) for (let i = text.indexOf(n); i >= 0; i = text.indexOf(n, i + 1)) found(i, i + n.length);
     if (!long.size) return;
     for (let i = 0; i + PART <= text.length; i++) {
+      if (!begins[hash(text, i)]) continue;
       for (const n of long.get(text.slice(i, i + PART)) ?? []) if (text.startsWith(n, i)) found(i, i + n.length);
     }
   };

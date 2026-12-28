@@ -1,4 +1,4 @@
-import type { AgentSpec, AgentSummary, VaultEntryKind, VaultLogTarget, VaultNotice, VaultNotWoken, VaultStatus, VaultUnlocked, VaultWait } from '@oide/protocol';
+import type { AgentSpec, AgentSummary, VaultEntryKind, VaultNotice, VaultNotWoken, VaultStatus, VaultUnlocked, VaultUse, VaultWait } from '@oide/protocol';
 import { VAULT_ACCESS_LIMITS, VAULT_ANSWER_WAIT_MS } from '@oide/protocol';
 import type { VaultAskOutcome, VaultBackend, VaultListing } from '@oide/mcp-server';
 import type { VaultOpenRequest, VaultStore } from '@oide/store';
@@ -31,7 +31,7 @@ export interface VaultAsksOptions {
 
 interface Asked {
   entry: string;
-  use: VaultLogTarget;
+  use: VaultUse;
   reason: string;
   /** Throws when the entry (its id) cannot be used like that. It runs once the Vault is open, before a request is. */
   check?: (entry: string) => void;
@@ -44,7 +44,7 @@ interface Call {
   asked: Asked;
   /** The Vault was locked when the agent called. */
   locked: boolean;
-  request?: { id: string; name: string; kind: VaultEntryKind; use: VaultLogTarget };
+  request?: { id: string; name: string; kind: VaultEntryKind; use: VaultUse };
   settle: (answer: Promise<VaultAskOutcome> | VaultAskOutcome) => void;
   cancelTimer: () => void;
 }
@@ -86,7 +86,7 @@ export const mayUseVault = (spec: Pick<AgentSpec, 'kind' | 'reviewOf' | 'boardPl
  * What a call or an agent waits for changes in one step, never between two: an answer finds either a call that waits, and
  * ends it, or none, and messages the agent.
  */
-export class VaultAsks implements VaultBackend {
+export class VaultAsks implements Omit<VaultBackend, 'fetch'> {
   private readonly now: () => number;
   private readonly after: NonNullable<VaultAsksOptions['after']>;
   /** Oldest first. */
