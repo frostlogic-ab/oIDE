@@ -22,6 +22,8 @@ Related: [orchestrator](orchestrator.md), [voice-in](voice-in.md), [video-voices
 - **Approval countdowns and dialog questions** ([Voice approvals](orchestrator.md#voice-approvals-mainservicesorchestrator-approvalsts)),
   as `say` lines. A countdown speaks the pill's label, or a line of its own (`ConfirmationService.confirm({ spoken })`):
   `cards_approve` names one card by its whole title and says how many for several, while the pill lists every title.
+  They are oIDE's own lines (`say(line, 'oide')`): with Speak replies off and no voice model they offer no download. The
+  orchestrator's own `say` still does.
 - **Never an internal id.** `withoutInternalIds` (`main/voice/kokoro-text.ts`) takes card, column, property, agent and artifact
   ids, bare UUIDs and oIDE's other generated ids out of every line, with the quotes, brackets, "id:" or comma that only
   held them. `say` and `reply` do it first, so the local voice and the `relay` get the same text; `RealtimeVoiceService.relay`
@@ -86,7 +88,10 @@ Kokoro-82M v1.0 (hexgrad, Apache-2.0) as sherpa-onnx's int8 export `csukuangfj/k
 `tokens.txt`, `lexicon-us-en.txt` and `lexicon-gb-en.txt` (6 MB each): about 155 MB, downloaded once on the person's
 click: with the speech model by the one voice setup offer when the orchestrator is turned on
 ([voice in › Setting up voice](voice-in.md#setting-up-voice)), from Settings › Orchestrator › Voice model on this computer
-(Download, Remove), or by the offer on the first line that could not be spoken. A reply that comes while it downloads
+(Download, Remove), or by the offer on the first line that could not be spoken.
+**One offer at a time**: while the orchestrator's panel is open and has the setup offer, the pill's own is dropped
+(`usePanelOffersVoice`), also while the panel holds the setup offer back for the keyboard or a prompt. The next line that
+cannot be spoken without it offers again. A reply that comes while it downloads
 is not offered again: it is held and its first two sentences are spoken once the model is in, unless a newer turn
 started (`turnStarted`, from the orchestrator service) or speech was stopped. A `say` line meanwhile is not spoken. The catalogue voices map to the model's own `speaker2id` (`af_heart` 3, `af_bella` 2, `af_nicole` 6,
 `am_michael` 16, `am_fenrir` 14, `am_puck` 18, `bf_emma` 21, `bf_isabella` 22, `bm_george` 26, `bm_fable` 25). An
@@ -146,7 +151,7 @@ speaking, so a barge-in or Stop still silences it. It is tracked once, as `faile
 - `main/voice/voice-out.test.ts`: `say` queues lines in order (a slow line does not let a later one overtake it),
   sentence by sentence; the voice, speed and accent; barge-in stops playback (the stop goes out, waiting lines are
   dropped, late audio is not sent); a line after a stop; a reply cut to two sentences; **`speakReplies` off speaks only
-  `say` lines**; no voice or a cloud voice; the model offer; Markdown read as speech; the earcon; **a reply during the
+  `say` lines**; no voice or a cloud voice; the model offer (none for a countdown's line with `speakReplies` off); Markdown read as speech; the earcon; **a reply during the
   Kokoro download is spoken when it ends, not after a newer turn or a stop**, with no offer meanwhile; **lines that fail show one plain message**
   (again only after a line that was spoken), each logged with the engine's reason and tracked; nothing after a stop; a line that
   fails after its first sentence ends in the window, stays stoppable while that plays, and is tracked once;
