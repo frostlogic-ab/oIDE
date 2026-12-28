@@ -1584,9 +1584,31 @@ By touch there is no double click, no right button and no Ctrl key, so the grid 
 - **Layout**: Select and + New artifact come first, then the search field (in the page, not the header), the kind tabs in one
   row that scrolls sideways, the selects, New folder and Research…. Everything is 44px high and fits 360px.
 - **Import** has files of the phone itself in web mode ([New artifact dialog](#layout-as-designed), *Import from files*).
-- An open artifact's own layout on a phone is not part of this.
+- An open artifact: [below](#an-open-artifact-on-a-phone).
 - **Tests**: `Artifacts.test.tsx` › "On a phone", `Dialogs.test.tsx` › "files from this device (web mode)", and
   `apps/desktop/e2e/phone-artifacts.spec.ts` (390 × 844 and 360 × 800 with touch, and a mouse at 1280px).
+
+### An open artifact on a phone
+
+An artifact and its Agent panel do not fit beside each other in 390px, so a phone shows one of them at a time
+([phone](phone.md#parts-one-at-a-time)). A wide window is as it always was.
+
+- **Switch** (`ArtifactPartSwitch`, `phone.tsx`): the artifact by its kind (Doc, Design, Whiteboard, Board, Record) or **Agent**.
+  It opens on the artifact, unless a link asked for the agent or a conversation waits for an answer: then that conversation is
+  shown with its question. A conversation that starts to wait later only gets the "!" on Agent. Agent also counts comments not sent.
+- Which part shows is `agentPart` in `feedbackStore.ts`. `setPanelOpen(artifactId, open)` sets it on a phone and leaves
+  `panelOpen` alone, so a wide window keeps the panel as the person left it. Both parts stay mounted: half-typed text,
+  attached files and unsaved edits are still there after a look at the other.
+- **Header**: Back is its icon, then the title, **Save** only when there is something to save, and "…" with all the rest (Plan the
+  build, a research record's hand-over buttons). The strip wraps instead of cutting its text.
+- **Tools** are rows that scroll sideways (`PHONE_TOOLS`), and the content goes from edge to edge (`PHONE_EDGES`), a whiteboard too.
+- **Files** and a doc's **Outline** are sheets (`components/Sheet.tsx`); picking something closes them.
+- **History** has a Version select instead of the list beside it. **Compare** has From and To on a row of their own; code starts
+  Inline (`startingCodeLayout`), designs on Overlay, and a layout picked there is not remembered for wide windows.
+- **Agent**: a conversation's × always shows by touch, Enter makes a new line, and the message box with the ask above it stays at the
+  lower edge, above the keyboard (`usePhoneDock`, as in Focus). The box for a new conversation does the same.
+- A board has the switch too. Its header buttons and cards on a phone are other cards.
+- **Tests**: "On a phone" in `AgentPanel.test.tsx` and `Editors.test.tsx`, and `apps/desktop/e2e/phone-artifact-viewer.spec.ts`.
 
 ### Drag and drop
 

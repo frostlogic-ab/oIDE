@@ -53,6 +53,8 @@ export async function expectInReach(scope: Page | Locator): Promise<void> {
     };
     const faults: string[] = [];
     for (const c of el.querySelectorAll(selector)) {
+      // Monaco keeps a field of its own under the text.
+      if (c.closest('.monaco-editor')) continue;
       if (!c.checkVisibility({ visibilityProperty: true, opacityProperty: true })) continue;
       const own = c.getBoundingClientRect();
       // Read by screen readers only (`sr-only`), or empty.

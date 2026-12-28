@@ -164,13 +164,13 @@ export async function sendToArtifactAgent(artifactId: string, text: string): Pro
     useAgents.getState().applySummary(summary);
     useArtifactFeedback.getState().selectConversation(artifactId, summary.id);
   }
-  useArtifactFeedback.getState().setPanelOpen(true);
+  useArtifactFeedback.getState().setPanelOpen(artifactId, true);
 }
 
 /** Add a request to the Feedback tray (sent from the Agent panel with the other comments). Returns whether it was added. */
 export function queueForAgent(artifactId: string, page: string, text: string): boolean {
   const pin = useArtifactFeedback.getState().add(artifactId, { page, text: '', comment: text });
   if (!pin) return false;
-  useArtifactFeedback.getState().setPanelOpen(true);
+  useArtifactFeedback.getState().setPanelOpen(artifactId, true);
   return true;
 }

@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { create } from 'zustand';
 import { ARTIFACT_PIN_LIMITS } from '@oide/protocol';
+import { isPhone } from '@oide/ui';
 import { isNotImplemented, oide } from '../../lib/bridge';
 import { toast } from '../../stores/ui';
 import { nextPinNumber, type FeedbackPin } from './model';
@@ -12,6 +13,8 @@ import { nextPinNumber, type FeedbackPin } from './model';
  *   (`loadPins`), so they outlive a restart. Sending marks them sent (with the version and the agent);
  *   the user resolves them once the agent's next version lands, or reopens them to send again.
  * - `panelOpen`: whether the Agent panel is shown or collapsed to its strip (all artifacts).
+ * - `agentPart`: the artifact whose agent a phone shows instead of the artifact (phone.tsx). Apart from
+ *   `panelOpen`, so switching on a phone does not change what a wide window shows.
  * - `view`: Preview, Canvas (designs) or Code, the content pane's last choice for docs and designs.
  * - `conversation`: per artifact id, the Agent panel's selected conversation (an agent id, or
  *   `NEW_CONVERSATION` while a new one is being written); `artifactAgentOf` falls back to the newest.
@@ -25,6 +28,9 @@ import { nextPinNumber, type FeedbackPin } from './model';
  * The design Preview's Size is kept across restarts in `previewSizeStore.ts`.
  */
 export type ContentView = 'preview' | 'canvas' | 'code';
+
+/** What a phone shows of an open artifact, one at a time. */
+export type ArtifactPart = 'artifact' | 'agent';
 
 /** A new pin's fields (the store numbers it and ticks it). */
 export type NewPin = Omit<FeedbackPin, 'id' | 'n' | 'checked' | 'sent' | 'resolved'>;
@@ -50,6 +56,7 @@ export interface QuestionRequest {
 interface FeedbackState {
   pins: Record<string, FeedbackPin[]>;
   panelOpen: boolean;
+  agentPart: string | null;
   view: ContentView;
   conversation: Record<string, string>;
   /** Whether a design's Preview shows the Layers panel (the last choice, while the app runs). */
@@ -57,7 +64,10 @@ interface FeedbackState {
   setLayersOpen: (open: boolean) => void;
   /** Select a conversation in an artifact's Agent panel (an agent id, or `NEW_CONVERSATION`). */
   selectConversation: (artifactId: string, agentId: string) => void;
-  setPanelOpen: (open: boolean) => void;
+  /** Show or hide an artifact's Agent panel; on a phone, go to its agent or back to the artifact. */
+  setPanelOpen: (artifactId: string, open: boolean) => void;
+  /** The part of an artifact a phone shows; a wide window's panel stays as it is. */
+  showPart: (artifactId: string, part: ArtifactPart) => void;
   setView: (view: ContentView) => void;
   /**
    * Adds a pin with the next marker number; returns it. At the limit (100 per artifact) the oldest
@@ -199,6 +209,7 @@ export const useArtifactFeedback = create<FeedbackState>((set, get) => {
   return {
     pins: {},
     panelOpen: true,
+    agentPart: null,
     view: 'preview',
     conversation: {},
     layersOpen: false,
@@ -209,7 +220,12 @@ export const useArtifactFeedback = create<FeedbackState>((set, get) => {
           ? s
           : { conversation: { ...s.conversation, [artifactId]: agentId } },
       ),
-    setPanelOpen: (panelOpen) => set({ panelOpen }),
+    setPanelOpen: (artifactId, open) => {
+      get().showPart(artifactId, open ? 'agent' : 'artifact');
+      if (!isPhone()) set({ panelOpen: open });
+    },
+    showPart: (artifactId, part) =>
+      set((s) => (part === 'agent' ? { agentPart: artifactId } : s.agentPart === artifactId ? { agentPart: null } : s)),
     setView: (view) => set({ view }),
     add: (artifactId, pin) => {
       let list = get().pins[artifactId] ?? NONE;
@@ -257,12 +273,11 @@ export const useArtifactFeedback = create<FeedbackState>((set, get) => {
     focusPin: (artifactId, id, from) => set({ focus: { artifactId, id, from, seq: ++focusSeq } }),
     clearFocus: (n) => set((s) => (s.focus?.seq === n ? { focus: null } : s)),
     question: null,
-    goToQuestion: (artifactId, agentId) =>
-      set((s) => ({
-        conversation: { ...s.conversation, [artifactId]: agentId },
-        panelOpen: true,
-        question: { artifactId, agentId, seq: ++questionSeq },
-      })),
+    goToQuestion: (artifactId, agentId) => {
+      get().selectConversation(artifactId, agentId);
+      get().setPanelOpen(artifactId, true);
+      set({ question: { artifactId, agentId, seq: ++questionSeq } });
+    },
     clearQuestion: (n) => set((s) => (s.question?.seq === n ? { question: null } : s)),
     lost: {},
     setLost: (artifactId, page, ids) =>
@@ -315,7 +330,7 @@ export const useArtifactFeedback = create<FeedbackState>((set, get) => {
     reset: () => {
       reading.clear();
       writing.clear();
-      set({ pins: {}, panelOpen: true, view: 'preview', conversation: {}, layersOpen: false, focus: null, question: null, lost: {}, repin: null });
+      set({ pins: {}, panelOpen: true, agentPart: null, view: 'preview', conversation: {}, layersOpen: false, focus: null, question: null, lost: {}, repin: null });
     },
   };
 });
