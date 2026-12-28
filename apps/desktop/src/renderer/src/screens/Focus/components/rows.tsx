@@ -42,6 +42,7 @@ import {
   videoTakeOf,
 } from '../model/transcript';
 import { useExpanded } from '../model/ui';
+import { isVaultAsk } from '../model/vaultCall';
 import { CaptureShot, ReadImages } from './CaptureShot';
 import { Markdown } from './Markdown';
 import { TakePlayer } from './TakePlayer';
@@ -54,6 +55,8 @@ export interface RowContext {
   pendingToolUseId?: string;
   /** Tool use id of the call Auto mode blocked last (`AgentSummary.autoBlocked`): its line reads "Blocked by Auto mode". */
   autoBlockedToolUseId?: string;
+  /** A call of a Vault tool without a result waits for the person (`vaultCallWaits`). */
+  waitsForVault?: boolean;
   now: number;
   onOpenSubagent(id: string): void;
   onOpenReview(): void;
@@ -305,7 +308,7 @@ function lineState(line: ToolLine, ctx: StableRowContext): StepState {
   const c = line.calls[line.calls.length - 1]!;
   if (ctx.pendingToolUseId && line.calls.some((x) => x.id === ctx.pendingToolUseId)) return 'need';
   if (line.calls.some((x) => x.result?.isError)) return 'error';
-  if (!c.result) return 'run';
+  if (!c.result) return ctx.waitsForVault && isVaultAsk(c.name) ? 'need' : 'run';
   return 'done';
 }
 
@@ -330,7 +333,7 @@ function ToolLineView({ line, first, ctx }: { line: ToolLine; first: boolean; ct
   const meta: ToolMeta = blockedCall ? { text: AUTO_BLOCKED_META, tone: 'blocked' } : toolMeta(line);
   const blockReason = blockedCall ? (blockedCall.autoBlocked?.reason ?? autoBlockReason(blockedCall.result?.content)) : undefined;
   const state = lineState(line, ctx);
-  const dot = blockedCall && state === 'error' ? DOT.need : DOT[state];
+  const dot = meta.tone === 'blocked' && state === 'error' ? DOT.need : DOT[state];
   const diff = line.calls.length === 1 ? toolDiff(call.name, call.input) : null;
   // capture_page / artifact_capture: the image the agent looked at (ADR 0041).
   const shotId = line.calls.length === 1 ? captureShotId(call) : undefined;
@@ -455,7 +458,7 @@ function useToolLineMenu({ line, agentId, output, canExpand, open, toggle }: { l
 }
 
 function MetaText({ meta }: { meta: ToolMeta }) {
-  return <span className={`shrink-0 max-w-[45%] truncate text-[11px] ${meta.tone === 'bad' ? 'text-bad' : meta.tone === 'blocked' ? 'text-warn' : 'text-ink-3'}`}>{meta.text}</span>;
+  return <span className={`shrink-0 max-w-[45%] truncate text-[11px] ${meta.tone === 'bad' ? 'text-bad' : meta.tone === 'blocked' ? 'text-warn' : meta.tone === 'ok' ? 'text-ok' : 'text-ink-3'}`}>{meta.text}</span>;
 }
 
 /** Under an expanded line Auto mode blocked: the classifier's reason, and how to let the action through. */
@@ -564,7 +567,7 @@ function SubagentCard({ row, ctx }: { row: Extract<TranscriptRow, { kind: 'subag
   const [open, toggle] = useExpanded(`sub:${row.toolUseId}`, status === 'running');
   const events = subEvents.get(row.toolUseId) ?? EMPTY;
   const report = info?.report ?? row.report?.content;
-  const steps = subagentSteps(events, { status, report, pendingToolUseId: status === 'needs-permission' ? ctx.pendingToolUseId : undefined });
+  const steps = subagentSteps(events, { status, report, pendingToolUseId: status === 'needs-permission' ? ctx.pendingToolUseId : undefined, waitsForVault: ctx.waitsForVault });
   const meta = subagentStatusMeta(status);
   const name = info?.name ?? row.description;
   const latest = steps[steps.length - 1]?.text ?? (status === 'queued' ? 'Waiting to start' : 'Starting…');

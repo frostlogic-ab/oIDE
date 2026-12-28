@@ -11,12 +11,16 @@ import { navigate } from '../../../stores/router';
 import { useLandingBatchLine } from '../../../stores/landing';
 import { freshnessText, useMergePrediction } from '../../../stores/mergePrediction';
 import { useSetting } from '../../../stores/settings';
+import { useVault } from '../../../stores/vault';
+import { useVaultRequest } from '../../../stores/vaultRequests';
+import { VisibleText } from '../../../lib/visibleText';
 import { AttachFileButton, AttachmentTray, SketchButton, useAttachments } from '../../../components/Attachments';
 import { PrButton, PrStatus } from '../../../components/PrLink';
 import { answerPermission, resumeAgent, sendReply, type PermissionChoice } from '../actions';
 import { LimitLink } from './RunningLimit';
 import { PrActions, ReviewDiffLink } from './ReviewActions';
 import { isPlanApproval } from '../../Focus/model/focus';
+import { askedUse } from '../../Focus/model/vaultRequest';
 import { checksRunLine, type ChecksTone } from '../../Review/checks';
 import { verificationSteps, type StepTone } from '../../Review/verification';
 import { OnceTip } from '../../../components/OnceTip';
@@ -42,6 +46,8 @@ export function TileBody({ agent }: { agent: AgentSummary }) {
     case 'permission':
       // By request, so the next one is measured, and has to be shown, anew.
       return <PermissionBody key={agent.pendingPermission!.requestId} agent={agent} request={agent.pendingPermission!} />;
+    case 'vault':
+      return <VaultBody agent={agent} />;
     case 'interrupted': {
       const p = agent.interruptedPermission!;
       return (
@@ -173,6 +179,34 @@ function PermissionBody({ agent, request }: { agent: AgentSummary; request: Perm
       </span>
       {opened ? <OpenedText requestId={request.requestId} text={v.target} /> : <ClampedText agentId={agent.id} requestId={request.requestId} text={v.target} />}
       {v.note && <span className={cn('text-[12px] text-ink-3', !opened && 'line-clamp-2')}>{v.note}</span>}
+    </div>
+  );
+}
+
+/** What the agent wants from the Vault, in short. It is answered in Focus, where all of it is shown (ADR 0068). */
+function VaultBody({ agent }: { agent: AgentSummary }) {
+  const locked = useVault((s) => s.status?.state === 'locked');
+  const found = useVaultRequest(agent);
+  return (
+    <div role="note" aria-label="Vault request" className={`${BOX} p-2.5 flex flex-col gap-1.5 text-[12px] leading-normal text-ink-2`}>
+      {found ? (
+        <>
+          <span className="line-clamp-2 wrap-anywhere">
+            Wants to use{' '}
+            <span className="text-warn">
+              <VisibleText text={found.request.entry.name} />
+            </span>
+          </span>
+          <span className="font-mono text-ink-3 line-clamp-2 wrap-anywhere">
+            <VisibleText text={askedUse(found.request.use).text} code />
+          </span>
+        </>
+      ) : (
+        <>
+          <span>Wants to use something from the vault.</span>
+          {locked && <span className="text-ink-3">The vault is locked. Unlock it to see what for.</span>}
+        </>
+      )}
     </div>
   );
 }
@@ -392,6 +426,18 @@ export function TileFooter({ agent, projectName, focused }: { agent: AgentSummar
   switch (kind) {
     case 'permission':
       return <PermissionActions agent={agent} projectName={projectName} focused={focused} open={open('warn')} />;
+    case 'vault':
+      return (
+        <div className={FOOTER}>
+          <Button variant="warn" onClick={openFocus} aria-label={`Answer the vault request of ${agent.title}`}>
+            Answer
+          </Button>
+          <div className={TRAILING}>
+            <ArchiveButton agent={agent} />
+            {open('warn')}
+          </div>
+        </div>
+      );
     case 'question':
       return <ReplyBox agent={agent} />;
     case 'job':

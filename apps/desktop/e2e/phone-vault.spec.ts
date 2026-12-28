@@ -1,6 +1,9 @@
+import { writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
+import { join } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { expectFieldText, expectFingerSize, expectInReach, goToScreen, phoneShot } from './phone';
+import { askAs, KEY, knownServer, makeEntries, press, saidBy, SHORT_WAIT_ENV, TOKEN, type Asked } from './vault-ask';
 import { giveAccess, invoker, makeRepo } from './vault-setup';
 import { launchWebApp, type LaunchedWebApp } from './web-app';
 
@@ -325,4 +328,123 @@ test('over plain HTTP it does not open, and says what to do', async () => {
   await plain.setViewportSize({ width: 1280, height: 800 });
   await phoneShot(plain, AREA, '10-needs-https');
   await plain.close();
+});
+
+/** An agent asks, and the person answers in Focus (wiki screen-focus.md › The Vault request). On a server of its own. */
+test.describe('an agent asks for an entry', () => {
+  const ASKED = 'vault-approve';
+  const LONG = `npm publish ${Array.from({ length: 80 }, (_, i) => `--tag-${i + 1}=value-${i + 1}`).join(' ')} --the-last-word`;
+  let own: LaunchedWebApp;
+  let made: { dir: string; repo: string };
+  let projectId: string;
+
+  const invoke = (command: string, input?: unknown) => invoker(own.page)(command, input);
+  const card = () => own.page.getByRole('main').getByRole('group', { name: 'Vault request' });
+  const sheet = (name: string) => own.page.getByRole('dialog', { name, exact: true });
+  const line = (name: string) => own.page.getByRole('main').getByRole('button', { name });
+  const shot = async (name: string) => {
+    for (const close of await own.page.getByRole('button', { name: /^Dismiss: / }).all()) await close.tap({ timeout: 1000 }).catch(() => undefined);
+    await phoneShot(own.page, ASKED, name);
+  };
+  /** Starts the agent and opens it, as from a notification. */
+  const ask = async (title: string, asked: Asked) => {
+    const id = await askAs(invoke, projectId, title, asked);
+    await goToScreen(own.page, 'Agents');
+    await own.page.getByRole('main').getByRole('button', { name: new RegExp(`^${title}`) }).first().tap();
+    await expect(card()).toBeVisible({ timeout: 30_000 });
+    return id;
+  };
+
+  test.beforeAll(async () => {
+    made = makeRepo();
+    own = await launchWebApp({ OIDE_VAULT_PREVIEW: '1', OIDE_WEB_BROWSE_ROOT: made.repo, OIDE_WEB_START_PATH: made.repo, ...SHORT_WAIT_ENV, ...knownServer(made.dir) }, { phone: true });
+    const opened = invoke('projects.open', {});
+    await own.page.getByRole('button', { name: 'Select this folder' }).tap();
+    await own.page.getByRole('button', { name: 'Trust project' }).tap();
+    projectId = ((await opened) as { id: string }).id;
+    await makeEntries(invoke);
+  });
+  test.afterAll(async () => {
+    await own?.close();
+    if (made) await rm(made.dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
+  });
+
+  test('reads the whole request and allows it, with the passphrase the first time', async () => {
+    const id = await ask('Publish version 1.14.1', { command: LONG });
+    await expect(card()).toContainText('Reason, in the agent’s own words');
+    await expect(card()).toContainText('oIDE runs the command and removes the token from its output.');
+    await expect(card().getByRole('button', { name: /^Allow once/ })).toBeInViewport({ ratio: 1 });
+    await expect(card().getByRole('button', { name: /^Deny/ })).toBeInViewport({ ratio: 1 });
+    await expectForFinger(card(), false);
+    await shot('1-a-long-command');
+    await press(card(), 'Show all', true);
+    await sheet('Command').getByText('--the-last-word').scrollIntoViewIfNeeded();
+    await expect(sheet('Command').getByText('--the-last-word')).toBeInViewport();
+    await shot('2-the-whole-command');
+    await sheet('Command').getByRole('button', { name: 'Close' }).tap();
+
+    await press(card(), /^Allow once/, true);
+    await expectForFinger(sheet('Confirm that it is you'));
+    await shot('3-confirm');
+    await sheet('Confirm that it is you').getByLabel('Passphrase').fill(PASSPHRASE);
+    await sheet('Confirm that it is you').getByRole('button', { name: 'Allow once' }).tap();
+    expect(await saidBy(invoke, id)).toContain('You can use');
+    await expect(line('Vault npm publish token, allowed once')).toBeVisible();
+    await shot('4-allowed-once');
+  });
+
+  test('a command, a use outside the entry, a web request and an SSH host fit, and are answered', async () => {
+    let id = await ask('Publish 1.15.0', { command: 'npm publish --access public' });
+    await expectForFinger(card(), false);
+    await shot('5-a-command');
+    await press(card(), 'Always…', true);
+    await sheet(`Always allow ${TOKEN}?`).getByRole('radio', { name: /All agents in/ }).tap();
+    await expectForFinger(sheet(`Always allow ${TOKEN}?`));
+    await shot('6-always');
+    await sheet(`Always allow ${TOKEN}?`).getByRole('button', { name: 'Cancel' }).tap();
+    await press(card(), /^Deny/, true);
+    expect(await saidBy(invoke, id)).toContain('was denied');
+    await shot('7-denied');
+
+    id = await ask('Copy the package', { host: 'uploads.example.net' });
+    await expect(card()).toContainText('Not one of this entry’s addresses');
+    await shot('8-outside-the-entry');
+    await press(card(), /^Deny/, true);
+    await saidBy(invoke, id);
+
+    id = await ask('Look up the package', { method: 'PUT', url: 'https://registry.npmjs.org/oide?write=true' });
+    await expect(card()).toContainText('PUT https://registry.npmjs.org/oide?write=true');
+    await shot('9-a-web-request');
+    await press(card(), /^Deny/, true);
+    await saidBy(invoke, id);
+
+    id = await ask('Check staging', { entry: KEY, host: 'staging.example.com' });
+    await expect(card()).toContainText('From a known_hosts file');
+    await shot('10-an-ssh-host');
+    await press(card(), 'This session', true);
+    expect(await saidBy(invoke, id)).toContain('for the rest of this session');
+  });
+
+  test('a locked vault offers Unlock; after an ended turn the request is still there', async () => {
+    await invoke('vault.lock');
+    let id = await ask('Asks while it is locked', { command: 'npm publish' });
+    await expect(card()).toContainText('The vault is locked');
+    await expectForFinger(card(), false);
+    await shot('11-locked');
+    await press(card(), 'Unlock', true);
+    await sheet('Unlock the vault').getByLabel('Passphrase', { exact: true }).fill(PASSPHRASE);
+    await sheet('Unlock the vault').getByRole('button', { name: 'Unlock' }).tap();
+    await expect(card()).toContainText('npm publish');
+    await press(card(), /^Deny/, true);
+    await saidBy(invoke, id);
+
+    writeFileSync(join(own.userData, 'short-wait'), '');
+    id = await ask('Publish when I am away', { command: 'npm publish --tag next' });
+    await saidBy(invoke, id);
+    await expect(card()).toContainText('The agent has ended its turn and uses no running slot.');
+    await expectForFinger(card(), false);
+    await shot('12-the-turn-ended');
+    await press(card(), /^Deny/, true);
+    await expect(card()).toBeHidden();
+  });
 });
