@@ -50,13 +50,13 @@ export function Variations({ meta, variants, currentHtml, width, used, busy, use
 
   if (compared) {
     return (
-      <div className="flex-1 min-w-0 min-h-0 flex flex-col gap-3">
-        <div className="flex items-center gap-2 flex-wrap">
+      <div className="flex-1 min-w-0 min-h-0 flex flex-col gap-3 phone:gap-1">
+        <div className="flex items-center gap-2 flex-wrap phone:px-2">
           <Button size={28} onClick={() => setComparing(null)}>
             <Icon name="chevron-left" size={14} />
             Back to variations
           </Button>
-          <h3 className="m-0 flex-1 min-w-0 text-[13px] font-normal text-ink-2 truncate">
+          <h3 className="m-0 flex-1 min-w-0 phone:order-last phone:basis-full text-[13px] font-normal text-ink-2 truncate">
             Variant <strong className="font-semibold text-ink">{compared.name}</strong> beside the current page, <span className="font-mono">{meta.entry}</span>
           </h3>
           <Button size={28} onClick={() => onOpen(compared)} aria-label={`Open variant ${compared.name}`}>
@@ -80,9 +80,9 @@ export function Variations({ meta, variants, currentHtml, width, used, busy, use
   // Until the files list refreshes after Use this one, the used variant may still be listed: not one of the others.
   const others = variants.filter((v) => v.name !== used).length;
   return (
-    <div className="flex-1 min-w-0 min-h-0 flex flex-col gap-3">
+    <div className="flex-1 min-w-0 min-h-0 flex flex-col gap-3 phone:gap-2 phone:pt-1">
       {used && (
-        <div role="status" className="flex items-center gap-2 flex-wrap rounded-lg border border-review-line bg-review-bg px-3 py-2 text-[12.5px] text-ink-2">
+        <div role="status" className="phone:mx-2 flex items-center gap-2 flex-wrap rounded-lg border border-review-line bg-review-bg px-3 py-2 text-[12.5px] text-ink-2">
           <span className="flex-1 min-w-0">
             {meta.title} now opens on variant <strong className="font-semibold text-ink">{used}</strong>.{' '}
             {others === 1 ? 'One other variation is left.' : `${others} other variations are left.`}
@@ -92,11 +92,11 @@ export function Variations({ meta, variants, currentHtml, width, used, busy, use
           </Button>
         </div>
       )}
-      <p className="m-0 text-[12px] text-ink-3">
+      <p className="m-0 phone:px-3 text-[12px] text-ink-3">
         {variants.length === 1 ? 'One variation' : `${variants.length} variations`} beside <span className="font-mono">{meta.entry}</span>. Use one to make it the page the design opens on.
       </p>
-      <div className="flex-1 min-h-0 overflow-auto flex gap-4 items-start">
-        <section aria-label="Current page" className="w-[280px] shrink-0 sticky top-0 flex flex-col rounded-xl border border-accent/60 bg-card overflow-hidden">
+      <div className="flex-1 min-h-0 overflow-auto flex gap-4 items-start phone:flex-col phone:items-stretch phone:px-2 phone:pb-2">
+        <section aria-label="Current page" className="w-[280px] phone:w-auto shrink-0 sticky phone:static top-0 flex flex-col rounded-xl border border-accent/60 bg-card overflow-hidden">
           <div className="relative aspect-[16/10] bg-raised border-b border-line-2">
             <DesignFrame artifactId={meta.id} title={`${meta.title}, current page`} html={currentHtml} version={meta.version} scaled noScroll className="w-full h-full" />
           </div>
@@ -112,7 +112,7 @@ export function Variations({ meta, variants, currentHtml, width, used, busy, use
             </div>
           </div>
         </section>
-        <ul aria-label="Variations" className="m-0 p-0 list-none flex-1 min-w-0 grid gap-4 content-start grid-cols-[repeat(auto-fill,minmax(280px,1fr))]">
+        <ul aria-label="Variations" className="m-0 p-0 list-none flex-1 phone:flex-none min-w-0 grid gap-4 content-start grid-cols-[repeat(auto-fill,minmax(280px,1fr))] phone:grid-cols-1">
           {variants.map((v) => (
             <li key={v.name} aria-label={`Variant ${v.name}`} className="flex flex-col rounded-xl border border-line-2 bg-card overflow-hidden">
               <div className="relative aspect-[16/10] bg-raised border-b border-line-2">

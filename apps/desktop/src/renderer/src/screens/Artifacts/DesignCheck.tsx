@@ -89,7 +89,7 @@ export function CheckButton({ running, onCheck, disabledReason }: { running: boo
       aria-busy={running || undefined}
       title={disabledReason ?? 'Check the preview for low contrast, missing alt text, unnamed controls, small tap targets and overflow'}
       onClick={onCheck}
-      className="h-7 px-2.5 rounded-md border border-line-3 bg-transparent text-ink-2 hover:bg-raised text-[12px] flex items-center gap-1.5 shrink-0 disabled:opacity-50"
+      className="h-7 touch:min-h-11 px-2.5 rounded-md border border-line-3 bg-transparent text-ink-2 hover:bg-raised text-[12px] flex items-center gap-1.5 shrink-0 disabled:opacity-50"
     >
       <CheckIcon />
       {running ? 'Checking…' : 'Check'}

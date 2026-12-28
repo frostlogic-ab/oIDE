@@ -411,7 +411,8 @@ last `</body>` (`withPicker`); `__oide/picker.js` is the second `__oide/` path s
 for any artifact that exists). The script does nothing until the parent posts `{ type: 'oide-pick-mode',
 on }`; then it outlines the hovered element, swallows pointer and click events, and posts `oide-picked`
 (selector, tag, text, page, rect, viewport), `oide-pick-cancel` (Esc) and, on each load,
-`oide-picker-ready`. `{ type: 'oide-pins', pins: [{ n, selector }] }` draws numbered markers; a click on a
+`oide-picker-ready`. `{ type: 'oide-pins', pins: [{ n, selector }], scale? }` draws numbered markers (`scale`: how large the
+frame is drawn, so a finger always gets 44px; `oide-tap` and `oide-show` are for [touch](screen-artifacts.md#a-design-on-a-phone) too); a click on a
 marker's number posts `oide-pin-clicked` { n, page }, and once the page settled (load and 300 ms) each
 drawing posts `oide-pins-placed` { page, missing } (the numbers whose selector found no element). It listens
 only to `window.parent` and posts only to it; the renderer parses everything with `PreviewPickerMessage`.

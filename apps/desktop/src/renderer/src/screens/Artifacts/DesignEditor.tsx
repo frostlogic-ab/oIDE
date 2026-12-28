@@ -13,6 +13,7 @@
 import { useId, useState, type ReactNode } from 'react';
 import type { PreviewSelected } from '@oide/protocol';
 import { cn } from '@oide/ui';
+import { useTouch } from '../../lib/phone';
 import { trackDesignField } from '../../lib/telemetry';
 import { AlignGrid, ChoiceButtons, ColourField, cornersOf, NumberField, SelectField, SpacingBox, splitNumber, TextValueField, type CommitResult, type Side } from './DesignEditFields';
 import { gapOf, isTransparent, sizeLabel } from './designInspect';
@@ -73,7 +74,7 @@ function SmallButton({ children, onClick, disabled, pressed, label }: { children
       title={label}
       disabled={disabled}
       onClick={onClick}
-      className={cn('h-6 px-2 rounded-md border text-[11.5px] disabled:opacity-60', pressed ? 'border-accent bg-selected text-ink' : 'border-line-3 text-ink-2 hover:bg-raised')}
+      className={cn('h-6 touch:min-h-11 touch:shrink-0 px-2 rounded-md border text-[11.5px] disabled:opacity-60', pressed ? 'border-accent bg-selected text-ink' : 'border-line-3 text-ink-2 hover:bg-raised')}
     >
       {children}
     </button>
@@ -135,7 +136,7 @@ function Mark({ label, props, changed, onReset, disabled, children, className }:
           title={`${label} changed: click to reset to the page's value`}
           disabled={disabled}
           onClick={() => onReset(hit)}
-          className="group absolute -left-[11px] top-[14px] -translate-y-1/2 w-2.5 h-5 flex items-center justify-center rounded-sm disabled:opacity-60"
+          className="group absolute -left-[11px] top-[14px] touch:top-[22px] -translate-y-1/2 w-2.5 h-5 touch:h-11 touch:after:absolute touch:after:inset-y-0 touch:after:-left-1 touch:after:-right-3 flex items-center justify-center rounded-sm disabled:opacity-60"
         >
           <span aria-hidden className="block w-1.5 h-1.5 rounded-full bg-accent group-hover:ring-2 group-hover:ring-accent/40" />
         </button>
@@ -147,6 +148,7 @@ function Mark({ label, props, changed, onReset, disabled, children, className }:
 
 export function DesignEditor({ sel, blocked, onStyle, fonts, swatches, styles = null, changed, onReset, onEditText, colourVars = [] }: DesignEditorProps) {
   const s = sel.style;
+  const touch = useTouch();
   const off = !!blocked;
   const flex = isFlex(s.display);
   const gap = gapOf(sel);
@@ -198,14 +200,14 @@ export function DesignEditor({ sel, blocked, onStyle, fonts, swatches, styles = 
               {mark('Alignment', ['justify-content', 'align-items'], <AlignGrid direction={direction} justify={s.justifyContent} align={s.alignItems} disabled={off} onPick={(j, a) => onStyle('layout', [['justify-content', j], ['align-items', a]])} />)}
               <div className="flex-1 min-w-0 flex flex-col gap-1.5">
                 {mark('Gap', ['gap', 'row-gap', 'column-gap'], <NumberField label="Gap" name="Gap" value={gap ? (gap.row === '0' ? gap.column : gap.row) : '0px'} min={0} disabled={off} onCommit={(v) => set('layout', 'gap', v)} onPreview={preview('layout', 'gap')} />)}
-                <label className="flex items-center gap-1.5 text-[11.5px] text-ink-2">
+                <label className="flex items-center gap-1.5 touch:min-h-11 text-[11.5px] text-ink-2">
                   <input type="checkbox" checked={s.justifyContent === 'space-between'} disabled={off} onChange={(e) => set('layout', 'justify-content', e.target.checked ? 'space-between' : 'flex-start')} />
                   Space between
                 </label>
                 {mark(
                   'Wrap',
                   ['flex-wrap'],
-                  <label className="flex items-center gap-1.5 text-[11.5px] text-ink-2">
+                  <label className="flex items-center gap-1.5 touch:min-h-11 text-[11.5px] text-ink-2">
                     <input type="checkbox" checked={!!s.flexWrap && s.flexWrap !== 'nowrap'} disabled={off} onChange={(e) => set('layout', 'flex-wrap', e.target.checked ? 'wrap' : 'nowrap')} />
                     Wrap
                   </label>,
@@ -248,7 +250,7 @@ export function DesignEditor({ sel, blocked, onStyle, fonts, swatches, styles = 
                   title={`Reset ${p.replace('-', ' ')} to the page's value`}
                   aria-label={`${p.replace('-', ' ')}: changed. Reset to the page's value`}
                   onClick={() => onReset([p])}
-                  className="h-[18px] px-1.5 rounded-[4px] border border-accent/60 text-[10.5px] text-ink-2 inline-flex items-center gap-1 hover:bg-raised disabled:opacity-60"
+                  className="h-[18px] touch:h-11 px-1.5 touch:px-2.5 rounded-[4px] border border-accent/60 text-[10.5px] text-ink-2 inline-flex items-center gap-1 hover:bg-raised disabled:opacity-60"
                 >
                   <span aria-hidden className="w-1.5 h-1.5 rounded-full bg-accent" />
                   {p.replace('-', ' ')}
@@ -270,7 +272,7 @@ export function DesignEditor({ sel, blocked, onStyle, fonts, swatches, styles = 
                   <SmallButton disabled={off} onClick={onEditText} label="Edit the text in the preview (F2)">
                     Edit text
                   </SmallButton>
-                  <span className="text-[11.5px] text-ink-3 min-w-0">F2, or double-click it in the preview. Enter applies, Esc cancels.</span>
+                  <span className="text-[11.5px] text-ink-3 min-w-0">{touch ? 'You type in the preview. Enter, or a tap elsewhere, applies.' : 'F2, or double-click it in the preview. Enter applies, Esc cancels.'}</span>
                 </div>,
               )
             ) : (
