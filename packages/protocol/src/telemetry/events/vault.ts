@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { AgentProvider } from '../../agent.js';
-import { VaultEntryKind } from '../../vault.js';
+import { VaultEntryKind, VaultUseStopped } from '../../vault.js';
 import { DurationBucket } from '../buckets.js';
 import { def } from '../define.js';
 
@@ -37,5 +37,16 @@ export const VAULT_EVENTS = {
     question:
       "Do agents push and log in with SSH keys from the Vault, and what stops them: a server whose host key the entry does not have, access that ended, or an ssh program oIDE cannot find? One per login that ssh asked the agent's own SSH agent to sign.",
     props: z.object({ provider: AgentProvider, outcome: z.enum(['signed', 'failed', 'host_key', 'no_access', 'no_process']) }),
+  }),
+  vault_command_run: def({
+    from: 'main',
+    question: 'Do agents run commands with a secret, how does the secret go in, and do the commands work or does oIDE have to stop them? One per command that ran.',
+    props: z.object({
+      provider: AgentProvider,
+      kind: VaultEntryKind,
+      way: z.enum(['stdin', 'env', 'login', 'file']),
+      outcome: z.enum(['ok', 'failed', ...VaultUseStopped.options]),
+      took: DurationBucket,
+    }),
   }),
 } as const;

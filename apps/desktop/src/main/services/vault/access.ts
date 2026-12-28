@@ -629,7 +629,8 @@ export class VaultAccess {
   }
 }
 
-const sameUse = (a: VaultLogTarget, b: VaultLogTarget): boolean => ('host' in a ? 'host' in b && a.host === b.host : 'command' in b && a.command === b.command);
+/** Also the same way for the secret to go in: that is part of what the person allowed. */
+const sameUse = (a: VaultLogTarget, b: VaultLogTarget): boolean => ('host' in a ? 'host' in b && a.host === b.host : 'command' in b && a.command === b.command && JSON.stringify(a.secretIn) === JSON.stringify(b.secretIn));
 /** An SSH key is for servers whose key the person's yes covers. Without one, also an agent with access asks, and the request shows it. */
 const hostKnown = ({ kind, hostKeys }: VaultEntrySummary, use: VaultLogTarget): boolean => kind !== 'ssh-key' || !('host' in use) || !!hostKeys?.some((k) => k.host === use.host);
 const reasonKey = (entry: string, host: string): string => `${entry} ${host}`;

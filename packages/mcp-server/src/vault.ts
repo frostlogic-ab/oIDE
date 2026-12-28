@@ -33,7 +33,7 @@ export const VAULT_TOOL_DEFS = [
   },
   {
     name: 'vault_ask',
-    description: `Ask the user to let you use one entry of oIDE's Vault, at one host or in one command. Call it when you are about to need it. Give host (a full host name such as github.com, with a port only when it is not the usual one) or command (the exact command on one line, such as npm publish --access public), not both. The user sees your reason (at most ${VAULT_ACCESS_LIMITS.reason} characters): say what you need it for. The call waits until they answer, in every permission mode, and also while the Vault is locked. The answer never holds the value; it says whether you may use the entry and how. After a no, do not ask for the same thing again. For an SSH key, ask before you run git or ssh; if ssh then says that the agent refused the operation, call this again for that host.`,
+    description: `Ask the user to let you use one entry of oIDE's Vault, at one host or in one command. Call it when you are about to need it. Give host (a full host name such as github.com, with a port only when it is not the usual one) or command (the exact command on one line), not both. To run a command, call vault_run instead: it asks by itself. The user sees your reason (at most ${VAULT_ACCESS_LIMITS.reason} characters): say what you need it for. The call waits until they answer, in every permission mode, and also while the Vault is locked. The answer never holds the value; it says whether you may use the entry and how. After a no, do not ask for the same thing again. For an SSH key, ask before you run git or ssh; if ssh then says that the agent refused the operation, call this again for that host.`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -58,14 +58,14 @@ export function formatVaultList(list: VaultListing): string {
 const HOW_LONG = { once: 'once', session: 'for the rest of this session', always: 'until the user takes it back' } as const;
 
 /**
- * How an entry is used, which is never by the agent having the value. SSH works; the other two ways are not built yet: the change
- * that adds one replaces its line.
+ * How an entry is used, which is never by the agent having the value. A way that is not built yet says so: the change
+ * that adds it replaces its line.
  */
 const NOT_YET = 'This version of oIDE cannot do that yet: say what is blocked, and do not look for the value elsewhere.';
 const HOW_TO_USE = {
   ssh: 'oIDE signs for git and ssh, and the key stays in the Vault: git and ssh to that host now just work, with no key file or option.',
   web: `oIDE sends the web request with the credential added; the value stays in the Vault. ${NOT_YET}`,
-  command: `oIDE runs the command with the secret and removes it from the output. ${NOT_YET}`,
+  command: 'oIDE runs the command with the secret and removes it from the output: call vault_run.',
 } as const;
 
 /** `ssh` stops at a host it does not know, and there is nobody at its prompt. */
@@ -78,7 +78,9 @@ export function formatVaultAnswer(a: VaultAskOutcome): { text: string; isError: 
       const way = 'command' in a.use ? 'command' : a.kind === 'ssh-key' ? 'ssh' : 'web';
       const where = 'command' in a.use ? `for ${a.use.command}` : `at ${a.use.host}`;
       const ssh = way === 'ssh' ? `${a.how === 'once' ? ' Once is one login: ask again for the next.' : ''}${a.newHost ? newHostText(a.newHost.fingerprints) : ''}` : '';
-      return { text: `You can use ${a.name} ${where}, ${HOW_LONG[a.how]}. ${HOW_TO_USE[way]}${ssh}`, isError: false };
+      // "Once" is for exactly what the person read, and vault_run also shows them how the secret goes in.
+      const again = way === 'command' && a.how === 'once' ? ' It asks the user again, since it also shows them how the command gets the secret; next time call it at once.' : '';
+      return { text: `You can use ${a.name} ${where}, ${HOW_LONG[a.how]}. ${HOW_TO_USE[way]}${ssh}${again}`, isError: false };
     }
     case 'denied':
       return { text: `${a.name} was denied. Do not ask for the same thing again. Carry on without it, or say what is blocked.`, isError: true };

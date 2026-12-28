@@ -56,7 +56,8 @@ export class VaultAsks implements VaultBackend {
     return this.locked() ? { locked: true } : { locked: false, entries: this.o.store.listEntries().entries };
   }
 
-  async ask({ agentId }: { agentId: string }, input: { entry: string; use: VaultLogTarget; reason: string }, signal?: AbortSignal): Promise<VaultAskOutcome> {
+  /** `check`: throws when the entry cannot be used like that. It runs once the Vault is open, before a request is. */
+  async ask({ agentId }: { agentId: string }, input: { entry: string; use: VaultLogTarget; reason: string; check?: (entry: string) => void }, signal?: AbortSignal): Promise<VaultAskOutcome> {
     if ((this.waits.get(agentId)?.size ?? 0) >= VAULT_ACCESS_LIMITS.openRequests) {
       throw new IpcError(`${VAULT_ACCESS_LIMITS.openRequests} of your calls wait for the person already. Wait for an answer to one of them.`, 'too_many');
     }
@@ -66,6 +67,7 @@ export class VaultAsks implements VaultBackend {
     try {
       while (this.locked()) if ((await this.next(agentId, wait, signal)) === 'dropped') return answer;
       const entry = this.entryId(input.entry);
+      input.check?.(entry);
       const hostKeys = await this.o.prepareSsh?.(agentId, entry, input.use);
       // It may take seconds: the Vault may be locked again, or the call dropped.
       while (this.locked()) if ((await this.next(agentId, wait, signal)) === 'dropped') return answer;
@@ -119,7 +121,7 @@ export class VaultAsks implements VaultBackend {
   }
 
   /** By id, or by name without regard to case. Names are the person's, so two entries can have the same one. */
-  private entryId(asked: string): string {
+  entryId(asked: string): string {
     const { entries } = this.o.store.listEntries();
     if (entries.some((e) => e.id === asked)) return asked;
     const named = entries.filter((e) => e.name.toLowerCase() === asked.toLowerCase());

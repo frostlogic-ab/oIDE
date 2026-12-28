@@ -21,6 +21,7 @@ import { ORCHESTRATOR_TOPIC_TOOL_DEFS, ORCHESTRATOR_TOPICS_ONLY } from './orches
 import { ORCHESTRATOR_WISH_TOOL_DEFS, ORCHESTRATOR_WISHES_ONLY } from './orchestrator-wishes.js';
 import { idsIn, limitResult, ORCHESTRATOR_RESULT_ONLY, readResult, RESULT_TOOL_DEF, ResultReadInput, ResultStore } from './result-limit.js';
 import { askedUse, formatVaultAnswer, formatVaultList, VAULT_TOOL_DEFS, VAULT_UNAVAILABLE, VaultAskInput } from './vault.js';
+import { formatVaultRun, VAULT_RUN_TOOL_DEF, VaultRunInput } from './vault-run.js';
 import type { AcpMcpServer, AgentArtifactFolder, AgentToolHandlers, ArtifactContext, CaptureBackend, McpServerEntry, OideMcpServerOptions, ProposeCardResult, RegisteredAgent, RegisterOptions, ResearchHandoffRequest, ReviewsBackend, StartAgentRequest } from './types.js';
 
 /**
@@ -1278,6 +1279,7 @@ export class OideMcpServer {
             ...(this.messagesFor(agent) ? [TOOLS.message_agent] : []),
             // The Vault (ADR 0068), once there is one: main decides.
             ...(this.vaultFor(agent) ? VAULT_TOOL_DEFS : []),
+            ...(this.opts.vaultRun && this.vaultFor(agent) ? [VAULT_RUN_TOOL_DEF] : []),
             // Only for the orchestrator (ADR 0059): it moves the window for the person.
             ...(this.isOrchestrator(agent) ? [TOOLS.ui_open, ...(this.opts.orchestrator?.setPresentation ? [TOOLS.set_presentation] : [])] : []),
             // Voice approvals (ADR 0059): the orchestrator answers the other agents' prompts through a countdown.
@@ -1384,6 +1386,9 @@ export class OideMcpServer {
           case 'vault_ask':
             if (!this.vaultFor(agent)) return text(VAULT_UNAVAILABLE, true);
             return await this.vaultAsk(agent, args, signal);
+          case 'vault_run':
+            if (!this.opts.vaultRun || !this.vaultFor(agent)) return text(VAULT_UNAVAILABLE, true);
+            return await this.vaultRun(agent, args, signal);
           case ORCHESTRATOR_PROMPT_TOOLS.list:
           case ORCHESTRATOR_PROMPT_TOOLS.answer:
             return await this.promptTool(agent, req.params.name, args, signal);
@@ -2123,6 +2128,14 @@ export class OideMcpServer {
     const r = VaultAskInput.safeParse(args);
     if (!r.success) return text(`Invalid input: ${r.error.issues.map((i) => `${i.path.join('.') || 'input'}: ${i.message}`).join('; ')}`, true);
     const answer = formatVaultAnswer(await this.opts.vault!.ask(this.ctx(agent), { entry: r.data.entry, use: askedUse(r.data), reason: r.data.reason }, signal));
+    return text(answer.text, answer.isError);
+  }
+
+  /** `vault_run`: like `vault_ask`, it waits for the person where there is no access. */
+  private async vaultRun(agent: AgentEntry, args: unknown, signal?: AbortSignal): Promise<ToolResult> {
+    const r = VaultRunInput.safeParse(args);
+    if (!r.success) return text(`Invalid input: ${r.error.issues.map((i) => `${i.path.join('.') || 'input'}: ${i.message}`).join('; ')}`, true);
+    const answer = formatVaultRun(await this.opts.vaultRun!.run(this.ctx(agent), r.data, signal));
     return text(answer.text, answer.isError);
   }
 
