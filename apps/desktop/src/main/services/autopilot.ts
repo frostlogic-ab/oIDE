@@ -35,10 +35,12 @@ import {
   type AgentSpecInput,
   type AgentSummary,
   type ArtifactMeta,
+  AUTOPILOT_WAITING_AGENTS_MAX,
   type AutopilotBoardStatus,
   type AutopilotHoldReason,
   type AutopilotLongWait,
   type AutopilotNextAccount,
+  type AutopilotPersonWait,
   type AutopilotPick,
   type AutopilotSignedOut,
   type AutopilotStatus,
@@ -330,24 +332,34 @@ export function reviewedBuilders(agents: readonly AgentSummary[]): Set<string> {
 }
 
 /**
- * An Autopilot agent that waits for the person: ready for review and not Verified, a failed gate, a
+ * What an Autopilot agent that waits for the person waits for (undefined: it does not wait for them): ready for review and not Verified, a failed gate, a
  * question, a permission, or an error (as the Wall's "Needs you" counts it), or a turn that ended without a
  * submit or a question (not in Needs you, but someone has to look at it). An error counts so that a
  * broken setup (an expired sign-in) cannot use up the queue one start a minute. Work whose checks fail on
  * main too (`base-failing`) waits for main, not for a person (main failing holds starts on its own). One that waits on a
  * command it left running does so only after `JOB_WAIT_MAX_MS`: a dev server never ends, and nobody else would notice.
  */
-export function waitsForPerson(a: AgentSummary, now = Date.now()): boolean {
+export function personWaitOf(a: AgentSummary, now = Date.now()): AutopilotPersonWait | undefined {
   const v = a.verification?.state;
   // Over its budget per card: paused after its turn, waiting for the person's Continue.
-  if (isOverBudget(a)) return true;
-  if (a.status === 'needs-permission' || a.status === 'has-question' || a.status === 'turn-ended' || a.status === 'error') return true;
-  if (a.status === 'waiting-on-job' && a.jobWaitSince !== undefined && now - a.jobWaitSince > JOB_WAIT_MAX_MS) return true;
-  if (v === 'failed' || v === 'needs-person' || v === 'checks-missing') return true;
-  if (v === 'base-failing') return false;
+  if (isOverBudget(a)) return 'budget';
+  if (a.status === 'needs-permission') return 'permission';
+  if (a.status === 'has-question') return 'question';
+  if (a.status === 'turn-ended') return 'turn_ended';
+  if (a.status === 'error') return 'error';
+  if (a.status === 'waiting-on-job' && a.jobWaitSince !== undefined && now - a.jobWaitSince > JOB_WAIT_MAX_MS) return 'job';
+  if (v === 'failed') return 'gate_failed';
+  if (v === 'needs-person') return 'needs_person';
+  if (v === 'checks-missing') return 'checks_missing';
+  if (v === 'base-failing') return undefined;
   // Its check run waits until a person accepts the project's changed list (verification.md › A changed list).
-  if (a.checksRun?.state === 'queued' && a.checksRun.waiting === 'accept') return true;
-  return a.status === 'ready-for-review' && v !== 'verified' && !(v && GATE_BUSY.has(v));
+  if (a.checksRun?.state === 'queued' && a.checksRun.waiting === 'accept') return 'checks_list';
+  return a.status === 'ready-for-review' && v !== 'verified' && !(v && GATE_BUSY.has(v)) ? 'review' : undefined;
+}
+
+/** Whether an Autopilot agent counts toward the review limit (`personWaitOf`). */
+export function waitsForPerson(a: AgentSummary, now = Date.now()): boolean {
+  return personWaitOf(a, now) !== undefined;
 }
 
 /**
@@ -595,6 +607,7 @@ export class AutopilotService {
                   ...(reason === 'usage_ceiling' ? { usageCeiling: this.d.settings().agents.autopilot.usageCeiling } : {}),
                   ...(seen?.poolSize ? { pool: seen.poolSize } : {}),
                   ...(reason === 'signed_out' && seen?.signedOut ? { signedOut: seen.signedOut.provider } : {}),
+                  ...(reason === 'review_wip' && seen?.waitingForYou ? { waiting: { count: seen.waitingForYou.count, limit: seen.waitingForYou.limit } } : {}),
                 },
               }
             : {}),
@@ -1111,12 +1124,12 @@ export class AutopilotService {
     this.notePace();
 
     // The global lines: Pause, the review limit, then the account's.
-    const autopilotAgents = this.d.agents().filter((a) => this.d.spec(a.id)?.autopilot);
-    const global: AutopilotHoldReason | undefined = this.state.paused
-      ? 'paused'
-      : autopilotAgents.filter((a) => waitsForPerson(a, this.now)).length >= s.agents.autopilot.reviewWip
-        ? 'review_wip'
-        : undefined;
+    const { reviewWip } = s.agents.autopilot;
+    const waiting = this.d.agents().flatMap((a) => {
+      const wait = this.d.spec(a.id)?.autopilot ? personWaitOf(a, this.now) : undefined;
+      return wait ? [{ id: a.id, wait }] : [];
+    });
+    const global: AutopilotHoldReason | undefined = this.state.paused ? 'paused' : waiting.length >= reviewWip ? 'review_wip' : undefined;
     // A fixer of a failing main goes past the review limit and the daily cap, never past Pause or the account's lines.
     const fixerFirst = (ev: BoardEval) => !!ev.fixer && ev.eligible[0]?.id === ev.fixer;
     const choice = this.state.paused || (global && !evals.some(fixerFirst)) ? undefined : this.chooseMember(this.pool(), 'builder');
@@ -1134,8 +1147,10 @@ export class AutopilotService {
       if (ev.status.holding === 'untrusted') continue;
       if (poolSize !== undefined) ev.status.poolSize = poolSize;
       if (nextAccount && ev.status.next) ev.status.nextAccount = nextAccount;
-      if (global && !(global === 'review_wip' && fixerFirst(ev))) ev.status.holding = global;
-      else if (ev.status.holding) continue; // nothing eligible, or main fails
+      if (global && !(global === 'review_wip' && fixerFirst(ev))) {
+        ev.status.holding = global;
+        if (global === 'review_wip') ev.status.waitingForYou = { count: waiting.length, limit: reviewWip, agents: waiting.slice(0, AUTOPILOT_WAITING_AGENTS_MAX) };
+      } else if (ev.status.holding) continue; // nothing eligible, or main fails
       else if (ev.status.startsToday >= cap && !fixerFirst(ev)) ev.status.holding = 'daily_cap';
       else if (account) {
         applyAccountHold(ev.status, account);
