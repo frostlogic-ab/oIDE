@@ -12,6 +12,8 @@ const fake = vi.hoisted(() => ({
   /** What the view sends through xterm (`input`, `paste`), as `onData` gets it. */
   onData: undefined as ((data: string) => void) | undefined,
   appCursor: false,
+  buffer: 'normal' as 'normal' | 'alternate',
+  mouse: 'none',
   rows: [] as Array<{ text: string; wrapped?: boolean }>,
   fits: 0,
   textarea: undefined as HTMLTextAreaElement | undefined,
@@ -28,9 +30,15 @@ vi.mock('@xterm/xterm', () => ({
       get applicationCursorKeysMode() {
         return fake.appCursor;
       },
+      get mouseTrackingMode() {
+        return fake.mouse;
+      },
     };
     buffer = {
       active: {
+        get type() {
+          return fake.buffer;
+        },
         viewportY: 0,
         baseY: 0,
         getLine: (y: number) => {
@@ -51,6 +59,9 @@ vi.mock('@xterm/xterm', () => ({
     }
     onRender() {
       return { dispose() {} };
+    }
+    scrollLines(n: number) {
+      fake.calls.push(`scroll ${n}`);
     }
     scrollToBottom() {
       fake.calls.push('scrollToBottom');
@@ -121,6 +132,8 @@ beforeEach(() => {
   fake.pasted = [];
   fake.calls = [];
   fake.appCursor = false;
+  fake.buffer = 'normal';
+  fake.mouse = 'none';
   fake.rows = [];
   touch = false;
   invoke.mockClear();
@@ -379,5 +392,80 @@ describe('TerminalView by touch: links and size', () => {
     act(() => resized!());
     expect(fake.fits).toBe(before + 1);
     expect(fake.calls).toContain('scrollToBottom');
+  });
+});
+
+describe('TerminalView by touch: swipes', () => {
+  const screenEl = () => document.querySelector<HTMLElement>('.xterm-screen')!;
+  /** A finger goes through these points. Returns whether the browser may make a click of it. */
+  const swipe = (points: Array<[x: number, y: number]>, on: Element = screenEl()): boolean => {
+    const at = ([clientX, clientY]: [number, number]) => ({ touches: [{ clientX, clientY }] });
+    fireEvent.touchStart(on, at(points[0]!));
+    for (const p of points.slice(1)) fireEvent.touchMove(on, at(p));
+    return fireEvent.touchEnd(on, { touches: [] });
+  };
+  /** The turns of the wheel xterm gets. */
+  const wheel = () => {
+    const turns: number[] = [];
+    screenEl().parentElement!.addEventListener('wheel', (e) => turns.push(e.deltaY));
+    return turns;
+  };
+
+  it('the scrollback goes with the finger, one line for each row of its way, and no click follows', async () => {
+    await openByTouch();
+    const turns = wheel();
+    // 20px a row: 50px are two rows, and with the 10px left the next 10px are the third.
+    expect(swipe([[50, 10], [50, 60], [50, 70], [50, 30]])).toBe(false);
+    expect(fake.calls).toEqual(['scroll -2', 'scroll -1', 'scroll 2']);
+    expect(turns).toEqual([]);
+  });
+
+  it('goes on when xterm draws the row under the finger anew', async () => {
+    await openByTouch();
+    const row = screenEl().appendChild(document.createElement('div'));
+    fireEvent.touchStart(row, { touches: [{ clientX: 50, clientY: 10 }] });
+    row.remove();
+    fireEvent.touchMove(row, { touches: [{ clientX: 50, clientY: 50 }] });
+    expect(fake.calls).toEqual(['scroll -2']);
+  });
+
+  it('a tap, a swipe sideways, two fingers and a drag of the scrollbar scroll nothing', async () => {
+    await openByTouch();
+    expect(swipe([[50, 10], [52, 18]])).toBe(true);
+    expect(swipe([[50, 10], [90, 20], [90, 90]])).toBe(true);
+    fireEvent.touchStart(screenEl(), { touches: [{ clientX: 50, clientY: 10 }, { clientX: 90, clientY: 10 }] });
+    fireEvent.touchMove(screenEl(), { touches: [{ clientX: 50, clientY: 90 }, { clientX: 90, clientY: 90 }] });
+    const scrollbar = screenEl().appendChild(document.createElement('div'));
+    scrollbar.className = 'scrollbar';
+    swipe([[195, 10], [195, 90]], scrollbar);
+    expect(fake.calls).toEqual([]);
+  });
+
+  it('a finger that moves on after its long press opened the menu scrolls nothing', async () => {
+    await openByTouch();
+    fireEvent.touchStart(screenEl(), { touches: [{ clientX: 50, clientY: 10 }] });
+    fireEvent.contextMenu(screenEl(), { clientX: 50, clientY: 10 });
+    fireEvent.touchMove(screenEl(), { touches: [{ clientX: 50, clientY: 90 }] });
+    expect(screen.getByRole('menu', { name: 'Terminal actions' })).toBeTruthy();
+    expect(fake.calls).toEqual([]);
+  });
+
+  it('a full-screen program gets the wheel: a turn for each row, or for every three when it hears the mouse', async () => {
+    await openByTouch();
+    fake.buffer = 'alternate';
+    const turns = wheel();
+    swipe([[50, 90], [50, 30]]);
+    expect(turns).toEqual([1, 1, 1]);
+    fake.mouse = 'vt200';
+    swipe([[50, 10], [50, 70]]);
+    expect(turns).toEqual([1, 1, 1, -1]);
+    expect(fake.calls).toEqual([]);
+  });
+
+  it('with a mouse as the main pointer a finger changes nothing', () => {
+    render(<TerminalView session={session()} visible label="Terminal 1" />);
+    fake.calls = [];
+    expect(swipe([[50, 10], [50, 90]])).toBe(true);
+    expect(fake.calls).toEqual([]);
   });
 });
