@@ -135,6 +135,18 @@ describe('Settings › Projects › Checks', () => {
     await waitFor(() => expect(saved().checks.find((c) => c.id === 'tests')).not.toHaveProperty('rerunFiles'));
   });
 
+  it('on a phone every text field of a check has a line of its own, also those of its rerun', async () => {
+    await setupMockApp();
+    projectsSection();
+    const list = await checksOf('billing-api');
+    const [first] = within(list).getAllByRole('listitem');
+    fireEvent.click(within(first!).getByRole('button', { name: /^Rerun only the failing test files/ }));
+    const fields = within(first!).getAllByRole('textbox');
+    expect(fields).toHaveLength(4);
+    for (const field of fields) expect(['phone:w-full', 'phone:basis-full'].some((c) => field.classList.contains(c)), field.getAttribute('aria-label')!).toBe(true);
+    for (const name of [/^Rerun command/, /^Report file/]) expect(within(first!).getByRole('textbox', { name }).closest('label')!.classList.contains('phone:flex-wrap')).toBe(true);
+  });
+
   it('refuses a timeout out of range', async () => {
     await setupMockApp();
     projectsSection();
