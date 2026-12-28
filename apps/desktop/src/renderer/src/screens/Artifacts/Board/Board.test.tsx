@@ -614,6 +614,25 @@ describe('BoardViewer (ADR 0022)', () => {
     });
   });
 
+  it('Esc in the open card\'s title puts the old title back and saves nothing; Enter saves', async () => {
+    render(<Harness />);
+    fireEvent.click(screen.getByRole('button', { name: 'Fix login' }));
+    const title = within(screen.getByRole('complementary', { name: 'Card' })).getByRole('textbox', { name: 'Title' }) as HTMLTextAreaElement;
+    act(() => title.focus());
+    fireEvent.change(title, { target: { value: 'Fix logout' } });
+    fireEvent.keyDown(title, { key: 'Escape' });
+    // A save reaches main a moment later: give it that moment.
+    await act(async () => {});
+    expect(calls).toEqual([]);
+    expect(title.value).toBe('Fix login');
+    expect(document.activeElement).not.toBe(title);
+
+    act(() => title.focus());
+    fireEvent.change(title, { target: { value: 'Fix the login' } });
+    fireEvent.keyDown(title, { key: 'Enter' });
+    await waitFor(() => expect(calls).toEqual([[{ op: 'update_card', cardId: board.cards[0]!.id, title: 'Fix the login' }]]));
+  });
+
   it('switching cards with a comment typed asks before dropping it', async () => {
     render(<Harness />);
     fireEvent.click(screen.getByRole('button', { name: 'Fix login' }));
