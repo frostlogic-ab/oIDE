@@ -26,6 +26,7 @@ export interface LogAsk extends Item {
   target?: VaultLogTarget;
   /** Missing: nobody has answered yet. */
   decision?: VaultLogDecision;
+  /** Of the person's answer only when `byPerson`; else that access let it in then. */
   decidedAt?: number;
   /** The person answered this very ask, or access they gave before let it in. */
   byPerson: boolean;
@@ -89,13 +90,25 @@ function addOlder(item: LogAsk, at: number, e: AccessEvent): void {
   item.entry = { ...e.entry, ...item.entry } as VaultLogEntryRef;
 }
 
-export function byDay(items: readonly LogItem[], now = Date.now()): Array<{ day: string; items: LogItem[] }> {
-  const days: Array<{ day: string; items: LogItem[] }> = [];
+export interface LogDay {
+  /** The same as long as the log is open, whichever rows the day gets. */
+  key: string;
+  day: string;
+  items: LogItem[];
+}
+
+export function byDay(items: readonly LogItem[], now = Date.now()): LogDay[] {
+  const days: LogDay[] = [];
   for (const item of items) {
     const day = dayHeading(item.at, now);
     const last = days.at(-1);
     if (last?.day === day) last.items.push(item);
-    else days.push({ day, items: [item] });
+    else {
+      const date = new Date(item.at).toDateString();
+      // Twice when the computer's clock was set back.
+      const before = days.filter((d) => d.key.startsWith(date)).length;
+      days.push({ key: before ? `${date} ${before}` : date, day, items: [item] });
+    }
   }
   return days;
 }
@@ -172,7 +185,11 @@ export function decisionText(a: LogAsk, now = Date.now()): string {
   }
   const { word } = DECISIONS[a.decision];
   const project = a.access?.to.kind === 'project' ? a.access.to.name : undefined;
-  if (byYou(a) || a.decision === 'denied') return `${word}${project === undefined ? '' : ` for all agents of ${project}`}, by you ${whenText(a.decidedAt ?? a.at, now)}`;
+  if (byYou(a) || a.decision === 'denied') {
+    // Without the person's own row, `decidedAt` is when it was used; the access says when they gave it.
+    const at = a.byPerson ? a.decidedAt : a.access?.at;
+    return `${word}${project === undefined ? '' : ` for all agents of ${project}`}, by you${at === undefined ? '' : ` ${whenText(at, now)}`}`;
+  }
   return `Access you gave${a.access ? ` ${project ?? 'this agent'} ${whenText(a.access.at, now)}` : ''}, ${word}`;
 }
 

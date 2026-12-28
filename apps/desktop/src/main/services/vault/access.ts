@@ -106,6 +106,8 @@ interface Granted {
   entry: string;
   use: VaultUse;
   reason: string;
+  /** The id of the access that allowed it. A use that other access lets in, given after a revoke for example, is not its use. */
+  access: string;
 }
 /** An agent may ask and then never use what it got: the oldest are forgotten, and their use gets a row of its own. */
 const GRANTED_KEPT = 200;
@@ -152,7 +154,7 @@ export class VaultAccess {
     const asked = this.read(ask);
     const { agentId, agent, entry, use, reason, same, access } = asked;
     if (!access) return this.open(asked);
-    const id = same?.id ?? this.takeGranted(agentId, entry.id, use, reason) ?? randomUUID();
+    const id = same?.id ?? this.takeGranted(agentId, entry.id, use, reason, access.id) ?? randomUUID();
     const facts = { ask: id, ...this.agentFacts(agentId, agent), reason, target: logTarget(use), decision: access.how, decidedBy: 'grant' as const, access: logAccess(this.named(access)) };
     this.log(entry.id, facts);
     if (access.how === 'once') this.inMemory.delete(access.id);
@@ -175,9 +177,9 @@ export class VaultAccess {
       this.sshReasons.set(agentId, said.set(reasonKey(entry.id, use.host), reason));
     }
     if (!access) return { ...this.open(asked, hostKeys), ...about };
-    const id = same?.id ?? this.takeGranted(agentId, entry.id, use, reason) ?? randomUUID();
+    const id = same?.id ?? this.takeGranted(agentId, entry.id, use, reason, access.id) ?? randomUUID();
     this.log(entry.id, { ask: id, ...this.agentFacts(agentId, agent), reason, target: logTarget(use), decision: access.how, decidedBy: 'grant', access: logAccess(this.named(access)) });
-    this.keepGranted({ ask: id, agent: agentId, entry: entry.id, use, reason });
+    this.keepGranted({ ask: id, agent: agentId, entry: entry.id, use, reason, access: access.id });
     if (same) {
       this.close(same, access.how, false);
       this.o.changed(entry.id);
@@ -252,7 +254,7 @@ export class VaultAccess {
 
     const said = this.sshReasons.get(agentId);
     const reason = said?.get(reasonKey(id, host));
-    const ask = (reason !== undefined && this.takeGranted(agentId, id, { host }, reason)) || randomUUID();
+    const ask = (reason !== undefined && this.takeGranted(agentId, id, { host }, reason, access.id)) || randomUUID();
     const facts = { ask, ...this.agentFacts(agentId, agent), ...(reason !== undefined ? { reason } : {}), target: { host }, decision: access.how, decidedBy: 'grant' as const, access: logAccess(this.named(access)) };
     this.log(id, facts);
     said?.delete(reasonKey(id, host));
@@ -367,24 +369,25 @@ export class VaultAccess {
     const facts = { ask: open.id, ...this.agentFacts(open.agent, agent), reason: open.reason, target: logTarget(open.use) };
     const holder = this.agentHolder(open.agent, agent);
 
+    let given: VaultAccessInfo | undefined;
     if (decision === 'denied') this.log(open.entry, { ...facts, decision, decidedBy: 'person' });
-    else if (decision === 'once') this.remember({ entry: open.entry, how: 'once', holder, use: open.use, ...(request.outside && open.hostKeys ? { hostKeys: open.hostKeys } : {}) }, facts);
+    else if (decision === 'once') given = this.remember({ entry: open.entry, how: 'once', holder, use: open.use, ...(request.outside && open.hostKeys ? { hostKeys: open.hostKeys } : {}) }, facts);
     else {
       if (request.outside) throw new IpcError('The entry is not for this host or command. Allow it once, or add the host or command to the entry first.', 'once_only');
       if (input.decision !== 'always') {
-        this.giveSession(open.entry, holder, facts);
+        given = this.giveSession(open.entry, holder, facts);
       } else if (input.to.kind === 'agent') {
-        this.giveAlways(open.entry, holder, facts);
+        given = this.giveAlways(open.entry, holder, facts);
       } else {
         const { unattended } = input.to;
         if (request.unattended && !unattended) {
           throw new IpcError('This agent works with nobody watching. Allow Autopilot and scheduled agents too, or allow only this agent.', 'unattended');
         }
-        this.giveAlways(open.entry, { kind: 'project', ...request.project, unattended }, facts);
+        given = this.giveAlways(open.entry, { kind: 'project', ...request.project, unattended }, facts);
       }
     }
     if (decision !== 'denied' && open.hostKeys && !request.outside) this.saveHostKeys(open.entry, open.hostKeys);
-    if (decision !== 'denied') this.keepGranted({ ...open, ask: open.id });
+    if (given) this.keepGranted({ ...open, ask: open.id, access: given.id });
     this.close(open, decision);
     this.closeCovered(open.entry);
     this.o.changed(open.entry);
@@ -565,12 +568,12 @@ export class VaultAccess {
   }
 
   private keepGranted(g: Granted): void {
-    this.granted = [...this.granted, { ask: g.ask, agent: g.agent, entry: g.entry, use: g.use, reason: g.reason }].slice(-GRANTED_KEPT);
+    this.granted = [...this.granted, { ask: g.ask, agent: g.agent, entry: g.entry, use: g.use, reason: g.reason, access: g.access }].slice(-GRANTED_KEPT);
   }
 
   /** The ask that this use follows, so the log shows them as one. Not with another reason: the person read the first. */
-  private takeGranted(agent: string, entry: string, use: VaultUse, reason: string): string | undefined {
-    const found = this.granted.find((g) => g.agent === agent && g.entry === entry && g.reason === reason && covers(g.use, use));
+  private takeGranted(agent: string, entry: string, use: VaultUse, reason: string, access: string): string | undefined {
+    const found = this.granted.find((g) => g.agent === agent && g.entry === entry && g.reason === reason && g.access === access && covers(g.use, use));
     this.granted = this.granted.filter((g) => g !== found);
     return found?.ask;
   }
@@ -658,7 +661,7 @@ export class VaultAccess {
       const access = agent && this.standing(r.agent, agent, entryId);
       if (!access) continue;
       this.log(entryId, { ask: r.id, ...this.agentFacts(r.agent, agent), reason: r.reason, target: logTarget(r.use), decision: access.how, decidedBy: 'grant', access: logAccess(this.named(access)) });
-      this.keepGranted({ ...r, ask: r.id });
+      this.keepGranted({ ...r, ask: r.id, access: access.id });
       this.close(r, access.how);
     }
   }

@@ -47,7 +47,8 @@ function readLog(input: unknown) {
     .filter(({ seq, event: e }) => (q.before === undefined || seq < q.before) && (!q.entryId || ('entry' in e && e.entry?.id === q.entryId)) && (!q.agentId || (e.kind === 'access' && e.agent?.id === q.agentId)) && (!q.projectId || (e.kind === 'access' && e.project?.id === q.projectId)))
     .reverse();
   const page = match.slice(0, q.limit);
-  return { rows: page, ...(match.length > q.limit ? { next: page.at(-1)!.seq } : {}), existing, agents: names('agent'), projects: names('project') };
+  const inPage = new Set(page.flatMap(({ event: e }) => (e.kind === 'access' && e.agent ? [e.agent.id] : [])));
+  return { rows: page, ...(match.length > q.limit ? { next: page.at(-1)!.seq } : {}), existing: existing.filter((id) => inPage.has(id)), agents: names('agent'), projects: names('project') };
 }
 
 async function invoke(command: string, input: unknown): Promise<unknown> {
@@ -290,6 +291,38 @@ describe('reading on', () => {
     expect(facts(panel).Decision).toBe('Once, by you at 00:01');
   });
 
+  it('keeps the focus and the open row when a day’s last row gets a result, also from the day before', async () => {
+    ask(at(23, 50, 1), { ask: 'old', agent: RETRY });
+    ask(at(0, 0), { ask: 'one' });
+    ask(at(0, 1), { ask: 'two', agent: { id: 'agt-3', name: 'Another' } });
+    const panel = await openWhole();
+    const first = rowOf(panel, /Publish version/);
+    for (const name of [/Publish version/, /Retry failed/]) {
+      const row = rowOf(panel, name);
+      fireEvent.click(row);
+      row.focus();
+      ask(at(0, 2), { ...once, ...(name.test(RETRY.name) ? { ask: 'old', agent: RETRY } : { ask: 'one' }) });
+      await emit('vault.logChanged');
+      await waitFor(() => expect(texts(panel)[0]).toMatch(name));
+      expect(document.activeElement).toBe(rowOf(panel, name));
+      expect(rowOf(panel, name).getAttribute('aria-expanded')).toBe('true');
+    }
+    // Not made anew, only moved.
+    expect(first.isConnected).toBe(true);
+    expect(within(panel).getAllByRole('heading').map((h) => h.textContent)).toEqual(['Today']);
+  });
+
+  it('an agent that is only on the first of several new pages can be opened', async () => {
+    ask(at(0, 0));
+    const panel = await openWhole();
+    for (let i = 0; i < LOG_PAGE + 5; i++) ask(at(0, 1));
+    ask(at(0, 2), { agent: RETRY });
+    await emit('vault.logChanged');
+    await waitFor(() => expect(texts(panel)).toHaveLength(LOG_PAGE + 7));
+    fireEvent.click(rowOf(panel, /Retry failed/));
+    expect(within(panel).getByRole('button', { name: 'Open agent' })).toBeTruthy();
+  });
+
   it.each([
     ['scrolled down: the first row in view stays', 100, false, 140],
     ['at the top: the new row comes into view', 0, false, 0],
@@ -371,4 +404,8 @@ it('the words for times, results and decisions', () => {
   expect(decisionText(item({ decision: 'denied', decidedBy: 'person' }), now)).toMatch(/^Denied, by you on .*9.*2025 at 09:02$/);
   // Only the use is loaded yet: a "once" is the person's all the same.
   expect(whoText(item({ decision: 'once', decidedBy: 'grant' }))).toBe('by you');
+  // Its date is that of the answer, not of the use.
+  const access = { id: 'g', at: t(9, 8, 30, 2025), to: { kind: 'agent', ...PUBLISH } };
+  expect(decisionText(item({ decision: 'once', decidedBy: 'grant', access }), now)).toMatch(/^Once, by you on .*9.*2025 at 08:30$/);
+  expect(decisionText(item({ decision: 'once', decidedBy: 'grant' }), now)).toBe('Once, by you');
 });

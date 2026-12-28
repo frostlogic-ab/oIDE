@@ -101,7 +101,9 @@ the rows come from: [vault](vault.md#the-audit-log-storevaultlog-vaultlogts).
 - **Pages** of 100 rows (`useLog.ts`), older ones with Show older. After `vault.logChanged` it reads the newest rows down to the ones it has.
 - **New rows do not move what is read** (`keepPlace.ts`): the open row, the one with the focus or the first in view stays where it is. Only at
   the very top, with nothing open, do they push the list down.
-- After Revoke the focus goes to the row, since the button goes with the access.
+- **The date of a decision** is that of the person's answer: from their own row, or, when that is on an older page or belongs to another ask, from
+  the row's `access`.
+- The focus stays in its row, also when the row moves to another day. After Revoke it goes to the row, since the button goes with the access.
 
 ## The dialogs
 

@@ -544,6 +544,19 @@ describe('the audit log', () => {
     expect(t.logged()[2]).not.toHaveProperty('agent');
   });
 
+  it.each(['once', 'session'] as const)('a use does not join an ask whose %s access was revoked', async (decision) => {
+    const t = await setup();
+    const first = t.ask('a', t.entry);
+    await t.answer({ id: first, decision });
+    t.access.revoke(t.list()[0]!.id, desktop);
+    const second = t.ask('a', t.entry);
+    await t.answer({ id: second, decision });
+    const r = t.access.request({ agent: 'a', entry: t.entry, use: GITHUB, reason: 'To push the branch' });
+    if (r.state === 'allowed') r.done({ ok: true });
+    expect(second).not.toBe(first);
+    expect(t.logged().filter((e) => e.result || e.decidedBy === 'grant').map((e) => e.ask)).toEqual([second, second]);
+  });
+
   it('the rows of one ask share its id, up to the use that follows it', async () => {
     const t = await setup();
     const asks = () => t.logged().map((e) => [e.ask, e.decision, e.decidedBy, e.result?.ok]);

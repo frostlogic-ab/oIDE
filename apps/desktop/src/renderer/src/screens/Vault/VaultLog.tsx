@@ -72,8 +72,7 @@ function Rows({ log, items, data, withEntry = false, headings }: { log: VaultLog
   return (
     <>
       {byDay(items).map((day) => (
-        // Its last row stays its last when new ones come on top.
-        <section key={day.items.at(-1)!.key} aria-label={day.day} className="flex flex-col gap-2">
+        <section key={day.key} aria-label={day.day} className="flex flex-col gap-2">
           <SectionLabel as={headings}>{day.day}</SectionLabel>
           <ul className="list-none m-0 p-0 rounded-lg border border-line-2 bg-card overflow-hidden">
             {day.items.map((item) => (

@@ -405,7 +405,7 @@ The person reads it on [the Vault's screen](screen-vault.md#the-log), with the V
 
 - **Event** `vault.logChanged`: `{}`, after rows were written. It says nothing of them; read the newest page again.
 - **An answer for all agents of the project** keeps the agent that asked on its row; access given to a project in advance, or revoked, has none.
-- **A use joins the request before it** only when it is the same agent, entry and reason and the use is what was asked for; else it is a row of its own.
+- **A use joins the request before it** only when it is the same agent, entry and reason, the use is what was asked for, and the same access let it in; else it is a row of its own.
 
 What the log cannot show:
 

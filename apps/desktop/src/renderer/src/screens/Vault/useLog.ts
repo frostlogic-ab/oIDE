@@ -61,9 +61,10 @@ export function useLog({ entryId, agentId, projectId }: LogFilter, keepPlace: (u
     let older = false;
     const read = (before?: number) => oide.invoke('vault.readLog', { entryId, agentId, projectId, before, limit: LOG_PAGE });
     const show = (next: Loaded) => setLoaded((have = next));
-    const withAgents = (page: VaultLogRead) => {
-      const here = new Set(page.rows.flatMap(({ event: e }) => (e.kind === 'access' && e.agent ? [e.agent.id] : [])));
-      return new Set([...[...have.existing].filter((id) => !here.has(id)), ...page.existing]);
+    /** What these pages say of their agents counts; the others stay as they were. */
+    const withAgents = (pages: readonly VaultLogRead[]) => {
+      const here = new Set(pages.flatMap((p) => p.rows.flatMap(({ event: e }) => (e.kind === 'access' && e.agent ? [e.agent.id] : []))));
+      return new Set([...[...have.existing].filter((id) => !here.has(id)), ...pages.flatMap((p) => p.existing)]);
     };
     // Locked meanwhile: the screen changes on its own.
     const failed = (err: unknown, tell: (message: string) => void) => void (alive && ipcErrorCode(err) !== 'locked' && tell(ipcErrorMessage(err)));
@@ -76,17 +77,17 @@ export function useLog({ entryId, agentId, projectId }: LogFilter, keepPlace: (u
         do {
           again = false;
           const top = have.rows?.[0]?.seq;
-          const found: VaultLogRow[] = [];
           let page = await read();
-          found.push(...page.rows);
+          const pages = [page];
           while (alive && top !== undefined && page.next !== undefined && page.next > top) {
             page = await read(page.next);
-            found.push(...page.rows);
+            pages.push(page);
           }
           if (!alive) return;
           const { agents, projects } = page;
           setNames({ agents, projects });
-          const existing = withAgents(page);
+          const existing = withAgents(pages);
+          const found = pages.flatMap((p) => p.rows);
           if (top === undefined) show({ rows: found, next: page.next, existing });
           else {
             const added = found.filter((r) => r.seq > top);
@@ -111,7 +112,7 @@ export function useLog({ entryId, agentId, projectId }: LogFilter, keepPlace: (u
         for (const shown = toItems(have.rows ?? []).length; have.next !== undefined && toItems(have.rows ?? []).length === shown; ) {
           const page = await read(have.next);
           if (!alive) return;
-          show({ rows: [...(have.rows ?? []), ...page.rows], next: page.next, existing: withAgents(page) });
+          show({ rows: [...(have.rows ?? []), ...page.rows], next: page.next, existing: withAgents([page]) });
         }
       } catch (err) {
         failed(err, (message) => toast(`Could not read older rows: ${message}`, 'error'));
