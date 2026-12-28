@@ -1110,7 +1110,7 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
     };
     const unlock = (h: Harness, v: { locked: boolean }) => {
       v.locked = false;
-      h.sup.modelKeysChanged();
+      h.sup.keysChanged();
     };
     const goals = (h: Harness) => h.events.filter((e) => e.type === 'user-text' && e.text === 'Make the tests pass.').length;
 
@@ -1178,7 +1178,7 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
       const [a] = await h.sup.spawn(custom());
       await waitFor(() => h.get(a!.id).vaultWait?.modelKey, 10_000, 'it waits for its key');
       state = 'none';
-      h.sup.modelKeysChanged();
+      h.sup.keysChanged();
       expect((await status(h, a!.id, 'error')).error).toMatch(/no key any more.*Settings > Models/);
       expect(launches).toEqual([]);
       await h.sup.resume(a!.id);

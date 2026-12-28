@@ -1,7 +1,7 @@
 import { resolve } from 'node:path';
 import { pathKey } from '@oide/git';
 import type { MainContext } from '../context.js';
-import { IpcError, type IpcRouter } from '../ipc/router.js';
+import { IpcError, type InvokeMeta, type IpcRouter } from '../ipc/router.js';
 import type { Services } from '../services/index.js';
 
 const OK = { ok: true as const };
@@ -60,20 +60,41 @@ export function registerExtensionHandlers(router: IpcRouter, s: Services, ctx: M
   router.register('extensions.runStatusAction', ({ extension, projectId, command }) => x.statuses.runAction(extension, projectId, command));
 
   const c = x.custom;
+  /**
+   * Before a sign-in, or a token or variable that is entered, for this server (none: a new one) goes to the Vault: it must be
+   * unlocked, and only the person puts something in it, on a server with the tab's proof (as `settings.saveCustomModel`).
+   */
+  const requireForToken = async (meta: InvokeMeta, serverId?: string): Promise<void> => {
+    if (!(serverId === undefined ? s.mcpTokens.savesTo() === 'vault' : s.mcpTokens.savesToVaultFor(serverId))) return;
+    s.vaultPerson.requireSecure(meta);
+    if (s.vault.status().state !== 'unlocked') throw new IpcError('The tokens of MCP servers are kept in the Vault. Unlock the Vault first, then try again.', 'locked');
+    await s.vaultPerson.requirePerson(meta, 'approve');
+  };
+  router.register('custom.tokens', () => ({
+    place: s.mcpTokens.savesTo() === 'vault' ? ('vault' as const) : ('keychain' as const),
+    inVault: s.store.customServers.list().filter((server) => s.mcpTokens.has(server.id)).map((server) => server.id),
+  }));
   router.register('custom.list', () => c.list());
   router.register('custom.probeUrl', ({ url }) => c.probeUrl(url));
   router.register('custom.probeCommand', ({ command, args, env }) => c.probeCommand(command, args, env));
   router.register('custom.scanImports', () => c.scanImports());
-  router.register('custom.importSelected', ({ items, savedTo, projects, allProjects }) => c.importSelected(items, { savedTo, projects, allProjects }));
-  router.register('custom.setHeaderToken', async ({ id, header, token }) => {
+  router.register('custom.importSelected', ({ items, savedTo, projects, allProjects }, meta) => c.importSelected(items, { savedTo, projects, allProjects, beforeSecrets: () => requireForToken(meta) }));
+  router.register('custom.setHeaderToken', async ({ id, header, token }, meta) => {
+    await requireForToken(meta, id);
     await c.setHeaderToken(id, header, token);
     return OK;
   });
-  // Env values go to the keychain store; the record keeps only their names. Read per agent launch.
-  router.register('custom.save', ({ server, secrets }) => c.save(server, secrets));
+  // Env values go to the keychain store or the Vault; the record keeps only their names. Read per agent launch.
+  router.register('custom.save', async ({ server, secrets }, meta) => {
+    if (Object.keys(secrets).length) await requireForToken(meta, server.id);
+    return c.save(server, secrets);
+  });
   router.register('custom.remove', async ({ id }) => {
     await c.remove(id);
     return OK;
   });
-  router.register('custom.authorize', ({ id, clientId }) => c.authorize(id, clientId ? { clientId } : {}));
+  router.register('custom.authorize', async ({ id, clientId }, meta) => {
+    await requireForToken(meta, id);
+    return c.authorize(id, clientId ? { clientId } : {});
+  });
 }

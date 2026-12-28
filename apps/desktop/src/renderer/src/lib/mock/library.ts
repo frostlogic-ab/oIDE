@@ -1963,6 +1963,7 @@ function createHandlers(ctx: LibraryMockContext): ParsedHandlers {
       custom = [...custom, ...out];
       return out;
     },
+    'custom.tokens': () => ({ place: 'keychain' as const, inVault: [] }),
     'custom.save': ({ server }) => {
       custom = custom.some((c) => c.id === server.id) ? custom.map((c) => (c.id === server.id ? server : c)) : [...custom, server];
       return server;

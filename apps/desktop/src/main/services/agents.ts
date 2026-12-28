@@ -963,6 +963,7 @@ export class AgentsService {
         const m = model(id);
         return !!m?.hasKey && this.o.modelKeys.state(m) === 'locked';
       },
+      serverSecretIsLocked: (spec) => this.extensions?.secretIsLocked(spec) ?? false,
     };
   }
 

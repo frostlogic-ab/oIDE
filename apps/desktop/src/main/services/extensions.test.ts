@@ -6,15 +6,19 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildAntigravityLaunch, buildCodexLaunch, buildLaunch } from '@oide/agent-core';
 import { nodeFork, type HostChild, type HostToMain, type MainToHost } from '@oide/extension-host';
 import { AgentSpec, CliInfo, CustomServer, ExtensionManifest, InstalledExtension, type AgentSummary } from '@oide/protocol';
-import { openStore, type SecretStore } from '@oide/store';
+import { openStore, type SecretStore, type Store } from '@oide/store';
 import type { MainContext } from '../context.js';
 import { setConfirmOverride, type ConfirmOptions } from '../security/confirm.js';
+import { McpTokens } from '../security/mcp-tokens.js';
 import { AllowedRoots } from '../security/roots.js';
 import { ExtensionsService, FILES_BATCH_MS, MAX_CHANGED_PATHS, runProjectMenuCommand, type ProjectMenuCommandDeps } from './extensions.js';
 import { GitService, parcelWatch, type WatchFn } from './git.js';
 import { RESTART_HOST } from './extension-status.js';
 import type { Platform } from './platform.js';
 import { ProjectsService } from './projects.js';
+
+/** The secrets, and the tokens of MCP servers in them: these stores have no Vault. */
+const stores = (store: Store, secrets: SecretStore) => ({ secrets, mcpTokens: new McpTokens({ secrets, vault: store.vault, servers: () => store.customServers.list() }) });
 
 function ext(name: string, over: Partial<InstalledExtension> = {}): InstalledExtension {
   const manifest = ExtensionManifest.parse({
@@ -108,7 +112,7 @@ describe('project states (ctx.menus.setProjectState)', () => {
       const service = new ExtensionsService({
         ctx,
         store,
-        secrets: { get: () => undefined, set: () => undefined, delete: () => undefined, keys: () => [] } as unknown as SecretStore,
+        ...stores(store, { get: () => undefined, set: () => undefined, delete: () => undefined, keys: () => [] } as unknown as SecretStore),
         platform: { builtinExtensionDirs: [], openExternal: async () => undefined } as unknown as Platform,
         projects,
         agents: { list: () => [], send: () => undefined },
@@ -192,7 +196,7 @@ describe('ctx.ui: an extension asks the person, or opens a page', () => {
     const service = new ExtensionsService({
       ctx: { userDataDir: dir, emit() {}, log: { debug() {}, info() {}, warn() {}, error() {} } } as unknown as MainContext,
       store,
-      secrets: {} as SecretStore,
+      ...stores(store, {} as SecretStore),
       platform: { builtinExtensionDirs: [], openExternal: async (url: string) => void opened.push(url), ...platform } as unknown as Platform,
       projects: { get: () => undefined, list: () => [], onListChanged: () => undefined } as unknown as ProjectsService,
       agents: { list: () => [], send: () => undefined },
@@ -341,7 +345,7 @@ describe('agentConfig: which extensions an agent gets', () => {
     const service = new ExtensionsService({
       ctx: { userDataDir: dir, emit() {}, log: { debug() {}, info() {}, warn() {}, error() {} } } as unknown as MainContext,
       store,
-      secrets: { get: (k: string) => secrets.get(k), set: (k: string, v: string) => void secrets.set(k, v), delete: (k: string) => secrets.delete(k) } as unknown as SecretStore,
+      ...stores(store, { get: (k: string) => secrets.get(k), set: (k: string, v: string) => void secrets.set(k, v), delete: (k: string) => secrets.delete(k) } as unknown as SecretStore),
       platform: { builtinExtensionDirs: [], openExternal: async () => undefined } as unknown as Platform,
       projects: { get: (id: string) => (id === project.id ? project : undefined), list: () => [project], onListChanged: () => undefined } as unknown as ProjectsService,
       agents: { list: () => [], send: () => undefined },
@@ -457,7 +461,7 @@ describe('agentConfig: the project an agent’s MCP servers serve, with the buil
     const service = new ExtensionsService({
       ctx: { userDataDir: dir, emit() {}, log: { debug() {}, info() {}, warn() {}, error() {} } } as unknown as MainContext,
       store,
-      secrets: { get: () => undefined, set: () => undefined, delete: () => undefined } as unknown as SecretStore,
+      ...stores(store, { get: () => undefined, set: () => undefined, delete: () => undefined } as unknown as SecretStore),
       platform: { builtinExtensionDirs: [resolve(import.meta.dirname, '../../../../../extensions')], openExternal: async () => undefined } as unknown as Platform,
       projects: { get: (id: string) => projects.get(id), list: () => [...projects.values()], onListChanged: () => undefined } as unknown as ProjectsService,
       agents: { list: () => [], send: () => undefined },
@@ -621,7 +625,7 @@ describe('ExtensionsService: host code follows projects', () => {
     const platform = { builtinExtensionDirs: [join(root, 'builtins')], forkHost: nodeFork() } as unknown as Platform;
     const projects = new ProjectsService({ ctx, store, platform });
     const agents: AgentSummary[] = [];
-    const svc = new ExtensionsService({ ctx, store, secrets: { keys: () => [] } as never, platform, projects, agents: { list: () => agents, send: () => undefined }, readArtifact: async () => { throw new Error('none'); } });
+    const svc = new ExtensionsService({ ctx, store, ...stores(store, { keys: () => [] } as never), platform, projects, agents: { list: () => agents, send: () => undefined }, readArtifact: async () => { throw new Error('none'); } });
     closers.push(() => svc.dispose());
 
     const watchers = new Map<string, (paths: string[] | null) => void>();
@@ -816,7 +820,7 @@ describe('extension status (ctx.status)', () => {
         log: { debug() {}, info() {}, warn() {}, error() {} },
       } as unknown as MainContext,
       store,
-      secrets: { get: () => undefined, set: () => undefined, delete: () => undefined } as unknown as SecretStore,
+      ...stores(store, { get: () => undefined, set: () => undefined, delete: () => undefined } as unknown as SecretStore),
       platform: { builtinExtensionDirs: [], openExternal: async () => undefined, forkHost } as unknown as Platform,
       projects: { get: (id: string) => projects.get(id), list: () => [...projects.values()], onListChanged: () => undefined } as unknown as ProjectsService,
       agents: { list: () => [], send: () => undefined },

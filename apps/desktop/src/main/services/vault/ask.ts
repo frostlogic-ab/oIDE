@@ -1,5 +1,5 @@
 import type { AgentSummary, VaultEntryKind, VaultHostKey, VaultNotice, VaultNotWoken, VaultStatus, VaultUnlocked, VaultUse, VaultWait, VaultWaitReason } from '@oide/protocol';
-import { VAULT_ACCESS_LIMITS, VAULT_ANSWER_WAIT_MS, VAULT_WORDS } from '@oide/protocol';
+import { startsAfterUnlock, VAULT_ACCESS_LIMITS, VAULT_ANSWER_WAIT_MS, VAULT_WORDS } from '@oide/protocol';
 import { mayUseVault } from '@oide/agent-core';
 import type { VaultAskOutcome, VaultBackend, VaultListing } from '@oide/mcp-server';
 import type { VaultOpenRequest, VaultStore } from '@oide/store';
@@ -18,7 +18,7 @@ export interface VaultAsksOptions {
   setWait: (agent: string, wait: VaultWait | undefined) => void;
   /** Messages the agent, which wakes it. Answers why not when it may not be woken now; the agent then got nothing. */
   wake: (agent: string, msg: VaultNotice) => VaultNotWoken | undefined;
-  /** The agents that cannot start because their model's key is in the locked Vault: an unlock moves them on too. */
+  /** The agents that cannot start because a key or token they need is in the locked Vault: an unlock moves them on too. */
   waitingForKey?: () => string[];
   /** The person stopped it: a call that this ended is not one that waits on. */
   stopped?: (agent: string) => boolean;
@@ -188,8 +188,8 @@ export class VaultAsks implements Omit<VaultBackend, 'fetch'> {
   restore(agents: ReadonlyArray<Pick<AgentSummary, 'id' | 'vaultWait'>>): void {
     const { state } = this.o.vault.status();
     for (const { id, vaultWait: wait } of agents) {
-      // Not one that waits for its model's key alone: it did not ask for anything.
-      if (!wait || (wait.modelKey && !wait.noAnswer)) continue;
+      // Not one that waits for a key or token to start: it did not ask for anything.
+      if (!wait || (startsAfterUnlock(wait) && !wait.noAnswer)) continue;
       if (state === 'locked' || state === 'unlocked') this.keepLeft(id, { since: wait.since, ...(wait.requestId ? { request: wait.requestId } : {}) });
       this.show(id);
     }

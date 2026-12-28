@@ -340,7 +340,7 @@ export class CustomTools {
   }
 
   /** Copy the chosen scanned entries. Env and header values move to the keychain. */
-  async importSelected(items: Array<{ file: string; name: string }>, where: { savedTo?: CustomServer['savedTo']; projects?: string[]; allProjects?: boolean } = {}): Promise<CustomServer[]> {
+  async importSelected(items: Array<{ file: string; name: string }>, where: { savedTo?: CustomServer['savedTo']; projects?: string[]; allProjects?: boolean; /** Called once, before anything is asked or saved, when a chosen entry has a secret. Throws to refuse. */ beforeSecrets?: () => MaybePromise<void> } = {}): Promise<CustomServer[]> {
     const existing = await this.o.repo.list();
     const projects = (await this.o.openProjects?.()) ?? [];
     const full = await scanImportsFull({ ...this.o.scan, existing, projects: projects.map((p) => ({ name: p.name, root: p.root })) });
@@ -366,6 +366,7 @@ export class CustomTools {
         picked.push({ server: CustomServer.parse({ ...base, transport: { kind: 'http', url: c.url, auth: headerKeys.length ? 'header' : 'none' } }), env: {}, headers: c.headers });
       }
     }
+    if (picked.some((p) => Object.keys(p.env).length || Object.keys(p.headers).length)) await where.beforeSecrets?.();
     // One confirmation for every command the import would let agents start (SEC-07).
     await this.ask({ kind: 'import', servers: picked.flatMap(({ server: s }) => (s.transport.kind === 'stdio' ? [{ name: s.name, command: s.transport.command, args: s.transport.args, envKeys: s.transport.envKeys, preAllowed: [] }] : [])) });
     const out: CustomServer[] = [];
@@ -456,12 +457,22 @@ export class CustomTools {
     const n = next.transport;
     if (p.kind === 'stdio') {
       const moved = n.kind !== 'stdio' || !sameCommand(prev, n.command, n.args);
+      // Nothing stays: that needs no look at the values, so it works while they are locked too.
+      if (moved && !Object.keys(fresh).length) return this.forget(prev);
       const kept = n.kind === 'stdio' ? new Set(n.envKeys) : new Set<string>();
       for (const k of p.envKeys) if ((moved || !kept.has(k)) && !(k in fresh)) await this.o.secrets.delete(customEnvSecretKey(prev.id, k));
     }
     if (p.kind === 'http' && (n.kind !== 'http' || originOf(n.url) !== originOf(p.url))) {
+      if (!Object.keys(fresh).length) return this.forget(prev);
       for (const key of credentialKeys(prev.id)) await this.o.secrets.delete(key);
     }
+  }
+
+  /** Every secret of the server, wherever it is kept. */
+  private async forget({ id, transport }: CustomServer): Promise<void> {
+    if (this.o.secrets.deleteServer) return this.o.secrets.deleteServer(id);
+    if (transport.kind === 'stdio') for (const k of transport.envKeys) await this.o.secrets.delete(customEnvSecretKey(id, k));
+    for (const key of credentialKeys(id)) await this.o.secrets.delete(key);
   }
 
   async remove(id: string): Promise<void> {
@@ -473,8 +484,7 @@ export class CustomTools {
         if (p) await writeProjectMcpJson(p.root, prev.name, null).catch(() => undefined);
       }
     }
-    if (prev.transport.kind === 'stdio') for (const k of prev.transport.envKeys) await this.o.secrets.delete(customEnvSecretKey(id, k));
-    for (const key of credentialKeys(id)) await this.o.secrets.delete(key);
+    await this.forget(prev);
     await this.o.repo.remove(id);
   }
 

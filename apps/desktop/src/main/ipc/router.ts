@@ -22,7 +22,7 @@ export interface InvokeMeta {
   tab?: string;
   /** Web mode, always set there: the page came over HTTPS or is open on localhost (server/http.ts `isSecure`). */
   secure?: boolean;
-  /** Web mode, `vault.*` commands and `settings.saveCustomModel`: the proof the page sent that the passphrase was given in this tab (services/vault/person.ts). */
+  /** Web mode, `vault.*` commands and what saves a model key or an MCP token: the proof the page sent that the passphrase was given in this tab (services/vault/person.ts). */
   vaultProof?: string;
 }
 

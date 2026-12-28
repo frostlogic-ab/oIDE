@@ -159,8 +159,10 @@ export interface AttachmentProvider {
 export interface SecretProvider {
   /** Key of a custom model endpoint, for this agent's launch, from oIDE's keychain store or the Vault. Never Claude credentials. */
   customModelKey(customModelId: string, agent: { id: string; name: string }): Promise<string | undefined>;
-  /** Its key is in the Vault, which is locked: an agent on it waits in the queue until `modelKeysChanged`. */
+  /** Its key is in the Vault, which is locked: an agent on it waits in the queue until `keysChanged`. */
   keyIsLocked?(customModelId: string): boolean;
+  /** A token or a secret variable of an MCP server this agent gets is in the locked Vault: it waits the same way. */
+  serverSecretIsLocked?(spec: AgentSpec): boolean;
 }
 
 /** Callbacks the MCP server calls for one agent. */

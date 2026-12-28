@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
 import { auth, type OAuthClientProvider, type OAuthDiscoveryState } from '@modelcontextprotocol/sdk/client/auth.js';
 import type { OAuthClientInformationMixed, OAuthClientMetadata, OAuthTokens } from '@modelcontextprotocol/sdk/shared/auth.js';
-import type { FetchFn, OpenExternal, SecretStore } from './interfaces.js';
+import { SecretsLockedError, type FetchFn, type OpenExternal, type SecretStore } from './interfaces.js';
 
 /**
  * MCP authorization for remote custom servers (build brief, Add custom › MCP server URL):
@@ -90,6 +90,8 @@ async function readJson<T>(s: SecretStore, key: string): Promise<T | undefined> 
 export class SecretOAuthProvider implements OAuthClientProvider {
   private verifier: string | undefined;
   private readonly stateValue = randomBytes(16).toString('base64url');
+  /** The tokens `tokens()` found: the store may be locked by the time the new ones are saved. */
+  private found: { tokens: StoredTokens | undefined } | undefined;
 
   constructor(private readonly o: ProviderOptions) {}
 
@@ -132,6 +134,7 @@ export class SecretOAuthProvider implements OAuthClientProvider {
 
   async tokens(): Promise<OAuthTokens | undefined> {
     const t = await readJson<StoredTokens>(this.o.secrets, oauthKeys.tokens(this.o.serverId));
+    this.found = { tokens: t };
     if (!t) return undefined;
     const { expires_at: _e, ...rest } = t;
     return rest;
@@ -139,9 +142,11 @@ export class SecretOAuthProvider implements OAuthClientProvider {
 
   async saveTokens(tokens: OAuthTokens): Promise<void> {
     const now = (this.o.now ?? Date.now)();
-    const prev = await readJson<StoredTokens>(this.o.secrets, oauthKeys.tokens(this.o.serverId));
     const stored: StoredTokens = { ...tokens };
-    if (!stored.refresh_token && prev?.refresh_token) stored.refresh_token = prev.refresh_token;
+    if (!stored.refresh_token) {
+      const prev = this.found ? this.found.tokens : await readJson<StoredTokens>(this.o.secrets, oauthKeys.tokens(this.o.serverId));
+      if (prev?.refresh_token) stored.refresh_token = prev.refresh_token;
+    }
     if (tokens.expires_in !== undefined) stored.expires_at = now + tokens.expires_in * 1000;
     await this.o.secrets.set(oauthKeys.tokens(this.o.serverId), JSON.stringify(stored));
   }
@@ -171,7 +176,10 @@ export class SecretOAuthProvider implements OAuthClientProvider {
   async invalidateCredentials(scope: 'all' | 'client' | 'tokens' | 'verifier' | 'discovery'): Promise<void> {
     const s = this.o.secrets;
     const id = this.o.serverId;
-    if (scope === 'all' || scope === 'tokens') await s.delete(oauthKeys.tokens(id));
+    if (scope === 'all' || scope === 'tokens') {
+      this.found = undefined;
+      await s.delete(oauthKeys.tokens(id));
+    }
     if (scope === 'all' || scope === 'client') await s.delete(oauthKeys.client(id));
     if (scope === 'all' || scope === 'discovery') await s.delete(oauthKeys.discovery(id));
     if (scope === 'all' || scope === 'verifier') this.verifier = undefined;
@@ -309,7 +317,7 @@ export class TokenSource {
     return { authorization: `${/^bearer$/i.test(t.token_type) ? 'Bearer' : t.token_type} ${t.access_token}` };
   }
 
-  /** Refresh with the stored refresh token. False when the user has to sign in again. */
+  /** Refresh with the stored refresh token. False when the user has to sign in again. Throws while the store is locked. */
   async refresh(): Promise<boolean> {
     if (!(await credentialsMatch(this.o.secrets, this.o.serverId, this.o.url))) return false;
     const t = await readJson<StoredTokens>(this.o.secrets, oauthKeys.tokens(this.o.serverId));
@@ -324,7 +332,8 @@ export class TokenSource {
     try {
       const r = await auth(provider, { serverUrl: this.o.url, ...(this.o.fetch ? { fetchFn: this.o.fetch } : {}) });
       return r === 'AUTHORIZED';
-    } catch {
+    } catch (e) {
+      if (e instanceof SecretsLockedError) throw e;
       return false;
     }
   }

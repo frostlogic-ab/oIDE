@@ -6,7 +6,7 @@ import { AGY_DEFAULT_MODEL, CODEX_DEFAULT_MODEL, oideNoticeSummary, oideNoticeTe
 import { Git, WorktreeManager, baseMergedInFiles, changedFiles as gitChangedFiles, commit as gitCommit, diffSince as gitDiffSince, isInside, mergedInOnly, onlyBaseMergedIn, resolvedBaseMerge, resolveTool, samePath, setRepoTrustResolver, status as gitStatus, worktreeFingerprint, type GhCli } from '@oide/git';
 import { ArtifactWriteConflict, OideMcpServer, type ArtifactsBackend as McpArtifactsBackend } from '@oide/mcp-server';
 import { z } from 'zod';
-import { forgeAutoMergeOn, landingModeOf, notificationsPausedUntil, migrateLandingModes, appVersionValue, FLOW_CHECKS_HASH_LENGTH, shortCliVersion, BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, BoardPlanError, BoardTriageError, boardDesignLinkActions, boardOpsArea, checkPlanningOps, checkTriageOps, resolveRoles, triageNeedsPersonComment, planProposal, type ProposalPlan, type ProposedBy, type BoardPlanRefusal, type BoardTriageRefusal, countBucket, durationBucket, landingTotalMs, DEFAULT_ACCOUNT, newAgentAccountId, reachCommands, parseBoard, PERMISSION_MODE_LABELS, autopilotAccountText, providerOf, resolveModel, resolveStrategy, serializeBoard, takesRunningSlot, isArtifactConversation, type AgentArtifactFileInput, type ArtifactMeta, type BoardOp, type AgentProvider, type ModelStrategy, type PermissionMode, type VaultStatus, checkProposedTriageOps, type BoardTriageScope, PROPOSED_TRIAGE_NO_VERDICT } from '@oide/protocol';
+import { startsAfterUnlock, forgeAutoMergeOn, landingModeOf, notificationsPausedUntil, migrateLandingModes, appVersionValue, FLOW_CHECKS_HASH_LENGTH, shortCliVersion, BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, BoardPlanError, BoardTriageError, boardDesignLinkActions, boardOpsArea, checkPlanningOps, checkTriageOps, resolveRoles, triageNeedsPersonComment, planProposal, type ProposalPlan, type ProposedBy, type BoardPlanRefusal, type BoardTriageRefusal, countBucket, durationBucket, landingTotalMs, DEFAULT_ACCOUNT, newAgentAccountId, reachCommands, parseBoard, PERMISSION_MODE_LABELS, autopilotAccountText, providerOf, resolveModel, resolveStrategy, serializeBoard, takesRunningSlot, isArtifactConversation, type AgentArtifactFileInput, type ArtifactMeta, type BoardOp, type AgentProvider, type ModelStrategy, type PermissionMode, type VaultStatus, checkProposedTriageOps, type BoardTriageScope, PROPOSED_TRIAGE_NO_VERDICT } from '@oide/protocol';
 import { ArtifactError, ArtifactFolderError, ArtifactStore, SqliteSecretStore, secretKeys, type ArtifactFoldersRepo, openStore, readOideFile, type Store } from '@oide/store';
 import type { MainContext } from '../context.js';
 import { CleanupQueue, CleanupScheduler, isLockedFileError, isRetryableDeleteError } from '../reliability/cleanup-queue.js';
@@ -14,6 +14,7 @@ import { TreeDeleter } from '../reliability/tree-deleter.js';
 import { findFolderHolders, type FindHoldersOptions, type HolderResult } from '../reliability/folder-holders.js';
 import { redactSecretReads } from '../reliability/redact.js';
 import { confirmNative, safeDialogText } from '../security/confirm.js';
+import { McpTokens } from '../security/mcp-tokens.js';
 import { ModelKeys } from '../security/model-keys.js';
 import { AgentsService } from './agents.js';
 import { OrchestratorService } from './orchestrator.js';
@@ -123,6 +124,8 @@ export interface Services {
   vault: VaultService;
   /** The only way to the keys of custom models, wherever they are. */
   modelKeys: ModelKeys;
+  /** The only way to the tokens and secret variables of MCP servers, wherever they are. */
+  mcpTokens: McpTokens;
   /** What oIDE keeps in the Vault for itself, and the move there. */
   vaultSystem: VaultSystem;
   /** Whether a command comes from the person, for what the Vault lets only them do. */
@@ -690,13 +693,15 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   }
   settings.onChange((s) => ctx.emit('settings.changed', s));
   const vaultChanged = (status: VaultStatus) => {
+    // First: a token that was refreshed while it was locked is written before anything reads the old one.
+    mcpTokens.vaultChanged();
     ctx.emit('vault.changed', status);
     late.agents?.vaultChanged(status.state === 'locked');
     vaultAsks.vaultChanged();
-    // Removed, and the model keys in it too.
+    // Removed, and the model keys and tokens in it too.
     if (status.state === 'none') syncKeys();
-    // Last: the unlock counts those that wait for their model's key before they start.
-    late.agents?.supervisor.modelKeysChanged();
+    // Last: the unlock counts those that wait for a key or token before they start.
+    late.agents?.supervisor.keysChanged();
   };
   const vault = new VaultService({ store: store.vault, changed: vaultChanged, log: ctx.log });
   const vaultPerson = new VaultPerson({ vault, web: !!ctx.activeTab });
@@ -704,16 +709,18 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   // The keys of custom models, in the secrets store or, once the person moved them, in the Vault.
   const systemChanged = () => {
     ctx.emit('vault.systemChanged', {});
-    late.agents?.supervisor.modelKeysChanged();
+    late.agents?.supervisor.keysChanged();
   };
   const modelKeys = new ModelKeys({ secrets, vault: store.vault, models: () => settings.get().models.custom, onRead: (key) => ctx.reliability?.logs.redactor.addStoredSecret(key), changed: systemChanged });
+  // The same for what the person's MCP servers need. The secrets of extensions and the voice keys stay in the secrets store.
+  const mcpTokens = new McpTokens({ secrets, vault: store.vault, servers: () => store.customServers.list(), onRead: (value) => ctx.reliability?.logs.redactor.addStoredSecret(value), changed: systemChanged, log: ctx.log.warn });
   /** The settings say which models have a key, and every window shows that. */
   const syncKeys = () => {
     const custom = settings.get().models.custom.map((m) => ({ ...m, hasKey: modelKeys.has(m) }));
     if (custom.some((m, i) => m.hasKey !== settings.get().models.custom[i]!.hasKey)) settings.update({ models: { custom } });
     systemChanged();
   };
-  const vaultSystem = new VaultSystem({ store: store.vault, secrets, sources: [modelKeys], changed: syncKeys });
+  const vaultSystem = new VaultSystem({ store: store.vault, secrets, sources: [modelKeys, mcpTokens], changed: syncKeys });
   const vaultClipboard = new VaultClipboard({ clipboard: platform.clipboard, log: ctx.log });
   const vaultAgent = (id: string): VaultAgent | undefined => {
     const live = late.agents?.supervisor;
@@ -757,7 +764,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     prepareSsh: (id, entry, use) => vaultSockets.prepare(id, entry, use),
     setWait: (id, wait) => late.agents?.supervisor.setVaultWait(id, wait),
     wake: (id, msg) => late.agents?.sendVaultNotice(id, msg),
-    waitingForKey: () => (late.agents?.supervisor.list() ?? []).flatMap((a) => (a.vaultWait?.modelKey ? [a.id] : [])),
+    waitingForKey: () => (late.agents?.supervisor.list() ?? []).flatMap((a) => (startsAfterUnlock(a.vaultWait) ? [a.id] : [])),
     stopped: (id) => late.agents?.supervisor.get(id)?.status === 'stopped',
     noAnswer: (id, name) => {
       const msg = { kind: 'oide-notice' as const, notice: 'vault-no-answer' as const, ...(name === undefined ? {} : { name }) };
@@ -1620,6 +1627,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     ctx,
     store,
     secrets,
+    mcpTokens,
+    serversChanged: () => agents.supervisor.keysChanged(),
     platform,
     projects,
     agents: { list: () => agents.list(), send: (id, text) => agents.send(id, { kind: 'text', text }) },
@@ -3168,6 +3177,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     vault,
     vaultPerson,
     modelKeys,
+    mcpTokens,
     vaultSystem,
     vaultEntries,
     vaultClipboard,

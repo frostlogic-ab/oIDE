@@ -25,6 +25,7 @@ import type { GhWorkflowRun, RunJob } from '@oide/git';
 import { openStore, type SecretStore } from '@oide/store';
 import type { MainContext } from '../context.js';
 import { watchConfirms } from '../security/confirm.js';
+import type { McpTokens } from '../security/mcp-tokens.js';
 import { BaseChecksService, type BaseChecksGit, type MainFailing } from './base-checks.js';
 import { ExtensionsService } from './extensions.js';
 import type { MainCiFailure } from './main-ci.js';
@@ -447,6 +448,7 @@ describe("The code index line in the goal (autopilot.md › The start)", () => {
       ctx: { userDataDir: dir, emit() {}, log: { debug() {}, info() {}, warn() {}, error() {} } } as unknown as MainContext,
       store,
       secrets: {} as SecretStore,
+      mcpTokens: {} as McpTokens,
       platform: { builtinExtensionDirs: [resolve(import.meta.dirname, '../../../../../extensions')] } as unknown as Platform,
       projects: { get: (id: string) => (id === 'p1' ? { id, name: 'shop', path: dir, trusted: true } : undefined), list: () => [], onListChanged: () => undefined } as unknown as ProjectsService,
       agents: { list: () => [], send: () => undefined },
