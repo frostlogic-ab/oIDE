@@ -250,7 +250,7 @@ export async function resolveAgentMcpConfig(
   }
   const secrets: Record<string, Record<string, string>> = {};
   for (const s of input.customServers) {
-    if (s.transport.kind !== 'stdio' || !customServerAppliesTo(s, input.projectId)) continue;
+    if (s.transport.kind !== 'stdio' || !usesStoredSecret(s, input.projectId, input.projectTrusted ?? true)) continue;
     const m: Record<string, string> = {};
     for (const key of s.transport.envKeys) {
       const v = await input.secretStore.get(customEnvSecretKey(s.id, key));

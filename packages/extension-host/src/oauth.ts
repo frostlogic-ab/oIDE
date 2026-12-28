@@ -49,6 +49,15 @@ export async function credentialsMatch(secrets: SecretStore, serverId: string, u
   return bound !== undefined && bound === originOf(url);
 }
 
+/**
+ * Before new credentials for `url` are saved: those for another address go. Else the new origin would vouch for them, and
+ * they would be sent to a server they were never meant for (SEC-09).
+ */
+async function dropOtherCredentials(secrets: SecretStore, serverId: string, url: string): Promise<void> {
+  if (await credentialsMatch(secrets, serverId, url)) return;
+  for (const key of credentialKeys(serverId)) if ((await secrets.get(key)) !== undefined) await secrets.delete(key);
+}
+
 interface StoredTokens extends OAuthTokens {
   /** ms since epoch; computed from expires_in when saved. */
   expires_at?: number;
@@ -177,8 +186,10 @@ export class SecretOAuthProvider implements OAuthClientProvider {
     const s = this.o.secrets;
     const id = this.o.serverId;
     if (scope === 'all' || scope === 'tokens') {
+      const refused = this.found?.tokens?.refresh_token;
       this.found = undefined;
-      await s.delete(oauthKeys.tokens(id));
+      // Another refresh or a new sign-in may have saved others since: those stay.
+      if (refused === undefined || (await readJson<StoredTokens>(s, oauthKeys.tokens(id)))?.refresh_token === refused) await s.delete(oauthKeys.tokens(id));
     }
     if (scope === 'all' || scope === 'client') await s.delete(oauthKeys.client(id));
     if (scope === 'all' || scope === 'discovery') await s.delete(oauthKeys.discovery(id));
@@ -262,6 +273,7 @@ export interface AuthorizeOptions {
 export async function authorize(o: AuthorizeOptions): Promise<{ ok: boolean; error?: string }> {
   const loop = await startLoopback(o.port !== undefined ? { port: o.port } : {});
   try {
+    await dropOtherCredentials(o.secrets, o.serverId, o.url);
     let redirected = false;
     const providerOpts: ProviderOptions = {
       serverId: o.serverId,
@@ -299,11 +311,19 @@ export async function authorize(o: AuthorizeOptions): Promise<{ ok: boolean; err
  * or the OAuth access token, refreshed when it expires or the server answers 401.
  */
 export class TokenSource {
+  /** Refreshes under way, by store and server: many services take a refresh token once, so two at a time would lose the sign-in. */
+  private static readonly refreshing = new WeakMap<SecretStore, Map<string, Promise<boolean>>>();
+
   constructor(
     private readonly o: { serverId: string; url: string; secrets: SecretStore; fetch?: FetchFn; now?: () => number; clientId?: string },
   ) {}
 
-  async headers(): Promise<Record<string, string>> {
+  headers(): Promise<Record<string, string>> {
+    return this.current(true);
+  }
+
+  /** `mayRefresh`: at most one refresh for each request. A token that is as good as expired when it is new would go on for ever. */
+  private async current(mayRefresh: boolean): Promise<Record<string, string>> {
     // Never attach a token to an upstream other than the one it was entered for (SEC-09).
     if (!(await credentialsMatch(this.o.secrets, this.o.serverId, this.o.url))) return {};
     const header = await readJson<{ header: string; value: string }>(this.o.secrets, oauthKeys.header(this.o.serverId));
@@ -311,14 +331,30 @@ export class TokenSource {
     const t = await readJson<StoredTokens>(this.o.secrets, oauthKeys.tokens(this.o.serverId));
     if (!t) return {};
     const now = (this.o.now ?? Date.now)();
-    if (t.expires_at !== undefined && t.expires_at - 60_000 < now && t.refresh_token) {
-      if (await this.refresh()) return this.headers();
+    // A minute early, or half its life when that is shorter.
+    const early = Math.min(60_000, (t.expires_in ?? Infinity) * 500);
+    if (mayRefresh && t.expires_at !== undefined && t.expires_at - early < now && t.refresh_token) {
+      if (await this.refresh()) return this.current(false);
     }
     return { authorization: `${/^bearer$/i.test(t.token_type) ? 'Bearer' : t.token_type} ${t.access_token}` };
   }
 
   /** Refresh with the stored refresh token. False when the user has to sign in again. Throws while the store is locked. */
-  async refresh(): Promise<boolean> {
+  refresh(): Promise<boolean> {
+    const { refreshing } = TokenSource;
+    const { secrets, serverId, url } = this.o;
+    const all = refreshing.get(secrets) ?? new Map<string, Promise<boolean>>();
+    refreshing.set(secrets, all);
+    const key = `${serverId} ${url}`;
+    let running = all.get(key);
+    if (!running) {
+      running = this.refreshNow().finally(() => all.delete(key));
+      all.set(key, running);
+    }
+    return running;
+  }
+
+  private async refreshNow(): Promise<boolean> {
     if (!(await credentialsMatch(this.o.secrets, this.o.serverId, this.o.url))) return false;
     const t = await readJson<StoredTokens>(this.o.secrets, oauthKeys.tokens(this.o.serverId));
     if (!t?.refresh_token) return false;
@@ -342,6 +378,7 @@ export class TokenSource {
 /** Open question 13 fallback: store a token to send as a header. */
 export async function saveHeaderToken(secrets: SecretStore, serverId: string, header: string, token: string, url: string): Promise<void> {
   if (!/^[A-Za-z0-9-]+$/.test(header)) throw new Error('Invalid header name');
+  await dropOtherCredentials(secrets, serverId, url);
   await secrets.set(oauthKeys.header(serverId), JSON.stringify({ header, value: token }));
   await bindCredentialOrigin(secrets, serverId, url);
 }

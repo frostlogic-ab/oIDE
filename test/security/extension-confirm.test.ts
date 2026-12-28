@@ -198,8 +198,8 @@ describe('extensions and custom tools need a native confirmation in main', () =>
     });
     await h.call('custom.save', { server: remote('a', 'alpha', ['pA']), secrets: {} });
     await h.call('custom.save', { server: remote('b', 'beta', ['pB']), secrets: {} });
-    await h.call('custom.setHeaderToken', { id: 'a', header: 'Authorization', token: 'Bearer A' });
-    await h.call('custom.setHeaderToken', { id: 'b', header: 'Authorization', token: 'Bearer B' });
+    await h.call('custom.setHeaderToken', { id: 'a', url: 'https://alpha.example.com/mcp', header: 'Authorization', token: 'Bearer A' });
+    await h.call('custom.setHeaderToken', { id: 'b', url: 'https://beta.example.com/mcp', header: 'Authorization', token: 'Bearer B' });
 
     const cfg = await h.services.extensions.agentConfig(spec('pA'), 'agent-a');
     const entry = cfg.servers['alpha'];

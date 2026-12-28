@@ -52,6 +52,14 @@ export class McpTokens implements VaultSystemSource, HostSecretStore {
    * It is written at the unlock, and lost when oIDE stops before that.
    */
   private readonly kept = new Map<string, Values>();
+  /**
+   * What the Vault was last seen to have. While it is locked any program can delete the rows that say so, and a token that is
+   * being refreshed must not go to `SecretStore` then.
+   */
+  private readonly entries = new Set<string>();
+  private moved = false;
+  /** Had an entry in a Vault that is gone: a refresh that began with it saves nothing. A new sign-in does. */
+  private readonly ended = new Set<string>();
 
   constructor(private readonly o: McpTokensOptions) {}
 
@@ -68,7 +76,11 @@ export class McpTokens implements VaultSystemSource, HostSecretStore {
 
   set(key: string, value: string): void {
     const { id, part } = split(key);
-    if (!this.savesToVault(id)) return this.o.secrets.set(key, value);
+    if (!this.savesToVault(id)) {
+      if (this.ended.has(id) && !BEGINS.test(part)) return;
+      this.ended.delete(id);
+      return this.o.secrets.set(key, value);
+    }
     if (!BEGINS.test(part) && !this.inVault(id)) return;
     if (this.o.vault.state() !== 'open') {
       if (!FROM_SERVER.test(part)) throw this.locked(id);
@@ -101,7 +113,11 @@ export class McpTokens implements VaultSystemSource, HostSecretStore {
 
   /** Where the next token that is entered goes. */
   savesTo(): 'secrets' | 'vault' {
-    return this.o.vault.hasMoved(this.kind) ? 'vault' : 'secrets';
+    const state = this.o.vault.state();
+    if (state === 'none') this.vaultGone();
+    // Open, the Vault's log knows. Locked, only a row says so.
+    else this.moved = this.o.vault.hasMoved(this.kind) || (state === 'locked' && this.moved);
+    return this.moved ? 'vault' : 'secrets';
   }
 
   /** Whether a token or variable of this server is written to the Vault. */
@@ -129,9 +145,9 @@ export class McpTokens implements VaultSystemSource, HostSecretStore {
 
   /** The Vault was unlocked, locked or removed. Now what was kept is written, or it is of no use any more. */
   vaultChanged(): void {
-    const state = this.o.vault.state();
-    if (state === 'none') this.kept.clear();
-    if (state !== 'open') return;
+    this.savesTo();
+    for (const { id } of this.o.servers()) this.inVault(entryId(id));
+    if (this.o.vault.state() !== 'open') return;
     for (const id of [...this.kept.keys()]) this.settle(id);
   }
 
@@ -189,7 +205,18 @@ export class McpTokens implements VaultSystemSource, HostSecretStore {
   }
 
   private inVault(id: string): boolean {
-    return this.o.vault.state() !== 'none' && (this.kept.has(id) || this.o.vault.hasSystem(id));
+    const state = this.o.vault.state();
+    if (state === 'none') this.vaultGone();
+    else if (this.o.vault.hasSystem(id)) this.entries.add(id);
+    else if (state === 'open') this.entries.delete(id);
+    return this.kept.has(id) || this.entries.has(id);
+  }
+
+  private vaultGone(): void {
+    for (const id of [...this.entries, ...this.kept.keys()]) this.ended.add(id);
+    this.entries.clear();
+    this.kept.clear();
+    this.moved = false;
   }
 
   private savesToVault(id: string): boolean {
@@ -227,28 +254,29 @@ export class McpTokens implements VaultSystemSource, HostSecretStore {
   private settle(id: string): void {
     const kept = this.kept.get(id);
     if (!kept || this.o.vault.state() !== 'open') return;
-    this.kept.delete(id);
     try {
       const stored = this.stored(id);
       // A refreshed token alone does not mend an entry that got damaged meanwhile: without its address it is never sent.
-      if (!stored && !Object.keys(kept).some((p) => BEGINS.test(p))) return;
-      this.write(id, { ...stored, ...kept });
+      if (!stored && !Object.keys(kept).some((p) => BEGINS.test(p))) this.kept.delete(id);
+      else this.write(id, { ...stored, ...kept });
     } catch (e) {
-      this.kept.set(id, kept);
       this.o.log?.('a new MCP token could not be written to the Vault; it stays in memory', (e as Error).message);
     }
   }
 
+  /** `values` has what was kept too (`read`), so that is done with: later it would replace something newer. */
   private write(id: string, values: Values): void {
     this.o.vault.change(() => {
       this.o.vault.putSystem(id, { name: this.nameOf(id) ?? id.slice(PREFIX.length), values });
       this.deleteSecrets(id);
     });
+    this.kept.delete(id);
     this.o.changed?.();
   }
 
   private forget(id: string): void {
     this.kept.delete(id);
+    this.entries.delete(id);
     this.o.vault.removeSystem(id);
     this.deleteSecrets(id);
     this.o.changed?.();

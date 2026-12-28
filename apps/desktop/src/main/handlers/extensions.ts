@@ -79,9 +79,9 @@ export function registerExtensionHandlers(router: IpcRouter, s: Services, ctx: M
   router.register('custom.probeCommand', ({ command, args, env }) => c.probeCommand(command, args, env));
   router.register('custom.scanImports', () => c.scanImports());
   router.register('custom.importSelected', ({ items, savedTo, projects, allProjects }, meta) => c.importSelected(items, { savedTo, projects, allProjects, beforeSecrets: () => requireForToken(meta) }));
-  router.register('custom.setHeaderToken', async ({ id, header, token }, meta) => {
+  router.register('custom.setHeaderToken', async ({ id, url, header, token }, meta) => {
     await requireForToken(meta, id);
-    await c.setHeaderToken(id, header, token);
+    await c.setHeaderToken(id, header, token, url);
     return OK;
   });
   // Env values go to the keychain store or the Vault; the record keeps only their names. Read per agent launch.
@@ -93,8 +93,8 @@ export function registerExtensionHandlers(router: IpcRouter, s: Services, ctx: M
     await c.remove(id);
     return OK;
   });
-  router.register('custom.authorize', async ({ id, clientId }, meta) => {
+  router.register('custom.authorize', async ({ id, url, clientId }, meta) => {
     await requireForToken(meta, id);
-    return c.authorize(id, clientId ? { clientId } : {});
+    return c.authorize(id, { url, ...(clientId ? { clientId } : {}) });
   });
 }

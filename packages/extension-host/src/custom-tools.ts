@@ -488,18 +488,25 @@ export class CustomTools {
     await this.o.repo.remove(id);
   }
 
-  /** Sign in to a remote server in the system browser (MCP authorization flow). */
-  async authorize(id: string, opts: { clientId?: string; clientSecret?: string; scope?: string; timeoutMs?: number } = {}): Promise<{ ok: boolean; error?: string }> {
+  /**
+   * Sign in to a remote server in the system browser (MCP authorization flow). `url`: the address the person was shown. Another
+   * program may have changed the record since, and then this refuses.
+   */
+  async authorize(id: string, opts: { url?: string; clientId?: string; clientSecret?: string; scope?: string; timeoutMs?: number } = {}): Promise<{ ok: boolean; error?: string }> {
     const server = (await this.o.repo.list()).find((s) => s.id === id);
     if (!server || server.transport.kind !== 'http') return { ok: false, error: 'Not a remote server' };
-    const r = await authorize({ serverId: id, url: server.transport.url, secrets: this.o.secrets, openExternal: this.o.openExternal, ...opts, ...(this.o.fetch ? { fetch: this.o.fetch } : {}) });
+    const { url = server.transport.url, ...rest } = opts;
+    if (url !== server.transport.url) return { ok: false, error: ADDRESS_CHANGED };
+    const r = await authorize({ serverId: id, url, secrets: this.o.secrets, openExternal: this.o.openExternal, ...rest, ...(this.o.fetch ? { fetch: this.o.fetch } : {}) });
     if (r.ok && server.transport.auth !== 'oauth') await this.o.repo.upsert({ ...server, transport: { ...server.transport, auth: 'oauth' } });
     return r;
   }
 
-  async setHeaderToken(id: string, header: string, token: string): Promise<void> {
+  /** `url`: as with `authorize`. */
+  async setHeaderToken(id: string, header: string, token: string, url?: string): Promise<void> {
     const server = (await this.o.repo.list()).find((s) => s.id === id);
     if (!server || server.transport.kind !== 'http') throw new Error('Not a remote server');
+    if (url !== undefined && url !== server.transport.url) throw new Error(ADDRESS_CHANGED);
     await saveHeaderToken(this.o.secrets, id, header, token, server.transport.url);
     if (server.transport.auth !== 'header') await this.o.repo.upsert({ ...server, transport: { ...server.transport, auth: 'header' } });
   }
@@ -510,6 +517,8 @@ export class CustomTools {
     return new TokenSource({ serverId: server.id, url: server.transport.url, secrets: this.o.secrets, ...(this.o.fetch ? { fetch: this.o.fetch } : {}) });
   }
 }
+
+const ADDRESS_CHANGED = 'The address of this server was changed meanwhile, so nothing was saved. Close this and add the server again.';
 
 function sameCommand(prev: CustomServer | undefined, command: string, args: string[]): boolean {
   const p = prev?.transport;

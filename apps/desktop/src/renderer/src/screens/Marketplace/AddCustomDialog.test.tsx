@@ -177,6 +177,7 @@ describe('Add custom › the tokens of MCP servers are in the vault', () => {
     expect(screen.queryByRole('note')).toBeNull();
     expect((screen.getByLabelText('Token') as HTMLInputElement).placeholder).toBe('Stored in the vault');
     fireEvent.click(signIn);
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('custom.authorize', { id: expect.any(String), url: 'https://mcp.example.com/mcp' }));
     expect(await screen.findByText(/Signed in\. oIDE keeps the token in the vault\./)).toBeTruthy();
   });
 

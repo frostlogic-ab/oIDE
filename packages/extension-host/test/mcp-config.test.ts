@@ -248,6 +248,14 @@ describe('secrets that can be locked', () => {
     expect((await resolve([search])).env).toEqual({ [secretEnvName('search', 'KEY')]: 'v' });
   });
 
+  it('an untrusted project asks for no variable of a server in its own file, so a lock does not matter there', async () => {
+    const secrets = lockableSecrets();
+    secrets.lock();
+    const inFile = { ...search, savedTo: 'project-mcp-json' as const };
+    const cfg = await resolveAgentMcpConfig({ projectId: 'p1', extensions: [], customServers: [inFile], secretStore: secrets, projectTrusted: false });
+    expect(cfg.env).toEqual({});
+  });
+
   it('usesStoredSecret: a variable or a sign-in, in a project that gets the server from oIDE', () => {
     const uses = (s: CustomServer, projectId = 'p1', trusted = true) => usesStoredSecret(s, projectId, trusted);
     expect([search, plain, remote('none'), remote('oauth'), remote('header')].map((s) => uses(s))).toEqual([true, false, false, true, true]);

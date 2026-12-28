@@ -44,6 +44,12 @@ async function setup({ vault: withVault = true, move = true } = {}) {
   return { d, secrets, vault, servers, tokens, read, logged, unlock, changes: () => changes };
 }
 
+/** As main does it: told in the same step, before another program gets a turn. */
+const lock = (t: Awaited<ReturnType<typeof setup>>) => {
+  t.vault.lock();
+  t.tokens.vaultChanged();
+};
+
 describe('McpTokens', () => {
   it('without a vault, or before the move, everything is in the secrets store', async () => {
     for (const vault of [false, true]) {
@@ -129,6 +135,55 @@ describe('McpTokens', () => {
     t.d.db.exec('DROP TRIGGER full; DROP TRIGGER full2');
     expect(t.tokens.get('mcp:s1/oauth/tokens')).toBe('new');
     expect(t.vault.readSystem('mcp:s1').values['/oauth/tokens']).toBe('new');
+  });
+
+  it('a program that deletes the rows of the locked vault does not get a refreshed token outside it', async () => {
+    const t = await setup();
+    lock(t);
+    t.d.db.exec("DELETE FROM vault_system WHERE id LIKE 'mcp:%' OR id LIKE 'moved:%'");
+    expect(t.vault.hasMoved('mcp-tokens')).toBe(false);
+    t.tokens.set('mcp:s1/oauth/tokens', 'new');
+    t.tokens.set('mcp:s9/oauth/tokens', 'of a server without an entry');
+    expect(t.secrets.keys('mcp:')).toEqual([]);
+    // Nor is one it plants used: the agents still wait.
+    t.secrets.set('mcp:s1/header', 'planted');
+    expect([t.tokens.savesTo(), t.tokens.isLocked('s1')]).toEqual(['vault', true]);
+    expect(() => t.tokens.get('mcp:s1/header')).toThrow(SecretsLockedError);
+    await t.unlock();
+    expect(t.tokens.get('mcp:s1/header')).toBeUndefined();
+  });
+
+  it('the vault is taken away during a refresh: the new token goes nowhere, and a new sign-in works', async () => {
+    for (const how of ['removed', 'header deleted'] as const) {
+      const t = await setup();
+      lock(t);
+      if (how === 'removed') t.vault.removeAll();
+      else t.d.db.exec('DELETE FROM vault_header');
+      t.tokens.set('mcp:s1/oauth/tokens', 'new');
+      t.tokens.set('mcp:s1/origin', 'https://a.example');
+      expect(t.secrets.keys('mcp:'), how).toEqual([]);
+      t.tokens.set('mcp:s1/oauth/discovery', '{}');
+      t.tokens.set('mcp:s1/oauth/tokens', 'signed in again');
+      expect(t.tokens.get('mcp:s1/oauth/tokens'), how).toBe('signed in again');
+    }
+  });
+
+  it('what was kept never replaces something newer', async () => {
+    const t = await setup();
+    t.vault.lock();
+    t.tokens.set('mcp:s1/oauth/tokens', 'T1');
+    // The write at the unlock fails, and once more inside the next save, which then works itself.
+    let failures = 2;
+    const { putSystem } = t.vault;
+    t.vault.putSystem = (...args) => {
+      if (failures-- > 0) throw new Error('disk full');
+      putSystem.apply(t.vault, args);
+    };
+    await t.unlock();
+    t.tokens.set('mcp:s1/oauth/tokens', 'T2');
+    expect(failures).toBeLessThan(0);
+    expect(t.tokens.get('mcp:s1/oauth/tokens')).toBe('T2');
+    expect(t.vault.readSystem('mcp:s1').values['/oauth/tokens']).toBe('T2');
   });
 
   it('a damaged entry is nothing to use, and a refreshed token alone does not mend it; a new sign-in does', async () => {

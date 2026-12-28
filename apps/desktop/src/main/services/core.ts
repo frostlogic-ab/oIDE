@@ -714,6 +714,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   const modelKeys = new ModelKeys({ secrets, vault: store.vault, models: () => settings.get().models.custom, onRead: (key) => ctx.reliability?.logs.redactor.addStoredSecret(key), changed: systemChanged });
   // The same for what the person's MCP servers need. The secrets of extensions and the voice keys stay in the secrets store.
   const mcpTokens = new McpTokens({ secrets, vault: store.vault, servers: () => store.customServers.list(), onRead: (value) => ctx.reliability?.logs.redactor.addStoredSecret(value), changed: systemChanged, log: ctx.log.warn });
+  // Notes what the Vault has, before any program can take away the rows that say so.
+  mcpTokens.vaultChanged();
   /** The settings say which models have a key, and every window shows that. */
   const syncKeys = () => {
     const custom = settings.get().models.custom.map((m) => ({ ...m, hasKey: modelKeys.has(m) }));

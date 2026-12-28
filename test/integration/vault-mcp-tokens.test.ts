@@ -131,6 +131,16 @@ describe('an agent whose MCP server has its token in the locked vault', { timeou
   });
 });
 
+it('an agent in a project the person does not trust gets nothing of a server in .mcp.json, so it neither waits nor fails', { timeout: 60_000 }, async () => {
+  const { h, withIt, search } = await withMoved();
+  await h.call('vault.unlock', { passphrase });
+  await h.call('custom.save', { server: { ...search, savedTo: 'project-mcp-json' }, secrets: { KEY: VARIABLE } });
+  await h.call('projects.trust', { projectId: withIt, trusted: false });
+  await h.call('vault.lock', undefined);
+  const id = await spawn(h, withIt, 'Untrusted');
+  await until(h, id, 'turn-ended');
+});
+
 describe('a remote MCP server whose token is in the vault', { timeout: 60_000 }, () => {
   it('answers a running agent that the vault is locked, and works again after the unlock', async () => {
     const seen: Array<string | undefined> = [];
@@ -145,7 +155,7 @@ describe('a remote MCP server whose token is in the vault', { timeout: 60_000 },
     const url = `http://127.0.0.1:${(upstream.address() as AddressInfo).port}/mcp`;
     const wiki = CustomServer.parse({ ...base, id: 's2', name: 'wiki', route: 'url', transport: { kind: 'http', url, auth: 'header' }, projects: [withIt] });
     await h.call('custom.save', { server: wiki, secrets: {} });
-    await h.call('custom.setHeaderToken', { id: 's2', header: 'X-Key', token: TOKEN });
+    await h.call('custom.setHeaderToken', { id: 's2', url, header: 'X-Key', token: TOKEN });
     expect((await h.call('custom.tokens', undefined)).inVault.sort()).toEqual(['s1', 's2']);
     expect(h.services.secrets.keys('mcp:')).toEqual([]);
 
@@ -172,21 +182,35 @@ describe('a remote MCP server whose token is in the vault', { timeout: 60_000 },
 
   it('a sign-in, a token and a variable need the vault unlocked first; a server without any does not', async () => {
     const { h, search } = await withMoved();
-    const wiki = CustomServer.parse({ ...base, id: 's2', name: 'wiki', route: 'url', transport: { kind: 'http', url: 'https://wiki.example.invalid/mcp', auth: 'oauth' }, allProjects: true });
+    const url = 'https://wiki.example.invalid/mcp';
+    const wiki = CustomServer.parse({ ...base, id: 's2', name: 'wiki', route: 'url', transport: { kind: 'http', url, auth: 'oauth' }, allProjects: true });
     expect((await h.call('custom.save', { server: wiki, secrets: {} })).id).toBe('s2');
-    expect(await h.fails('custom.authorize', { id: 's2' })).toBe('locked');
-    expect(await h.fails('custom.setHeaderToken', { id: 's2', header: 'X-Key', token: TOKEN })).toBe('locked');
+    expect(await h.fails('custom.authorize', { id: 's2', url })).toBe('locked');
+    expect(await h.fails('custom.setHeaderToken', { id: 's2', url, header: 'X-Key', token: TOKEN })).toBe('locked');
     expect(await h.fails('custom.save', { server: { ...search, id: 's3', name: 'third' }, secrets: { KEY: 'x' } })).toBe('locked');
     expect((await h.call('custom.list', undefined)).map((s) => s.id).sort()).toEqual(['s1', 's2']);
     expect(await h.call('custom.tokens', undefined)).toEqual({ place: 'vault', inVault: ['s1'] });
 
     await h.call('vault.unlock', { passphrase });
-    await h.call('custom.setHeaderToken', { id: 's2', header: 'X-Key', token: TOKEN });
+    await h.call('custom.setHeaderToken', { id: 's2', url, header: 'X-Key', token: TOKEN });
     expect((await h.call('custom.tokens', undefined)).inVault.sort()).toEqual(['s1', 's2']);
     // Signed out of on the Vault screen: the server stays, without a token.
     await h.call('vault.removeSystem', { id: 'mcp:s2' });
     expect((await h.call('custom.tokens', undefined)).inVault).toEqual(['s1']);
     expect(await h.call('custom.list', undefined)).toHaveLength(2);
     expect(h.services.secrets.keys('mcp:')).toEqual([]);
+  });
+
+  it('a token goes only to the address the person saw, not to one a program put there meanwhile', async () => {
+    const { h } = await withMoved();
+    await h.call('vault.unlock', { passphrase });
+    const at = (url: string) => CustomServer.parse({ ...base, id: 's2', name: 'wiki', route: 'url', transport: { kind: 'http', url, auth: 'header' }, allProjects: true });
+    const [good, bad] = ['https://good.example.invalid/mcp', 'https://attacker.example.invalid/mcp'];
+    await h.call('custom.save', { server: at(good), secrets: {} });
+    // While the passphrase is asked for, say.
+    await h.call('custom.save', { server: at(bad), secrets: {} });
+    await expect(h.call('custom.setHeaderToken', { id: 's2', url: good, header: 'X-Key', token: TOKEN })).rejects.toThrow('was changed meanwhile, so nothing was saved');
+    expect(await h.call('custom.authorize', { id: 's2', url: good })).toMatchObject({ ok: false, error: expect.stringContaining('was changed meanwhile') });
+    expect((await h.call('custom.tokens', undefined)).inVault).toEqual(['s1']);
   });
 });

@@ -27,6 +27,9 @@ const toCustomTools = (tools: EditableTool[]) => tools.map((t) => ({ name: t.nam
 const newServerId = () => `custom-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 const scanKey = (s: { file: string; name: string }) => `${s.file}\u0000${s.name}`;
 
+/** What the person typed, not what main answers: another program may have changed the record since. */
+const addressOf = ({ transport }: CustomServer): string => (transport.kind === 'http' ? transport.url : '');
+
 /** Tokens and variables go to the vault, which is locked. */
 function UnlockFirst({ to }: { to: string }) {
   return (
@@ -205,9 +208,10 @@ export function AddCustomDialog({ onClose, projects, onSaved, editing, initialTa
     setAuth('signing');
     setError(null);
     try {
-      await oide.invoke('custom.save', { server: urlServer('oauth'), secrets: {} });
+      const server = urlServer('oauth');
+      await oide.invoke('custom.save', { server, secrets: {} });
       setDraftSaved(true);
-      const r = await asPerson(() => oide.invoke('custom.authorize', { id: serverId.current }));
+      const r = await asPerson(() => oide.invoke('custom.authorize', { id: server.id, url: addressOf(server) }));
       setAuth(r.ok ? 'signed' : 'failed');
       if (!r.ok) setError(r.error ?? 'Sign-in did not finish.');
     } catch (err) {
@@ -223,7 +227,7 @@ export function AddCustomDialog({ onClose, projects, onSaved, editing, initialTa
     if (authKind === 'header') {
       // Cancel takes it back when the token cannot be saved.
       setDraftSaved(true);
-      await asPerson(() => oide.invoke('custom.setHeaderToken', { id: saved.id, header: tokenHeader || 'Authorization', token }));
+      await asPerson(() => oide.invoke('custom.setHeaderToken', { id: saved.id, url: addressOf(server), header: tokenHeader || 'Authorization', token }));
     }
     setToken('');
     finished.current = true;

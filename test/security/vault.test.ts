@@ -970,9 +970,9 @@ describe('12. the tokens of MCP servers', () => {
   });
 
   const PUTS: Array<[string, unknown]> = [
-    ['custom.setHeaderToken', { id: 's1', header: 'X-Key', token: 'planted' }],
+    ['custom.setHeaderToken', { id: 's1', url: 'https://mcp.example.invalid/mcp', header: 'X-Key', token: 'planted' }],
     ['custom.save', { server: { ...SERVER, transport: { kind: 'stdio', command: 'node', args: [], envKeys: ['KEY'] } }, secrets: { KEY: 'planted' } }],
-    ['custom.authorize', { id: 's1' }],
+    ['custom.authorize', { id: 's1', url: 'https://mcp.example.invalid/mcp' }],
     ['custom.importSelected', { items: [{ file: '/x', name: 'y' }], savedTo: 'my-settings', projects: [], allProjects: true }],
   ];
   it.each(PUTS)('%s puts nothing in the vault without the proof of the tab, nor for the orchestrator, nor while locked', async (command, input) => {
