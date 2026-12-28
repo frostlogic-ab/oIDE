@@ -21,6 +21,9 @@ export function remapPath(path: string, from: string, to: string): string {
 const hasBadChar = (name: string) => /[<>:"|?*]/.test(name) || [...name].some((c) => c.charCodeAt(0) < 32);
 const RESERVED = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?$/i;
 
+/** Nothing typed yet, or nothing after the last slash: the name field says so only once it was tried. */
+export const NAME_MISSING = 'A file or folder name must be provided.';
+
 /**
  * Why `input` cannot be used as a new name in folder `dir` (undefined when it can). `/` makes
  * missing folders ("utils/helpers.ts"); `siblings` are the names already in `dir` (case-insensitive,
@@ -28,12 +31,12 @@ const RESERVED = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?$/i;
  */
 export function validateName(input: string, siblings: readonly string[], self?: string): string | undefined {
   const name = input.replace(/\\/g, '/');
-  if (!name.trim()) return 'A file or folder name must be provided.';
+  if (!name.trim()) return NAME_MISSING;
   if (name !== name.trim()) return 'Leading or trailing whitespace is not allowed in file and folder names.';
   if (name.startsWith('/')) return 'A file or folder name cannot start with a slash.';
   const parts = name.split('/');
   for (const [i, p] of parts.entries()) {
-    if (!p) return i === parts.length - 1 ? 'A file or folder name must be provided.' : 'A file or folder name cannot contain an empty folder name.';
+    if (!p) return i === parts.length - 1 ? NAME_MISSING : 'A file or folder name cannot contain an empty folder name.';
     if (p === '.' || p === '..') return `The name ${p} is not valid as a file or folder name.`;
     if (p === '.git') return 'The .git folder is managed by git.';
     if (hasBadChar(p)) return `The name ${p} contains a character that is not allowed in file names.`;

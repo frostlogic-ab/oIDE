@@ -82,6 +82,31 @@ describe('Files tree context menu', () => {
     expect(within(tree).queryByRole('textbox')).toBeNull();
   });
 
+  it('New file: a missing name is a problem only once Enter was pressed on it, and typing takes the message away', async () => {
+    const { tree, invoke } = await setup();
+    await pick(await row(tree, /^test/), /^New file/);
+    const input = await within(tree).findByRole('textbox', { name: 'New file name' });
+    const quiet = () => {
+      expect(within(tree).queryByRole('alert')).toBeNull();
+      expect(input.getAttribute('aria-invalid')).toBe('false');
+    };
+    quiet();
+    for (const value of ['', 'helpers/']) {
+      fireEvent.change(input, { target: { value } });
+      quiet();
+      fireEvent.keyDown(input, { key: 'Enter' });
+      expect(within(tree).getByRole('alert').textContent).toMatch(/must be provided/);
+      expect(input.getAttribute('aria-invalid')).toBe('true');
+      fireEvent.change(input, { target: { value: 'helpers' } });
+      quiet();
+    }
+    expect(invoke).not.toHaveBeenCalledWith('files.create', expect.anything());
+    // Leaving the field without a name still closes it.
+    fireEvent.change(input, { target: { value: '' } });
+    fireEvent.blur(input);
+    await waitFor(() => expect(within(tree).queryByRole('textbox')).toBeNull());
+  });
+
   it('New folder: an empty folder shows; a taken name is explained and Esc cancels', async () => {
     const { tree, invoke } = await setup();
     await pick(await row(tree, /^test/), /^New folder/);
