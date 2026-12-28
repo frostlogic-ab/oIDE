@@ -799,6 +799,8 @@ export class Supervisor {
       const gateChecks = reviewer || planner || orchestrator || rec.spec.artifactId ? [] : await (async () => (await this.deps.settings.gateChecks?.(rec.spec, rec.id, agentCwd)) ?? [])().catch((): readonly GateCheck[] => []);
       // A pull request draft only where oIDE may open one (How work lands is not Merge into main); a failure keeps it.
       const prDraft = reviewer || planner || orchestrator || rec.spec.artifactId ? true : await (async () => (await this.deps.settings.prDraft?.(rec.spec, rec.id)) !== false)().catch(() => true);
+      // The project's commit rule, whatever way its work lands; a failure says nothing.
+      const conventionalCommits = reviewer || planner || orchestrator || rec.spec.artifactId ? false : await (async () => (await this.deps.settings.conventionalCommits?.(rec.spec, rec.id, agentCwd)) === true)().catch(() => false);
       let firstAttachments: MessageAttachment[] | undefined;
       // ACP agents resend their goal (with its files) until agy reported a session, whatever the queue said.
       // Never in a new session of an agent that worked before (`renewSession`), nor when such a session, still without
@@ -855,6 +857,7 @@ export class Supervisor {
         ...((planner || rec.spec.artifactId) && project?.path ? { projectPath: project.path, ...(project.name ? { projectName: project.name } : {}) } : {}),
         ...(gateChecks.length ? { gateChecks } : {}),
         ...(prDraft ? {} : { prDraft: false }),
+        ...(conventionalCommits ? { conventionalCommits: true } : {}),
         ...(designRules ? { designRules } : {}),
       };
       const plan =

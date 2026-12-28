@@ -2,7 +2,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { LaunchError, Supervisor, WORKTREE_GONE, type AgentDriver, type DesignRulesRef, type EventSink, type PermissionBroker, type SecretProvider, type SettingsProvider, type WorktreeProvider, type WorktreeResult } from '@oide/agent-core';
-import { BranchGoneError, Git, WorktreePathTakenError, isInside, pathKey, samePath, type CreatedWorktree, type CreateWorktreeOptions, type WorktreeManager } from '@oide/git';
+import { BranchGoneError, Git, WorktreePathTakenError, isInside, pathKey, readPrConventions, samePath, type CreatedWorktree, type CreateWorktreeOptions, type WorktreeManager } from '@oide/git';
 import type { OideMcpServer } from '@oide/mcp-server';
 import { ENTRY_FILES, entryFileOf, readOideFile, type PlanUsageRepo, type SettingsService, type Store } from '@oide/store';
 import { askedQuestions, bareModelFamily, budgetHeld, landingModeOf, notificationsPausedUntil, cleanAgentTitle, DEFAULT_ACCOUNT, isArtifactConversation, isEmptyOideBoard, isOverBudget, overBudgetText, providerOf, waitsAfterAutoBlock, isImportStubContent, modelFamilyOf, needsPerson, restsOnVault, isSafeArtifactPath, LEGACY_IMPORT_STUB_MAX_BYTES, repairAgentSummary, type AgentEvent, type AgentSpec, type AgentSpecInput, type AgentStatus, type AgentSummary, type ArchiveReason, type ArtifactKind, type AutoBlocked, type Effort, type ModelFamily, type FlowDispatch, type FlowEventKind, type FlowGateBatch, type PermissionAnswer, type PermissionMode, type Project, type Settings, type UserMessage, type VaultNotice, type VaultNotWoken } from '@oide/protocol';
@@ -913,6 +913,8 @@ export class AgentsService {
       gateChecks: async (spec, agentId, cwd) => (this.checks ? this.checks.gateChecksAtLaunch(agentId, { projectId: spec.projectId, cwd, workIn: spec.workIn }) : []),
       // Merge into main lands the work through the local merge queue: no pull request, so no draft (asked at every launch).
       prDraft: (spec) => prDraftFor(o.settings.get(), spec.projectId),
+      // Said in every landing mode: a merge (by hand or Merge into main) puts the agent's own commits on main.
+      conventionalCommits: async (_spec, _agentId, cwd) => (await readPrConventions(cwd)).conventional,
       designRules: (artifactId) => o.designRules?.(artifactId),
       resolveArtifact: (id) => {
         const r = o.store.database.db.prepare('SELECT title, kind, dir, meta FROM artifacts WHERE id = ?').get(id) as { title: string; kind: string; dir: string; meta: string } | undefined;

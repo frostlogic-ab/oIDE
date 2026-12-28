@@ -116,6 +116,11 @@ export interface LaunchContext {
    * (`SettingsProvider.prDraft`): oIDE opens no pull request there, so nobody reads the draft.
    */
   prDraft?: boolean;
+  /**
+   * The project uses Conventional Commits (`SettingsProvider.conventionalCommits`): the contract asks for them in every
+   * commit subject, whatever `prDraft` says. Where work lands as a merge, release tools read the agent's own commits.
+   */
+  conventionalCommits?: boolean;
 }
 
 /** An agent's own SSH agent, run by main (wiki vault-ssh.md): `git` and `ssh` log in with keys the agent never sees. */
@@ -799,7 +804,14 @@ export const PEERS_CONTRACT = [
   '- Use mcp__oide__message_agent only when you and a peer must agree on a shared file or name; keep it to one or two sentences.',
 ] as const;
 
-export function oideContract(opts: { agentName: string; agentId: string; cwd: string; branch?: string; baseRef?: string; routed: boolean; autoTitle?: boolean; startAgents?: boolean; capturePages?: boolean; linkedDesigns?: readonly string[]; gateChecks?: readonly GateCheck[]; prDraft?: boolean }): string {
+/**
+ * For a project that uses Conventional Commits. "Also when recent commits do not": agents copy the style of the log, so
+ * a stretch of plain subjects (oIDE's own merge commits are some) would otherwise carry itself on.
+ */
+export const CONVENTIONAL_COMMITS_CONTRACT =
+  "- This project uses Conventional Commits. Write every commit subject as `type(scope): summary` (scope optional, `!` before the colon for a breaking change), also when recent commits do not. Types: the project's own list, else feat, fix, perf, docs, refactor, test, build, ci, chore. Merge commits keep git's own message. Your commits may land as they are, and release tools then make the release notes and the version from them: put every change a user would notice in a `feat` or `fix` commit whose summary says what changed for them.";
+
+export function oideContract(opts: { agentName: string; agentId: string; cwd: string; branch?: string; baseRef?: string; routed: boolean; autoTitle?: boolean; startAgents?: boolean; capturePages?: boolean; linkedDesigns?: readonly string[]; gateChecks?: readonly GateCheck[]; prDraft?: boolean; conventionalCommits?: boolean }): string {
   const lines = [
     `You are running inside oIDE as the agent "${opts.agentName}" (oIDE agent id ${opts.agentId}).`,
     `You work in ${opts.branch ? `your own git worktree on branch ${opts.branch}` : 'this directory'} (${opts.cwd}). Other agents work in parallel in their own worktrees; stay inside yours.`,
@@ -808,6 +820,7 @@ export function oideContract(opts: { agentName: string; agentId: string; cwd: st
     '- When the task is done, or you reach a point where the user should review your work, call the tool mcp__oide__submit_for_review with `summary` (what you changed and why, a few sentences) and `checks` (each check you ran: `name`, `status` one of passed / failed / warning / skipped, optional `detail`). Do this instead of only describing the result in prose. If the tool is deferred, load it with ToolSearch first.',
     '- If you cannot finish without an answer from the user, ask one clear question and end your turn without calling submit_for_review.',
     `- Commit your work as you go with clear messages. End every commit message with this trailer line: Oide-Agent: ${opts.agentName}`,
+    ...(opts.conventionalCommits ? [CONVENTIONAL_COMMITS_CONTRACT] : []),
     '- oIDE artifacts (designs, docs, whiteboards, kanban boards) are available through mcp__oide__artifacts_list, mcp__oide__artifacts_read, mcp__oide__artifacts_write and mcp__oide__artifacts_create. Read a kanban board with mcp__oide__board_read and change its cards, columns and properties with mcp__oide__board_update.',
     ...syncContract(opts),
     ...(opts.branch ? PEERS_CONTRACT : []),
@@ -1509,7 +1522,7 @@ export function buildLaunch(spec: AgentSpec, ctx: LaunchContext): LaunchPlan {
       ? researchContract({ agentName, agentId: ctx.agentId, cwd: ctx.cwd, artifactId: spec.artifactId!, ...(projectRead ? { projectPath: ctx.projectPath!, ...(ctx.projectName ? { projectName: ctx.projectName } : {}) } : {}), ...(agentsFlag ? { subagents: true } : {}), ...(ctx.researchHandoff ? { handoff: true } : {}), ...(ctx.capturePages ? { webCapture: true } : {}) })
       : spec.artifactId
       ? artifactContract({ agentName, agentId: ctx.agentId, cwd: ctx.cwd, artifactId: spec.artifactId, routed, startAgents, ...(ctx.capturePages ? { capturePages: true } : {}), ...artifactRefOpts(ctx, spec.artifactId, !!projectRead), ...(projectRead ? { projectPath: ctx.projectPath!, ...(ctx.projectName ? { projectName: ctx.projectName } : {}) } : {}) })
-      : oideContract({ agentName, agentId: ctx.agentId, cwd: ctx.cwd, ...(ctx.branch ? { branch: ctx.branch } : {}), ...(ctx.baseRef ? { baseRef: ctx.baseRef } : {}), routed, startAgents, ...(spec.autoTitle ? { autoTitle: true } : {}), ...(ctx.capturePages ? { capturePages: true } : {}), ...(ctx.linkedDesigns?.length ? { linkedDesigns: ctx.linkedDesigns } : {}), ...(gateChecks?.length ? { gateChecks } : {}), ...(ctx.prDraft === false ? { prDraft: false } : {}) }),
+      : oideContract({ agentName, agentId: ctx.agentId, cwd: ctx.cwd, ...(ctx.branch ? { branch: ctx.branch } : {}), ...(ctx.baseRef ? { baseRef: ctx.baseRef } : {}), routed, startAgents, ...(spec.autoTitle ? { autoTitle: true } : {}), ...(ctx.capturePages ? { capturePages: true } : {}), ...(ctx.linkedDesigns?.length ? { linkedDesigns: ctx.linkedDesigns } : {}), ...(gateChecks?.length ? { gateChecks } : {}), ...(ctx.prDraft === false ? { prDraft: false } : {}), ...(ctx.conventionalCommits ? { conventionalCommits: true } : {}) }),
     ...picked.filter((t) => t.placement === 'system-prompt').map((t) => t.text.trim()),
   ];
   const appendSystemPrompt = systemParts.filter(Boolean).join('\n\n');
