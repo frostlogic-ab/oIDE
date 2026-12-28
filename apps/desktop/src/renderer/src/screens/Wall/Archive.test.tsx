@@ -158,6 +158,7 @@ describe('Wall › Archived', () => {
       const [first, second] = within(screen.getByRole('list', { name: /Archived agents/ })).getAllByRole('listitem');
       expect(parseInt(first!.style.height)).toBeGreaterThan(100);
       expect(parseInt(second!.style.top)).toBeGreaterThan(parseInt(first!.style.height));
+      for (const text of ['+10', '−3', '2 files', '$0.50']) expect(within(row).getByText(text)).toBeTruthy();
       expect(within(row).getByRole('link', { name: 'Open Finished task 0' })).toBeTruthy();
       expect(within(row).getByRole('button', { name: 'Unarchive Finished task 0' })).toBeTruthy();
       expect(within(row).queryByRole('button', { name: /^Delete/ })).toBeNull();

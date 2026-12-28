@@ -147,6 +147,11 @@ const ArchivedRow = memo(function ArchivedRow({ agent }: { agent: AgentSummary }
       {ARCHIVE_REASON_LABEL[info.reason]}
     </Badge>
   );
+  const costText = cost && (
+    <span className={cn('font-mono text-ink-2 text-right', phone ? 'shrink-0' : 'min-w-[5ch]')} title="Cost the Claude Code CLI reported for this agent">
+      {cost}
+    </span>
+  );
   return (
     <>
       <article
@@ -191,14 +196,26 @@ const ArchivedRow = memo(function ArchivedRow({ agent }: { agent: AgentSummary }
             )}
           </div>
         </div>
-        <div className="flex phone:flex-col items-center phone:items-end gap-3 phone:gap-0 shrink-0 phone:order-last phone:ml-auto text-[12px] text-ink-3">
-          {agent.diff ? <DiffStat additions={agent.diff.additions} deletions={agent.diff.deletions} files={agent.diff.files} /> : <span>No changes</span>}
-          {cost && (
-            <span className="font-mono text-ink-2 min-w-[5ch] text-right" title="Cost the Claude Code CLI reported for this agent">
-              {cost}
+        {phone ? (
+          // Only the room beside the actions, so the row keeps its height. A long count takes a second line there; no number is cut.
+          <div className="order-last flex-1 min-w-0 flex flex-col items-end text-right text-[12px] leading-4 text-ink-3">
+            {agent.diff ? <DiffStat additions={agent.diff.additions} deletions={agent.diff.deletions} /> : <span>No changes</span>}
+            <span className="max-w-full flex gap-[1ch] whitespace-nowrap">
+              {agent.diff && (
+                <span className="truncate min-w-0">
+                  {agent.diff.files} {agent.diff.files === 1 ? 'file' : 'files'}
+                </span>
+              )}
+              {agent.diff && cost && <span aria-hidden="true">·</span>}
+              {costText}
             </span>
-          )}
-        </div>
+          </div>
+        ) : (
+          <div className="flex items-center gap-3 shrink-0 text-[12px] text-ink-3">
+            {agent.diff ? <DiffStat additions={agent.diff.additions} deletions={agent.diff.deletions} files={agent.diff.files} /> : <span>No changes</span>}
+            {costText}
+          </div>
+        )}
         <div className="flex items-center gap-1.5 shrink-0">
           <LinkButton href={`#focus/${agent.id}`} onClick={open} aria-label={`Open ${agent.title}`}>
             Open

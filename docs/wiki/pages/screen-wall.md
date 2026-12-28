@@ -69,7 +69,8 @@ there (`MAIN_MIN_CLASS`, and `phone:min-w-0` on the Line's box).
   "Always in *project*" under them; a long name is cut, never the button. By touch the buttons of the focused tile name no key, and the tip about the keyboard does not show.
 - **Archived**: a row is 118px high instead of 64px (`PHONE_ROW_HEIGHT` in `ArchivedList.tsx`; the list measures anew when the phone is turned).
   The title has a line, then outcome, project · branch and date, then Open, Unarchive and ··· (the row's menu, with Delete permanently…)
-  beside the changes and the cost. The merge commit and "worktree deleted" are not on it.
+  and, in the room left beside them, the lines added and removed over the files and the cost: numbers too long for that room take a second line
+  there, never a line of the row. The merge commit and "worktree deleted" are not on it.
 
 `e2e/phone-agents.spec.ts` covers all of it by tapping at 390 × 844 and 360 × 800. The Line's own columns and cards have a card of their own.
 

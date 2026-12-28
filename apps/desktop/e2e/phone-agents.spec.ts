@@ -25,9 +25,10 @@ const ASKS_SHORT = 'Clean the old drafts';
 const REPLIES = 'Fix the broken links';
 /** 40 characters. */
 const DONE = 'Show the delivery date on the order page';
+const LARGE = 'Move the prices to the new table';
 const COMMAND = Array.from({ length: 40 }, (_, i) => `echo "step ${i + 1} of a long command"`).join(' &&\n');
 
-type Agent = { id: string; title: string; status: string };
+type Agent = { id: string; title: string; status: string; worktreePath?: string; diff?: { files: number; additions: number; deletions: number } };
 
 let root: string;
 let ctx: LaunchedWebApp;
@@ -65,6 +66,20 @@ async function expectFullWidth(): Promise<void> {
   const box = (await main().boundingBox())!;
   expect([box.x, box.width]).toEqual([0, page.viewportSize()!.width]);
   expect(await main().evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+}
+
+/** The list's rows have one height: all that a row holds is inside its border, at the top too, where scrollHeight does not count. */
+async function expectInsideRow(row: Locator): Promise<void> {
+  const outside = await row.evaluate((el) => {
+    const box = el.getBoundingClientRect();
+    return [...el.querySelectorAll('*')]
+      .filter((c) => {
+        const r = c.getBoundingClientRect();
+        return r.top < box.top + 1 || r.bottom > box.bottom - 1 || r.left < box.left + 1 || r.right > box.right - 1;
+      })
+      .map((c) => `${c.tagName} ${c.textContent}`);
+  });
+  expect(outside).toEqual([]);
 }
 
 async function openSheet(): Promise<void> {
@@ -107,6 +122,7 @@ function makeRepo(name: string): void {
   git('config', 'commit.gpgsign', 'false');
   mkdirSync(join(repo, '.oide'));
   writeFileSync(join(repo, '.oide', 'permissions.json'), JSON.stringify({ version: 1, allow: ['Bash(npm test)', 'Bash(git add:*)'] }));
+  writeFileSync(join(repo, 'prices.csv'), 'old\n'.repeat(340));
   git('add', '-A');
   git('commit', '-q', '-m', 'init');
   git('remote', 'add', 'origin', origin);
@@ -351,8 +367,7 @@ test('Archived: a title of 40 characters is whole, and open, unarchive and delet
     expect(await title.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
     await expectFullWidth();
     await expectInReach(main());
-    // The list's rows are as high as what they hold.
-    expect(await row.evaluate((el) => el.scrollHeight - el.clientHeight)).toBe(0);
+    await expectInsideRow(row);
     await phoneShot(page, AREA, 'archived');
   }
   await expectFieldText(main());
@@ -381,5 +396,30 @@ test('Archived: a title of 40 characters is whole, and open, unarchive and delet
   await confirm.getByRole('button', { name: /Delete/ }).tap();
   await expect(row).toHaveCount(0);
   await expect(view('Archived (0)')).toBeVisible();
+});
+
+test('Archived: a large diff and its cost stay inside the row, beside the actions', async () => {
+  const projects = (await invoke('projects.list')) as Array<{ id: string; name: string }>;
+  await spawn(projects.find((p) => p.name === SHOP)!.id, LARGE, 'Say hello', 'has-question');
+  const large = async () => (await agents()).find((a) => a.title === LARGE)!;
+  const { id, worktreePath } = await large();
+  // 24 files, +1520 and −340: git counts the emptied file and 23 new ones.
+  writeFileSync(join(worktreePath!, 'prices.csv'), '');
+  for (let i = 0; i < 23; i++) writeFileSync(join(worktreePath!, `prices-${i}.csv`), 'new\n'.repeat(i ? 66 : 68));
+  await expect.poll(async () => (await large()).diff, { timeout: 15_000 }).toEqual({ files: 24, additions: 1520, deletions: 340 });
+  await invoke('agents.archive', { agentId: id });
+  await toastsGone();
+  await view('Archived (1)').tap();
+
+  const row = card(LARGE);
+  for (const size of [SMALL_PHONE, PHONE]) {
+    await resize(size);
+    for (const text of ['+1520', '−340', /24 files/, /\$\d/]) await expect(row.getByText(text).last()).toBeVisible();
+    await phoneShot(page, AREA, 'archived-large-diff');
+    await expectInsideRow(row);
+    await expectInReach(main());
+    const [changes, actions] = await Promise.all([row.getByText('−340').boundingBox(), row.getByRole('button', { name: `Actions for ${LARGE}` }).boundingBox()]);
+    expect(changes!.x).toBeGreaterThanOrEqual(actions!.x + actions!.width);
+  }
   expect(ctx.consoleErrors).toEqual([]);
 });
