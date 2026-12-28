@@ -93,6 +93,7 @@ import { bundledChangelog, WhatsNewService } from './whats-new.js';
 import { VaultAccess, type VaultAgent } from './vault/access.js';
 import { VaultAsks } from './vault/ask.js';
 import { VaultEntries } from './vault/entries.js';
+import { VaultFetches } from './vault/fetch.js';
 import { VaultPerson } from './vault/person.js';
 import { VaultService } from './vault/vault.js';
 import { WorktreePool } from './worktree-pool.js';
@@ -710,6 +711,14 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     setWait: (id, wait) => late.agents?.supervisor.setVaultWait(id, wait),
     waited: (id, { outcome, locked, ms }) => void ctx.telemetry?.service.track('vault_ask_waited', { provider: providerOf(vaultAgent(id)?.spec ?? {}), outcome, locked, waited: durationBucket(ms) }),
   });
+  // `vault_fetch`.
+  const vaultFetches = new VaultFetches({
+    store: store.vault,
+    vault,
+    access: vaultAccess,
+    asks: vaultAsks,
+    sent: (id, { kind, as, result, ms }) => void ctx.telemetry?.service.track('vault_fetch_ended', { provider: providerOf(vaultAgent(id)?.spec ?? {}), kind, as, result, took: durationBucket(ms) }),
+  });
   // Do not disturb: while notifications are paused the orchestrator says nothing aloud (read at each line).
   const paused = () => notificationsPausedUntil(settings.get().agents.notifications) !== undefined;
 
@@ -1014,7 +1023,12 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       available: (c) => agentMessages.available(c.agentId),
       send: (c, input) => agentMessages.send(c.agentId, input),
     },
-    vault: vaultAsks,
+    vault: {
+      available: (c) => vaultAsks.available(c),
+      list: () => vaultAsks.list(),
+      ask: (c, input, signal) => vaultAsks.ask(c, input, signal),
+      fetch: (c, input, signal) => vaultFetches.fetch(c, input, signal),
+    },
     // Video export sessions (ADR 0052): the design of a video-export agent on the Wall (archived ones are not in
     // the supervisor), and its takes saved by the video export service.
     videoExport: {
@@ -1787,8 +1801,14 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   agents.supervisor.on('archived', (s) => overlapNotices.forget(s.id));
   agents.supervisor.on('removed', (id) => agentMessages.forget(id));
   agents.supervisor.on('archived', (s) => agentMessages.forget(s.id));
-  agents.supervisor.on('removed', (id) => vaultAccess.agentRemoved(id));
-  agents.supervisor.on('archived', (s) => vaultAccess.agentArchived(s.id));
+  agents.supervisor.on('removed', (id) => {
+    vaultFetches.agentGone(id);
+    vaultAccess.agentRemoved(id);
+  });
+  agents.supervisor.on('archived', (s) => {
+    vaultFetches.agentGone(s.id);
+    vaultAccess.agentArchived(s.id);
+  });
   // The cloud realtime voice (set once voice in is made, below): while it is connected it says the orchestrator's
   // replies and `say` lines in its own words, so local voice stays quiet.
   const realtimeVoice: { current?: VoiceInSetup['realtime'] } = {};

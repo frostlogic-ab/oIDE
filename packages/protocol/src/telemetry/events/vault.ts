@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { AgentProvider } from '../../agent.js';
-import { VaultEntryKind } from '../../vault.js';
+import { VaultEntryKind, VaultUseStopped } from '../../vault.js';
 import { DurationBucket } from '../buckets.js';
 import { def } from '../define.js';
 
@@ -31,5 +31,17 @@ export const VAULT_EVENTS = {
     question:
       'How long does an agent that asks for an entry wait, is a locked Vault the reason, and do the agent CLIs hold the call until the answer or drop it? One per call that had to wait; none when access given before allows it.',
     props: z.object({ provider: AgentProvider, outcome: z.enum(['allowed', 'denied', 'gone', 'dropped']), locked: z.boolean(), waited: DurationBucket }),
+  }),
+  vault_fetch_ended: def({
+    from: 'main',
+    question:
+      'Do web requests that oIDE sends with an entry work, which way does the credential go in, and what stops them: the service (`refused`: a 4xx), the connection, the time limit, or a revoke? One per request that was allowed.',
+    props: z.object({
+      provider: AgentProvider,
+      kind: VaultEntryKind,
+      as: z.enum(['bearer', 'header', 'basic', 'form', 'json']),
+      result: z.enum(['ok', 'redirect', 'refused', 'server-error', ...VaultUseStopped.options]),
+      took: DurationBucket,
+    }),
   }),
 } as const;

@@ -1,5 +1,5 @@
 import { domainToASCII } from 'node:url';
-import type { VaultEntryKind, VaultEntrySummary, VaultLogTarget } from '@oide/protocol';
+import type { VaultEntryKind, VaultEntrySummary, VaultLogTarget, VaultUse } from '@oide/protocol';
 
 /**
  * Where an entry of the Vault may be used: hosts and commands. Each is saved in one form, and what an agent asks for is
@@ -67,14 +67,17 @@ export function allowsCommand(entry: Pick<VaultEntrySummary, 'commands'>, comman
  * What an agent asks for, in one form: a host as entries keep it, a command as it is. Undefined for a host that is none, and
  * for a command with characters the person would not see when they are asked.
  */
-export function readUse(use: VaultLogTarget, kind: VaultEntryKind): VaultLogTarget | undefined {
+export function readUse(use: VaultUse, kind: VaultEntryKind): VaultUse | undefined {
   if ('host' in use) {
     const host = readHost(use.host, kind);
-    return host === undefined ? undefined : { host };
+    return host === undefined ? undefined : { ...use, host };
   }
   const command = use.command.trim();
   return !command || HIDDEN.test(command) ? undefined : { command };
 }
 
-export const allowsUse = (entry: Pick<VaultEntrySummary, 'kind' | 'hosts' | 'commands'>, use: VaultLogTarget): boolean =>
+export const allowsUse = (entry: Pick<VaultEntrySummary, 'kind' | 'hosts' | 'commands'>, use: VaultUse): boolean =>
   'host' in use ? allowsHost(entry, use.host) : allowsCommand(entry, use.command);
+
+/** What the log keeps of a use: of a web request the path, without its query. */
+export const logTarget = (use: VaultUse): VaultLogTarget => ('url' in use ? { host: use.host, method: use.method, path: new URL(use.url).pathname } : use);

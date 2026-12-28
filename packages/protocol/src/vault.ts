@@ -136,7 +136,7 @@ export const VaultEntryChanged = z.strictObject({ id: Id });
  * never output, which could contain the value.
  */
 
-export const VAULT_LOG_LIMITS = { reason: 4000, host: 500, command: 64 * 1024, page: 200 } as const;
+export const VAULT_LOG_LIMITS = { reason: 4000, host: 500, url: 4000, command: 64 * 1024, page: 200 } as const;
 
 const Name = z.string().min(1);
 /** An id and the name it had when the row was written. The row keeps both after the thing itself is gone. */
@@ -160,17 +160,25 @@ export const VaultLogStarter = z.discriminatedUnion('kind', [
 ]);
 export type VaultLogStarter = z.infer<typeof VaultLogStarter>;
 
-export const VaultLogTarget = z.union([
-  z.strictObject({ host: z.string().min(1).max(VAULT_LOG_LIMITS.host) }),
-  z.strictObject({ command: z.string().min(1).max(VAULT_LOG_LIMITS.command) }),
-]);
+const Host = z.string().min(1).max(VAULT_LOG_LIMITS.host);
+const Command = z.strictObject({ command: z.string().min(1).max(VAULT_LOG_LIMITS.command) });
+/** The methods `vault_fetch` can send. Not TRACE, which sends the credential back, nor CONNECT. */
+export const VaultFetchMethod = z.enum(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']);
+export type VaultFetchMethod = z.infer<typeof VaultFetchMethod>;
+
+/** `method` and `path`: of a web request that oIDE sent. The path is without its query, which may hold private things. */
+export const VaultLogTarget = z.union([z.strictObject({ host: Host, method: VaultFetchMethod.optional(), path: z.string().max(VAULT_LOG_LIMITS.url).optional() }), Command]);
 export type VaultLogTarget = z.infer<typeof VaultLogTarget>;
 
 export const VaultLogDecision = z.enum(['once', 'session', 'always', 'denied', 'no-answer', 'revoked']);
 export type VaultLogDecision = z.infer<typeof VaultLogDecision>;
 
+/** Why a use has no result: what ended it before that, or `not-sent` (the value does not fit where it should go), `connection` or `certificate`. */
+export const VaultUseStopped = z.enum(['revoked', 'removed', 'archived', 'locked', 'cancelled', 'timed-out', 'not-sent', 'connection', 'certificate']);
+export type VaultUseStopped = z.infer<typeof VaultUseStopped>;
+
 /** `code`: an HTTP status or an exit code. */
-export const VaultLogResult = z.strictObject({ ok: z.boolean(), code: z.number().int().optional() });
+export const VaultLogResult = z.strictObject({ ok: z.boolean(), code: z.number().int().optional(), stopped: VaultUseStopped.optional() });
 export type VaultLogResult = z.infer<typeof VaultLogResult>;
 
 /** What the person does with the Vault itself, and with one of its entries. */
@@ -253,11 +261,15 @@ export type VaultLogProblem = z.infer<typeof VaultLogProblem>;
 /** `openRequests`: for each agent. */
 export const VAULT_ACCESS_LIMITS = { reason: 1000, openRequests: 5 } as const;
 
-/** What an agent asks: to use this entry at one host or in one command, and why. */
+/** One use of an entry: at a host, in one web request (the full address, as the person sees it), or in a command. */
+export const VaultUse = z.union([z.strictObject({ host: Host }), z.strictObject({ host: Host, method: VaultFetchMethod, url: z.string().min(1).max(VAULT_LOG_LIMITS.url) }), Command]);
+export type VaultUse = z.infer<typeof VaultUse>;
+
+/** What an agent asks: to use this entry at one host, in one web request or in one command, and why. */
 export const VaultAsk = z.strictObject({
   agent: Id,
   entry: Id,
-  use: VaultLogTarget,
+  use: VaultUse,
   reason: z.string().trim().min(1).max(VAULT_ACCESS_LIMITS.reason),
 });
 export type VaultAsk = z.infer<typeof VaultAsk>;
@@ -273,7 +285,7 @@ export const VaultRequest = z.strictObject({
   /** Autopilot or a schedule started the agent, or the agent that started it. */
   unattended: z.boolean(),
   entry: z.strictObject({ id: Id, name: Name, kind: VaultEntryKind }),
-  use: VaultLogTarget,
+  use: VaultUse,
   /** Not one of the entry's hosts or commands: it can only be allowed once, or denied. */
   outside: z.boolean(),
   /** The agent's own words. */
@@ -325,7 +337,7 @@ export const VaultAccessInfo = z.strictObject({
   entry: Id,
   how: z.enum(['once', 'session', 'always']),
   holder: VaultAccessHolder,
-  use: VaultLogTarget.optional(),
+  use: VaultUse.optional(),
 });
 export type VaultAccessInfo = z.infer<typeof VaultAccessInfo>;
 /** `damaged`: the ids of access that cannot be read. It lets nobody in and can only be revoked. */

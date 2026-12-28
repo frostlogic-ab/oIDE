@@ -15,15 +15,15 @@ import {
   type VaultLogEvent,
   type VaultLogResult,
   type VaultLogStarter,
-  type VaultLogTarget,
   type VaultLogWork,
   type VaultRequest,
   type VaultRequestAnswered,
+  type VaultUse,
 } from '@oide/protocol';
 import { VaultError, vaultEntrySummary, type VaultStore } from '@oide/store';
 import { IpcError, type InvokeMeta, type Logger } from '../../ipc/router.js';
 import type { VaultPerson } from './person.js';
-import { allowsUse, readUse } from './places.js';
+import { allowsUse, logTarget, readUse } from './places.js';
 import type { VaultService } from './vault.js';
 
 /** What oIDE knows of an agent, from the agent's own spec: never from what the agent says. */
@@ -54,7 +54,7 @@ export type VaultAskResult =
   | { state: 'waiting'; request: string };
 
 /** What `ask` answers, with the entry's name and kind and the use in the form it was read. */
-export type VaultAheadResult = { name: string; kind: VaultEntryKind; use: VaultLogTarget } & ({ state: 'allowed'; how: VaultAccessInfo['how'] } | { state: 'waiting'; request: string });
+export type VaultAheadResult = { name: string; kind: VaultEntryKind; use: VaultUse } & ({ state: 'allowed'; how: VaultAccessInfo['how'] } | { state: 'waiting'; request: string });
 
 /** `gone`: nobody answered, and nobody can: the agent, the entry or the project went away. */
 export type VaultRequestEnd = VaultRequestAnswered['decision'] | 'gone';
@@ -71,7 +71,7 @@ interface OpenRequest {
   agent: string;
   project: string;
   entry: string;
-  use: VaultLogTarget;
+  use: VaultUse;
   reason: string;
 }
 
@@ -80,7 +80,7 @@ interface Asked {
   agentId: string;
   agent: VaultAgent;
   entry: VaultEntrySummary;
-  use: VaultLogTarget;
+  use: VaultUse;
   reason: string;
   same: OpenRequest | undefined;
   access: VaultAccessInfo | undefined;
@@ -119,7 +119,7 @@ export class VaultAccess {
     const asked = this.read(ask);
     const { agentId, agent, entry, use, reason, same, access } = asked;
     if (!access) return this.open(asked);
-    const facts = { ...this.agentFacts(agentId, agent), reason, target: use, decision: access.how, decidedBy: 'grant' as const };
+    const facts = { ...this.agentFacts(agentId, agent), reason, target: logTarget(use), decision: access.how, decidedBy: 'grant' as const };
     this.log(entry.id, facts);
     if (access.how === 'once') this.inMemory.delete(access.id);
     if (same) this.close(same, access.how);
@@ -133,7 +133,7 @@ export class VaultAccess {
     const { agentId, agent, entry, use, reason, same, access } = asked;
     const about = { name: entry.name, kind: entry.kind, use };
     if (!access) return { ...this.open(asked), ...about };
-    this.log(entry.id, { ...this.agentFacts(agentId, agent), reason, target: use, decision: access.how, decidedBy: 'grant' });
+    this.log(entry.id, { ...this.agentFacts(agentId, agent), reason, target: logTarget(use), decision: access.how, decidedBy: 'grant' });
     if (same) {
       this.close(same, access.how);
       this.o.changed(entry.id);
@@ -160,7 +160,7 @@ export class VaultAccess {
     if ([...this.requests.values()].filter((r) => r.agent === agentId).length >= VAULT_ACCESS_LIMITS.openRequests) {
       throw new IpcError(`${VAULT_ACCESS_LIMITS.openRequests} of your requests wait for the person already. Wait for an answer to one of them.`, 'too_many');
     }
-    this.log(entry.id, { ...this.agentFacts(agentId, agent), reason, target: use });
+    this.log(entry.id, { ...this.agentFacts(agentId, agent), reason, target: logTarget(use) });
     const request: OpenRequest = { id: randomUUID(), at: this.now(), agent: agentId, project: agent.spec.projectId, entry: entry.id, use, reason };
     this.requests.set(request.id, request);
     this.o.changed(entry.id);
@@ -200,7 +200,7 @@ export class VaultAccess {
     if (!open) throw new IpcError('This request is not open any more.', 'not_found');
     const request = this.view(open, this.entry(open.entry));
     const agent = this.liveAgent(open.agent);
-    const facts = { ...this.agentFacts(open.agent, agent), reason: open.reason, target: open.use, decision, decidedBy: 'person' as const };
+    const facts = { ...this.agentFacts(open.agent, agent), reason: open.reason, target: logTarget(open.use), decision, decidedBy: 'person' as const };
 
     if (decision === 'denied' || decision === 'once') {
       this.log(open.entry, facts);
@@ -217,7 +217,7 @@ export class VaultAccess {
         if (request.unattended && !unattended) {
           throw new IpcError('This agent works with nobody watching. Allow Autopilot and scheduled agents too, or allow only this agent.', 'unattended');
         }
-        this.giveAlways(open.entry, { kind: 'project', ...request.project, unattended }, { project: request.project, reason: open.reason, target: open.use });
+        this.giveAlways(open.entry, { kind: 'project', ...request.project, unattended }, { project: request.project, reason: open.reason, target: logTarget(open.use) });
       }
     }
     this.close(open, decision);
@@ -302,17 +302,17 @@ export class VaultAccess {
   // ---------------------------------------------------------------- access
 
   /** Access for exactly this use. A "once" is used only when nothing else allows it. */
-  private accessFor(agentId: string, agent: VaultAgent, entry: VaultEntrySummary, use: VaultLogTarget): VaultAccessInfo | undefined {
+  private accessFor(agentId: string, agent: VaultAgent, entry: VaultEntrySummary, use: VaultUse): VaultAccessInfo | undefined {
     const inMemory = [...this.inMemory.values()].filter((a) => a.entry === entry.id && a.holder.id === agentId);
     const lasting = allowsUse(entry, use) ? this.standing(agentId, agent, entry.id) : undefined;
-    return lasting ?? inMemory.find((a) => a.use && sameUse(a.use, use));
+    return lasting ?? inMemory.find((a) => a.use && covers(a.use, use));
   }
 
   /** Session or always access of this agent to the entry, for the hosts and commands the entry names. */
   private standing(agentId: string, agent: VaultAgent, entry: string): VaultAccessInfo | undefined {
-    const covers = ({ holder }: VaultAccessInfo) =>
+    const letsIn = ({ holder }: VaultAccessInfo) =>
       holder.kind === 'agent' ? holder.id === agentId : holder.id === agent.spec.projectId && (holder.unattended || !this.isUnattended(agent));
-    return [...this.inMemory.values(), ...this.lasting().access].find((a) => a.how !== 'once' && a.entry === entry && covers(a));
+    return [...this.inMemory.values(), ...this.lasting().access].find((a) => a.how !== 'once' && a.entry === entry && letsIn(a));
   }
 
   /**
@@ -377,7 +377,7 @@ export class VaultAccess {
       this.tryLog(access.entry, {
         ...(holder.kind === 'agent' ? { agent: { id: holder.id, name: holder.name } } : {}),
         project: { id: project, name: holder.kind === 'project' ? holder.name : this.projectNamed(project) },
-        ...(access.use ? { target: access.use } : {}),
+        ...(access.use ? { target: logTarget(access.use) } : {}),
         decision: 'revoked',
         decidedBy: by,
       });
@@ -429,7 +429,7 @@ export class VaultAccess {
   private closeGone(which: (r: OpenRequest) => boolean): void {
     for (const r of [...this.requests.values()].filter(which)) {
       const agent = this.o.agent(r.agent);
-      this.tryLog(r.entry, { ...(agent ? this.agentFacts(r.agent, agent) : { agent: { id: r.agent, name: r.agent } }), reason: r.reason, target: r.use, decision: 'no-answer' });
+      this.tryLog(r.entry, { ...(agent ? this.agentFacts(r.agent, agent) : { agent: { id: r.agent, name: r.agent } }), reason: r.reason, target: logTarget(r.use), decision: 'no-answer' });
       this.close(r, 'gone');
       this.o.changed(r.entry);
     }
@@ -462,7 +462,7 @@ export class VaultAccess {
     return vaultEntrySummary(this.o.store.readEntry(id));
   }
 
-  private readUse(entry: VaultEntrySummary, asked: VaultLogTarget): VaultLogTarget {
+  private readUse(entry: VaultEntrySummary, asked: VaultUse): VaultUse {
     if (entry.kind === 'ssh-key' && 'command' in asked) throw new IpcError('An SSH key is used at a host, not in a command.', 'wrong_kind');
     if (entry.kind === 'file' && 'host' in asked) throw new IpcError('A file is used in a command, not at a host.', 'wrong_kind');
     const use = readUse(asked, entry.kind);
@@ -539,7 +539,13 @@ export class VaultAccess {
   }
 }
 
-const sameUse = (a: VaultLogTarget, b: VaultLogTarget): boolean => ('host' in a ? 'host' in b && a.host === b.host : 'command' in b && a.command === b.command);
+function sameUse(a: VaultUse, b: VaultUse): boolean {
+  if ('command' in a || 'command' in b) return 'command' in a && 'command' in b && a.command === b.command;
+  if ('url' in a || 'url' in b) return 'url' in a && 'url' in b && a.method === b.method && a.url === b.url;
+  return a.host === b.host;
+}
+/** What was allowed for a host, without a word on the request, is for any one request there. */
+const covers = (allowed: VaultUse, use: VaultUse): boolean => sameUse(allowed, use) || ('host' in allowed && !('url' in allowed) && 'url' in use && allowed.host === use.host);
 const projectOf = (holder: VaultAccessHolder): string => (holder.kind === 'project' ? holder.id : holder.projectId);
 const noAgent = () => new IpcError('There is no such agent at work.', 'not_found');
 const codeOf = (e: unknown): unknown => (e as { code?: unknown } | undefined)?.code ?? 'unknown';

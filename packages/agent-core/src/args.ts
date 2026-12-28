@@ -1239,10 +1239,10 @@ const OIDE_READ_TOOLS = ['mcp__oide__submit_for_review', 'mcp__oide__set_title',
  * offered to the orchestrator alone. So is `cards_approve`, which approves cards only after the same countdown (ADR 0037
  * amendment 2026-12-22). Its `oide_invoke` runs a command in `CONFIRM_COMMANDS` only after that countdown, and
  * `oide_commands`, `oide_guide` and `project_status` only read; `plan_update` only writes its own plan file and
- * `plans_list` reads it (ADR 0059). `vault_ask` waits for the person's answer to a request of the Vault, which no mode or
- * rule answers (ADR 0068).
+ * `plans_list` reads it (ADR 0059). `vault_ask` and `vault_fetch` wait for the person's answer to a request of the Vault,
+ * which no mode or rule answers (ADR 0068).
  */
-const OIDE_SELF_ASKING_TOOLS = ['mcp__oide__agents_start', 'mcp__oide__vault_ask', 'mcp__oide__prompts_list', 'mcp__oide__prompt_answer', 'mcp__oide__cards_approve', 'mcp__oide__oide_commands', 'mcp__oide__oide_invoke', 'mcp__oide__oide_guide', 'mcp__oide__project_status', 'mcp__oide__plan_update', 'mcp__oide__plans_list'];
+const OIDE_SELF_ASKING_TOOLS = ['mcp__oide__agents_start', 'mcp__oide__vault_ask', 'mcp__oide__vault_fetch', 'mcp__oide__prompts_list', 'mcp__oide__prompt_answer', 'mcp__oide__cards_approve', 'mcp__oide__oide_commands', 'mcp__oide__oide_invoke', 'mcp__oide__oide_guide', 'mcp__oide__project_status', 'mcp__oide__plan_update', 'mcp__oide__plans_list'];
 /**
  * The orchestrator's everyday oIDE tools (bare names, shared by the three CLIs' launches), pre-allowed for
  * `kind: 'orchestrator'` only: each does nothing its pre-allowed `oide_invoke` cannot do without a countdown, so a

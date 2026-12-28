@@ -10,7 +10,7 @@ import { ARTIFACT_FOLDER_LIMITS, criteriaAnswersProblem, normalizeVerdict, PROPO
 import { ArtifactStore, openStore } from '@oide/store';
 import { applyTextEdits, formatReviewDiff, OideMcpServer } from './server.js';
 import { ArtifactWriteConflict } from './conflict.js';
-import type { AgentsBackend, AgentToolHandlers, ArtifactsBackend, CaptureBackend, ResearchHandoffBackend, ResearchHandoffRequest, ReviewsBackend, StartAgentRequest, VaultAskOutcome, VaultBackend, VideoExportBackend } from './types.js';
+import type { AgentsBackend, AgentToolHandlers, ArtifactsBackend, CaptureBackend, ResearchHandoffBackend, ResearchHandoffRequest, ReviewsBackend, StartAgentRequest, VaultAskOutcome, VaultFetchOutcome, VaultBackend, VideoExportBackend } from './types.js';
 import { suggestRule, summarizeTool } from './rules.js';
 
 const servers: OideMcpServer[] = [];
@@ -2297,9 +2297,10 @@ describe('artifact folders for agents (ADR 0053, amendment 2026-12-14)', () => {
   });
 });
 
-describe('the Vault: vault_list and vault_ask (ADR 0068)', () => {
+describe('the Vault: vault_list, vault_ask and vault_fetch (ADR 0068)', () => {
   const ENTRY = { id: 'e1', name: 'GitHub deploy key', note: 'Only the docs repo', kind: 'ssh-key' as const, hosts: ['github.com'], commands: [] };
   const ASK = { entry: 'GitHub deploy key', host: 'github.com', reason: 'To push the docs.' };
+  const FETCH = { entry: 'Stripe', url: 'https://api.stripe.com/v1/charges', reason: 'To list the charges.' };
 
   async function vaultSetup(vault: Partial<VaultBackend> = {}, more: Partial<ConstructorParameters<typeof OideMcpServer>[0]> = {}) {
     const asked: Array<Parameters<VaultBackend['ask']>> = [];
@@ -2310,6 +2311,7 @@ describe('the Vault: vault_list and vault_ask (ADR 0068)', () => {
         asked.push(a);
         return { outcome: 'allowed', how: 'once', name: ENTRY.name, kind: 'ssh-key', use: { host: 'github.com' } };
       },
+      fetch: async () => ({ outcome: 'denied', name: ENTRY.name }),
       ...vault,
     };
     const server = new OideMcpServer({ appDataDir: mkdtempSync(join(tmpdir(), 'oide-mcp-')), vault: backend, ...more });
@@ -2330,7 +2332,7 @@ describe('the Vault: vault_list and vault_ask (ADR 0068)', () => {
     // A backend that hands over more than it should: the answer is put together field by field.
     const leaky = { ...ENTRY, secret: 'MARKER', publicKey: 'ssh-ed25519 AAAA' };
     const t = await vaultSetup({ list: () => ({ locked: false, entries: [leaky] }) });
-    expect(await t.names()).toEqual(['vault_list', 'vault_ask']);
+    expect(await t.names()).toEqual(['vault_list', 'vault_ask', 'vault_fetch']);
     expect(JSON.parse((await t.call('vault_list')).text)).toEqual({ entries: [{ id: 'e1', name: ENTRY.name, note: ENTRY.note, kind: 'ssh-key', hosts: ['github.com'] }] });
     const locked = await vaultSetup({ list: () => ({ locked: true }) });
     expect(await locked.call('vault_list')).toEqual({ text: 'The Vault is locked.', isError: false });
@@ -2371,6 +2373,24 @@ describe('the Vault: vault_list and vault_ask (ADR 0068)', () => {
     expect(t.asked).toEqual([]);
   });
 
+  it('vault_fetch hands main the request, and says how it ended', async () => {
+    const got: unknown[] = [];
+    let outcome: VaultFetchOutcome = { outcome: 'answered', status: 301, headers: [['Location', '/v2']], cookiesLeftOut: true, body: { type: 'image/png', bytes: 7, why: 'not-text' } };
+    const t = await vaultSetup({ fetch: async (ctx, input) => (got.push([ctx.agentId, input]), outcome) });
+    const r = await t.call('vault_fetch', { ...FETCH, method: 'post', credential: { as: 'header', header: 'X-Key' } });
+    expect(r).toEqual({ text: 'Answered 301\nThe redirect was not followed. To go there, call vault_fetch again with the new address.\nSet-Cookie was left out.\nLocation: /v2\n\n(The body was left out: image/png, 7 bytes. It is not text.)', isError: false });
+    expect(got).toEqual([['agent-1', { ...FETCH, method: 'POST', headers: {}, credential: { as: 'header', header: 'X-Key' } }]]);
+    outcome = { outcome: 'stopped', why: 'connection', code: 'ECONNREFUSED' };
+    expect(await t.call('vault_fetch', FETCH)).toEqual({ text: expect.stringMatching(/^The connection failed or broke off\..*\(ECONNREFUSED\)$/), isError: true });
+    outcome = { outcome: 'denied', name: 'Stripe' };
+    expect((await t.call('vault_fetch', FETCH)).text).toMatch(/^Stripe was denied\. Do not ask/);
+    for (const bad of [{ method: 'TRACE' }, { url: undefined }, { credential: { as: 'url' } }, { credential: { as: 'header' } }]) {
+      expect((await t.call('vault_fetch', { ...FETCH, ...bad })).text).toMatch(/^Invalid input/);
+    }
+    expect(got).toHaveLength(3);
+    expect(t.rec.requests).toEqual([]);
+  });
+
   it.each<[string, Partial<VaultBackend>, Partial<ConstructorParameters<typeof OideMcpServer>[0]>]>([
     ['an agent main does not offer them (a planner, or no Vault)', { available: () => false }, {}],
     ['the orchestrator', {}, { orchestrator: { isOrchestrator: () => true, uiOpen: () => ({ ok: true }) as never } }],
@@ -2381,7 +2401,7 @@ describe('the Vault: vault_list and vault_ask (ADR 0068)', () => {
   ])('%s can neither see nor call them', async (_who, vault, more) => {
     const t = await vaultSetup({ list: () => { throw new Error('reached main'); }, ...vault }, more);
     expect(await t.names()).toEqual([]);
-    for (const r of [await t.call('vault_list'), await t.call('vault_ask', ASK)]) {
+    for (const r of [await t.call('vault_list'), await t.call('vault_ask', ASK), await t.call('vault_fetch', FETCH)]) {
       expect(r.isError).toBe(true);
       expect(r.text).not.toContain('reached main');
     }

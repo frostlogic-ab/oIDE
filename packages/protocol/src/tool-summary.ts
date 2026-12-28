@@ -66,6 +66,9 @@ export function summarizeTool(toolName: string, input: unknown): string {
     case 'mcp_oide_vault_ask':
     case 'mcp__oide__vault_ask':
       return oneLine(`Ask to use ${str(input, 'entry') ?? 'an entry'} from the Vault`);
+    case 'mcp_oide_vault_fetch':
+    case 'mcp__oide__vault_fetch':
+      return oneLine(`${str(input, 'method') ?? 'GET'} ${str(input, 'url') ?? 'a web address'} with ${str(input, 'entry') ?? 'an entry'} from the Vault`);
     case 'mcp_oide_capture_page':
       return oneLine(`Capture ${str(input, 'url') ?? 'a local page'}`);
     case 'mcp_oide_artifact_capture':
