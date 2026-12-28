@@ -770,7 +770,7 @@ function TitleField({ title, onCommit }: { title: string; onCommit: (title: stri
           (e.target as HTMLTextAreaElement).blur();
         }
       }}
-      className="w-full resize-none phone:field-sizing-content phone:shrink-0 bg-transparent border border-transparent rounded-md px-1 -mx-1 text-[18px] font-semibold text-ink leading-[1.35] outline-none hover:border-line-2 focus:border-accent"
+      className="w-full resize-none phone:field-sizing-content phone:shrink-0 bg-transparent border border-transparent rounded-md px-1 -mx-1 touch:py-[9px] text-[18px] font-semibold text-ink leading-[1.35] outline-none hover:border-line-2 focus:border-accent"
     />
   );
 }

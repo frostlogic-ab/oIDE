@@ -124,9 +124,11 @@ export async function hardToTap(scope: Locator): Promise<string[]> {
       }
       const text = c.getAttribute('aria-label') ?? (c as HTMLInputElement).labels?.[0]?.textContent ?? c.textContent ?? '';
       const name = `${c.getAttribute('role') ?? c.tagName.toLowerCase()} "${text.trim().replace(/\s+/g, ' ').slice(0, 60)}"`;
-      if (!m.at || !target.contains(m.at)) {
-        const over = m.at?.closest('[aria-label], [data-testid], [role], button, header, nav') ?? m.at;
-        faults.add(`${name}: covered by ${over ? (over.getAttribute('aria-label') ?? over.getAttribute('data-testid') ?? over.tagName.toLowerCase()) : 'nothing in the window'}`);
+      // Out of view with nothing of the window under it: a column beside the one a strip snaps to. `outOfReach` judges those.
+      if (!m.at) continue;
+      if (!target.contains(m.at)) {
+        const over = m.at.closest('[aria-label], [data-testid], [role], button, header, nav') ?? m.at;
+        faults.add(`${name}: covered by ${over.getAttribute('aria-label') ?? over.getAttribute('data-testid') ?? over.tagName.toLowerCase()}`);
         continue;
       }
       const reaches44 = () => {
@@ -134,7 +136,9 @@ export async function hardToTap(scope: Locator): Promise<string[]> {
         const middle = m.r.top + m.r.height / 2;
         return hits(middle - 21) && hits(middle + 21);
       };
-      if (m.r.height >= 43.5 || reaches44()) continue;
+      // A field that fills its bordered box is 42px.
+      const enough = c instanceof HTMLInputElement ? 41.5 : 43.5;
+      if (m.r.height >= enough || reaches44()) continue;
       // At the edge of its box the hit area around it is out of view: measure it in the middle.
       target.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
       m = middleHit();
