@@ -9,7 +9,7 @@ name: Release Please
 #      Windows, macOS and Linux, uploads them to the draft and publishes it.
 #
 # Not on every push: release-please asks the API for the files of every commit since the last release,
-# one request each (up to 500 a run). With many merges an hour that used up the hourly API quota all
+# one request each (up to 1500 a run). With many merges an hour that used up the hourly API quota all
 # workflows of this repository share, and CodeQL failed with it. Commits merged after
 # the last refresh ship without a changelog line, so run this workflow by hand before merging the PR.
 #
@@ -40,7 +40,8 @@ jobs:
   release-please:
     name: Release PR and release
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # 500 commits since the last release took 2 min 42 s: 1500 (commit-search-depth) take about 8 minutes.
+    timeout-minutes: 20
     # One run at a time, so two quick merges cannot race on the release PR. The build below is not
     # in this group, so a long release build never holds up the next release PR update.
     concurrency:
