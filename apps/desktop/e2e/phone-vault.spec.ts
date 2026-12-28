@@ -336,11 +336,14 @@ test('a project gets access and loses it again with a tap, also while an agent u
 
 /** The page loaded again: a tab that has not given the passphrase yet. */
 const newTab = async () => {
+  // A sheet that just closed still goes a step back in the browser's history (lib/backStep.ts), which would end the loading.
+  await expect.poll(() => page.evaluate(() => (history.state as { oideBackSteps?: number } | null)?.oideBackSteps ?? 0)).toBe(0);
   await page.reload();
   await goToScreen(page, 'Vault');
 };
 
 test('one agent gets access for its session once this tab has the passphrase', async () => {
+  await dialog(RELEASE).getByRole('button', { name: 'Close' }).tap();
   await newTab();
   await main().getByRole('button', { name: new RegExp(`^${RELEASE}`) }).tap();
   const entry = dialog(RELEASE);
