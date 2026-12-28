@@ -522,4 +522,29 @@ CREATE INDEX flow_events_board ON flow_events(board_id) WHERE board_id IS NOT NU
 ALTER TABLE flow_events ADD COLUMN dispatch TEXT;
 `,
   },
+  {
+    version: 20,
+    name: 'vault',
+    // The Vault (ADR 0068). `vault_header` is one row of readable JSON: how to make the keys, and the vault key wrapped
+    // by them. Every other row is a random id or a sequence number and one encrypted blob, bound to its table and id:
+    // names, notes, hosts, projects, agents, kinds and times are only inside the blobs.
+    up: `
+CREATE TABLE vault_header (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  data TEXT NOT NULL
+);
+CREATE TABLE vault_entries (
+  id TEXT PRIMARY KEY,
+  data BLOB NOT NULL
+);
+CREATE TABLE vault_grants (
+  id TEXT PRIMARY KEY,
+  data BLOB NOT NULL
+);
+CREATE TABLE vault_log (
+  seq INTEGER PRIMARY KEY,
+  data BLOB NOT NULL
+);
+`,
+  },
 ];

@@ -252,7 +252,7 @@ export function AutopilotBar({
   const openTriage = () => {
     if (!triageAgent) return;
     useArtifactFeedback.getState().selectConversation(meta.id, triageAgent);
-    useArtifactFeedback.getState().setPanelOpen(true);
+    useArtifactFeedback.getState().setPanelOpen(meta.id, true);
   };
   const cut = useCutShort(lineRef, line);
   // The fix shows while the switch can't go on, and while Autopilot is on but holds on that same reason.

@@ -19,6 +19,8 @@
  * Preview; the Size switch sits in this toolbar too (`sizeControl`), so a size is picked without leaving
  * Compare. The layout is remembered across restarts for every design (`previewSizeStore.ts`).
  *
+ * On a phone it opens on Overlay, and a layout picked there is not remembered: two frames side by side are too narrow.
+ *
  * Variations › Compare with current uses it too, on two pages of the current version (`VisualSide.current`):
  * the entry and a variant's page.
  */
@@ -26,8 +28,10 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type Keyboard
 import { PreviewPickerMessage } from '@oide/protocol';
 import { Kbd, SegmentedControl, cn } from '@oide/ui';
 import { trackArtifactCompareLayout } from '../../lib/telemetry';
+import { usePhone } from '../../lib/phone';
 import { useKeymapScope } from '../../lib/useKeymap';
 import { DesignFrame } from './Preview';
+import { PHONE_EDGES, PHONE_TOOLS } from './phoneClasses';
 import { usePreviewSizes, type CompareLayout } from './previewSizeStore';
 
 export type { CompareLayout } from './previewSizeStore';
@@ -77,10 +81,14 @@ const clamp = (n: number) => Math.max(0, Math.min(100, n));
 
 export function VisualCompare({ artifactId, title, from, to, width, sizeControl }: VisualCompareProps) {
   // Remembered across restarts for every design (previewSizeStore.ts).
-  const layout = usePreviewSizes((s) => s.compareLayout);
+  const kept = usePreviewSizes((s) => s.compareLayout);
+  const phone = usePhone();
+  const [phoneLayout, setPhoneLayout] = useState<CompareLayout>('overlay');
+  const layout = phone ? phoneLayout : kept;
   const setLayout = (l: CompareLayout) => {
     if (l === layout) return;
-    usePreviewSizes.getState().setCompareLayout(l);
+    if (phone) setPhoneLayout(l);
+    else usePreviewSizes.getState().setCompareLayout(l);
     trackArtifactCompareLayout(l === 'side' ? 'side_by_side' : l);
   };
   /** Overlay: where the divider sits, in % of the width from the left (From shows left of it). */
@@ -213,8 +221,8 @@ export function VisualCompare({ artifactId, title, from, to, width, sizeControl 
   );
 
   return (
-    <div className="flex-1 min-w-0 min-h-0 flex flex-col gap-2">
-      <div className="flex items-center gap-2 flex-wrap">
+    <div className="flex-1 min-w-0 min-h-0 flex flex-col gap-2 phone:gap-1">
+      <div className={cn('flex items-center gap-2 flex-wrap', PHONE_TOOLS)}>
         <SegmentedControl label="Layout" options={LAYOUTS} value={layout} onChange={setLayout} />
         {sizeControl}
         {layout === 'opacity' && (
@@ -252,16 +260,16 @@ export function VisualCompare({ artifactId, title, from, to, width, sizeControl 
                 setFlipped(true);
               }
             }}
-            className={cn('h-7 px-2.5 rounded-md border text-[12px] flex items-center gap-1.5 shrink-0', flip ? 'border-accent bg-selected text-ink' : 'border-line-3 bg-transparent text-ink-2 hover:bg-raised')}
+            className={cn('h-7 touch:min-h-11 px-2.5 rounded-md border text-[12px] flex items-center gap-1.5 shrink-0 touch:select-none', flip ? 'border-accent bg-selected text-ink' : 'border-line-3 bg-transparent text-ink-2 hover:bg-raised')}
           >
-            Hold to flip <Kbd>H</Kbd>
+            Hold to flip <Kbd className="touch:hidden">H</Kbd>
           </button>
         )}
-        <span className="text-[11.5px] text-ink-3">{HINT[layout]}</span>
+        <span className="phone:hidden text-[11.5px] text-ink-3">{HINT[layout]}</span>
       </div>
       <div
         ref={box}
-        className={cn('flex-1 min-w-0 min-h-0', stacked ? 'relative rounded-xl border border-line-2 overflow-hidden isolate' : 'flex gap-3')}
+        className={cn('flex-1 min-w-0 min-h-0', stacked ? cn('relative rounded-xl border border-line-2 overflow-hidden isolate', PHONE_EDGES) : 'flex gap-3 phone:gap-1')}
         onPointerMove={overlay ? onPointerMove : undefined}
         data-layout={layout}
       >
@@ -307,7 +315,7 @@ export function VisualCompare({ artifactId, title, from, to, width, sizeControl 
               onPointerMove={onPointerMove}
               onPointerUp={endDrag}
               onPointerCancel={endDrag}
-              className="absolute z-[3] top-0 bottom-0 w-4 -ml-2 cursor-ew-resize flex justify-center touch-none focus-visible:outline-none group"
+              className="absolute z-[3] top-0 bottom-0 w-4 -ml-2 touch:w-11 touch:-ml-[22px] cursor-ew-resize flex justify-center touch-none focus-visible:outline-none group"
               style={{ left: `${split}%` }}
             >
               <span aria-hidden="true" className="w-0.5 h-full bg-accent group-focus-visible:w-1" />

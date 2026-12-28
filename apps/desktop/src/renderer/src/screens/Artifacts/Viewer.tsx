@@ -35,29 +35,34 @@
  * "Open on this page". With no files yet (version 0, a link being retrieved or a failed retrieval)
  * the retrieval status stands in for the editors.
  *
+ * On a phone (screen-artifacts.md › An open artifact on a phone) the artifact and its agent show one at a time (phone.tsx), the header has
+ * Save only when there is something to save and the rest in More, and Files and the Outline are sheets.
+ *
  * A whiteboard's More actions has Turn into a design…: a new design in the same project and location,
  * its agent started with the saved whiteboard as a PNG (whiteboardPng.ts) and its id to read the text
  * from (startDesign.ts); the screen then opens the design on its Agent panel.
  */
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { HTML_DESIGN_ENTRY, type AgentSummary, type ArtifactFile, type ArtifactMeta, type CommandOutput, type PreviewTool, type VideoExportOptions } from '@oide/protocol';
-import { Badge, Button, Dialog, DiffStat, Icon, IconButton, Kbd, Menu, SegmentedControl, Select, Spinner, cn, fieldClass } from '@oide/ui';
+import { Badge, Button, Dialog, DiffStat, Icon, IconButton, Kbd, Menu, SegmentedControl, Select, Spinner, cn, fieldClass, isPhone } from '@oide/ui';
 import { formatSize } from '../../lib/attachments';
 import { invokeOr, ipcErrorCode, ipcErrorMessage, oide } from '../../lib/bridge';
 import { trackArtifactCompareLayout, trackArtifactCompareOpened, trackArtifactPreviewSize, trackArtifactVariants, trackArtifactVersionRestored, trackDesignEdit } from '../../lib/telemetry';
 import { isWebMode, webDesignExport } from '../../lib/web/bridge';
+import { MAIN_MIN_CLASS } from '../../lib/panels';
+import { usePhone } from '../../lib/phone';
 import { useKeymapScope } from '../../lib/useKeymap';
 import { useAgents } from '../../stores/agents';
 import { toast, useUi } from '../../stores/ui';
 import { useSettings } from '../../stores/settings';
+import { Sheet } from '../../components/Sheet';
 import { ExtensionArtifactView } from '../../extensions/ExtensionArtifactView';
 import { artifactTypeOf } from '../../extensions/model';
 import { useExtensions } from '../../extensions/store';
-import { AgentPanel, AgentPanelStrip } from './AgentPanel';
 import { ArtifactHeader } from './ArtifactHeader';
 import { DesignCardsStrip } from './DesignCards';
 import { DesignCommentPreview, DocCommentPreview, PreviewToolSwitch } from './Comments';
-import { DocOutline } from './DocOutline';
+import { DocOutline, DocOutlineList } from './DocOutline';
 import { designExportItems, downloadExport, exportDoneMessage, exportPageOf, exportProgressMessage, exportVideo, previewExportSize, unsavedExportNote, type ExportRequest } from './exportDesign';
 import { ExportVideoDialog } from './ExportVideoDialog';
 import { CheckButton } from './DesignCheck';
@@ -68,6 +73,8 @@ import { discardDesignDrafts, saveVariableEdits } from './designDrafts';
 import { keepDesignEdits, type SourceAt } from './useDesignEditing';
 import { InsertTools } from './InsertTools';
 import { loadPins, useArtifactFeedback, type ContentView } from './feedbackStore';
+import { AgentSide, ArtifactPartSwitch, useArtifactPart } from './phone';
+import { PHONE_EDGES, PHONE_TOOLS } from './phoneClasses';
 import { usePreviewSizes, usePreviewSizing } from './previewSizeStore';
 import { DesignCanvas, canvasPages } from './Canvas';
 import { FixImportPanel } from './FixImportPanel';
@@ -113,6 +120,8 @@ import {
   versionShortLabel,
   versionsKeptFor,
   whiteboardBrief,
+  startingCodeLayout,
+  type CodeLayout,
   type DesignVariant,
   type FeedbackPin,
   type FrameFit,
@@ -208,7 +217,12 @@ export function Viewer({
   const [insertRequest, setInsertRequest] = useState<{ n: number; what: InsertWhat; file?: File } | undefined>(undefined);
   const requestInsert = (what: InsertWhat, file?: File) => setInsertRequest((r) => ({ n: (r?.n ?? 0) + 1, what, ...(file ? { file } : {}) }));
   const [checking, setChecking] = useState(false);
-  const panelOpen = useArtifactFeedback((s) => s.panelOpen);
+  const phone = usePhone();
+  /** On a phone: the artifact, or its agent. */
+  const part = useArtifactPart(meta.id);
+  const showArtifact = () => useArtifactFeedback.getState().showPart(meta.id, 'artifact');
+  /** On a phone: the sheet that is open. */
+  const [sheet, setSheet] = useState<'files' | 'outline' | null>(null);
   // Its comment pins, kept in oIDE's database (read once per session; whiteboards have none).
   useEffect(() => {
     if (kind !== 'whiteboard') void loadPins(meta.id);
@@ -620,10 +634,12 @@ export function Viewer({
     setCompare(sides);
     setCompareKey((k) => k + 1);
     setMode('compare');
+    // Asked for from the Agent panel too (a conversation's versions).
+    showArtifact();
   };
 
-  /** Compare's code diff: two columns or one (inline is the default beside the Agent panel, where room is short). */
-  const [codeLayout, setCodeLayout] = useState<CodeLayout>(() => (useArtifactFeedback.getState().panelOpen ? 'inline' : 'side'));
+  /** Compare's code diff: two columns or one. */
+  const [codeLayout, setCodeLayout] = useState<CodeLayout>(() => startingCodeLayout({ phone: isPhone(), panelOpen: useArtifactFeedback.getState().panelOpen }));
 
   /**
    * History's and Compare's Restore: the whole snapshot of `version` (every file, and its entry)
@@ -661,6 +677,18 @@ export function Viewer({
     setSelected(next);
     setError(null);
   };
+
+  const pickFile = (path: string) => {
+    setReveal(null);
+    select(path);
+  };
+  // Not over History and Compare: they show whole versions, and need the room.
+  const filesButton = phone && multi && (otherPath !== null || (view !== 'history' && view !== 'compare')) && (
+    <Button icon="folder" aria-haspopup="dialog" onClick={() => setSheet('files')} className="shrink-0">
+      Files
+    </Button>
+  );
+  const jumpTo = (id: string) => setOutlineJump((j) => ({ id, n: (j?.n ?? 0) + 1 }));
 
   /** Design panel › Show in Code: Code on the element's file, the cursor at its place. */
   const showInCode = (at: SourceAt) => {
@@ -841,6 +869,7 @@ export function Viewer({
   toPin.current = (id, repin) => {
     const pin = useArtifactFeedback.getState().pins[meta.id]?.find((p) => p.id === id);
     if (!pin || kind === 'whiteboard' || extType) return;
+    showArtifact();
     if (fileMode) {
       if (file.dirty) {
         toast('Save or discard your changes to this file first: comments show on the preview.', 'info');
@@ -1008,6 +1037,7 @@ export function Viewer({
   );
   // F / T insert a frame / a text (as in Figma); not while typing (the keymap leaves fields alone).
   useKeymapScope('artifact-preview-insert', { 'artifacts.insertFrame': () => requestInsert('frame'), 'artifacts.insertText': () => requestInsert('text') }, { enabled: canSize && !commentBlocked && !fileMode && !previewVariant });
+  const savingAny = fileMode ? file.saving : saving || savingDesign;
   const canSave = fileMode ? file.dirty && !file.saving : (dirty && !saving) || (designDirty && !savingDesign);
   // A research record reads "Research record · v3" (screen-artifacts.md › Research records).
   const research = isResearch(meta);
@@ -1044,12 +1074,13 @@ export function Viewer({
         strip={research ? <ResearchStrip artifactId={meta.id} /> : <DesignCardsStrip meta={meta} />}
         actions={
           <>
-            {planBuild.available && !meta.brokenImport && !noFiles && (
+            {!phone && planBuild.available && !meta.brokenImport && !noFiles && (
               <Button size={32} icon="agents" aria-label={planBuild.label} onClick={planBuild.open} disabled={planBuild.blocked !== undefined} title={planBuild.hint}>
                 {planBuild.label}
               </Button>
             )}
-            {handoff.available &&
+            {!phone &&
+              handoff.available &&
               !meta.brokenImport &&
               !noFiles &&
               ([handoff.plan, handoff.design, handoff.doc] as const).map((a, i) => (
@@ -1057,9 +1088,9 @@ export function Viewer({
                   {a.label}
                 </Button>
               ))}
-            {!meta.brokenImport && !noFiles && (
+            {!meta.brokenImport && !noFiles && (!phone || canSave || savingAny) && (
               <Button size={32} variant="primary" onClick={() => void (fileMode ? file.save() : save())} disabled={!canSave}>
-                {(fileMode ? file.saving : saving || savingDesign) ? 'Saving…' : 'Save'}
+                {savingAny ? 'Saving…' : 'Save'}
               </Button>
             )}
             <Menu
@@ -1211,28 +1242,17 @@ export function Viewer({
           </div>
         </div>
       ) : (
-      <div className="flex-1 min-h-0 flex">
-        {panelOpen ? (
-          <AgentPanel
-            meta={meta}
-            version={base.version}
-            versions={detail.versions}
-            onCompare={(from, to) => openCompare({ from, to })}
-            onCollapse={() => useArtifactFeedback.getState().setPanelOpen(false)}
-          />
-        ) : (
-          <AgentPanelStrip meta={meta} onExpand={() => useArtifactFeedback.getState().setPanelOpen(true)} />
-        )}
-      <main aria-label={`${meta.title} content`} className="flex-1 min-w-[360px] min-h-0 flex gap-4 p-4">
-        {multi && (
+      <>
+      {phone && <ArtifactPartSwitch meta={meta} label={research ? 'Record' : extType ? extType.label : KIND_LABEL[kind]} part={part} />}
+      <div className="flex-1 min-h-0 flex phone:relative">
+        <AgentSide part={part} meta={meta} version={base.version} versions={detail.versions} onCompare={(from, to) => openCompare({ from, to })} />
+      <main aria-label={`${meta.title} content`} className={cn('flex-1 min-h-0 flex gap-4 p-4 phone:p-0', MAIN_MIN_CLASS, phone && part === 'agent' && 'invisible')}>
+        {multi && !phone && (
           <FilesPanel
             files={files}
             entry={meta.entry}
             selected={otherPath}
-            onSelect={(p) => {
-              setReveal(null);
-              select(p);
-            }}
+            onSelect={pickFile}
           />
         )}
         {fileMode ? (
@@ -1245,13 +1265,16 @@ export function Viewer({
             busy={saving}
             entryDirty={dirty}
             onOpenOn={(p) => void openOn(p)}
-            preview={kind === 'design' ? <PreviewPane kind={kind} meta={meta} draft={draft} saved={base} dirty={dirty} draftRev={onDraft ? draftRev : undefined} tool={null} onTool={setTool} onPickable={setPickable} /> : null}
+            filesButton={filesButton}
+            preview={kind === 'design' && !phone ? <PreviewPane kind={kind} meta={meta} draft={draft} saved={base} dirty={dirty} draftRev={onDraft ? draftRev : undefined} tool={null} onTool={setTool} onPickable={setPickable} /> : null}
           />
         ) : (
-      <div className="flex-1 min-w-0 min-h-0 flex flex-col gap-3">
-        <div className="flex items-center gap-2 flex-wrap">
-          <SegmentedControl label="View" options={views} value={view} onChange={setMode} />
-          {view === 'preview' && kind === 'doc' && !extType && <DocOutline source={draft} onJump={(id) => setOutlineJump((j) => ({ id, n: (j?.n ?? 0) + 1 }))} />}
+      <div className="flex-1 min-w-0 min-h-0 flex flex-col gap-3 phone:gap-0">
+        <div className="flex items-center gap-2 flex-wrap phone:gap-y-1 phone:py-1">
+          <SegmentedControl label="View" options={views} value={view} onChange={setMode} className="phone:mx-2" />
+          <div className={cn('contents phone:flex phone:w-full phone:items-center phone:gap-2 phone:empty:hidden', PHONE_TOOLS)}>
+          {filesButton}
+          {view === 'preview' && kind === 'doc' && !extType && <DocOutline source={draft} onJump={jumpTo} {...(phone ? { onSheet: () => setSheet('outline') } : {})} />}
           {canSize && (
             <PreviewSizeControl sizing={sizing} fit={fit} onChange={(next) => changeSizing(next, 'preview', 'click')} />
           )}
@@ -1274,7 +1297,7 @@ export function Viewer({
               )}
             </span>
           )}
-          <span className="flex-1" />
+          {!phone && <span className="flex-1" />}
           {canCheck && <CheckButton running={checking} onCheck={() => setCheckRequest((n) => n + 1)} disabledReason={checkBlocked} />}
           {canSize && !previewVariant && <InsertTools onInsert={requestInsert} {...(commentBlocked ? { disabledReason: 'Inserting needs the live preview, which the desktop app serves for the saved version.' } : {})} />}
           {canSize && (
@@ -1298,11 +1321,12 @@ export function Viewer({
             </button>
           )}
           {canComment && <PreviewToolSwitch tool={shownTool} onTool={setTool} select={kind === 'design'} disabledReason={commentBlocked} commentDisabledReason={commentOnDraft} />}
+          </div>
         </div>
       <div className="flex-1 min-w-0 min-h-0 flex gap-4">
         <Suspense fallback={<Loading />}>
           {view === 'edit' && kind === 'whiteboard' && (
-            <div className="flex-1 min-w-0 min-h-0 rounded-xl border border-line-2 overflow-hidden">
+            <div className={cn('flex-1 min-w-0 min-h-0 rounded-xl border border-line-2 overflow-hidden', PHONE_EDGES)}>
               <WhiteboardEditor
                 key={sceneKey}
                 content={draft}
@@ -1351,7 +1375,7 @@ export function Viewer({
           {view === 'preview' &&
             (extType ? (
               // An extension artifact type: its own viewer and editor (sandboxed iframe).
-              <div className="flex-1 min-w-0 min-h-0 rounded-xl border border-line-2 bg-raised overflow-hidden flex flex-col">
+              <div className={cn('flex-1 min-w-0 min-h-0 rounded-xl border border-line-2 bg-raised overflow-hidden flex flex-col', PHONE_EDGES)}>
                 <ExtensionArtifactView meta={meta} content={base.content} type={extType} onSaved={onSaved} />
               </div>
             ) : (
@@ -1432,6 +1456,32 @@ export function Viewer({
         )}
       </main>
       </div>
+      </>
+      )}
+      {phone && sheet === 'files' && multi && (
+        <Sheet title="Files" onClose={() => setSheet(null)}>
+          <FilesPanel
+            sheet
+            files={files}
+            entry={meta.entry}
+            selected={otherPath}
+            onSelect={(p) => {
+              setSheet(null);
+              pickFile(p);
+            }}
+          />
+        </Sheet>
+      )}
+      {phone && sheet === 'outline' && (
+        <Sheet title="Outline" onClose={() => setSheet(null)}>
+          <DocOutlineList
+            source={draft}
+            onJump={(id) => {
+              setSheet(null);
+              jumpTo(id);
+            }}
+          />
+        </Sheet>
       )}
 
       <Dialog
@@ -1616,6 +1666,7 @@ function OtherFile({
   entryDirty,
   onOpenOn,
   preview,
+  filesButton,
   reveal,
 }: {
   meta: ArtifactMeta;
@@ -1627,14 +1678,17 @@ function OtherFile({
   entryDirty: boolean;
   onOpenOn: (path: string) => void;
   preview: ReactNode;
+  /** On a phone: opens the files. */
+  filesButton: ReactNode;
 }) {
   const binary = info?.text === false;
   const openOnBlocked = file.dirty || entryDirty;
   const header = (
-    <div className="flex items-center gap-2 flex-wrap min-h-[28px]">
-      <span className="font-mono text-[12px] text-ink-2 truncate">{path}</span>
+    <div className="flex items-center gap-2 flex-wrap min-h-[28px] phone:px-2 phone:pt-1">
+      {filesButton}
+      <span className="font-mono text-[12px] text-ink-2 truncate phone:min-w-0 phone:flex-1">{path}</span>
       {info && <span className="text-[11.5px] text-ink-3">{formatSize(info.size)}</span>}
-      <span className="flex-1" />
+      <span className="flex-1 phone:hidden" />
       {meta.kind === 'design' && isPagePath(path) && (
         <Button size={28} onClick={() => onOpenOn(path)} disabled={busy || openOnBlocked} title={openOnBlocked ? 'Save your changes first.' : undefined}>
           Open on this page
@@ -1921,7 +1975,6 @@ interface CompareProps {
 }
 
 type CompareView = 'visual' | 'code';
-export type CodeLayout = 'side' | 'inline';
 
 /** Two saved versions to render (Visual compares saved versions): a draft side becomes the latest version. */
 function servedSides(s: { from: CompareSide; to: CompareSide }, latest: number): { from: number; to: number } {
@@ -1937,6 +1990,7 @@ function servedSides(s: { from: CompareSide; to: CompareSide }, latest: number):
  */
 function Compare({ detail, draft, sides, onSides, agentTitle, visual, width, sizeControl, codeLayout, onCodeLayout, restoreBlocked, restoring, onRestore }: CompareProps) {
   const { meta, versions } = detail;
+  const phone = usePhone();
   const latest = meta.version;
   const fallback = useMemo<{ from: CompareSide; to: CompareSide }>(
     () => (draft !== null ? { from: latest, to: 'draft' } : { from: Math.max(1, latest - 1), to: latest }),
@@ -2068,10 +2122,10 @@ function Compare({ detail, draft, sides, onSides, agentTitle, visual, width, siz
   };
 
   return (
-    <div className="flex-1 min-w-0 min-h-0 flex flex-col gap-3">
-      <div className="flex items-end gap-2 flex-wrap">
+    <div className="flex-1 min-w-0 min-h-0 flex flex-col gap-3 phone:gap-1">
+      <div className="flex items-end gap-2 flex-wrap phone:gap-y-1 phone:px-2">
         {canVisual && (
-          <div className="pb-0.5 mr-1">
+          <div className="pb-0.5 mr-1 phone:mr-0 phone:pb-0">
             <SegmentedControl
               label="Compare as"
               options={[
@@ -2083,23 +2137,28 @@ function Compare({ detail, draft, sides, onSides, agentTitle, visual, width, siz
             />
           </div>
         )}
-        <Select
-          label="From"
-          size={28}
-          options={options}
-          value={String(sidesShown.from)}
-          onChange={(e) => onSides({ ...sidesShown, from: parse(e.target.value) })}
-          containerClassName="min-w-[220px]"
-        />
-        <IconButton icon="swap" aria-label="Swap From and To" aria-keyshortcuts="X" title="Swap From and To (X)" onClick={swap} variant="outline" />
-        <Select
-          label="To"
-          size={28}
-          options={options}
-          value={String(sidesShown.to)}
-          onChange={(e) => onSides({ ...sidesShown, to: parse(e.target.value) })}
-          containerClassName="min-w-[220px]"
-        />
+        {/* On a phone the two versions are a row of their own, under the other buttons. */}
+        <div className="contents phone:flex phone:items-end phone:gap-2 phone:w-full phone:order-1">
+          <Select
+            label="From"
+            size={28}
+            options={options}
+            value={String(sidesShown.from)}
+            onChange={(e) => onSides({ ...sidesShown, from: parse(e.target.value) })}
+            containerClassName="min-w-[220px] phone:min-w-0 phone:flex-1 phone:gap-0.5"
+            className="phone:w-full"
+          />
+          <IconButton icon="swap" aria-label="Swap From and To" aria-keyshortcuts="X" title="Swap From and To (X)" onClick={swap} variant="outline" />
+          <Select
+            label="To"
+            size={28}
+            options={options}
+            value={String(sidesShown.to)}
+            onChange={(e) => onSides({ ...sidesShown, to: parse(e.target.value) })}
+            containerClassName="min-w-[220px] phone:min-w-0 phone:flex-1 phone:gap-0.5"
+            className="phone:w-full"
+          />
+        </div>
         <span className="flex items-center gap-1">
           <IconButton icon="chevron-left" aria-label="Both one version older" aria-keyshortcuts="," title="Both one version older (,)" disabled={!older} onClick={() => older && onSides(older)} variant="outline" />
           <IconButton icon="chevron-right" aria-label="Both one version newer" aria-keyshortcuts="." title="Both one version newer (.)" disabled={!newer} onClick={() => newer && onSides(newer)} variant="outline" />
@@ -2109,15 +2168,17 @@ function Compare({ detail, draft, sides, onSides, agentTitle, visual, width, siz
             {restoring ? 'Restoring…' : `Restore v${restorable}`}
           </Button>
         )}
-        <span className="text-[12.5px] text-ink-3 pb-1.5" aria-live="polite">
+        <span className="text-[12.5px] text-ink-3 pb-1.5 phone:pb-0" aria-live="polite">
           {same ? (
             <span role="note">Same version on both sides</span>
           ) : (
             <>
-              Comparing {name(sidesShown.from)} with {name(sidesShown.to)}
+              <span className="phone:sr-only">
+                Comparing {name(sidesShown.from)} with {name(sidesShown.to)}
+                {showDiff && stats && ' · '}
+              </span>
               {showDiff && stats && (
                 <>
-                  {' · '}
                   <DiffStat additions={stats.additions} deletions={stats.deletions} />
                   {' lines'}
                 </>
@@ -2127,7 +2188,7 @@ function Compare({ detail, draft, sides, onSides, agentTitle, visual, width, siz
         </span>
       </div>
       {!isVisual && !same && !identical && !gone.length && (
-        <div className="flex items-center gap-2 flex-wrap">
+        <div className={cn('flex items-center gap-2 flex-wrap', PHONE_TOOLS)}>
           <SegmentedControl
             label="Diff layout"
             options={[
@@ -2138,11 +2199,11 @@ function Compare({ detail, draft, sides, onSides, agentTitle, visual, width, siz
             onChange={setCodeLayout}
           />
           <span className="flex items-center gap-1">
-            <Button size={28} variant="ghost" icon="arrow-up" kbd="[" aria-keyshortcuts="[" disabled={!stats?.changes} onClick={() => stepChange(-1)}>
-              Previous change
+            <Button size={28} variant="ghost" icon="arrow-up" {...(phone ? {} : { kbd: '[' })} aria-keyshortcuts="[" disabled={!stats?.changes} onClick={() => stepChange(-1)}>
+              <span className="phone:sr-only">Previous change</span>
             </Button>
-            <Button size={28} variant="ghost" icon="arrow-down" kbd="]" aria-keyshortcuts="]" disabled={!stats?.changes} onClick={() => stepChange(1)}>
-              Next change
+            <Button size={28} variant="ghost" icon="arrow-down" {...(phone ? {} : { kbd: ']' })} aria-keyshortcuts="]" disabled={!stats?.changes} onClick={() => stepChange(1)}>
+              <span className="phone:sr-only">Next change</span>
             </Button>
           </span>
           {stats && stats.changes > 0 && (

@@ -6,7 +6,8 @@
  * reports which one it is (`onCurrent`, 0-based).
  */
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
-import { Spinner } from '@oide/ui';
+import { Spinner, cn } from '@oide/ui';
+import { PHONE_EDGES } from './phoneClasses';
 import type { SourceLanguage } from './model';
 
 type MonacoModule = typeof import('../Files/monaco/setup');
@@ -147,7 +148,7 @@ const VersionDiff = forwardRef<VersionDiffHandle, VersionDiffProps>(function Ver
   }, [original, modified, language, state]);
 
   return (
-    <div className="relative flex-1 min-w-0 min-h-0 rounded-lg border border-line-3 bg-ground overflow-hidden">
+    <div className={cn('relative flex-1 min-w-0 min-h-0 rounded-lg border border-line-3 bg-ground overflow-hidden', PHONE_EDGES)}>
       {state === 'loading' && (
         <div className="absolute inset-0 flex items-center justify-center">
           <Spinner label="Loading the comparison" />

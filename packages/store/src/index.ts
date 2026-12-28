@@ -12,6 +12,7 @@ export * from './settings.js';
 export * from './oide-files.js';
 export * from './oide-files-written.js';
 export * from './secrets.js';
+export * from './vault/index.js';
 export * from './artifacts.js';
 export * from './artifact-pins.js';
 export * from './artifact-folders.js';

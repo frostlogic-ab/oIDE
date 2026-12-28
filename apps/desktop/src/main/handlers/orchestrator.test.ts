@@ -14,9 +14,11 @@ function setup(web = false, secrets = new MemorySecretStore()) {
   const sent: Array<[string, string]> = [];
   const started: unknown[] = [];
   const interrupted: string[] = [];
+  const returnedTo: string[] = [];
   const orchestrator = {
     start: async (opts: { byPerson?: boolean }) => (started.push(opts), status),
     stop: async () => ({ ...status, state: 'off' as const }),
+    returnWords: () => void returnedTo.push('asked'),
     status: () => ({ ...status, realtimeKeys: { 'openai-realtime': secrets.has('voice:openai-realtime'), 'gemini-live': secrets.has('voice:gemini-live') } }),
     send: async (text: string, source: string) => void sent.push([text, source]),
     interruptTurn: async (by: string) => void interrupted.push(by),
@@ -31,7 +33,7 @@ function setup(web = false, secrets = new MemorySecretStore()) {
   const voice = { realtime: { closeAll: () => closed.push('closeAll'), keyChanged: (p: string) => closed.push(`keyChanged:${p}`) } };
   const router = new IpcRouter();
   registerOrchestratorHandlers(router, { platform: { web }, orchestrator, orchestratorPlans, drive, confirmations, secrets, voice } as unknown as Services, {} as MainContext);
-  return { sent, started, interrupted, drove, answered, secrets, closed, call: (command: string, input: unknown) => router.dispatch({ command, input }, meta) };
+  return { sent, returnedTo, started, interrupted, drove, answered, secrets, closed, call: (command: string, input: unknown) => router.dispatch({ command, input }, meta) };
 }
 
 /** The orchestrator's commands (ADR 0059) on main's orchestrator service, the same on the desktop and in web mode (ADR 0025). */
@@ -44,11 +46,13 @@ describe.each([
   });
 
   it('start, stop, status and send go to the service, after validating the input', async () => {
-    const { call, sent, started } = setup(web);
+    const { call, sent, started, returnedTo } = setup(web);
     expect(await call('orchestrator.start', undefined)).toMatchObject({ ok: true, value: { state: 'idle', agentId: 'agt-1' } });
     // The person asked: one its plan limit stopped goes on too.
     expect(started).toEqual([{ byPerson: true }]);
     expect(await call('orchestrator.status', undefined)).toMatchObject({ ok: true, value: { state: 'idle' } });
+    // Words a stop gave back while no window was open go to the one that asks.
+    expect(returnedTo).toEqual(['asked']);
     expect(await call('orchestrator.stop', undefined)).toMatchObject({ ok: true, value: { state: 'off' } });
     expect(await call('orchestrator.send', { text: ' Create a design for this brief ', source: 'voice' })).toMatchObject({ ok: true });
     expect(sent).toEqual([['Create a design for this brief', 'voice']]);

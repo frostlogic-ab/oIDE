@@ -216,3 +216,47 @@ describe('Files tree git colours', () => {
     expect(mockFiles.get(ROOT)!.get('package.json')).toBe(snapshot.get('package.json'));
   });
 });
+
+describe('Naming by touch', () => {
+  beforeEach(() => void vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('coarse'), addEventListener: () => {}, removeEventListener: () => {} })));
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('leaving the field renames nothing and keeps what was typed; Save renames, Cancel does not', async () => {
+    const { tree, invoke } = await setup();
+    const renamed = () => invoke.mock.calls.filter(([c]) => c === 'files.rename');
+    await pick(await row(tree, 'README.md'), /^Rename/);
+    const input = await within(tree).findByRole<HTMLInputElement>('textbox', { name: 'Rename README.md' });
+    fireEvent.change(input, { target: { value: 'GUIDE.md' } });
+    fireEvent.blur(input);
+    await Promise.resolve();
+    expect(renamed()).toEqual([]);
+    expect(input.isConnected && input.value).toBe('GUIDE.md');
+
+    fireEvent.click(within(tree).getByRole('button', { name: 'Cancel' }));
+    await row(tree, 'README.md');
+    expect(renamed()).toEqual([]);
+
+    await pick(await row(tree, 'README.md'), /^Rename/);
+    const again = await within(tree).findByRole('textbox', { name: 'Rename README.md' });
+    fireEvent.change(again, { target: { value: ' ' } });
+    expect(within(tree).getByRole('button', { name: 'Save' }).hasAttribute('disabled')).toBe(true);
+    fireEvent.change(again, { target: { value: 'GUIDE.md' } });
+    fireEvent.click(within(tree).getByRole('button', { name: 'Save' }));
+    await row(tree, 'GUIDE.md');
+    expect(renamed()).toEqual([['files.rename', { root: ROOT, from: 'README.md', to: 'GUIDE.md' }]]);
+  });
+
+  it('the chosen row has "…" with the whole right-click menu, and no other row', async () => {
+    const { tree } = await setup();
+    expect(within(tree).queryByRole('button', { name: /^Actions for/ })).toBeNull();
+    // It started open: an agent changes a file in it.
+    fireEvent.click(await row(tree, /^test/));
+    fireEvent.click(await within(tree).findByRole('button', { name: /^Actions for test/ }));
+    const menu = await screen.findByRole('menu', { name: /^Actions for test/ });
+    const names = within(menu).getAllByRole('menuitem').map((m) => m.textContent);
+    for (const n of ['New file…', 'New folder…', 'Cut', 'Copy', 'Paste', 'Rename…', 'Delete']) expect(names.some((x) => x?.startsWith(n))).toBe(true);
+    // Opening the menu did not toggle the folder again.
+    expect((await row(tree, /^test/)).getAttribute('aria-expanded')).toBe('false');
+    expect(within(tree).getAllByRole('button', { name: /^Actions for/ })).toHaveLength(1);
+  });
+});

@@ -192,15 +192,16 @@ export interface FilesPanelProps {
   /** The open file (the entry when null). */
   selected: string | null;
   onSelect: (path: string) => void;
+  sheet?: boolean;
 }
 
-/** The compact file tree: JetBrains Mono paths, folders as plain rows, the entry marked "Opens on". */
-export function FilesPanel({ files, entry, selected, onSelect }: FilesPanelProps) {
+/** The compact file tree: JetBrains Mono paths, folders as plain rows, the entry marked "Opens on". `sheet`: the content of a phone's sheet, which has the title. */
+export function FilesPanel({ files, entry, selected, onSelect, sheet }: FilesPanelProps) {
   const rows = files ? fileTree(files) : [];
   const current = selected ?? entry;
   return (
-    <nav aria-label="Files" className="w-[232px] shrink-0 min-h-0 flex flex-col rounded-xl border border-line-2 bg-panel overflow-hidden">
-      <div className="flex items-center justify-between px-3 h-8 border-b border-line-2">
+    <nav aria-label="Files" className={sheet ? undefined : 'w-[232px] shrink-0 min-h-0 flex flex-col rounded-xl border border-line-2 bg-panel overflow-hidden'}>
+      <div hidden={sheet} className="flex items-center justify-between px-3 h-8 border-b border-line-2">
         <h3 className="m-0 text-[11px] font-semibold tracking-[0.08em] uppercase text-ink-3">Files</h3>
         {files && <span className="text-[11.5px] text-ink-3">{files.length}</span>}
       </div>
@@ -210,7 +211,7 @@ export function FilesPanel({ files, entry, selected, onSelect }: FilesPanelProps
         <ul className="m-0 p-1 list-none overflow-auto flex-1 min-h-0">
           {rows.map((r) =>
             r.dir ? (
-              <li key={`d:${r.path}`} className="flex items-center gap-1.5 h-[26px] px-1.5 font-mono text-[12px] text-ink-3" style={{ paddingLeft: 6 + r.depth * 12 }}>
+              <li key={`d:${r.path}`} className="flex items-center gap-1.5 h-[26px] touch:min-h-9 px-1.5 font-mono text-[12px] phone:text-[14px] text-ink-3" style={{ paddingLeft: 6 + r.depth * 12 }}>
                 <Icon name="folder" size={13} />
                 <span className="truncate">{r.name}</span>
               </li>
@@ -222,7 +223,7 @@ export function FilesPanel({ files, entry, selected, onSelect }: FilesPanelProps
                   aria-current={r.path === current ? 'true' : undefined}
                   title={`${r.path} · ${formatSize(r.size ?? 0)}`}
                   className={cn(
-                    'w-full flex items-center gap-1.5 h-[26px] pr-1.5 rounded-sm border-0 text-left font-mono text-[12px]',
+                    'w-full flex items-center gap-1.5 h-[26px] touch:min-h-11 pr-1.5 rounded-sm border-0 text-left font-mono text-[12px] phone:text-[14px]',
                     r.path === current ? 'bg-selected text-ink' : 'bg-transparent text-ink-2 hover:bg-raised hover:text-ink',
                   )}
                   style={{ paddingLeft: 6 + r.depth * 12 }}

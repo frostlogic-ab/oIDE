@@ -46,7 +46,7 @@ export function ResearchStrip({ artifactId }: { artifactId: string }) {
       <ArtifactHeaderStrip label="Research">
         <span role="status" className="flex items-center gap-2 min-w-0 text-ink-2">
           <span aria-hidden="true" className="shrink-0 w-2 h-2 rounded-full bg-ok animate-pulse" />
-          <span className="truncate">Researching… the record updates as the agent writes</span>
+          <span className="truncate phone:whitespace-normal">Researching… the record updates as the agent writes</span>
         </span>
       </ArtifactHeaderStrip>
     );
@@ -54,7 +54,7 @@ export function ResearchStrip({ artifactId }: { artifactId: string }) {
   const answer = () => useArtifactFeedback.getState().goToQuestion(artifactId, s.agent.id);
   return (
     <ArtifactHeaderStrip label="Research">
-      <span role="status" className="flex-1 min-w-0 truncate text-warn">
+      <span role="status" className="flex-1 min-w-0 truncate phone:whitespace-normal text-warn">
         The research agent has a question for you
       </span>
       <Button size={28} onClick={answer} className="shrink-0">

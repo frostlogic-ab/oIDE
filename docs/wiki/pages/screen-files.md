@@ -50,6 +50,40 @@ Code: `apps/desktop/src/renderer/src/screens/Files/`. Shares the git store with
 - Right ("File activity"): Problems (the open file's diagnostics, when it has any), This file's history,
   Mentioned in, the language-servers note.
 
+## On a phone
+
+The rules are in [phone](phone.md). One part shows at a time, all of them mounted (`part` in `index.tsx`):
+
+- **The tree or the search** comes first (`ResizableAside`'s `part`). The tree stays mounted behind the search, with a name that is
+  being typed in it.
+- **The editor** takes the place when a file is opened, whoever opens it: `useFiles.opened` counts every opened file, also the one
+  that is open already. A new or shown terminal does the same, because the terminal panel is under the editor. **‹ Files** (or
+  **‹ Search**) in the tab bar leads back, and so does the browser's Back (`useBackStep`), which then closes the search. With the
+  last tab and the terminal closed the tree shows by itself.
+- Hidden, `<main>` is `visibility: hidden`, see-through and `inert`: Monaco's minimap sets its own visibility and would lie over
+  the tree, and take its taps.
+- **File activity** (history, problems, mentions) is a sheet, opened by the clock button at the end of the tab bar, which shows the
+  number of problems. A tap on a problem closes it and shows the line, without opening the keyboard.
+- **The place in the tree** is kept in `TreePanel.tsx` (`phonePlace`), also over a visit to another screen. A file to reveal
+  (`revealTarget`) waits until the tree shows.
+
+The tree by touch, and in a phone's window:
+
+- Rows and project headers are 44px (`FINGER_H`). The toolbar has Search, Run, Reveal and one "…" with the expand and collapse
+  actions. Every project has its folder menu, also when it is the only one in scope; on a phone **New file** and **New folder**
+  stand beside it and make the entry at the top of the project.
+- The chosen row (tapped last, and the open file's) has **"…"** with the whole right-click menu. A long press opens it on any row.
+- The name field has **Save** and **Cancel** by touch, and leaving the field does neither: closing the on-screen keyboard leaves it
+  too. It stays in the DOM when it is scrolled out of view, so what was typed is not lost. The legend gives it its room.
+
+Tabs: × is always there by touch, and "…" has the active tab's menu (Keep open, Close, Close all to the right, Close all). The
+active tab is scrolled into view inside the tab strip. Search: the whole panel scrolls, under its title and Close; a result starts
+just before its match, and the replace buttons always show by touch while Replace is open. The replace dialog wraps its lines and
+cuts the unchanged text to 24 characters beside each change (`aroundChanges` in `searchModel.ts`).
+
+How the editor, images and the terminal panel themselves fit a phone is another card (c_26qdl4y7q2). No new telemetry event:
+`context_menu_opened` has `via: touch` for the "…" buttons too.
+
 ## Tree (`filesStore.ts`)
 
 - Lazy: `files.tree { root, dir }` per folder on expand; root = `project.path` or `WorktreeInfo.path`,
@@ -73,7 +107,7 @@ Code: `apps/desktop/src/renderer/src/screens/Files/`. Shares the git store with
   indent guides per ancestor level; the guide of the folder holding the focused row (or of the
   focused open folder) is brighter. Project headers are uppercase 11px bold section headers with the
   same chevron. Row tooltip is the relative path.
-- Rows are a fixed 22px pitch and windowed (only visible rows plus overscan are in the DOM).
+- Rows are a fixed 22px pitch (44px [on a phone and by touch](#on-a-phone)) and windowed (only visible rows plus overscan are in the DOM).
 
 ## Git colours (`changesStore.ts`)
 
@@ -126,7 +160,7 @@ Like the VS Code explorer's git decorations, each shown checkout marks what it c
 - New file / New folder: an inline name field at the top of the target folder (the folder itself,
   or a file's folder; it expands). Type the name with its extension (`/` makes missing folders:
   `utils/helpers.ts`). Enter creates (`files.create`), Esc cancels, leaving the field commits a
-  valid name. A new file opens in the editor. Problems show under the field as you type
+  valid name (not [by touch](#on-a-phone)). A new file opens in the editor. Problems show under the field as you type
   (`validateName`: empty, leading/trailing spaces, `..`, `.git`, Windows-reserved names and
   characters, a name already in the folder, case-insensitive); a refusal from main keeps the field open.
 - Rename (F2): the same field on the row, the stem selected ("index" of "index.ts"); a compacted
@@ -450,7 +484,7 @@ compare, goal) and `monaco/npmVersions.ts` (hints, hover, click). Contract: `dep
   `review-line`. Clicking a match opens the file in its checkout and selects the match in Monaco.
 - Replace: with the replace field open, each match row shows the old text struck through on
   `bad-line` and the new text on `ok-line`; per-match "Replace" and per-file "Replace all in <file>"
-  buttons appear on hover or focus. Every replace (one match, one file or Replace all) opens a confirm:
+  buttons appear on hover or focus (by touch they always show). Every replace (one match, one file or Replace all) opens a confirm:
   per file a checkbox, "<agent> is changing this file" when `files.editingAgents` says so, and the old
   and new text of each matched line (`data-kind` del/add rows in the Review colours). While replacing, Cancel is disabled and Esc / scrim clicks are ignored, so the dialog stays until the operation finishes. Confirm sends only
   the checked files' listed matches to `files.replace`; files changed since the search come back
@@ -579,6 +613,9 @@ semver precedence, bump size, prerelease channels, the goal), `main/services/npm
 (`.npmrc` parsing and merging, dist-tags validation, cache and failure TTL, off switch, private
 registry and scopes, concurrency), `Files.test.tsx` (a hint click opens Spawn with the goal),
 `test/integration/deps.test.ts` (IPC validation, path guard, package.json only, off switch).
+
+On a phone: `e2e/phone-files.spec.ts` (tapping only, two projects), `Files.test.tsx` › Files on a phone, `TreeActions.test.tsx` ›
+Naming by touch, `searchModel.test.ts` (`aroundChanges`).
 
 ## Deviations
 
