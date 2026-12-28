@@ -11,7 +11,7 @@ import { ipcErrorMessage, isMac, oide } from '../../lib/bridge';
 import { toast } from '../../stores/ui';
 import { changesUnder, useChanges } from './changesStore';
 import { joinPath, useFiles, type TreeRow } from './filesStore';
-import { baseName, isUnder, parentDir, stemLength, validateName } from './treeOps';
+import { NAME_MISSING, baseName, isUnder, parentDir, stemLength, validateName } from './treeOps';
 import { isImeComposing } from '../../lib/ime';
 import { useTouch } from '../../lib/phone';
 
@@ -259,7 +259,7 @@ export function DeleteDialog({ root, row, onClose, onDeleted }: { root: string; 
 
 /**
  * The inline name field of a New file / New folder / Rename row. Enter commits, Esc cancels, leaving
- * the field commits a valid changed name (else cancels). Problems show under the field as you type.
+ * the field commits a valid changed name (else cancels). Problems show under the field as you type, a missing name after Enter.
  * By touch it has Save and Cancel, and leaving it does neither: closing the on-screen keyboard leaves it too.
  */
 export function NameInput({ row, root, onDone }: { row: TreeRow; root: string; /** The field closed from the keyboard: focus goes back to the tree. */ onDone: () => void }) {
@@ -271,10 +271,13 @@ export function NameInput({ row, root, onDone }: { row: TreeRow; root: string; /
   const initial = renaming ? baseName(edit.path) : '';
   const [value, setValue] = useState(initial);
   const [errorFor, setErrorFor] = useState<string>();
+  /** What stood in the field when Enter was pressed on it without a name. */
+  const [triedFor, setTriedFor] = useState<string>();
   const input = useRef<HTMLInputElement>(null);
   const done = useRef(false);
   const siblings = (s.nodes[root]?.[dir] ?? []).map((n) => n.name);
   const problem = validateName(value, siblings, renaming ? initial : undefined) ?? (edit?.error && errorFor === value ? edit.error : undefined);
+  const shownProblem = problem === NAME_MISSING && triedFor !== value ? undefined : problem;
   const kind = edit?.kind ?? 'file';
   const msgId = `${row.key}-name-problem`;
 
@@ -300,6 +303,7 @@ export function NameInput({ row, root, onDone }: { row: TreeRow; root: string; /
   const commit = async (viaKeyboard: boolean) => {
     if (done.current) return;
     const unchanged = renaming && value === initial;
+    if (viaKeyboard && problem === NAME_MISSING) return setTriedFor(value);
     if (!value.trim() || unchanged) {
       done.current = true;
       s.cancelEdit();
@@ -331,8 +335,8 @@ export function NameInput({ row, root, onDone }: { row: TreeRow; root: string; /
       <input
         ref={input}
         aria-label={label}
-        aria-invalid={!!problem}
-        aria-describedby={problem ? msgId : undefined}
+        aria-invalid={!!shownProblem}
+        aria-describedby={shownProblem ? msgId : undefined}
         spellCheck={false}
         autoComplete="off"
         autoCapitalize="off"
@@ -355,7 +359,7 @@ export function NameInput({ row, root, onDone }: { row: TreeRow; root: string; /
         onBlur={() => {
           if (!touch) void commit(false);
         }}
-        className={`w-full min-w-0 h-[18px] touch:h-11 touch:ml-0 touch:px-2 touch:rounded-sm px-1 -ml-1 rounded-none border bg-ground text-ink text-[13px] font-[inherit] outline-none ${problem ? 'border-bad' : 'border-accent'}`}
+        className={`w-full min-w-0 h-[18px] touch:h-11 touch:ml-0 touch:px-2 touch:rounded-sm px-1 -ml-1 rounded-none border bg-ground text-ink text-[13px] font-[inherit] outline-none ${shownProblem ? 'border-bad' : 'border-accent'}`}
       />
       {touch && (
         // The buttons take no focus: the keyboard stays open while a refused name is corrected.
@@ -368,9 +372,9 @@ export function NameInput({ row, root, onDone }: { row: TreeRow; root: string; /
           </Button>
         </span>
       )}
-      {problem && (
+      {shownProblem && (
         <span id={msgId} role="alert" className="absolute left-[-4px] right-0 top-[19px] touch:left-0 touch:top-full z-10 px-1.5 py-1 border border-bad bg-bad-bg text-ink text-[11.5px] leading-[1.35] whitespace-normal">
-          {problem}
+          {shownProblem}
         </span>
       )}
     </span>

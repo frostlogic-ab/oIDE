@@ -988,8 +988,10 @@ describe('Files on a phone', () => {
   it('shows the tree first, the opened file with Back, and the same tree after it', async () => {
     const { tree } = await setup();
     expect(screen.queryByRole('tablist', { name: 'Open files' })).toBeNull();
-    expect(screen.getByRole('button', { name: 'New file in billing-api' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'New folder in billing-api' })).toBeTruthy();
+    // The name has the row: New file and New folder are in the folder menu, also with one project in scope.
+    fireEvent.click(screen.getByRole('button', { name: 'Folder actions for billing-api' }));
+    for (const name of ['New file…', 'New folder…']) expect(await screen.findByRole('menuitem', { name })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Folder actions for billing-api' }));
     // It started open (an agent changes a file in it) and is left closed.
     fireEvent.click(await within(tree).findByRole('treeitem', { name: /^test/ }));
     fireEvent.click(await readme(tree));
@@ -1032,6 +1034,18 @@ describe('Files on a phone', () => {
     expect(screen.getByRole('complementary', { name: 'Search' })).toBe(panel);
     fireEvent.click(within(panel).getByRole('button', { name: 'Close search' }));
     expect(screen.getByRole('tree', { name: 'billing-api (main)' })).toBe(tree);
+  });
+
+  it('folds the globs of the search behind Options, which says when they are on', async () => {
+    onTestFinished(() => useSearch.setState({ include: '', filtersOpen: false }));
+    await setup();
+    fireEvent.click(screen.getByRole('button', { name: 'Search in files' }));
+    const panel = await screen.findByRole('complementary', { name: 'Search' });
+    expect(within(panel).queryByLabelText('Files to include')).toBeNull();
+    fireEvent.click(within(panel).getByRole('button', { name: 'Options' }));
+    fireEvent.change(within(panel).getByLabelText('Files to include'), { target: { value: '*.md' } });
+    fireEvent.click(within(panel).getByRole('button', { name: 'Options' }));
+    expect(within(panel).getByRole('button', { name: /^Options\s*· on$/ })).toBeTruthy();
   });
 
   it('shows a diff in one column when Split is saved, and keeps Split for a wide window', async () => {
