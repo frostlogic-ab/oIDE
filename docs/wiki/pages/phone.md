@@ -314,7 +314,7 @@ Everything in `renderer/src/components` that opens, or stands over a screen.
 | `CliNotReady` (no agent CLI found) | `no-cli`, `no-cli-spawn` | Nothing | |
 | `ErrorBoundary` | None: shows only after a crash of the page, which nothing here causes | | |
 | `LineRow` menu | `agents-row-menu` | Nothing | |
-| `NewProjectDialog` | `new-project-open`, `new-project-clone`, `new-project-new`, `dialogs/clone-progress` | Cancel does nothing visible while the git server does not answer (c_nweak65y55) | medium |
+| `NewProjectDialog` | `new-project-open`, `new-project-clone`, `new-project-new`, `dialogs/clone-progress` | Nothing | |
 | `OnceTip` | `tip`, `dialogs/tip-*` | Nothing | |
 | `ResizableAside`, `Sheet` as a sheet | `focus-inspector-details`, `doc-outline`, `design-files`, `files-activity`, `marketplace-details` | Nothing | |
 | `ScheduleDialog` | `schedule`, `settings/schedule-edit` | Nothing | |

@@ -82,7 +82,8 @@ that follow are web mode's own ([web-mode](web-mode.md#dialogs-on-a-phone)).
   submodules; the new project then asks for trust like any open, so its `.oide/setup`, permissions and
   MCP servers stay off until the user trusts it ([security](security.md)).
 - **Cleanup.** A failed or cancelled clone or create removes the folder it made (`removeTree`), or for an
-  empty folder that was already there, only what was put in it. One clone runs at a time (`conflict`).
+  empty folder that was already there, only what was put in it. Cancel ends git and its connection helper, so
+  it works while the server does not answer ([git-worktrees](git-worktrees.md)). One clone runs at a time (`conflict`).
 - **GitHub list** comes from the user's own `gh repo list` (never its token); the clone URL follows
   `gh config get git_protocol` (https by default, ssh when set). Without `gh` or a login the dialog shows
   a one-line hint instead of the list. Each opening of the Clone tab asks gh again
