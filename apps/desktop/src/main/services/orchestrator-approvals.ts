@@ -29,8 +29,8 @@ import {
  * front of every risky step the orchestrator takes, and the backend of its `prompts_list` / `prompt_answer` tools.
  *
  * A countdown (`ConfirmationService.confirm`) pushes `orchestrator.event` `confirm` (the window shows the pill and the
- * voice says the same line) and goes ahead when `confirmSeconds` run out. The pill's Cancel or Esc, or a cancel word
- * heard on the transcript (`hear`, matched here without a model turn), ends it `cancelled`; Now ends it `allowed` at
+ * voice says the same line, or the caller's `spoken` one) and goes ahead when `confirmSeconds` run out. The pill's
+ * Cancel or Esc, or a cancel word heard on the transcript (`hear`, matched here without a model turn), ends it `cancelled`; Now ends it `allowed` at
  * once. With no window and no voice session to show it, it ends `denied-no-ui` without waiting; when they went away
  * while it ran, it ends `denied-no-ui` instead of `allowed`. While notifications are
  * paused (Do not disturb) the line is not spoken, so only a window shows it. While the person has
@@ -42,6 +42,8 @@ export type ConfirmResult = OrchestratorConfirmOutcome | 'aborted';
 
 export interface ConfirmationDeps {
   emit(e: OrchestratorEvent): void;
+  /** Say a countdown's line aloud as it starts (voice out): the caller's `spoken` line, or the pill's label. */
+  speak?(line: string): void;
   /** Settings › Orchestrator `confirmSeconds`. */
   seconds(): number;
   /** True while an oIDE window is open (web mode: while a browser tab is connected). */
@@ -77,10 +79,11 @@ export class ConfirmationService {
   }
 
   /**
-   * Run one countdown for `label` and resolve with how it ended. `signal` ends it early as `aborted` (the pill goes
-   * away; no answer is recorded).
+   * Run one countdown for `label` and resolve with how it ended. `spoken` is what the voice says when the pill's label
+   * does not read well aloud (a list of cards). `signal` ends it early as `aborted` (the pill goes away; no answer is
+   * recorded).
    */
-  confirm(req: { for: OrchestratorConfirmFor; label: string; signal?: AbortSignal }): Promise<ConfirmResult> {
+  confirm(req: { for: OrchestratorConfirmFor; label: string; spoken?: string; signal?: AbortSignal }): Promise<ConfirmResult> {
     if (req.signal?.aborted) return Promise.resolve('aborted');
     if (this.d.bypass?.() === true) {
       this.d.track?.({ outcome: 'skipped', for: req.for });
@@ -111,6 +114,7 @@ export class ConfirmationService {
       this.open.set(id, { for: req.for, timer, finish });
       req.signal?.addEventListener('abort', onAbort, { once: true });
       this.d.emit({ kind: 'confirm', id, for: req.for, label, seconds });
+      this.d.speak?.(req.spoken ?? label);
     });
   }
 

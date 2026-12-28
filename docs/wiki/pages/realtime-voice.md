@@ -18,7 +18,8 @@ Related: [orchestrator](orchestrator.md), [voice in](voice-in.md), [Settings ›
   cloud mode) as text (prefixed "[From the orchestrator, say this to the person in your own words]") and says them in
   its own words. `relay` takes a line only once the connection is ready; before that, or after it closed, the line is
   said with local voice. A line it took but could not say before the connection closed comes back as
-  `speak-locally` (not after Esc: the person asked for quiet). Its instructions are `realtimeVoiceInstructions(...)`
+  `speak-locally` (not after Esc: the person asked for quiet). Neither holds an internal id
+  ([voice out › What is spoken](voice-out.md#what-is-spoken)). Its instructions are `realtimeVoiceInstructions(...)`
   (`packages/protocol/src/orchestrator.ts`): answer small talk itself, hand anything that needs oIDE to the
   orchestrator in one sentence, never claim something is done before the orchestrator says so.
 - **While notifications are paused** ([Do not disturb](desktop-shell.md)) it says nothing: the window gets no `audio` and
