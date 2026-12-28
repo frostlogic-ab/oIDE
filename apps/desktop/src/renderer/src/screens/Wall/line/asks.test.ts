@@ -42,6 +42,13 @@ describe('askGroups: which requests are the same', () => {
     expect(sizes([install(), other])).toEqual([1, 1]);
   });
 
+  it('a request for the Vault is in no group, so "Allow all" never answers it', () => {
+    const vault = agent({ status: 'needs-permission', pendingPermission: undefined, vaultWait: { since: 1, locked: false, requestId: 'v1' } });
+    const groups = askGroups([install(), install(), vault]);
+    expect(groups.flatMap((g) => g.agents.map((a) => a.id))).not.toContain(vault.id);
+    expect(sizes([install(), install(), vault])).toEqual([2]);
+  });
+
   it('two edits of one file are the same only with the same change', () => {
     const edit = (to: string) => asks({ file_path: 'src/a.ts', old_string: 'a', new_string: to }, {}, 'Edit');
     expect(sizes([edit('b'), edit('c')])).toEqual([1, 1]);

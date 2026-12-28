@@ -235,7 +235,7 @@ toasts and the banner.
 `phone-artifacts.spec.ts` covers the Artifacts grid ([screen-artifacts](screen-artifacts.md#on-a-phone)), `phone-artifact-viewer.spec.ts`
 [an open artifact and its agent](screen-artifacts.md#an-open-artifact-on-a-phone), `phone-design.spec.ts`
 [a design](screen-artifacts.md#a-design-on-a-phone): comments, the Design and Layers sheets, the canvas with one and two fingers.
-`phone-vault.spec.ts` covers the [Vault](screen-vault.md#on-a-phone).
+`phone-vault.spec.ts` covers the [Vault](screen-vault.md#on-a-phone) and [an agent's request](screen-focus.md#the-vault-request).
 `phone-board.spec.ts` covers [a kanban board](kanban-boards.md#on-a-phone), `phone-board-header.spec.ts` its header, status rows and settings.
 `phone-orchestrator.spec.ts` covers [the orchestrator](orchestrator.md#on-a-phone): its panel, countdown, driving banner and voice lines.
 `phone-settings.spec.ts` covers [Settings](screen-settings.md#on-a-phone).

@@ -12,6 +12,7 @@
  */
 import { CLI_IMAGE_NOTE, permissionExpiredText, type AgentEvent, type CheckResult, type MessageAttachment } from '@oide/protocol';
 import { clockText } from '../../../lib/format';
+import { isVaultAsk, vaultCallLabel, vaultCallMeta } from './vaultCall';
 
 export interface ToolCall {
   id: string;
@@ -158,6 +159,7 @@ export function readImagePath(call: Pick<ToolCall, 'name' | 'input' | 'result'>)
 export function toolLabel(name: string, input: unknown, max = 120): string {
   const path = toolPath(input);
   const cut = (s: string): string => clip(s, max);
+  if (isVaultAsk(name)) return cut(vaultCallLabel({ input }));
   switch (name) {
     case 'Read':
       return `Read ${path ?? 'file'}`;
@@ -196,6 +198,9 @@ export function toolLabel(name: string, input: unknown, max = 120): string {
     case 'mcp__oide__capture_page':
     case 'mcp_oide_capture_page':
       return cut(`Capture ${str(input, 'url') ?? 'a local page'}`);
+    case 'mcp__oide__vault_list':
+    case 'mcp_oide_vault_list':
+      return 'List the vault';
     case 'mcp__oide__video_export_finish':
     case 'mcp_oide_video_export_finish':
       return 'Deliver a take';
@@ -364,6 +369,8 @@ export function toolMeta(line: ToolLine, now?: number): ToolMeta {
     return { text: clip(paths.join(', '), 28), tone: 'dim' };
   }
   if (first.autoBlocked) return { text: AUTO_BLOCKED_META, tone: 'blocked' };
+  const vault = isVaultAsk(first.name) ? vaultCallMeta(first) : undefined;
+  if (vault) return vault;
   const code = commandExitCode(first);
   if (code !== undefined) return { text: `exit ${code}`, tone: code === 0 ? 'dim' : 'bad' };
   if (first.result?.isError) return { text: firstLine(first.result.content) || 'error', tone: 'bad' };
@@ -388,6 +395,8 @@ export function toolMeta(line: ToolLine, now?: number): ToolMeta {
 export function toolLineLabel(line: ToolLine, max = 120): string {
   if (line.calls.length > 1) return `Read ${line.calls.length} files`;
   const c = line.calls[0]!;
+  // Its answer may name what was asked for by id.
+  if (isVaultAsk(c.name)) return clip(vaultCallLabel(c), max);
   const take = videoTakeOf(c);
   return take !== undefined ? `Deliver take ${take}` : toolLabel(c.name, c.input, max);
 }
@@ -719,10 +728,11 @@ export interface SubagentStep {
  */
 export function subagentSteps(
   events: readonly AgentEvent[],
-  opts: { status?: string; report?: string; pendingToolUseId?: string } = {},
+  opts: { status?: string; report?: string; pendingToolUseId?: string; waitsForVault?: boolean } = {},
 ): SubagentStep[] {
   const steps: SubagentStep[] = [];
   const byId = new Map<string, SubagentStep>();
+  const vaultAsks = new Set<SubagentStep>();
   let trailing: string | null = null;
   for (const e of events) {
     if (e.type === 'tool-use') {
@@ -738,15 +748,21 @@ export function subagentSteps(
       };
       steps.push(step);
       byId.set(e.toolUseId, step);
+      if (isVaultAsk(e.name)) vaultAsks.add(step);
     } else if (e.type === 'tool-result') {
       const step = byId.get(e.toolUseId);
       if (step) {
         step.state = e.isError ? 'error' : 'done';
-        if (!step.meta && !step.text.startsWith('Read ')) step.meta = firstLine(e.content);
+        const vault = vaultAsks.has(step) ? vaultCallMeta({ result: { content: e.content, isError: !!e.isError, seq: e.seq } }) : undefined;
+        if (vault) step.meta = vault.text;
+        else if (!step.meta && !step.text.startsWith('Read ')) step.meta = firstLine(e.content);
       }
     } else if (e.type === 'assistant-text' && e.text.trim()) {
       trailing = e.text;
     }
+  }
+  if (opts.waitsForVault) {
+    for (const s of vaultAsks) if (s.state === 'run') Object.assign(s, { state: 'need', meta: 'waiting for you' });
   }
   const active = opts.status === 'running' || opts.status === 'needs-permission' || opts.status === undefined;
   if (opts.pendingToolUseId) {

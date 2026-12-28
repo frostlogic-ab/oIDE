@@ -5,9 +5,12 @@ import { invokeOr, ipcErrorMessage, oide } from '../../../lib/bridge';
 import { formatDuration, formatTokens } from '../../../lib/format';
 import { projectName, useProjects } from '../../../stores/projects';
 import { navigate } from '../../../stores/router';
+import { useVault } from '../../../stores/vault';
+import { useVaultRequests } from '../../../stores/vaultRequests';
 import { isSubagentActive, modelEffort, routeLabel, routingLine, subagentStatusText, subagentSummary, subagentTokenShare, timeline, tokenCount } from '../model/focus';
 import { clockText } from '../../../lib/format';
 import { subagentFiles } from '../model/transcript';
+import { isVaultAsk } from '../model/vaultCall';
 import { commandElapsed, commandLabel, commandStatusMeta, commandStatusText, isCommandRunning, splitCommands } from '../../../lib/background';
 import { useSecondClock } from '../../../lib/useSecondClock';
 import type { CommandStopState } from './BackgroundCommand';
@@ -212,7 +215,7 @@ function DetailsPanel({ agent, events, onTab }: { agent: AgentSummary; events: r
         <ChangesList agent={agent} />
       </DetailsSection>
       <DetailsSection title="Details">
-        <DetailRows agent={agent} />
+        <DetailRows agent={agent} events={events} />
       </DetailsSection>
       <DetailsSection title="Artifacts in use">
         <ArtifactsList agent={agent} events={events} />
@@ -245,7 +248,7 @@ function TodoList({ todos }: { todos: AgentSummary['todos'] }) {
 }
 
 /** Where the work came from and what it runs on. A row only shows for what is known. */
-function DetailRows({ agent }: { agent: AgentSummary }) {
+function DetailRows({ agent, events }: Pick<InspectorProps, 'agent' | 'events'>) {
   const project = useProjects((s) => projectName(s.list, agent.projectId));
   const model = useModelLabel(agent);
   return (
@@ -261,7 +264,33 @@ function DetailRows({ agent }: { agent: AgentSummary }) {
       </DetailRow>
       {/* 0 until the CLI's first report. */}
       {agent.contextUsed > 0 && <DetailRow label="Context">{contextPercent(contextFraction(agent.contextUsed, agent.contextWindow))}% full</DetailRow>}
+      <VaultRow agent={agent} events={events} />
     </dl>
+  );
+}
+
+/** What the agent may use from the Vault, once it has asked for something or was given it. */
+function VaultRow({ agent, events }: Pick<InspectorProps, 'agent' | 'events'>) {
+  const state = useVault((s) => s.status?.state);
+  const { data } = useVaultRequests(state === 'unlocked');
+  const asked = useMemo(() => events.some((e) => e.type === 'tool-use' && isVaultAsk(e.name)), [events]);
+  // Its card is gone by now, but access for the project stays: that one is only for who it was given to.
+  const alone = !!agent.autopilot || !!agent.schedule;
+  const access = data?.access.filter(({ holder }) => (holder.kind === 'agent' ? holder.id === agent.id : holder.id === agent.projectId && (holder.unattended || !alone))) ?? [];
+  if (!state || state === 'off' || state === 'none' || !(asked || agent.vaultWait || access.length)) return null;
+  if (state === 'locked') return <DetailRow label="Vault">Locked</DetailRow>;
+  if (!data) return null;
+  if (!access.length) return <DetailRow label="Vault">No access given</DetailRow>;
+  return (
+    <DetailRow label="Vault">
+      <ul className="m-0 p-0 list-none flex flex-col gap-0.5">
+        {access.map((a) => (
+          <li key={a.id}>
+            {data.entries.find((e) => e.id === a.entry)?.name ?? 'An entry'}, <span className="text-ink-3">{a.how === 'once' ? 'once' : a.how === 'session' ? 'this session' : a.holder.kind === 'project' ? `always, by ${a.holder.name}’s access` : 'always'}</span>
+          </li>
+        ))}
+      </ul>
+    </DetailRow>
   );
 }
 

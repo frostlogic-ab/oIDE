@@ -7,6 +7,7 @@ import { formatDuration } from '../../lib/format';
 import { matchesWords, queryWords } from '../../lib/search';
 import { firstOfLine, isNeedsYou, isReview, isRunning, isVerifying, onWall } from '../../stores/agents';
 import { projectName } from '../../stores/projects';
+import { heldByVault } from '../../stores/vaultRequests';
 import type { WallFilter } from './wallState';
 
 export function matchesFilter(a: AgentSummary, filter: WallFilter): boolean {
@@ -283,7 +284,7 @@ export function modeBadge(mode: PermissionMode, defaultMode: PermissionMode): Mo
 
 // ---------- tile body ----------
 
-export type TileBodyKind = 'permission' | 'interrupted' | 'interrupted-run' | 'stopped-for-card' | 'over-budget' | 'question' | 'job' | 'review' | 'artifact-review' | 'video' | 'queued' | 'rate-limited' | 'error' | 'activity';
+export type TileBodyKind = 'permission' | 'vault' | 'interrupted' | 'interrupted-run' | 'stopped-for-card' | 'over-budget' | 'question' | 'job' | 'review' | 'artifact-review' | 'video' | 'queued' | 'rate-limited' | 'error' | 'activity';
 
 /** Statuses in which an agent waits for the user (nothing is running on its own). */
 const IDLE_FOR_USER = new Set<AgentSummary['status']>(['has-question', 'turn-ended', 'waiting-on-job', 'stopped', 'paused', 'done']);
@@ -304,6 +305,7 @@ const VIDEO_IDLE = new Set<AgentSummary['status']>(['has-question', 'turn-ended'
 
 export function tileBodyKind(a: AgentSummary): TileBodyKind {
   if (a.status === 'needs-permission' && a.pendingPermission) return 'permission';
+  if (heldByVault(a)) return 'vault';
   // A prompt was still open when oIDE quit (it was denied then): say so until the user replies.
   if (a.interruptedPermission && IDLE_FOR_USER.has(a.status)) return 'interrupted';
   // It was working when oIDE quit or crashed: "Interrupted" with Resume (`--resume`).
@@ -364,6 +366,7 @@ export function worksInProjectFolder(a: Pick<AgentSummary, 'workIn' | 'branch' |
 export function tileStatusLabel(a: AgentSummary, metaLabel: string): string {
   if (a.status === 'rate-limited') return 'Paused by plan limit';
   if (isVerifying(a)) return 'Verifying';
+  if (heldByVault(a)) return 'Waits for the vault';
   if (a.status === 'stopped' && a.interrupted) return 'Interrupted';
   return metaLabel;
 }
@@ -387,6 +390,7 @@ export function stoppedForText(s: NonNullable<AgentSummary['stoppedFor']>): stri
 
 /** Text after the status label: "Running · 14m", since this run began; none when the summary does not say when. */
 export function statusDetail(a: AgentSummary, now: number): string | undefined {
+  if (heldByVault(a)) return formatDuration(now - a.vaultWait!.since);
   return a.status === 'running' && a.runningSince !== undefined ? formatDuration(now - a.runningSince) : undefined;
 }
 
