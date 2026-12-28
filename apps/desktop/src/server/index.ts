@@ -23,6 +23,7 @@ import { registerWebHandlers } from './handlers.js';
 import { createDesignRenderer } from './design-render.js';
 import { createWebServer } from './http.js';
 import { webPlatform } from './platform.js';
+import { PushService } from './push.js';
 
 /**
  * oIDE in a web browser (ADR 0025, docs/wiki/pages/web-mode.md): the same domain services and IPC
@@ -127,8 +128,9 @@ async function start(): Promise<void> {
   late.services = services;
   ctx.onQuit(() => services.dispose(), 'services');
 
+  const push = new PushService({ devices: store.pushDevices, secrets: services.secrets, kv: store.ui.kv, notifications: () => store.settings.get().agents.notifications, log });
   registerDomainHandlers(router, services, ctx);
-  registerWebHandlers(router, { broker, browseRoot: config.browseRoot, startPath: config.startPath, ctx });
+  registerWebHandlers(router, { broker, browseRoot: config.browseRoot, startPath: config.startPath, ctx, push });
 
   web = createWebServer({
     router,

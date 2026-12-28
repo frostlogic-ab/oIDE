@@ -17,7 +17,7 @@ const AREA = 'settings';
 /** Every section of the list, and the heading its page has. */
 const SECTIONS = [
   'Claude Code', 'Antigravity', 'Codex', 'Agents', 'Orchestrator', 'Techniques', 'Permissions', 'Projects', 'Artifacts & claude.ai',
-  'Extensions', 'Keyboard shortcuts', 'Appearance', 'Editor', 'Privacy', 'Updates', 'Diagnostics',
+  'Extensions', 'Keyboard shortcuts', 'Appearance', 'Editor', 'Notifications', 'Privacy', 'Updates', 'Diagnostics',
 ];
 
 let repo: string;

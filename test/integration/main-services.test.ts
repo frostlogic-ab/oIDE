@@ -47,8 +47,8 @@ describe('main services (plain Node, fake-claude)', { timeout: 60_000 }, () => {
       if (code === 'not_implemented') missing.push(name);
     }
     // shell.* need Electron's shell module and are registered by handlers/shell.ts in the app;
-    // web.* exist only in web mode (apps/desktop/src/server/handlers.ts, ADR 0025).
-    expect(missing.filter((m) => !m.startsWith('shell.') && !m.startsWith('web.'))).toEqual([]);
+    // web.* and push.* exist only in web mode (apps/desktop/src/server/handlers.ts, ADR 0025 and 0069).
+    expect(missing.filter((m) => !m.startsWith('shell.') && !m.startsWith('web.') && !m.startsWith('push.'))).toEqual([]);
   });
 
   it('project → spawn in a worktree → permission → review → diff → feedback → merge → cleanup', async () => {

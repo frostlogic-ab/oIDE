@@ -6,6 +6,7 @@ export * from './repos/agents.js';
 export * from './repos/events.js';
 export * from './repos/misc.js';
 export * from './repos/schedules.js';
+export * from './repos/push-devices.js';
 export * from './repos/flow.js';
 export * from './repos/plan-usage.js';
 export * from './settings.js';

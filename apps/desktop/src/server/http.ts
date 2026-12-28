@@ -12,6 +12,7 @@ import { buildCsp } from '../main/security/csp.js';
 import { artifactIdOfUrl, NET_PATH, NET_SOURCE, PICKER_PATH, PICKER_SOURCE, REACT_RUNTIME_PATH, resolveArtifactRequest, type PreviewDrafts } from '../main/services/artifact-preview.js';
 import { ARTIFACT_CSP, ARTIFACT_SCHEME } from '../main/services/core.js';
 import { EXTENSION_SCHEME, resolveExtensionUrl, type ExtensionUiLookup } from '../main/services/extension-ui.js';
+import { WEB_APP_FILES, WEB_APP_HEAD } from './web-app.js';
 
 /**
  * The web gateway (ADR 0025). One HTTP listener serves:
@@ -27,6 +28,8 @@ import { EXTENSION_SCHEME, resolveExtensionUrl, type ExtensionUiLookup } from '.
  * Relative links inside a frame page keep it; another site cannot guess it, so it cannot embed
  * artifact or extension files. Frame responses carry no CORP header (see frameResponse).
  *   GET  /__oide/net.js, /__oide/picker.js, /__oide/react-runtime.js   the files artifact pages load root-relative
+ *
+ *   GET  /manifest.webmanifest, /push-worker.js, /icon-….png   the web app manifest and the service worker for notifications (web-app.ts)
  *
  * There is no login here: the docker-compose nginx (HTTP basic auth) or another proxy authenticates.
  * What this layer adds: the session token (only in the app page, so another site cannot call
@@ -147,10 +150,10 @@ export function webOutput(command: unknown, value: unknown, key: string): unknow
   return { ...value, url: webFrameUrl((value as { url: string }).url, key) };
 }
 
-/** Inject the web marker (token, server platform) and drop the build's CSP meta tag (the header carries the web CSP). */
+/** Inject the web marker (token, server platform) and the web app's links (web-app.ts), and drop the build's CSP meta tag (the header carries the web CSP). */
 export function webIndexHtml(html: string, token: string, platform: string, opts: { designExport?: boolean } = {}): string {
   const esc = (s: string) => s.replace(/[&"<>]/g, (c) => `&#${c.charCodeAt(0)};`);
-  const marker = `<meta name="oide-web" content="${esc(token)}" data-platform="${esc(platform)}"${opts.designExport ? ' data-export="1"' : ''} />`;
+  const marker = `<meta name="oide-web" content="${esc(token)}" data-platform="${esc(platform)}"${opts.designExport ? ' data-export="1"' : ''} />\n    ${WEB_APP_HEAD}`;
   const withoutCsp = html.replace(/<meta\s+http-equiv="Content-Security-Policy"[^>]*>\s*/i, '');
   return withoutCsp.includes('<head>') ? withoutCsp.replace('<head>', `<head>\n    ${marker}`) : `${marker}\n${withoutCsp}`;
 }
@@ -443,6 +446,8 @@ export function createWebServer(o: WebServerOptions): WebServer {
         if (rest.startsWith('ext/')) return onExtensionFrame(res, rest.slice('ext/'.length));
         return send(res, 404, 'Not found');
       }
+      const appFile = Object.hasOwn(WEB_APP_FILES, path) ? WEB_APP_FILES[path] : undefined;
+      if (appFile) return send(res, 200, appFile.body, { 'content-type': appFile.type, 'cache-control': 'no-cache', ...(appFile.csp ? { 'content-security-policy': appFile.csp } : {}) });
       if (path === `/${PICKER_PATH}`) return send(res, 200, PICKER_SOURCE, { 'content-type': 'text/javascript; charset=utf-8' });
       if (path === `/${NET_PATH}`) return send(res, 200, NET_SOURCE, { 'content-type': 'text/javascript; charset=utf-8' });
       if (path === `/${REACT_RUNTIME_PATH}`) {

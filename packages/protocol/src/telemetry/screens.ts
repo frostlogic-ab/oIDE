@@ -16,6 +16,7 @@ export const SETTINGS_SECTION_IDS = [
   'keys',
   'look',
   'editor',
+  'notify',
   'privacy',
   'updates',
   'diag',

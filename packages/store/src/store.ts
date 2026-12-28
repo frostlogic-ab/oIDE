@@ -9,6 +9,7 @@ import { FlowRepo } from './repos/flow.js';
 import { CustomServersRepo, ExtensionsRepo, ReviewRepo, UiStateRepo, UsageRepo } from './repos/misc.js';
 import { PlanUsageRepo } from './repos/plan-usage.js';
 import { ProjectsRepo } from './repos/projects.js';
+import { PushDevicesRepo } from './repos/push-devices.js';
 import { SchedulesRepo } from './repos/schedules.js';
 import { SettingsService } from './settings.js';
 import { VaultStore } from './vault/index.js';
@@ -37,6 +38,8 @@ export interface Store {
   customServers: CustomServersRepo;
   /** Saved Spawns with a time rule (ADR 0039, Schedules): local to this machine. */
   schedules: SchedulesRepo;
+  /** Devices that get notifications from the web server (ADR 0069). */
+  pushDevices: PushDevicesRepo;
   settings: SettingsService;
   /** What oIDE wrote to projects' `.oide` settings files (local landing lets those be uncommitted), in `ui_state`. */
   oideWrites: OideFilesWritten;
@@ -67,6 +70,7 @@ export function createStore(database: Database): Store {
     extensions: new ExtensionsRepo(database),
     customServers: new CustomServersRepo(database),
     schedules: new SchedulesRepo(database),
+    pushDevices: new PushDevicesRepo(database),
     settings: new SettingsService({ db: database, written: oideWrites }),
     oideWrites,
     vault,
