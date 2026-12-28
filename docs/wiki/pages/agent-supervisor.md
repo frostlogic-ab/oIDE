@@ -94,7 +94,8 @@ Injected interfaces (`ports.ts`):
 - `WorktreeProvider { create({agentId, slug, spec}) → {path, branch?, baseRef?}; runSetup?(…) → {ok, output?}; remove?(…) }` (packages/git). `remove` answers `'recycled'` when the folder stays for another agent: `archive` then clears `worktreePath`.
 - `EventSink { append(event, raw?); appendRaw?(agentId, line); saveSummary?(summary, spec); removeAgent?(id) }` (packages/store).
 - `SettingsProvider { get(); cli(); techniques?(projectId); project?(projectId) → {path, trusted, rules}; extensionTools?(spec); extensionInstructions?(spec) (built-in extensions' system prompt text about their servers); extraMcpServers?(spec); customModel?(id); addAllowRule?(projectId, rule); resolveArtifact? }`.
-- `SecretProvider { customModelKey(id) }` (keychain; never Claude credentials).
+- `SecretProvider { customModelKey(id, agent), keyIsLocked?(id) }` (the keychain or [the Vault](vault.md#where-a-models-key-is-securitymodel-keysts); never Claude credentials). While `keyIsLocked` says yes, an agent on that model stays `queued` with `vaultWait.modelKey`,
+  takes no slot and is passed over by the queue. It is asked again right before the start. `modelKeysChanged()` tells the supervisor to look again: after an unlock, a lock, a move or a removed key.
 - A launch or resume whose `spec.customModel` no longer resolves through `customModel?(id)` fails with a
   `LaunchError` (agent goes to `error`); it never runs against the Claude plan with the custom model's name.
 - `PermissionBroker { registerAgent(agentId, handlers, extraServers?, {projectId}?) → {mcpConfigPath}; unregisterAgent(id); answer(requestId, answer) → boolean }`. `OideMcpServer` from packages/mcp-server satisfies it as-is.

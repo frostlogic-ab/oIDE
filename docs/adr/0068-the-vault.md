@@ -82,3 +82,12 @@ An SSH key may sign only for a server whose host key belongs to one of the entry
 - **A row of an entry or of access that is put back** no longer counts while oIDE runs, and revoked access and removed entries also not after a restart, as the log
   names them. The consequence above about an older copy holds for the whole Vault, and after a restart for an entry that was only changed.
 Findings and what is left: [the review](../wiki/pages/vault-security-review.md).
+
+## Amendment (2026-12-28): what oIDE keeps in the Vault for itself
+The later step for model keys. MCP tokens follow the same way.
+
+- **Only with the person's yes**, since agents on such a model then wait after each restart. Agents on the normal Claude Code sign-in do not.
+- **A table of its own**, `vault_system`, and not a kind of entry: what agents can reach never looks there. The key's row id is `model:<id>` and not random, as oIDE must know while the Vault is locked which agents have to wait.
+- **One transaction** for the whole move, as both stores are in one database. So there is no state between, and nothing to repair after a crash.
+- **After the move `SecretStore` is not read for model keys any more**, not even as a fallback: else a program could plant one there.
+- **Each write has a `rev`** in the blob and in the log, so an older copy of a key does not count.

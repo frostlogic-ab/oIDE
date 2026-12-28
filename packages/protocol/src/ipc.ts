@@ -874,7 +874,7 @@ export const Commands = {
   'settings.saveTechnique': cmd(z.object({ technique: Technique, projectId: Id.optional() }), Technique),
   /** Deletes a technique (the user's, or with `projectId` the project's). */
   'settings.deleteTechnique': cmd(z.object({ id: Id, projectId: Id.optional() }), Ok),
-  /** Saves a custom model (an OpenAI-compatible endpoint); its API key goes to the keychain. */
+  /** Saves a custom model (an OpenAI-compatible endpoint); its API key goes to the keychain, or to the Vault once the model keys are there. */
   'settings.saveCustomModel': cmd(z.object({ model: CustomModel, apiKey: z.string().optional() }), CustomModel),
   /** Where the keys of custom models are: `place` for the next one that is entered, `inVault` the models whose key is in the Vault. */
   'settings.modelKeys': cmd(Void, z.object({ place: z.enum(['keychain', 'vault']), inVault: z.array(Id) })),

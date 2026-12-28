@@ -4,13 +4,16 @@ import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { landingModeOf, type NotificationsPauseState, type ProjectCheck } from '@oide/protocol';
 import { pathKey } from '@oide/git';
-import { openStore } from '@oide/store';
+import { MemorySecretStore, openStore } from '@oide/store';
 import type { MainContext } from '../context.js';
 import { IpcError, IpcRouter, ORCHESTRATOR_SENDER } from '../ipc/router.js';
 import { setConfirmOverride, type ConfirmOptions } from '../security/confirm.js';
+import { ModelKeys } from '../security/model-keys.js';
 import { checksHash } from '../services/checks.js';
 import type { Services } from '../services/index.js';
 import { OrchestratorCommandsService } from '../services/orchestrator-commands.js';
+import { VaultPerson } from '../services/vault/person.js';
+import { VaultService } from '../services/vault/vault.js';
 import { registerSettingsHandlers } from './settings.js';
 
 const meta = { senderId: 1, frameUrl: 'file:///app/index.html' };
@@ -50,6 +53,39 @@ describe('a CLI path picked in dialog.pickCli', () => {
     expect(asked).toEqual(['Use this Codex CLI?']);
     expect(pickedCli.size).toBe(0);
   });
+});
+
+describe('a model key that goes to the Vault, on a server', () => {
+  afterEach(() => setConfirmOverride(null));
+
+  it('is refused over plain HTTP, while it is locked and without the proof of the tab, and then saved', async () => {
+    setConfirmOverride(() => true);
+    const store = openStore(':memory:');
+    const vault = new VaultService({ store: store.vault, changed: () => {}, log: { info() {}, warn() {}, error() {}, debug() {} } as never });
+    const vaultPerson = new VaultPerson({ vault, web: true });
+    const modelKeys = new ModelKeys({ secrets: new MemorySecretStore(), vault: store.vault, models: () => store.settings.get().models.custom });
+    const router = new IpcRouter();
+    registerSettingsHandlers(router, { store, vault, vaultPerson, modelKeys } as unknown as Services, { log: { debug() {}, warn() {}, error() {} } } as unknown as MainContext);
+    const model = { id: 'm1', name: 'Work gateway', provider: 'compatible-api', baseUrl: 'https://llm.example.invalid/v1', model: 'coder', hasKey: false, extraEnv: {} };
+    const tab = { ...meta, tab: 'tab-person00', secure: true };
+    const save = async (from: object, apiKey?: string) => {
+      const r = await router.dispatch({ command: 'settings.saveCustomModel', input: { model, ...(apiKey ? { apiKey } : {}) } }, from as typeof meta);
+      return r.ok ? (r.value as { hasKey: boolean }).hasKey : r.error.code;
+    };
+    await vault.create('correct horse battery staple');
+    store.vault.setMoved('model-keys');
+    expect(await save({ ...tab, secure: false }, 'made-up')).toBe('insecure');
+    expect(await save(tab, 'made-up')).toBe('needs_proof');
+    // Without a key it puts nothing in the Vault.
+    expect(await save(tab)).toBe(false);
+    const { proof } = await vaultPerson.confirmTab(tab, 'correct horse battery staple');
+    expect(await save({ ...tab, vaultProof: proof }, 'made-up')).toBe(true);
+    vault.lock();
+    expect(await save({ ...tab, vaultProof: proof }, 'made-up-2')).toBe('locked');
+    await vault.unlock('correct horse battery staple');
+    expect(store.vault.readSystem('model:m1').values).toMatchObject({ key: 'made-up' });
+    store.close();
+  }, 30_000);
 });
 
 describe('notifications.pause and notifications.resume', () => {

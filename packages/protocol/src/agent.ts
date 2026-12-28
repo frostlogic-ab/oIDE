@@ -279,7 +279,7 @@ export const MessageAttachment = z.discriminatedUnion('kind', [ImageAttachment, 
 export type MessageAttachment = z.infer<typeof MessageAttachment>;
 export const MessageAttachments = z.array(MessageAttachment).max(ATTACHMENT_LIMITS.count, `At most ${ATTACHMENT_LIMITS.count} attachments per message`);
 
-/** A custom model endpoint ("Your models"). The secret lives in the keychain, referenced by id. */
+/** A custom model endpoint ("Your models"). The secret lives in the keychain or the Vault, referenced by id. */
 export const CustomModelRef = z.object({ id: Id });
 export type CustomModelRef = z.infer<typeof CustomModelRef>;
 

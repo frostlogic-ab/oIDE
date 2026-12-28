@@ -117,6 +117,33 @@ Another tab's proof, a proof sent again after a lock, and a call sent again with
 - Sign-in tokens, also with broken lines, hidden characters or in capitals, and the sign-in as JSON, are refused in every field of an entry, in a new value, and in
   an agent's reason, command, address, headers and body, and in the user name, header and field names it gives for the credential (F3). It finds a mistake, not someone who hides the text.
 
+## Model keys in the Vault (2026-12-28)
+
+A later change: [system entries](vault.md#system-entries) and the move of the model keys. Reviewed by the agent that built it, not by an independent one. The attacks are point 11 of `test/security/vault.test.ts`,
+with `handlers/settings.test.ts`, `services/vault/move.test.ts` and `test/integration/vault-model-keys.test.ts`. **No finding of high or medium severity is open.**
+
+What it changes: before, an agent on a server could read every model key at any time, from `oide.db` and the key file beside it. After the move it needs the passphrase.
+
+What was tried, and held:
+
+- **An agent that wants one**: `vault_list` does not show it. `vault_ask`, `vault_fetch`, `vault_run` and a request inside main answer `not_found` for its id, its model's name and the marker of the move, open and locked. No command gives
+  access to one, shows, edits or replaces it.
+- **Without the passphrase, on a server**: `vault.moveIn`, `vault.removeSystem` and saving a key that goes to the Vault are refused. `vault.listSystem` and `settings.modelKeys` are allowed: they hold names and ids, no value (L6). The orchestrator is refused the Vault's commands.
+- **Traces**: the key is in no answer, event, log file or readable byte of the database, its WAL or shared-memory file after the move, and `secrets` has no row for it.
+- **The move stopped** at each step, or with a key that cannot be read or comes back changed: every key is readable afterwards, from one place.
+- **An old key put back**, now or after a restart, is `damaged`, and so is a row moved to `vault_entries`. A key planted in `SecretStore` after the move is not used.
+- **Another address for the model**: the key keeps its binding in the Vault, so a changed base URL, provider or environment gets none.
+
+| | Severity | What | State |
+| --- | --- | --- | --- |
+| M1 | Low | A program that can write to `oide.db` can delete the marker of the move while the Vault is locked. A key typed before the next unlock then goes to `SecretStore`, as before the move. After the unlock the log corrects that: the key is not used, and the screen offers to move it | Open, with a test. The person has to enter a key at just that time |
+| M2 | Low | The row id has the id of the model, also while locked. It is made by oIDE, not the name the person gave, and the model's settings are readable in `oide.db` anyway | Open. oIDE must know who has to wait |
+| M3 | Low | Backups of the database from before the move, among them the one an update makes, hold the keys as they were | Open. The offer says so, and advises a new key |
+| M4 | Low | A program can delete the row of a key, on a server also by removing or changing the model with `settings.deleteCustomModel` or `saveCustomModel`, or lock the Vault. Agents on that model then do not start | Open, as L6: it stops work, and starts none |
+
+**In a running agent** the key is in the environment of its process, as before, and other programs of the same user can read it there. That is the limit the spec names for L2 ("other programs of the same user may read it while it runs"), which the
+person accepted for commands. It is now only so while such an agent runs, and no longer at any time. After a use the key stays in oIDE's memory as a string, also for the log redactor: L4.
+
 ## What could not be tested
 
 Everything ran on Linux.

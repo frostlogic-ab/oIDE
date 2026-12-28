@@ -274,8 +274,10 @@ person saw (new commits since: "Refresh the list and confirm again"), or uncommi
 - Custom model form: name, model id and (for Local / Compatible API) an http(s) base URL are required;
   errors show after the first Add. The API key is in component state only until Add: it is cleared
   before the IPC call resolves, the form closes, and the card afterwards shows only "Key stored" and
-  `ANTHROPIC_AUTH_TOKEN=•••• from keychain`. Editing leaves the key field empty ("leave empty to keep
+  `ANTHROPIC_AUTH_TOKEN=•••• from keychain` (or `from the vault`). Editing leaves the key field empty ("leave empty to keep
   it"); a key is sent only when typed.
+- **Once the model keys are in [the Vault](vault.md#system-entries)** (`modelKeys.ts`, from `settings.modelKeys`) the form says that a new one goes there too. While the Vault is locked the key field is off, the form says to unlock
+  it first, with a button for that, and the card says "Key stored in the locked vault". The rest of the model can be saved.
 
 ## The same rows on the Autopilot screen
 

@@ -17,6 +17,7 @@ import { ipcErrorCode, ipcErrorMessage, oide } from '../../lib/bridge';
 import { useAgents } from '../../stores/agents';
 import { useProjects } from '../../stores/projects';
 import { navigate } from '../../stores/router';
+import { waitsForModelKey } from '../../stores/vaultRequests';
 import { RETRIEVAL_NO_REASON, activeRetrieval, retrievalLine } from './model';
 
 export interface RetrievalActions {
@@ -161,7 +162,7 @@ export function RetrievalStatus({ meta, actions, onDelete, className }: Retrieva
                 <span className="text-ink-3 shrink-0">· {status.label}</span>
               </span>
               {agent.status === 'queued' ? (
-                <span className="text-ink-3">Waiting for a free slot (Settings › Agents › Max running).</span>
+                <span className="text-ink-3">{waitsForModelKey(agent) ? 'The key of its model is in the vault. It starts once you unlock it.' : 'Waiting for a free slot (Settings › Agents › Max running).'}</span>
               ) : agent.status === 'needs-permission' || agent.status === 'has-question' ? (
                 <span className="text-ink-2">It needs you: open the agent to answer.</span>
               ) : (

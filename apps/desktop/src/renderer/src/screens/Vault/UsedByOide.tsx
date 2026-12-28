@@ -19,7 +19,7 @@ import { SystemLog } from './VaultLog';
  * never see any of it. Nothing is shown while there is neither.
  */
 export function UsedByOide({ data }: { data: VaultEntries }) {
-  const { list, error, reload } = useSystem();
+  const { list, error, reload } = useKept();
   const [removing, setRemoving] = useState<{ id: string; name: string }>();
   if (error !== undefined) {
     return (
@@ -77,7 +77,7 @@ function Section({ children }: { children: React.ReactNode }) {
 }
 
 /** In no store, like the entries: the names are secret while the Vault is locked. */
-function useSystem(): { list?: VaultSystemList; error?: string; reload: () => void } {
+function useKept(): { list?: VaultSystemList; error?: string; reload: () => void } {
   const [state, setState] = useState<{ list?: VaultSystemList; error?: string }>({});
   const asked = useRef(0);
   const reload = useCallback(() => {

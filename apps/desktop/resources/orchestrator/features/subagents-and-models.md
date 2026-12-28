@@ -25,7 +25,7 @@ Custom models ("Your models" in Settings › Claude Code › Models) are third-p
 - To give an agent a tool, prefer an extension from the marketplace before a custom server.
 
 ## Needs and produces
-Needs a CLI that supports the controls (effort and routed subagents are hidden otherwise). A custom model needs its endpoint and key; the key goes to the OS keychain. Produces a lead and subagents on the chosen models, and the share of tokens subagents used.
+Needs a CLI that supports the controls (effort and routed subagents are hidden otherwise). A custom model needs its endpoint and key; the key goes to the OS keychain, or to the Vault once the person moved the model keys there. Produces a lead and subagents on the chosen models, and the share of tokens subagents used.
 
 ## Feeds and is fed by
 Fed by Spawn's Models and Advanced model settings and by Settings › Claude Code › Models. Feeds every agent's cost and quality, and the reviewer's model in the verification gate.
