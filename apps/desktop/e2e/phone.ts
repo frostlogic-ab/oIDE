@@ -42,9 +42,10 @@ const CONTROLS =
 /**
  * No visible button, link or field in `scope` (default: the page) lies outside the window or is cut off by a box,
  * unless a box scrolls to it. A control of the page itself has to be in the window: the app does not scroll as a page.
+ * Polled: the page takes a moment to follow a new window size.
  */
 export async function expectInReach(scope: Page | Locator): Promise<void> {
-  expect(await outOfReach(scope), 'controls a finger cannot reach').toEqual([]);
+  await expect.poll(() => outOfReach(scope), { message: 'controls a finger cannot reach' }).toEqual([]);
 }
 
 /** What `expectInReach` finds: one line for each control. */

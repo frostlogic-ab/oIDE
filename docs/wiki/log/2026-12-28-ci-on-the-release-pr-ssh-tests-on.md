@@ -10,7 +10,7 @@ CI failed on the pull request of release 1.15.0 (#216) on all three systems. The
 - **E2E** was cut off at 30 minutes after 356 of 473 tests. It now runs in four parts ([packaging](../pages/packaging.md#ci-and-release-workflows)).
   The 117 tests that never ran had a real fault: the hit area of the orchestrator's button lay over the right 3px of the microphone
   button on a phone ([phone](../pages/phone.md#fields-and-buttons)).
-- **Two e2e specs that failed now and then**: `line.spec.ts` had four toasts for three places, and `phone-push.spec.ts` asked for a
-  notification while Chromium was still showing it.
+- **E2e specs that failed now and then**: `line.spec.ts` had four toasts for three places, `phone-push.spec.ts` asked for a
+  notification while Chromium was still showing it, and `expectInReach` measured before the page had followed a new window size.
 
 Not found: why `phone-focus.spec.ts` once failed at its start in CI (it passed on the retry). 132 starts under CI's conditions worked.

@@ -204,7 +204,7 @@ mobile viewport. `apps/desktop/e2e/phone.ts` has:
 
 - `phoneShot(page, area, name)`: saves `test-results/phone/<area>/<name>-<width>x<height>.png`.
 - `expectInReach(pageOrBox)`: no visible button, link or field lies outside the window, or is cut off by a box that does
-  not scroll to it.
+  not scroll to it. It asks again for a while, since the page follows a new window size a moment later.
 - `expectFieldText(pageOrBox)`: every visible field has text of 16px or more. Call it on each form your card touches.
 - `expectFingerSize(control)`: 44px high, or a hit area of that height.
 - `outOfReach(pageOrBox)`, `hardToTap(box)`, `smallFields(box)`: the same three checks as lists of what fails, for a whole screen at
