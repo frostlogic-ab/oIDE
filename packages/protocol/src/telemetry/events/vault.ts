@@ -1,5 +1,7 @@
 import { z } from 'zod';
+import { AgentProvider } from '../../agent.js';
 import { VaultEntryKind } from '../../vault.js';
+import { DurationBucket } from '../buckets.js';
 import { def } from '../define.js';
 
 /** The Vault (ADR 0068). Never a passphrase, a code, an entry's name, note, host, command or value, an agent's reason, or how often a try was wrong. */
@@ -23,5 +25,11 @@ export const VAULT_EVENTS = {
     from: 'main',
     question: 'How do people answer an agent that asks for an entry: once, for the session, always or no, and does it differ for agents that work with nobody watching? One per request the person answered.',
     props: z.object({ kind: VaultEntryKind, decision: z.enum(['once', 'session', 'always', 'denied']), attended: z.boolean() }),
+  }),
+  vault_ask_waited: def({
+    from: 'main',
+    question:
+      'How long does an agent that asks for an entry wait, is a locked Vault the reason, and do the agent CLIs hold the call until the answer or drop it? One per call that had to wait; none when access given before allows it.',
+    props: z.object({ provider: AgentProvider, outcome: z.enum(['allowed', 'denied', 'gone', 'dropped']), locked: z.boolean(), waited: DurationBucket }),
   }),
 } as const;

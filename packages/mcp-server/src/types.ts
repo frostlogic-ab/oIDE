@@ -1,4 +1,4 @@
-import type { AgentArtifactFileInput, ArtifactFile, ArtifactFileContent, ArtifactKind, ArtifactMeta, ArtifactUse, BoardCardMove, BoardOp, BoardOpResult, CheckResult, FileDiff, KanbanBoard, PermissionRequest, PermissionResolvedReason, ProposeCardInput, ProposedBy, ReviewEvidence, ReviewVerdictInput, TriageCardInput, UiOpenInput, UiOpenResult, VideoExportFinish, ListedPrompt, ResearchDocType, ResearchHandoffTo, PromptAnswerInput, PromptAnswerOutcome, CardsApproveAnswer, CardsApproveInput, CommandListing, IpcResult, OideCommandsInput, OideInvokeInput, OrchestratorPresentation, SayInput, BoardTriageScope, OideGuideInput, ProjectStatusAnswer, ProjectStatusInput, PlanUpdateInput, ThreadReadAnswer, ThreadReadInput, ThreadSearchAnswer, ThreadSearchInput, TopicSetAnswer, TopicSetInput, WishKeepAnswer, WishKeepInput } from '@oide/protocol';
+import type { AgentArtifactFileInput, ArtifactFile, ArtifactFileContent, ArtifactKind, ArtifactMeta, ArtifactUse, BoardCardMove, BoardOp, BoardOpResult, CheckResult, FileDiff, KanbanBoard, PermissionRequest, PermissionResolvedReason, ProposeCardInput, ProposedBy, ReviewEvidence, ReviewVerdictInput, TriageCardInput, UiOpenInput, UiOpenResult, VideoExportFinish, ListedPrompt, ResearchDocType, ResearchHandoffTo, PromptAnswerInput, PromptAnswerOutcome, CardsApproveAnswer, CardsApproveInput, CommandListing, IpcResult, OideCommandsInput, OideInvokeInput, OrchestratorPresentation, SayInput, BoardTriageScope, OideGuideInput, ProjectStatusAnswer, ProjectStatusInput, PlanUpdateInput, ThreadReadAnswer, ThreadReadInput, ThreadSearchAnswer, ThreadSearchInput, TopicSetAnswer, TopicSetInput, WishKeepAnswer, WishKeepInput, VaultEntryKind, VaultEntrySummary, VaultLogTarget } from '@oide/protocol';
 
 /**
  * Types shared with @oide/agent-core. They are declared here structurally (no dependency on
@@ -647,6 +647,28 @@ export interface OrchestratorTopicsBackend {
   set(ctx: ArtifactContext, input: TopicSetInput): TopicSetAnswer | Promise<TopicSetAnswer>;
 }
 
+/** What `vault_list` shows of an entry (ADR 0068): never a value. */
+export type VaultListedEntry = Pick<VaultEntrySummary, 'id' | 'name' | 'note' | 'kind' | 'hosts' | 'commands'>;
+export type VaultListing = { locked: true } | { locked: false; entries: VaultListedEntry[] };
+
+/** How a `vault_ask` ended. `gone`: the entry was removed meanwhile. `dropped`: the CLI gave the call up; its request stays open. */
+export type VaultAskOutcome =
+  | { outcome: 'allowed'; how: 'once' | 'session' | 'always'; name: string; kind: VaultEntryKind; use: VaultLogTarget }
+  | { outcome: 'denied' | 'gone'; name: string }
+  | { outcome: 'dropped' };
+
+/**
+ * Implemented in main (`services/vault/ask.ts`): agents see the Vault's entries and ask the person to use one
+ * (ADR 0068). Who asks is `ctx.agentId`, from the endpoint that was called; main knows the rest about that agent.
+ */
+export interface VaultBackend {
+  /** True when the tools are offered to this agent: there is a Vault, and it is no orchestrator, reviewer, planner or triage agent. */
+  available(ctx: ArtifactContext): boolean;
+  list(ctx: ArtifactContext): VaultListing;
+  /** Waits for the person, in every permission mode. `signal`: the CLI dropped the call. */
+  ask(ctx: ArtifactContext, input: { entry: string; use: VaultLogTarget; reason: string }, signal?: AbortSignal): Promise<VaultAskOutcome>;
+}
+
 export interface OideMcpServerOptions {
   /** `<app-data>`; mcp.json files go to `<app-data>/agents/<id>/mcp.json`. */
   appDataDir: string;
@@ -660,6 +682,8 @@ export interface OideMcpServerOptions {
   peers?: PeersBackend;
   /** A short note to a peer of the same project (ADR 0049 amendment 2026-12-09): `message_agent`. */
   messages?: AgentMessagesBackend;
+  /** The Vault (ADR 0068): `vault_list` and `vault_ask`. */
+  vault?: VaultBackend;
   /** Video export sessions (ADR 0052): `video_export_finish`, and the read-only rules of such an agent. */
   videoExport?: VideoExportBackend;
   /** Research agents (ADR 0056): their short tool list, and the refusal of everything else oIDE offers. */

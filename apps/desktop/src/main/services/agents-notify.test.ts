@@ -39,7 +39,7 @@ describe('AgentsService: notices of an agent that waits on a job (ADR 0064)', ()
         (svc as unknown as { onSummary(s: AgentSummary): void }).onSummary(s);
       }
     };
-    return { go, toasts, desktop };
+    return { go, toasts, desktop, svc };
   }
 
   it('a turn that leaves a command running notifies nothing', () => {
@@ -66,6 +66,18 @@ describe('AgentsService: notices of an agent that waits on a job (ADR 0064)', ()
     vi.advanceTimersByTime(JOB_END_HOLD_MS * 4);
     expect(t.toasts).toEqual([expect.objectContaining({ kind: 'turn-ended', message: 'Publish ended its turn' })]);
     expect(t.desktop).toEqual(['Publish ended its turn']);
+  });
+
+  it.each([
+    [false, 'It asks to use an entry of the Vault.'],
+    [true, 'It waits until you unlock the Vault.'],
+  ])('an agent that waits for the Vault (locked: %s) says so, not "needs permission"', (locked, what) => {
+    const t = setup();
+    t.go('starting', 'running');
+    const s = { id: 'a1', projectId: 'p1', title: 'Publish', status: 'needs-permission', vaultWait: { since: 1, locked }, workIn: 'worktree-from-main', model: 'sonnet', mode: 'default', createdAt: 1, updatedAt: 1 } as unknown as AgentSummary;
+    (t.svc as unknown as { onSummary(s: AgentSummary): void }).onSummary(s);
+    expect(t.toasts).toEqual([expect.objectContaining({ kind: 'needs-permission', message: `Publish waits for the Vault. ${what}` })]);
+    expect(t.desktop).toEqual(['Publish waits for the Vault']);
   });
 });
 

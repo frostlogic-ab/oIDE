@@ -107,6 +107,12 @@ describe('buildLaunch', () => {
     for (const p of [given, auto]) expect(flagValue(p.args, '--allowedTools')!.split(',')).toContain('mcp__oide__set_title');
   });
 
+  it('pre-allows the Vault tools in every mode, since oIDE asks the person itself; not for reviewers, planners and triage agents', () => {
+    const tools = (s: Parameters<typeof spec>[0]) => flagValue(buildLaunch(spec(s), ctx({ settings: testSettings({ allowBypass: true }) })).args, '--allowedTools')!.split(',').filter((t) => t.includes('vault'));
+    for (const mode of ['default', 'acceptEdits', 'plan', 'auto', 'bypassPermissions'] as const) expect(tools({ mode }).sort(), mode).toEqual(['mcp__oide__vault_ask', 'mcp__oide__vault_list']);
+    for (const role of [{ reviewOf: 'agt-b' }, { boardPlan: true, artifactId: 'art-b' }, { boardTriage: true, artifactId: 'art-b' }] as const) expect(tools({ mode: 'default', ...role }), JSON.stringify(role)).toEqual([]);
+  });
+
   it('tells agents how to start agents only when Settings allows it and they were not started by an agent (ADR 0027)', () => {
     const worktree = buildLaunch(spec(), ctx());
     expect(worktree.appendSystemPrompt).toMatch(/call mcp__oide__agents_start once per agent/);

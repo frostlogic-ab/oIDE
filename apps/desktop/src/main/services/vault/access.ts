@@ -8,6 +8,7 @@ import {
   type VaultAccessList,
   type VaultAccessRevoked,
   type VaultAnswerRequestInput,
+  type VaultEntryKind,
   type VaultEntrySummary,
   type VaultGiveAccessInput,
   type VaultLogEntryRef,
@@ -28,7 +29,7 @@ import type { VaultService } from './vault.js';
 /** What oIDE knows of an agent, from the agent's own spec: never from what the agent says. */
 export interface VaultAgent {
   title: string;
-  spec: Pick<AgentSpec, 'projectId' | 'autopilot' | 'schedule' | 'startedBy' | 'reviewOf' | 'boardTriage' | 'kind'>;
+  spec: Pick<AgentSpec, 'projectId' | 'autopilot' | 'schedule' | 'startedBy' | 'reviewOf' | 'boardTriage' | 'boardPlan' | 'kind' | 'provider'>;
   /** False once it is archived: it may not ask, but others may have been started by it. */
   live: boolean;
 }
@@ -52,6 +53,9 @@ export type VaultAskResult =
   | { state: 'allowed'; access: VaultAccessInfo; done: (result: VaultLogResult) => void }
   | { state: 'waiting'; request: string };
 
+/** What `ask` answers, with the entry's name and kind and the use in the form it was read. */
+export type VaultAheadResult = { name: string; kind: VaultEntryKind; use: VaultLogTarget } & ({ state: 'allowed'; how: VaultAccessInfo['how'] } | { state: 'waiting'; request: string });
+
 /** `gone`: nobody answered, and nobody can: the agent, the entry or the project went away. */
 export type VaultRequestEnd = VaultRequestAnswered['decision'] | 'gone';
 
@@ -69,6 +73,17 @@ interface OpenRequest {
   entry: string;
   use: VaultLogTarget;
   reason: string;
+}
+
+/** One ask, checked: `same` is the open request for exactly this, `access` what allows it. */
+interface Asked {
+  agentId: string;
+  agent: VaultAgent;
+  entry: VaultEntrySummary;
+  use: VaultLogTarget;
+  reason: string;
+  same: OpenRequest | undefined;
+  access: VaultAccessInfo | undefined;
 }
 
 type AccessRow = Omit<Extract<VaultLogEvent, { kind: 'access' }>, 'kind' | 'entry'>;
@@ -101,6 +116,33 @@ export class VaultAccess {
 
   /** For main, which knows which agent asks. Uses the access there is for this one use, or opens a request (the same one twice stays one). */
   request(ask: VaultAsk): VaultAskResult {
+    const asked = this.read(ask);
+    const { agentId, agent, entry, use, reason, same, access } = asked;
+    if (!access) return this.open(asked);
+    const facts = { ...this.agentFacts(agentId, agent), reason, target: use, decision: access.how, decidedBy: 'grant' as const };
+    this.log(entry.id, facts);
+    if (access.how === 'once') this.inMemory.delete(access.id);
+    if (same) this.close(same, access.how);
+    if (same || access.how === 'once') this.o.changed(entry.id);
+    return { state: 'allowed', access, done: (result) => this.tryLog(entry.id, { ...facts, result }) };
+  }
+
+  /** For `vault_ask`, before a use: as `request`, but it uses nothing, so a "once" stays for the use that follows. */
+  ask(ask: VaultAsk): VaultAheadResult {
+    const asked = this.read(ask);
+    const { agentId, agent, entry, use, reason, same, access } = asked;
+    const about = { name: entry.name, kind: entry.kind, use };
+    if (!access) return { ...this.open(asked), ...about };
+    this.log(entry.id, { ...this.agentFacts(agentId, agent), reason, target: use, decision: access.how, decidedBy: 'grant' });
+    if (same) {
+      this.close(same, access.how);
+      this.o.changed(entry.id);
+    }
+    return { state: 'allowed', how: access.how, ...about };
+  }
+
+  /** What is asked, checked, with the access and the open request there are for exactly that. */
+  private read(ask: VaultAsk): Asked {
     this.o.vault.requireOn();
     const parsed = VaultAsk.safeParse(ask);
     if (!parsed.success) throw new IpcError(`Name the entry, one host or command, and why you need it in at most ${VAULT_ACCESS_LIMITS.reason} characters.`, 'invalid_input');
@@ -110,16 +152,10 @@ export class VaultAccess {
     const use = this.readUse(entry, parsed.data.use);
 
     const same = [...this.requests.values()].find((r) => r.agent === agentId && r.entry === entry.id && sameUse(r.use, use));
-    const access = this.accessFor(agentId, agent, entry, use);
-    if (access) {
-      const facts = { ...this.agentFacts(agentId, agent), reason, target: use, decision: access.how, decidedBy: 'grant' as const };
-      this.log(entry.id, facts);
-      if (access.how === 'once') this.inMemory.delete(access.id);
-      if (same) this.close(same, access.how);
-      if (same || access.how === 'once') this.o.changed(entry.id);
-      return { state: 'allowed', access, done: (result) => this.tryLog(entry.id, { ...facts, result }) };
-    }
+    return { agentId, agent, entry, use, reason, same, access: this.accessFor(agentId, agent, entry, use) };
+  }
 
+  private open({ agentId, agent, entry, use, reason, same }: Asked): { state: 'waiting'; request: string } {
     if (same) return { state: 'waiting', request: same.id };
     if ([...this.requests.values()].filter((r) => r.agent === agentId).length >= VAULT_ACCESS_LIMITS.openRequests) {
       throw new IpcError(`${VAULT_ACCESS_LIMITS.openRequests} of your requests wait for the person already. Wait for an answer to one of them.`, 'too_many');

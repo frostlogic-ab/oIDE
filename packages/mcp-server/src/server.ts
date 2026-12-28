@@ -20,6 +20,7 @@ import { ORCHESTRATOR_THREAD_ONLY, ORCHESTRATOR_THREAD_TOOL_DEFS } from './orche
 import { ORCHESTRATOR_TOPIC_TOOL_DEFS, ORCHESTRATOR_TOPICS_ONLY } from './orchestrator-topics.js';
 import { ORCHESTRATOR_WISH_TOOL_DEFS, ORCHESTRATOR_WISHES_ONLY } from './orchestrator-wishes.js';
 import { idsIn, limitResult, ORCHESTRATOR_RESULT_ONLY, readResult, RESULT_TOOL_DEF, ResultReadInput, ResultStore } from './result-limit.js';
+import { askedUse, formatVaultAnswer, formatVaultList, VAULT_TOOL_DEFS, VAULT_UNAVAILABLE, VaultAskInput } from './vault.js';
 import type { AcpMcpServer, AgentArtifactFolder, AgentToolHandlers, ArtifactContext, CaptureBackend, McpServerEntry, OideMcpServerOptions, ProposeCardResult, RegisteredAgent, RegisterOptions, ResearchHandoffRequest, ReviewsBackend, StartAgentRequest } from './types.js';
 
 /**
@@ -1275,6 +1276,8 @@ export class OideMcpServer {
             ...(this.peersFor(agent) ? [TOOLS.peers] : []),
             // A note to a peer (ADR 0049 amendment 2026-12-09): branch agents of trusted projects only.
             ...(this.messagesFor(agent) ? [TOOLS.message_agent] : []),
+            // The Vault (ADR 0068), once there is one: main decides.
+            ...(this.vaultFor(agent) ? VAULT_TOOL_DEFS : []),
             // Only for the orchestrator (ADR 0059): it moves the window for the person.
             ...(this.isOrchestrator(agent) ? [TOOLS.ui_open, ...(this.opts.orchestrator?.setPresentation ? [TOOLS.set_presentation] : [])] : []),
             // Voice approvals (ADR 0059): the orchestrator answers the other agents' prompts through a countdown.
@@ -1375,6 +1378,12 @@ export class OideMcpServer {
           case 'message_agent':
             if (!this.messagesFor(agent)) return text(MESSAGES_UNAVAILABLE, true);
             return await this.messageAgent(agent, args);
+          case 'vault_list':
+            if (!this.vaultFor(agent)) return text(VAULT_UNAVAILABLE, true);
+            return text(formatVaultList(this.opts.vault!.list(this.ctx(agent))));
+          case 'vault_ask':
+            if (!this.vaultFor(agent)) return text(VAULT_UNAVAILABLE, true);
+            return await this.vaultAsk(agent, args, signal);
           case ORCHESTRATOR_PROMPT_TOOLS.list:
           case ORCHESTRATOR_PROMPT_TOOLS.answer:
             return await this.promptTool(agent, req.params.name, args, signal);
@@ -2095,6 +2104,26 @@ export class OideMcpServer {
         ? `Sent to ${to} (${res.to.agentId}); it reads it now. Carry on with your task: a reply, if any, comes the same way.`
         : `${to} (${res.to.agentId}) is not working right now: oIDE holds your note and hands it over with its next message. Carry on with your task.`,
     );
+  }
+
+  /** `vault_list` / `vault_ask` are offered: main says so, and the agent is not one that does a single job of oIDE's own. */
+  private vaultFor(agent: AgentEntry): boolean {
+    const b = this.opts.vault;
+    if (!b || this.isOrchestrator(agent) || this.isReviewer(agent) || this.isTriageAgent(agent) || this.isRetrievalAgent(agent) || this.videoExportOf(agent) || this.isResearch(agent)) return false;
+    try {
+      return b.available(this.ctx(agent));
+    } catch (err) {
+      this.opts.log?.('vault.available threw', err);
+      return false;
+    }
+  }
+
+  /** `vault_ask`: oIDE asks the person itself, whatever the agent's mode, and never through a permission prompt. */
+  private async vaultAsk(agent: AgentEntry, args: unknown, signal?: AbortSignal): Promise<ToolResult> {
+    const r = VaultAskInput.safeParse(args);
+    if (!r.success) return text(`Invalid input: ${r.error.issues.map((i) => `${i.path.join('.') || 'input'}: ${i.message}`).join('; ')}`, true);
+    const answer = formatVaultAnswer(await this.opts.vault!.ask(this.ctx(agent), { entry: r.data.entry, use: askedUse(r.data), reason: r.data.reason }, signal));
+    return text(answer.text, answer.isError);
   }
 
   /** `agents_start` / `agents_list` are offered when main says this agent may start agents (ADR 0027). */

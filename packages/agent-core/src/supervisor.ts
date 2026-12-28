@@ -969,6 +969,11 @@ export class Supervisor {
     for (const sub of res.subagents) this.emitDraft(rec, { type: 'subagent', subagent: sub });
     if (res.changed) this.publishSummary(rec);
     if (rec.commandWaits?.size) this.settleCommandWaits(rec);
+    this.afterStatus(rec, prevStatus);
+  }
+
+  /** What a change of status sets off: held notes go out, a slot that came free is given on. */
+  private afterStatus(rec: AgentRecord, prevStatus: AgentStatus): void {
     const status = rec.reducer.summary.status;
     // A prompt was answered and the turn runs on: peer notes held meanwhile go out now (sendOrHold).
     if (prevStatus === 'needs-permission' && status === 'running' && rec.riders.length && !rec.pendingPermissions.size) this.deliverRiders(rec);
@@ -1770,6 +1775,16 @@ export class Supervisor {
     this.publishSummary(rec);
   }
 
+  /** A `vault_ask` call of the agent waits for the person; undefined: none does any more. */
+  setVaultWait(agentId: string, wait: AgentSummary['vaultWait']): void {
+    const rec = this.agents.get(agentId);
+    if (!rec) return;
+    const prevStatus = rec.reducer.summary.status;
+    if (!rec.reducer.setVaultWait(wait, Date.now())) return;
+    this.publishSummary(rec);
+    this.afterStatus(rec, prevStatus);
+  }
+
   /** The branch's pull request (main's gh lookups); publishes only on a change. */
   setPr(agentId: string, pr: AgentSummary['pr']): void {
     const rec = this.agents.get(agentId);
@@ -2115,6 +2130,7 @@ export class Supervisor {
     const now = Date.now();
     const s = rec.reducer.summary;
     delete s.pendingPermission;
+    delete s.vaultWait;
     delete s.interrupted;
     settleSaved(s);
     s.archived = { at: now, reason: opts.reason, ...(opts.mergeCommit ? { mergeCommit: opts.mergeCommit } : {}), worktreeRemoved };
@@ -2142,6 +2158,7 @@ export class Supervisor {
     const s: AgentSummary = { ...entry.summary };
     delete s.archived;
     delete s.pendingPermission;
+    delete s.vaultWait;
     delete s.interrupted;
     if (ACTIVE.has(s.status) || s.status === 'queued' || s.status === 'paused') s.status = 'stopped';
     settleSaved(s);
@@ -2182,6 +2199,7 @@ export class Supervisor {
       const started = !wasQueued && Boolean(summary.sessionId);
       const s: AgentSummary = { ...summary };
       delete s.pendingPermission;
+      delete s.vaultWait;
       // It was working when oIDE went away (a live status, or the caller knows it was): "Interrupted"
       // on the Wall until it runs again. A clean quit already saved these as stopped.
       if (ACTIVE.has(s.status) || interruption) s.interrupted = { at: now, reason: interruption ?? 'restart' };

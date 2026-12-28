@@ -431,6 +431,7 @@ The [orchestrator](orchestrator.md) ([ADR 0059](../../adr/0059-an-orchestrator-a
 | `vault_unlocked` | main | `how` [passphrase, code] (`code`: the recovery code, with a new passphrase) | Do people who have a Vault go on using it, and how often do they need the recovery code because the passphrase is forgotten? One each time a locked Vault opens; not for the one just made, nor for a passphrase checked while it is open. |
 | `vault_entry_added` | main | `kind` [token, login, ssh-key, file], `made` (true: oIDE made the SSH key) | What do people keep in the Vault, and do they let oIDE make an SSH key or paste their own? One per entry added. |
 | `vault_request_decided` | main | `kind` [token, login, ssh-key, file], `decision` [once, session, always, denied], `attended` (false: Autopilot or a schedule started the agent, or the one that started it) | How do people answer an agent that asks for an entry, and does it differ for agents that work with nobody watching? One per request the person answered; not for uses that access given before allows. |
+| `vault_ask_waited` | main | `provider`, `outcome` [allowed, denied, gone, dropped], `locked` (the Vault was locked when the agent asked), `waited` (duration bucket) | How long do agents wait for the Vault, and does their CLI give up before the person answers? One per `vault_ask` call that had to wait; not for one that access given before answers at once. |
 
 ### Which version each user runs
 

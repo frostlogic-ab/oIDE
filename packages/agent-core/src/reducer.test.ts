@@ -617,3 +617,51 @@ describe('asksUser', () => {
     expect(asksUser('Details are in [the run](https://x.dev/run?id=3).')).toBe(false);
   });
 });
+
+describe('a vault_ask call that waits (vaultWait)', () => {
+  const wait = { since: 5, locked: false, requestId: 'q1' };
+  const request = { requestId: 'r1', agentId: 'agent-1', toolName: 'Bash', input: {}, summary: 'Run x', createdAt: 1 };
+  const waiting = () => {
+    const { r } = run([ev({ type: 'status', status: 'running' })]);
+    expect(r.setVaultWait(wait, 10)).toBe(true);
+    return r;
+  };
+
+  it('is needs-permission until it is over, then running again', () => {
+    const r = waiting();
+    expect(r.summary).toMatchObject({ status: 'needs-permission', vaultWait: wait });
+    expect(r.summary.runningSince).toBeUndefined();
+    expect(r.setVaultWait({ ...wait }, 11)).toBe(false);
+    r.setVaultWait(undefined, 20);
+    expect(r.summary).toMatchObject({ status: 'running', runningSince: 20 });
+    expect(r.summary).not.toHaveProperty('vaultWait');
+  });
+
+  it('a message, an answered prompt or a submit meanwhile does not hide it, and a prompt outlasts it', () => {
+    const r = waiting();
+    r.apply(ev({ type: 'status', status: 'running' }));
+    r.apply(ev({ type: 'permission-request', request }));
+    r.apply(ev({ type: 'permission-resolved', requestId: 'r1', behavior: 'allow' }));
+    expect(r.summary.status).toBe('needs-permission');
+    r.apply(ev({ type: 'permission-request', request }));
+    r.setVaultWait(undefined, 20);
+    expect(r.summary.status).toBe('needs-permission');
+    r.setVaultWait(wait, 21);
+    r.apply(ev({ type: 'permission-resolved', requestId: 'r1', behavior: 'allow' }));
+    r.apply(ev({ type: 'review-submitted', review: { summary: 'Done', checks: [], submittedAt: 1 } as never }));
+    expect(r.summary.status).toBe('needs-permission');
+    r.setVaultWait(undefined, 22);
+    expect(r.summary.status).toBe('ready-for-review');
+  });
+
+  it.each(['stopped', 'paused'] as const)('leaves a %s agent as it is, and ends with the process', (status) => {
+    const r = waiting();
+    r.apply(ev({ type: 'status', status }));
+    r.setVaultWait({ ...wait, locked: true }, 11);
+    expect(r.summary.status).toBe(status);
+    r.apply(ev({ type: 'exit', code: 0 } as never));
+    expect(r.summary).not.toHaveProperty('vaultWait');
+    r.setVaultWait(undefined, 12);
+    expect(r.summary.status).toBe('stopped');
+  });
+});

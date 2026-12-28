@@ -1708,6 +1708,13 @@ export function waitsAfterAutoBlock(a: Pick<AgentSummary, 'status' | 'autoBlocke
   return a.autoBlocked !== undefined && (a.status === 'ready-for-review' || a.status === 'has-question' || a.status === 'turn-ended' || a.status === 'waiting-on-job');
 }
 
+/**
+ * A `vault_ask` call of the agent waits for the person (wiki vault.md › Asking): `requestId` is the open request they
+ * answer. Missing while nothing can be asked yet, because the Vault was locked when the agent called.
+ */
+export const VaultWait = z.object({ since: z.number(), locked: z.boolean(), requestId: Id.optional() });
+export type VaultWait = z.infer<typeof VaultWait>;
+
 export const AgentSummary = z.object({
   id: Id,
   projectId: Id,
@@ -1763,6 +1770,8 @@ export const AgentSummary = z.object({
   usage: TokenUsage.default({ input: 0, output: 0, cacheRead: 0, cacheCreation: 0 }),
   diff: DiffStat.optional(),
   pendingPermission: PermissionRequest.optional(),
+  /** Its oldest `vault_ask` call that waits for the person. The status is then `needs-permission`, also without a `pendingPermission`. */
+  vaultWait: VaultWait.optional(),
   subagents: z.array(SubagentInfo).default([]),
   todos: z.array(TodoItem).default([]),
   review: ReviewSubmission.optional(),
