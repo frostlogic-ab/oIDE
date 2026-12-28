@@ -33,6 +33,10 @@ export interface VaultLogSeen {
   projects: Map<string, string>;
   /** When each access was last used, by its id. */
   byAccess: Map<string, number>;
+  /** Access that ended for good, by its id: revoked, or replaced by newer access of the same holder. */
+  ended: Set<string>;
+  /** Entries that were removed. Their ids are never used again. */
+  removed: Set<string>;
 }
 
 interface Keys {
@@ -62,7 +66,7 @@ export interface VaultLogKey {
 export class VaultLog {
   private waiting: Array<{ at: number; event: VaultLogEvent }> = [];
   /** What `seen` read up to row `seq`. */
-  private known: (VaultLogSeen & { seq: number }) | undefined;
+  private known: (VaultLogSeen & { seq: number; /** The newest lasting access of each entry and holder. */ newest: Map<string, string> }) | undefined;
   /** Runs after rows were added; the transaction they are in may still be open. */
   onAdded: (() => void) | undefined;
 
@@ -124,13 +128,22 @@ export class VaultLog {
   /** Reads the whole log once after an unlock, then only the rows added since. */
   seen(): Readonly<VaultLogSeen> {
     const vault = this.key.require();
-    const known = (this.known ??= { seq: HEAD_SEQ, uses: new Map(), agents: new Map(), projects: new Map(), byAccess: new Map() });
+    const known = (this.known ??= { seq: HEAD_SEQ, uses: new Map(), agents: new Map(), projects: new Map(), byAccess: new Map(), ended: new Set(), removed: new Set(), newest: new Map() });
     const added = this.d.db.prepare('SELECT seq, data FROM vault_log WHERE seq > ? AND seq < ? ORDER BY seq').iterate(known.seq, MAX_SEQ);
     for (const r of added as Iterable<Row>) {
       known.seq = Number(r.seq);
       const stored = openRow(vault, known.seq, r.data);
       const event = stored && VaultLogEvent.safeParse(stored.event).data;
+      if (event?.kind === 'person' && event.action === 'remove') known.removed.add(event.entry.id);
       if (event?.kind !== 'access') continue;
+      if (event.access && event.decision === 'revoked') known.ended.add(event.access.id);
+      if (event.access && event.entry && event.decision === 'always' && event.decidedBy === 'person') {
+        const { id, to } = event.access;
+        const holder = JSON.stringify([event.entry.id, to.kind, to.id]);
+        const before = known.newest.get(holder);
+        if (before !== undefined && before !== id) known.ended.add(before);
+        known.newest.set(holder, id);
+      }
       if (event.agent) setLast(known.agents, event.agent);
       if (event.project) setLast(known.projects, event.project);
       if (event.result && event.entry) known.uses.set(event.entry.id, { at: stored!.at, ...(event.agent ? { agent: event.agent } : {}) });

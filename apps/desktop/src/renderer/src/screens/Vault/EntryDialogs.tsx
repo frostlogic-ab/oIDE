@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import type { VaultAccessInfo, VaultEntrySummary, VaultValue } from '@oide/protocol';
 import { Icon } from '@oide/ui';
 import { oide } from '../../lib/bridge';
+import { asPerson } from '../../stores/vault';
 import { copySecret } from './clipboard';
 import { hasValue, NO_VALUE, problemFrom, valueOf, valueProblem } from './draft';
 import { ValueFields } from './fields';
@@ -88,7 +89,7 @@ export function ReplaceDialog({ entry, onClose, onReplaced }: { entry: VaultEntr
     problemFor: (code, text) => problemFrom(code, text, kind, { value: draft }),
     send: async () => {
       const value = valueOf(kind, draft);
-      const replaced = value ? await oide.invoke('vault.replaceValue', { id: entry.id, value }) : await oide.invoke('vault.replaceSshKey', { id: entry.id });
+      const replaced = await asPerson(() => (value ? oide.invoke('vault.replaceValue', { id: entry.id, value }) : oide.invoke('vault.replaceSshKey', { id: entry.id })));
       setDraft(NO_VALUE);
       onReplaced(replaced, !value);
     },
@@ -129,7 +130,7 @@ export function RemoveDialog({ entry, access, onClose, onRemoved }: { entry: Vau
     fields: { form: submitRef },
     check: () => undefined,
     send: async () => {
-      await oide.invoke('vault.removeEntry', { id: entry.id });
+      await asPerson(() => oide.invoke('vault.removeEntry', { id: entry.id }));
       onRemoved();
     },
   });

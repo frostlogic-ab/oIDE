@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import type { CommandInput, CommandName, CommandOutput, VaultStatus, VaultUnlocked } from '@oide/protocol';
-import { invokeOr, oide } from '../lib/bridge';
-import { onWebResumed } from '../lib/web/bridge';
+import { invokeOr, ipcErrorCode, oide } from '../lib/bridge';
+import { isWebMode, onWebResumed } from '../lib/web/bridge';
 import { toast, useUi, type ToastLevel } from './ui';
 
 /** What is open over the window (screens/Vault/VaultDialogs.tsx, one host for the whole app). */
@@ -17,6 +17,8 @@ interface VaultState {
   /** Someone locked it since this window opened, so that oIDE restarted is not why it is locked. */
   lockedByHand: boolean;
   dialog: VaultDialogId | null;
+  /** On a server: something waits for the passphrase in this tab (`asPerson`). Called with whether it was given. */
+  confirm: ((given: boolean) => void) | null;
   refresh(): Promise<void>;
 }
 
@@ -46,6 +48,7 @@ export const useVault = create<VaultState>()(() => ({
   status: null,
   lockedByHand: false,
   dialog: null,
+  confirm: null,
   refresh: async () => {
     const before = events;
     const status = await invokeOr('vault.status', undefined, null);
@@ -62,6 +65,37 @@ export const useVaultShown = (): boolean => useVault((s) => vaultShown(s.status)
 /** Opens one of the Vault's dialogs over any screen: "unlock" is what a screen that needs the Vault open asks for. */
 export const openVaultDialog = (dialog: VaultDialogId): void => useVault.setState({ dialog });
 export const closeVaultDialog = (): void => useVault.setState({ dialog: null });
+
+/**
+ * Runs a command that changes an entry. On a server main takes it only from a tab where the passphrase was given: this asks
+ * for it once, over whatever is open, and runs the command again.
+ */
+export async function asPerson<T>(run: () => Promise<T>): Promise<T> {
+  try {
+    return await run();
+  } catch (err) {
+    if (ipcErrorCode(err) !== 'needs_proof') throw err;
+    const given = await new Promise<boolean>((resolve) => {
+      useVault.getState().confirm?.(false);
+      useVault.setState({ confirm: resolve });
+    });
+    if (!given) throw new Error('Nothing was changed: this needs your passphrase first.', { cause: err });
+    return run();
+  }
+}
+export function endConfirm(given: boolean): void {
+  const { confirm } = useVault.getState();
+  useVault.setState({ confirm: null });
+  confirm?.(given);
+}
+
+/**
+ * The passphrase was typed in this tab just now, so on a server the tab need not ask for it again. Elsewhere, and when it
+ * fails, nothing is lost: the first command that needs it asks.
+ */
+const confirmTab = async (passphrase: string): Promise<void> => {
+  if (isWebMode()) await oide.invoke('vault.confirmTab', { passphrase }).catch(() => undefined);
+};
 
 /** Runs a command that answers with the new status, and takes that over unless an event was faster. */
 async function change<K extends CommandName>(command: K, input: CommandInput<K>, statusOf: (output: CommandOutput<K>) => VaultStatus): Promise<CommandOutput<K>> {
@@ -86,11 +120,21 @@ export function unlockedText({ carryOn, needAnswer }: VaultUnlocked['agents']): 
 const sayUnlocked = ({ agents }: VaultUnlocked): void => void toast(unlockedText(agents), 'success');
 
 /** Resolves to the recovery code, which is given this one time: the caller shows it and keeps it nowhere else. */
-export const createVault = async (passphrase: string): Promise<string> => (await change('vault.create', { passphrase }, (o) => o.status)).recoveryCode;
-export const unlockVault = async (passphrase: string): Promise<void> => sayUnlocked(await change('vault.unlock', { passphrase }, statusAlone));
+export const createVault = async (passphrase: string): Promise<string> => {
+  const { recoveryCode } = await change('vault.create', { passphrase }, (o) => o.status);
+  await confirmTab(passphrase);
+  return recoveryCode;
+};
+export const unlockVault = async (passphrase: string): Promise<void> => {
+  sayUnlocked(await change('vault.unlock', { passphrase }, statusAlone));
+  await confirmTab(passphrase);
+};
 export const lockVault = async (): Promise<void> => void (await change('vault.lock', undefined, (o) => o));
 /** Opens it with the code and sets a new passphrase. */
-export const recoverVault = async (code: string, passphrase: string): Promise<void> => sayUnlocked(await change('vault.recover', { code, passphrase }, statusAlone));
+export const recoverVault = async (code: string, passphrase: string): Promise<void> => {
+  sayUnlocked(await change('vault.recover', { code, passphrase }, statusAlone));
+  await confirmTab(passphrase);
+};
 /** Resolves to the new code, also given once. */
 export const replaceRecoveryCode = async (passphrase: string): Promise<string> => (await oide.invoke('vault.replaceRecoveryCode', { passphrase })).recoveryCode;
 

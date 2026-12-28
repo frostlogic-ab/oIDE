@@ -1,7 +1,8 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Button, Checkbox, Dialog, TextField } from '@oide/ui';
 import { useVaultLocked } from '../../components/frame/VaultStatus';
-import { closeVaultDialog, createVault, recoverVault, replaceRecoveryCode, useVault } from '../../stores/vault';
+import { closeVaultDialog, createVault, endConfirm, recoverVault, replaceRecoveryCode, useVault } from '../../stores/vault';
+import { oide } from '../../lib/bridge';
 import { copyText } from '../Focus/actions';
 import { FormProblem, NEEDS_HTTPS, NEEDS_HTTPS_WHY } from './parts';
 import { alertText, PassphraseField } from './PassphraseField';
@@ -17,6 +18,41 @@ const FORM = 'flex flex-col gap-3.5';
  * is kept only here, in this component's state, so it stays on screen whatever happens to the screen below it.
  */
 export function VaultDialogs() {
+  const confirm = useVault((s) => s.confirm !== null);
+  return (
+    <>
+      <OpenDialog />
+      {/* Over the form that waits for it. */}
+      {confirm && <ConfirmTabDialog />}
+    </>
+  );
+}
+
+/** On a server: what the person is about to change needs the passphrase, once in each tab. */
+function ConfirmTabDialog() {
+  const id = useId();
+  const [passphrase, setPassphrase] = useState('');
+  const ref = useRef<HTMLInputElement>(null);
+  const form = useVaultForm({
+    fields: { passphrase: ref },
+    secret: 'passphrase',
+    check: () => noPassphrase(passphrase),
+    send: async () => {
+      await oide.invoke('vault.confirmTab', { passphrase });
+      endConfirm(true);
+    },
+  });
+  return (
+    <FormDialog onClose={() => endConfirm(false)} title="Confirm that it is you" description="oIDE runs on a server, so changing the vault needs your passphrase." submit="Continue" formId={id} busy={form.busy} width={440}>
+      <form id={id} onSubmit={form.submit} className={FORM}>
+        <PassphraseField ref={ref} value={passphrase} onChange={form.typing(setPassphrase)} readOnly={form.busy} error={form.errorAt('passphrase')} hint="This tab then does not ask again for 12 hours, or until you close it." />
+        <FormProblem text={form.errorAt('form')} />
+      </form>
+    </FormDialog>
+  );
+}
+
+function OpenDialog() {
   const dialog = useVault((s) => s.dialog);
   const state = useVault((s) => s.status?.state);
   const insecure = useVault((s) => s.status?.refused === 'insecure');

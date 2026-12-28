@@ -1,3 +1,4 @@
+import type { VaultEditEntryInput } from '@oide/protocol';
 import type { InvokeMeta, IpcRouter } from '../ipc/router.js';
 import type { Services } from '../services/index.js';
 
@@ -13,6 +14,16 @@ export function registerVaultHandlers(router: IpcRouter, { vault, vaultPerson: p
       person.requireSecure(meta);
       return run(input, meta);
     };
+  /**
+   * For what changes the entries. On a server the page must have given the passphrase in its tab: a program there could
+   * otherwise rename an entry before the person reads a request for it, put its own SSH key in one, or make the Vault itself
+   * with a passphrase it knows and wait for real keys. While the Vault is not open, `run` says why it cannot.
+   */
+  const change = <I, O>(run: (input: I, meta: InvokeMeta) => O | Promise<O>) =>
+    secure(async (input: I, meta: InvokeMeta): Promise<O> => {
+      if (vault.status().state === 'unlocked') await person.requirePerson(meta, 'approve');
+      return run(input, meta);
+    });
   router.register('vault.status', (_input, meta) => ({ ...vault.status(), ...(person.isSecure(meta) ? {} : { refused: 'insecure' as const }) }));
   router.register('vault.create', secure(({ passphrase }) => vault.create(passphrase)));
   router.register('vault.unlock', secure(async ({ passphrase }) => asks.unlocked(await vault.unlock(passphrase))));
@@ -22,14 +33,16 @@ export function registerVaultHandlers(router: IpcRouter, { vault, vaultPerson: p
   router.register('vault.confirmTab', secure(({ passphrase }, meta) => person.confirmTab(meta, passphrase)));
   router.register('vault.listEntries', secure(() => entries.list()));
   router.register('vault.readEntry', secure(({ id }) => entries.read(id)));
-  router.register('vault.addEntry', secure((input) => entries.add(input)));
-  router.register('vault.makeSshKey', secure((input) => entries.makeSshKey(input)));
-  router.register('vault.editEntry', secure((input, meta) => entries.edit(input, meta)));
-  router.register('vault.replaceValue', secure((input) => entries.replaceValue(input)));
-  router.register('vault.replaceSshKey', secure(({ id }) => entries.replaceSshKey(id)));
+  router.register('vault.addEntry', change((input) => entries.add(input)));
+  router.register('vault.makeSshKey', change((input) => entries.makeSshKey(input)));
+  // A passphrase that comes with it is checked by `edit`, and says as much as the tab's proof.
+  const editUnproved = change((input: VaultEditEntryInput, meta) => entries.edit(input, meta));
+  router.register('vault.editEntry', secure((input, meta) => (input.passphrase === undefined ? editUnproved(input, meta) : entries.edit(input, meta))));
+  router.register('vault.replaceValue', change((input) => entries.replaceValue(input)));
+  router.register('vault.replaceSshKey', change(({ id }) => entries.replaceSshKey(id)));
   router.register(
     'vault.removeEntry',
-    secure(({ id }) => {
+    change(({ id }) => {
       entries.remove(id);
       return { ok: true as const };
     }),
