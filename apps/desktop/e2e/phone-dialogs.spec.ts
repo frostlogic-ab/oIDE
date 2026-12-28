@@ -306,6 +306,45 @@ for (const phone of PHONES) {
   });
 }
 
+test('at 1280px with a mouse the folder picker keeps its path row and its list off the edges', async () => {
+  const context = await page.context().browser()!.newContext({ viewport: { width: 1280, height: 800 } });
+  try {
+    const wide = await context.newPage();
+    wide.setDefaultTimeout(10_000);
+    // Connected to the event stream: the server asks its dialogs only of connected tabs.
+    await Promise.all([wide.waitForResponse((r) => r.url().includes('/_oide/events')), wide.goto(ctx.url)]);
+    await wide.getByRole('banner').locator('button[aria-keyshortcuts]').first().click();
+    await wide.locator('input[role="combobox"]').fill('Open project folder');
+    await wide.getByRole('option', { name: /Open project folder/ }).first().click();
+    await wide.getByRole('dialog', { name: 'New project' }).getByRole('button', { name: 'Choose folder…' }).click();
+    const dialog = wide.getByRole('dialog', { name: /^Open a project folder/ });
+    const list = dialog.getByRole('list', { name: 'Folder contents' });
+    await expect(list.getByRole('button', { name: 'clients', exact: true })).toBeVisible();
+
+    const box = async (l: Locator) => (await l.boundingBox())!;
+    const [outer, up, go, rows, description] = [
+      await box(dialog),
+      await box(dialog.getByRole('button', { name: 'Up one folder' })),
+      await box(dialog.getByRole('button', { name: 'Go', exact: true })),
+      await box(list),
+      await box(dialog.getByText('Folders and files on the oIDE server.')),
+    ];
+    // Inside the dialog's own 1px border.
+    const left = outer.x + 1;
+    const right = outer.x + outer.width - 1;
+    expect(up.x - left, 'Up one folder, from the left').toBeCloseTo(20, 0);
+    expect(right - (go.x + go.width), 'Go, from the right').toBeCloseTo(20, 0);
+    expect(rows.x - left, 'the list, from the left').toBeCloseTo(20, 0);
+    expect(right - (rows.x + rows.width), 'the list, from the right').toBeCloseTo(20, 0);
+    expect(go.y - (description.y + description.height), 'the path row, under the description').toBeGreaterThanOrEqual(8);
+    await phoneShot(wide, AREA, 'picker-wide');
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(dialog).toHaveCount(0);
+  } finally {
+    await context.close();
+  }
+});
+
 test("What's new fits, and scrolls as one", async () => {
   const running = (JSON.parse(readFileSync(join(import.meta.dirname, '..', 'package.json'), 'utf8')) as { version: string }).version;
   const db = new DatabaseSync(join(ctx.userData, 'oide.db'));

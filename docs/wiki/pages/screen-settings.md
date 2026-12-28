@@ -12,7 +12,7 @@ the `.oide/` footer note), grouped under three headings ([ADR 0030](../../adr/00
 Projects, Artifacts) and **App** (Extensions, Keyboard shortcuts, Appearance, Editor, Privacy, Updates,
 Diagnostics). Each group is a `role="group"` named by its heading, and a scrolling main column (padding 22px 32px, content max 760px) built from
 the design's `.row` / `.rl` / `.rt` / `.rd` / `.sec` / `.inp` styles (`ui.tsx`: `Row`, `Rd`, `Sec`,
-`inp`). The section is the route param: `navigate('settings', { section: 'models' })`; clicking a
+`inp`). In a window too low for the list its column scrolls and the search field stays 34px high (`shrink-0`). The section is the route param: `navigate('settings', { section: 'models' })`; clicking a
 section calls `replace('settings', { section })`. Ids: `cli`, `models`, `antigravity`, `codex`, `agents`, `tech`, `perms`,
 `projects`, `artifacts`, `ext`, `keys`, `look`, `editor`, `notify`, `privacy`, `updates`, `diag`. `notify` is in web mode only (`web: true`; on the desktop its route opens Agents). `models` is a tab of Claude Code
 (`parent: 'cli'`): the nav marks Claude Code current for it, and only a search lists it (as "Claude Code ›
