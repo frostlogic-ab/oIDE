@@ -12,6 +12,7 @@
  */
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { Spinner, cn } from '@oide/ui';
+import { useTouch } from '../../lib/phone';
 import type { SourceLanguage } from './model';
 import { PHONE_EDGES } from './phoneClasses';
 
@@ -54,8 +55,11 @@ export default function SourceEditor({
   const host = useRef<HTMLDivElement>(null);
   const editorRef = useRef<Editor | null>(null);
   const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading');
-  const cb = useRef({ onChange, onSave, value });
-  cb.current = { onChange, onSave, value };
+  const touch = useTouch();
+  const cb = useRef({ onChange, onSave, value, touch });
+  cb.current = { onChange, onSave, value, touch };
+  /** `textSize` of the Monaco setup, once that is loaded. */
+  const textSizeRef = useRef<MonacoModule['textSize'] | null>(null);
   /** Texts reported through `onChange` that no `value` has caught up with yet, oldest first. */
   const reported = useRef<string[]>([]);
   /** True while the model takes a `value` from the parent: that change is not typing to report as such. */
@@ -65,11 +69,12 @@ export default function SourceEditor({
     let disposed = false;
     let cleanup = () => {};
     (import('../Files/monaco/setup') as Promise<MonacoModule>)
-      .then(({ monaco, BASE_OPTIONS }) => {
+      .then(({ monaco, BASE_OPTIONS, textSize }) => {
         if (disposed || !host.current) return;
         const model = monaco.editor.createModel(cb.current.value, language);
         const editor = monaco.editor.create(host.current, {
           ...BASE_OPTIONS,
+          ...textSize(cb.current.touch),
           model,
           ariaLabel: label,
           readOnly: Boolean(readOnly),
@@ -85,6 +90,7 @@ export default function SourceEditor({
           cb.current.onChange(text);
         });
         editorRef.current = editor;
+        textSizeRef.current = textSize;
         setState('ready');
         cleanup = () => {
           sub.dispose();
@@ -108,6 +114,11 @@ export default function SourceEditor({
   useEffect(() => {
     editorRef.current?.updateOptions({ ariaLabel: label, readOnly: Boolean(readOnly) });
   }, [label, readOnly]);
+
+  // A trackpad came or went.
+  useEffect(() => {
+    if (textSizeRef.current) editorRef.current?.updateOptions(textSizeRef.current(touch));
+  }, [touch]);
 
   // A layout effect, so the sync runs in the same task as the commit and no key can land in between.
   useLayoutEffect(() => {
