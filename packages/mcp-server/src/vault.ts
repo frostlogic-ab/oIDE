@@ -1,4 +1,4 @@
-import { VAULT_ACCESS_LIMITS, VAULT_ENTRY_LIMITS, VAULT_LOG_LIMITS, type VaultLogTarget } from '@oide/protocol';
+import { VAULT_ACCESS_LIMITS, VAULT_ENTRY_LIMITS, VAULT_LOG_LIMITS, VAULT_WORDS, type VaultLogTarget } from '@oide/protocol';
 import { z } from 'zod';
 import type { VaultAskOutcome, VaultListing } from './types.js';
 
@@ -33,7 +33,7 @@ export const VAULT_TOOL_DEFS = [
   },
   {
     name: 'vault_ask',
-    description: `Ask the user to let you use one entry of oIDE's Vault, at one host or in one command. Call it when you are about to need it. Give host (a full host name such as github.com, with a port only when it is not the usual one) or command (the exact command on one line, such as npm publish --access public), not both. The user sees your reason (at most ${VAULT_ACCESS_LIMITS.reason} characters): say what you need it for. The call waits until they answer, in every permission mode, and also while the Vault is locked. The answer never holds the value; it says whether you may use the entry and how. After a no, do not ask for the same thing again.`,
+    description: `Ask the user to let you use one entry of oIDE's Vault, at one host or in one command. Call it when you are about to need it. Give host (a full host name such as github.com, with a port only when it is not the usual one) or command (the exact command on one line, such as npm publish --access public), not both. The user sees your reason (at most ${VAULT_ACCESS_LIMITS.reason} characters): say what you need it for. The call waits up to 10 minutes for the answer, in every permission mode, and also while the Vault is locked. Without an answer by then, go on with other work or end your turn: oIDE tells you when there is one, so do not ask again meanwhile. The answer never holds the value; it says whether you may use the entry and how. After a no, do not ask for the same thing again.`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -55,8 +55,6 @@ export function formatVaultList(list: VaultListing): string {
   });
 }
 
-const HOW_LONG = { once: 'once', session: 'for the rest of this session', always: 'until the user takes it back' } as const;
-
 /**
  * How an entry is used, which is never by the agent having the value. None of the three ways is built yet: the change
  * that adds one replaces its line.
@@ -72,13 +70,14 @@ export function formatVaultAnswer(a: VaultAskOutcome): { text: string; isError: 
   switch (a.outcome) {
     case 'allowed': {
       const way = 'command' in a.use ? 'command' : a.kind === 'ssh-key' ? 'ssh' : 'web';
-      const where = 'command' in a.use ? `for ${a.use.command}` : `at ${a.use.host}`;
-      return { text: `You can use ${a.name} ${where}, ${HOW_LONG[a.how]}. ${HOW_TO_USE[way]}`, isError: false };
+      return { text: `You can use ${a.name} ${VAULT_WORDS.use(a.use)}, ${VAULT_WORDS.howLong[a.how]}. ${HOW_TO_USE[way]}`, isError: false };
     }
     case 'denied':
-      return { text: `${a.name} was denied. Do not ask for the same thing again. Carry on without it, or say what is blocked.`, isError: true };
+      return { text: VAULT_WORDS.denied(a.name), isError: true };
     case 'gone':
-      return { text: `Nobody can answer this request any more: ${a.name} was removed from the Vault. Carry on without it, or say what is blocked.`, isError: true };
+      return { text: VAULT_WORDS.gone(a.name), isError: true };
+    case 'no-answer':
+      return { text: a.name === undefined ? VAULT_WORDS.locked : VAULT_WORDS.noAnswer(a.name), isError: true };
     case 'dropped':
       return { text: 'The call was cancelled.', isError: true };
   }
