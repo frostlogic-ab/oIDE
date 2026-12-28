@@ -44,7 +44,7 @@ and the Security and Settings screen pages once written.
 | `extensions` | `InstalledExtension` JSON | `ExtensionsRepo`: `list`, `get`, `byName`, `upsert`, `remove` |
 | `custom_servers` | `CustomServer` JSON saved to "My settings" | `CustomServersRepo` (same API) |
 | `secrets` | key, ciphertext BLOB | `SqliteSecretStore` |
-| `vault_header`, `vault_entries`, `vault_grants`, `vault_log` | the Vault (migration 20, [vault](vault.md)): one readable header row (JSON: key parameters, salts, the wrapped vault key); every other row is a random id or a sequence number and one encrypted BLOB. Nothing uses `vault_grants` and `vault_log` yet | `VaultStore` (`store.vault`) |
+| `vault_header`, `vault_entries`, `vault_grants`, `vault_log` | the Vault (migration 20, [vault](vault.md)): one readable header row (JSON: key parameters, salts, the wrapped vault key); every other row is a random id or a sequence number and one encrypted BLOB. Row 0 of `vault_log` keeps the number and hash of its newest row. Nothing uses `vault_grants` yet | `VaultStore` (`store.vault`) |
 
 ### Events
 

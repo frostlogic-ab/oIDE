@@ -1,6 +1,6 @@
 # ADR 0068: The Vault
 
-- Status: accepted (the storage is built; commands, screens, grants, log and use by agents follow)
+- Status: accepted (the storage and the log are built; commands, screens, grants and use by agents follow)
 - Date: 2026-12-27
 - Departs from: the build brief, which keeps secrets only in the OS keychain through `safeStorage`
 
@@ -35,6 +35,10 @@ Only `node:crypto`; no new dependency.
   keys are blobs too, with the table `vault_header` and the slot's name (`passphrase`, `recovery`) as id.
 - **Rows** (`vault_entries`, `vault_grants`, `vault_log`): a random id or a sequence number, and one blob. Kind, name, note,
   hosts, times, project and agent are inside it.
+- **Log**: row n's blob holds its time, the event and `prev`, an HMAC-SHA256 (base64) over `<n-1>:` and the stored blob of row
+  n-1. The first row's `prev` is the HMAC of `start`. The HMAC key comes from the vault key by HKDF-SHA256 (no salt, info
+  `oide-vault log chain`). Number 0 is the head, a blob with the id `head`: number, hash and time of the newest row. With the
+  head lost, the next row's `prev` is empty, which the check always reports.
 
 ### Checks against memory
 Agents can also write to the database. While the Vault is open, a passphrase or code counts only if it unwraps the very key
@@ -45,8 +49,8 @@ that is in memory. Otherwise an agent could put a key wrapped with its own passp
 - A weak passphrase can be guessed offline. The recovery code opens the Vault for anyone who also has the files.
 - While it is open, someone who controls the OS account can read the key from oIDE's memory. Buffers with keys are
   overwritten after use; JavaScript strings (a passphrase, a value) cannot be.
-- An older copy of a row, or of the whole database, can be put back and is not noticed. A row can be deleted. The log will
-  show some of this, not all.
+- An older copy of a row, or of the whole database, can be put back and is not noticed. A row can be deleted. The log
+  shows changed, moved and missing rows of its own, but not an older copy of all of it.
 - Database backups keep the old wrapped keys: an old passphrase or code still opens an old backup, and a removed entry may
   still be in one.
 - Unattended agents that need the Vault wait after each restart.

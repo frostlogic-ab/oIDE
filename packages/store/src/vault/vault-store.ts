@@ -6,6 +6,7 @@ import { KEY_BYTES, keyFromCode, keyFromPassphrase, newRecoveryCode, readRecover
 import { StoredVaultEntry, summaryOf, VaultEntryContent, type VaultEntry, type VaultEntryInput, type VaultEntryPatch, type VaultEntrySummary } from './entries.js';
 import { VaultError } from './errors.js';
 import { passphraseSlot, recoverySlot, VaultHeader } from './header.js';
+import { VaultLog } from './log.js';
 
 export type VaultState = 'none' | 'locked' | 'open';
 
@@ -25,6 +26,8 @@ export class VaultStore {
   private queue: Promise<unknown> = Promise.resolve();
   private readonly cost: ScryptCost;
   private readonly now: () => number;
+  /** The audit log. The callers write to it: the store does not know who asked, or why. */
+  readonly log: VaultLog;
 
   /** `scryptCost` is for tests, which would otherwise wait for every passphrase. */
   constructor(
@@ -33,6 +36,7 @@ export class VaultStore {
   ) {
     this.cost = opts.scryptCost ?? SCRYPT_COST;
     this.now = opts.now ?? Date.now;
+    this.log = new VaultLog(d, { current: () => this.key, require: () => this.requireKey() }, this.now);
   }
 
   state(): VaultState {
@@ -59,6 +63,7 @@ export class VaultStore {
         this.d.transaction(() => {
           this.checkNew();
           this.d.db.prepare('INSERT INTO vault_header (id, data) VALUES (1, ?)').run(JSON.stringify(header));
+          this.log.start(key);
         });
         this.open(key, 'passphrase');
         return { recoveryCode };
@@ -215,6 +220,8 @@ export class VaultStore {
   private openUnlessLockedSince(locks: number, key: Buffer, how: 'passphrase' | 'code'): void {
     try {
       this.assertNotLockedSince(locks);
+      // Before it opens: nothing is used while a row of the log cannot be written.
+      this.log.writeWaiting(key);
     } catch (e) {
       key.fill(0);
       throw e;
