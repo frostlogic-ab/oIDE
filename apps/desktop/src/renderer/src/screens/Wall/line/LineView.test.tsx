@@ -20,6 +20,16 @@ import { statusDetail } from '../logic';
 import { useWall } from '../wallState';
 import { useLineHistory } from './useLineHistory';
 
+/**
+ * The clock of this file: a local noon, so all the sample's landed work (up to 3 hours old) falls on today. Only `Date` is
+ * fake, so `waitFor` still runs. Hoisted, because the sample takes its times when it is imported.
+ */
+const NOON = vi.hoisted(() => {
+  const noon = new Date(2026, 11, 27, 12).getTime();
+  vi.setSystemTime(noon);
+  return noon;
+});
+
 vi.mock('../../../lib/telemetry', async (orig) => ({ ...(await orig<typeof import('../../../lib/telemetry')>()), trackContextMenuOpened: vi.fn(), trackWallView: vi.fn(), trackWallLimitOpened: vi.fn() }));
 
 // A row asks for its place each time it renders, and nothing else on the line does.
@@ -62,6 +72,7 @@ const answers = () => invoke.mock.calls.filter(([c]) => c === 'agents.answerPerm
 let detach: () => void;
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.setSystemTime(NOON);
   past = {};
   seed();
   useProjects.setState({ list: projects, loaded: true });
