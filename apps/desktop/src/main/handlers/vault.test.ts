@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { inspect } from 'node:util';
 import { afterEach, describe, expect, it } from 'vitest';
-import { Commands, Events, VAULT_ENTRY_LIMITS, VAULT_PASSPHRASE_LIMITS, type VaultCreated, type VaultEntrySummary, type VaultStatus, type VaultValue } from '@oide/protocol';
+import { Commands, Events, VAULT_ENTRY_LIMITS, VAULT_PASSPHRASE_LIMITS, type VaultCreated, type VaultEntrySummary, type VaultLogRead, type VaultStatus, type VaultValue } from '@oide/protocol';
 import { openDatabase, VaultStore, type Database } from '@oide/store';
 import { IpcRouter, type InvokeMeta } from '../ipc/router.js';
 import { CrashReports } from '../reliability/crash-reports.js';
@@ -108,6 +108,8 @@ const INPUTS: Record<string, unknown> = {
   'vault.giveAccess': { how: 'session', entry: 'x', agent: 'x' },
   'vault.revokeAccess': { id: 'x' },
   'vault.listUses': undefined,
+  'vault.readLog': {},
+  'vault.checkLog': undefined,
 };
 
 it('every vault.* command has an input here', () => {
@@ -322,6 +324,70 @@ describe('the value of an entry', () => {
     for (const text of [...files, ...[answers, t.told, t.entryEvents, t.failures, log].map((x) => JSON.stringify(x))]) {
       for (const secret of secrets) expect(text).not.toContain(secret);
     }
+  });
+});
+
+describe('the audit log', () => {
+  const read = (t: ReturnType<typeof setup>, query: object = {}) => ok<VaultLogRead>(t.run('vault.readLog', query));
+  const use = (t: ReturnType<typeof setup>, entry: string) => {
+    const r = t.vaultAccess.request({ agent: 'agt-1', entry, use: { host: 'a.example' }, reason: 'To test' });
+    if (r.state === 'allowed') r.done({ ok: true, code: 200 });
+    return r;
+  };
+
+  it('gives what the person did and what agents asked and used, by page and filter, also of a removed entry', async () => {
+    const t = setup();
+    await ok(t.run('vault.create', { passphrase: PASS }));
+    const add = (name: string) => ok<VaultEntrySummary>(t.run('vault.addEntry', { name, hosts: ['a.example'], value: { kind: 'token', token: 'x' } }));
+    const [kept, gone] = [await add('Kept'), await add('Gone')];
+    const asked = use(t, gone.id);
+    await ok(t.run('vault.answerRequest', { id: asked.state === 'waiting' ? asked.request : '', decision: 'once' }));
+    use(t, gone.id);
+    await ok(t.run('vault.removeEntry', { id: gone.id }));
+
+    const all = await read(t);
+    const kinds = all.rows.map(({ event: e }) => (e.kind === 'access' ? `${e.decision ?? 'asked'}${e.result ? ` ${e.result.code}` : ''}` : e.action));
+    expect(kinds).toEqual(['remove', 'once 200', 'once', 'once', 'asked', 'add', 'add', 'create']);
+    expect(all).toMatchObject({ existing: ['agt-1'], agents: [{ id: 'agt-1', name: 'Agent' }], projects: [{ id: 'p1', name: 'Project' }] });
+    expect(all).not.toHaveProperty('next');
+    expect((await read(t, { entryId: gone.id })).rows).toHaveLength(6);
+    expect((await read(t, { entryId: kept.id })).rows).toHaveLength(1);
+    expect((await read(t, { agentId: 'agt-1', projectId: 'p1' })).rows).toHaveLength(4);
+    expect((await read(t, { projectId: 'p2' })).rows).toEqual([]);
+    const first = await read(t, { limit: 5 });
+    expect((await read(t, { limit: 5, before: first.next })).rows).toEqual(all.rows.slice(5));
+    expect(await t.run('vault.readLog', { limit: 1000 })).toMatchObject({ ok: false, error: { code: 'invalid_input' } });
+    expect(await ok(t.run('vault.checkLog'))).toEqual({ problems: [] });
+  });
+
+  it('5,000 rows come a page at a time', async () => {
+    const t = setup();
+    await ok(t.run('vault.create', { passphrase: PASS }));
+    t.d.transaction(() => {
+      for (let i = 0; i < 4999; i++) t.store.log.append({ kind: 'person', action: 'lock' });
+    });
+    const first = await read(t, { limit: 100 });
+    expect([first.rows.length, first.rows[0]!.seq, first.next]).toEqual([100, 5000, 4901]);
+    const second = await read(t, { limit: 100, before: first.next });
+    expect([second.rows.length, second.rows[0]!.seq]).toEqual([100, 4900]);
+  });
+
+  it('says between which times a row was changed or removed', async () => {
+    const t = setup();
+    await ok(t.run('vault.create', { passphrase: PASS }));
+    for (const name of ['One', 'Two', 'Three']) await ok(t.run('vault.addEntry', { name, hosts: ['a.example'], value: { kind: 'token', token: 'x' } }));
+    const { rows } = await read(t);
+    t.d.db.prepare('DELETE FROM vault_log WHERE seq = ?').run(rows[1]!.seq);
+    expect(await ok(t.run('vault.checkLog'))).toEqual({ problems: [{ from: rows[2]!.at, to: rows[0]!.at }] });
+    // What is left can still be read.
+    expect((await read(t)).rows).toHaveLength(3);
+  });
+
+  it('is refused while the Vault is locked', async () => {
+    const t = setup();
+    await ok(t.run('vault.create', { passphrase: PASS }));
+    await ok(t.run('vault.lock'));
+    for (const command of ['vault.readLog', 'vault.checkLog']) expect(await t.run(command, INPUTS[command])).toMatchObject({ ok: false, error: { code: 'locked' } });
   });
 });
 

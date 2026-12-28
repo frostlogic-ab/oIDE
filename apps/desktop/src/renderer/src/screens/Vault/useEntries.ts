@@ -8,6 +8,7 @@ export interface VaultEntries {
   entries: VaultEntrySummary[] | null;
   /** How many cannot be read. */
   damaged: number;
+  damagedIds: readonly string[];
   access: VaultAccessInfo[];
   uses: ReadonlyMap<string, VaultLastUse>;
   error?: string;
@@ -18,8 +19,8 @@ export interface VaultEntries {
   drop(id: string): void;
 }
 
-type Loaded = Pick<VaultEntries, 'entries' | 'damaged' | 'access' | 'uses' | 'error'>;
-const NOTHING: Loaded = { entries: null, damaged: 0, access: [], uses: new Map() };
+type Loaded = Pick<VaultEntries, 'entries' | 'damaged' | 'damagedIds' | 'access' | 'uses' | 'error'>;
+const NOTHING: Loaded = { entries: null, damaged: 0, damagedIds: [], access: [], uses: new Map() };
 
 /**
  * The entries, who has access to them and when they were last used, read again after each change. They are in no store: the
@@ -34,7 +35,7 @@ export function useEntries(): VaultEntries {
     const mine = ++asked.current;
     Promise.all([oide.invoke('vault.listEntries', undefined), oide.invoke('vault.listAccess', undefined), oide.invoke('vault.listUses', undefined)]).then(
       ([{ entries, damaged }, { access }, uses]) => {
-        if (mine === asked.current) setLoaded({ entries, damaged: damaged.length, access, uses: new Map(uses.map((u) => [u.entry, u])) });
+        if (mine === asked.current) setLoaded({ entries, damaged: damaged.length, damagedIds: damaged, access, uses: new Map(uses.map((u) => [u.entry, u])) });
       },
       (err: unknown) => {
         // Locked meanwhile: the screen changes on its own.

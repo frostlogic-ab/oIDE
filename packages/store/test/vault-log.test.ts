@@ -138,6 +138,27 @@ describe('writing and reading the log', () => {
     expect([...vault.log.lastUses()]).toEqual(now);
   });
 
+  it('knows every agent and project by its last name, the newest last, and says when rows were written', async () => {
+    const { vault, at } = await made();
+    let added = 0;
+    vault.log.onAdded = () => added++;
+    at(100, access());
+    at(200, access({ agent: { id: 'agt-2', name: 'Deploy' }, project: { id: 'prj-2', name: 'site' } }));
+    at(300, access({ agent: { id: 'agt-1', name: 'Fix it at last' } }));
+    at(400, { kind: 'person', action: 'show', entry: { id: 'ent-1', name: 'Stripe test key' } });
+    expect(added).toBe(4);
+    expect([...vault.log.seen().agents]).toEqual([['agt-2', 'Deploy'], ['agt-1', 'Fix it at last']]);
+    expect([...vault.log.seen().projects]).toEqual([['prj-2', 'site'], ['prj-1', 'shop']]);
+
+    vault.lock();
+    at(500, access({ agent: { id: 'agt-3', name: 'Late' } }));
+    // Nothing is written while it is locked.
+    expect(added).toBe(4);
+    await vault.unlock(PASS);
+    expect(added).toBe(5);
+    expect([...vault.log.seen().agents.keys()]).toEqual(['agt-2', 'agt-1', 'agt-3']);
+  });
+
   it('keeps the rows of a removed entry, with the name it had at the time', async () => {
     const { vault, at } = await made();
     const { id, name } = vault.addEntry({ kind: 'token', name: 'Old name', secret: { value: 'v' } });

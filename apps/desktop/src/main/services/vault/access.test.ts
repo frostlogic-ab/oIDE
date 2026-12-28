@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { VAULT_ACCESS_LIMITS, VAULT_LOG_LIMITS, VaultAccessInfo, VaultAccessList, VaultLastUse, VaultRequest, VaultRequestAnswered, type VaultAnswerRequestInput, type VaultGiveAccessInput, type VaultLogEvent, type VaultLogTarget } from '@oide/protocol';
+import { VAULT_ACCESS_LIMITS, VAULT_LOG_LIMITS, VaultAccessInfo, VaultAccessList, VaultLastUse, VaultLogQuery, VaultLogRead, VaultRequest, VaultRequestAnswered, type VaultAnswerRequestInput, type VaultGiveAccessInput, type VaultLogEvent, type VaultLogTarget } from '@oide/protocol';
 import { openDatabase, VaultStore, type Database } from '@oide/store';
 import { ORCHESTRATOR_SENDER, type InvokeMeta } from '../../ipc/router.js';
 import { VaultAccess, type VaultAccessEnd, type VaultAgent, type VaultRequestEnd } from './access.js';
@@ -491,7 +491,8 @@ describe('the audit log', () => {
     await t.answer({ id, decision: 'session' });
     const r = t.access.request({ agent: 'auto', entry: t.entry, use: GITHUB, reason: 'Again' });
     if (r.state === 'allowed') r.done({ ok: false, code: 401 });
-    t.access.revoke(t.list()[0]!.id, desktop);
+    const given = t.list()[0]!;
+    t.access.revoke(given.id, desktop);
     const facts = {
       kind: 'access',
       agent: { id: 'auto', name: 'Autopilot agent' },
@@ -502,13 +503,16 @@ describe('the audit log', () => {
       target: GITHUB,
     };
     const reason = 'To push the branch';
+    const access = { id: given.id, at: given.at, to: { kind: 'agent', ...facts.agent } };
+    const again = expect.not.stringMatching(id);
     expect(t.logged()).toEqual([
-      { ...facts, reason },
-      { ...facts, reason, decision: 'session', decidedBy: 'person' },
-      { ...facts, reason: 'Again', decision: 'session', decidedBy: 'grant' },
-      { ...facts, reason: 'Again', decision: 'session', decidedBy: 'grant', result: { ok: false, code: 401 } },
-      { kind: 'access', agent: facts.agent, project: facts.project, entry: entryOf(t), decision: 'revoked', decidedBy: 'person' },
+      { ...facts, ask: id, reason },
+      { ...facts, ask: id, reason, decision: 'session', decidedBy: 'person', access },
+      { ...facts, ask: again, reason: 'Again', decision: 'session', decidedBy: 'grant', access },
+      { ...facts, ask: again, reason: 'Again', decision: 'session', decidedBy: 'grant', access, result: { ok: false, code: 401 } },
+      { kind: 'access', agent: facts.agent, project: facts.project, entry: entryOf(t), decision: 'revoked', decidedBy: 'person', access },
     ]);
+    expect(t.logged()[2]!.ask).toBe(t.logged()[3]!.ask);
     expect(t.store.log.check()).toEqual([]);
   });
 
@@ -532,8 +536,76 @@ describe('the audit log', () => {
     await t.answer({ id: t.ask('sched', t.entry), decision: 'always', to: { kind: 'project', unattended: true }, passphrase: PASS });
     expect(t.logged()).toMatchObject([
       { agent: { id: 'sched' }, work: { kind: 'schedule', id: 's1', name: 'Nightly' }, startedBy: { kind: 'schedule' } },
-      { project: { id: 'p1' }, decision: 'always', decidedBy: 'person', unattended: true },
+      { agent: { id: 'sched' }, project: { id: 'p1' }, decision: 'always', decidedBy: 'person', unattended: true, access: { to: { kind: 'project', id: 'p1', name: 'Project one' } } },
     ]);
-    expect(t.logged()[1]).not.toHaveProperty('agent');
+    // Given in advance, it is about no agent.
+    await t.give({ how: 'always', entry: t.entry, to: { kind: 'project', id: 'p2', unattended: false }, passphrase: PASS });
+    expect(t.logged()[2]).toMatchObject({ project: { id: 'p2' }, unattended: false });
+    expect(t.logged()[2]).not.toHaveProperty('agent');
+  });
+
+  it.each(['once', 'session'] as const)('a use does not join an ask whose %s access was revoked', async (decision) => {
+    const t = await setup();
+    const first = t.ask('a', t.entry);
+    await t.answer({ id: first, decision });
+    t.access.revoke(t.list()[0]!.id, desktop);
+    const second = t.ask('a', t.entry);
+    await t.answer({ id: second, decision });
+    const r = t.access.request({ agent: 'a', entry: t.entry, use: GITHUB, reason: 'To push the branch' });
+    if (r.state === 'allowed') r.done({ ok: true });
+    expect(second).not.toBe(first);
+    expect(t.logged().filter((e) => e.result || e.decidedBy === 'grant').map((e) => e.ask)).toEqual([second, second]);
+  });
+
+  it('the rows of one ask share its id, up to the use that follows it', async () => {
+    const t = await setup();
+    const asks = () => t.logged().map((e) => [e.ask, e.decision, e.decidedBy, e.result?.ok]);
+    const use = (reason: string) => {
+      const r = t.access.request({ agent: 'a', entry: t.entry, use: GITHUB, reason });
+      if (r.state === 'allowed') r.done({ ok: true });
+    };
+    const id = t.ask('a', t.entry);
+    t.access.noAnswer(id);
+    // Access given meanwhile covers the request: a row says that it is over.
+    await t.give({ how: 'session', entry: t.entry, agent: 'a' });
+    use('To push the branch');
+    const rows = asks();
+    expect(rows).toEqual([
+      [id, undefined, undefined, undefined],
+      [id, 'no-answer', undefined, undefined],
+      [undefined, 'session', 'person', undefined],
+      [id, 'session', 'grant', undefined],
+      [id, 'session', 'grant', undefined],
+      [id, 'session', 'grant', true],
+    ]);
+    // The next use is another one.
+    use('To push the branch');
+    expect(asks()[7]![0]).not.toBe(id);
+    // `vault_ask`, then the use; one with another reason is not what the person or the agent spoke of.
+    t.access.ask({ agent: 'a', entry: t.entry, use: GITHUB, reason: 'Soon' });
+    use('Other');
+    use('Soon');
+    const [ahead, , other, , soon] = asks().slice(8).map(([a]) => a);
+    expect(other).not.toBe(ahead);
+    expect(soon).toBe(ahead);
+  });
+
+  it('gives pages with who is in the log and which agents can be opened, and says where it was changed', async () => {
+    const t = await setup();
+    await t.answer({ id: t.ask('a', t.entry), decision: 'denied' });
+    t.ask('auto', t.entry);
+    t.agents.delete('auto');
+    const read = (q: object = {}) => VaultLogRead.parse(t.access.readLog(VaultLogQuery.parse(q), desktop));
+    const all = read();
+    expect(all.existing).toEqual(['a']);
+    expect(all.agents.map((a) => a.id)).toEqual(['auto', 'a']);
+    expect(all.projects).toEqual([{ id: 'p1', name: 'Project one' }]);
+    expect(read({ agentId: 'a' }).rows).toHaveLength(2);
+    const first = read({ limit: 1 });
+    expect(read({ limit: 1, before: first.next }).rows[0]!.seq).toBe(first.rows[0]!.seq - 1);
+    expect(t.access.checkLog(desktop)).toEqual({ problems: [] });
+    t.d.db.prepare('DELETE FROM vault_log WHERE seq = ?').run(all.rows[1]!.seq);
+    expect(t.access.checkLog(desktop).problems).toHaveLength(1);
+    for (const look of [() => t.access.readLog(VaultLogQuery.parse({}), ORCHESTRATOR_SENDER), () => t.access.checkLog(ORCHESTRATOR_SENDER)]) expect(codeOf(look)).toBe('forbidden');
   });
 });

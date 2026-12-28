@@ -5,7 +5,7 @@ An encrypted place in oIDE for credentials: tokens, logins, SSH keys and small f
 [ADR 0068](../../adr/0068-the-vault.md). Related: [storage](storage.md), [security](security.md).
 
 **Built so far: the storage, the audit log, the commands that make, unlock, lock and recover the Vault, those for its entries,
-the check that a command comes from the person, who may use an entry, the tools with which an agent sees the entries and asks, [web requests](#web-requests-vault_fetch) with a token or login, [commands with a secret](#commands-with-a-secret-vault_run), and SSH logins.** The person makes, unlocks, locks and recovers it on [its screen](screen-vault.md), sees the entries there and adds new ones. Requests are answered [in Focus](screen-focus.md#the-vault-request).
+the check that a command comes from the person, who may use an entry, the tools with which an agent sees the entries and asks, [web requests](#web-requests-vault_fetch) with a token or login, [commands with a secret](#commands-with-a-secret-vault_run), and SSH logins.** The person makes, unlocks, locks and recovers it on [its screen](screen-vault.md), sees and changes the entries there and reads [the log](#the-audit-log-storevaultlog-vaultlogts). Requests are answered [in Focus](screen-focus.md#the-vault-request).
 An agent's own `git` and `ssh` log in with [SSH keys](#ssh-keys). **It is off** until its
 security review has passed: start oIDE with `OIDE_VAULT_PREVIEW=1` to try it, and put no real key in.
 
@@ -363,7 +363,7 @@ accidents, not against a hostile agent**: [what it does not protect against](#wh
 - **One `always` per holder**: giving a project another mark replaces the old access and ends the uses under way with it.
 - An agent can have session and always access at once. Each is revoked on its own.
 - **Event** `vault.accessChanged`: `{ entry }`, also after a use. Read the lists again.
-- **Logged**: each request, decision, use and result, and `no-answer` for a request that nobody can answer any more, or, with `stillOpen`, whose agent went on without an answer. What cannot be
+- **Logged**: each request, decision, use and result, also of a request that access given meanwhile covers, and `no-answer` for a request that nobody can answer any more, or, with `stillOpen`, whose agent went on without an answer. What cannot be
   logged is not allowed; a revoke works all the same.
 
 ## The audit log (`store.vault.log`, `vault/log.ts`)
@@ -372,7 +372,7 @@ Schemas: `packages/protocol/src/vault.ts`. A row is `{ seq, at, event }`, and th
 
 | `kind` | Holds |
 | --- | --- |
-| `access` | an agent's request, a decision or a use: agent, project, `work` (card or schedule), `startedBy`, entry, `reason` (the agent's own words), `target` (host, with method and path for a web request, or command and `secretIn`), `decision` (`once`, `session`, `always`, `denied`, `no-answer`, `revoked`), `stillOpen` (with `no-answer`: it can still be answered), `decidedBy` (`person` or an earlier `grant`), `result` (`ok`, and an HTTP status or exit code or why it was `stopped`, and `signed` for an SSH login), `unattended` (with `always` for a project) |
+| `access` | an agent's request, a decision or a use: agent, project, `work` (card or schedule), `startedBy`, entry, `reason` (the agent's own words), `target` (host, with method and path for a web request, or command and `secretIn`), `ask` (the rows of one request, its decision and the use that followed have the same), `access` (what let the agent in, or was given or revoked: id, when it was given, to whom), `decision` (`once`, `session`, `always`, `denied`, `no-answer`, `revoked`), `stillOpen` (with `no-answer`: it can still be answered), `decidedBy` (`person` or an earlier `grant`), `result` (`ok`, and an HTTP status or exit code or why it was `stopped`, and `signed` for an SSH login), `unattended` (with `always` for a project) |
 | `person` | `create`, `unlock`, `lock`, `recovery-code-used`, `recovery-code-replaced`; with an entry `add`, `edit` (and `changed`, which parts), `replace`, `remove`, `show`, `copy` |
 | `oide` | `restarted`, which leaves the Vault locked; `host-keys-saved` with the entry, the host and the fingerprints |
 
@@ -380,7 +380,9 @@ Schemas: `packages/protocol/src/vault.ts`. A row is `{ seq, at, event }`, and th
 | --- | --- |
 | `append(event)` | adds a row with the time of now. In the caller's `transaction`, the row and its change are written together or not at all |
 | `list({ entryId, agentId, projectId, before, limit })` | newest first, 50 a page (at most 200); `next` is the `before` of the next page. `unreadable` counts rows passed that cannot be read |
-| `lastUses()` | the newest row with a `result` for each entry. Reads the whole log once after an unlock, then only new rows; a lock forgets it |
+| `lastUses()` | the newest row with a `result` for each entry, from `seen()` |
+| `seen()` | those, and each agent and project in the log by the name it had last. Reads the whole log once after an unlock, then only new rows; a lock forgets it |
+| `onAdded` | a function to run after rows were written: `core.ts` sends `vault.logChanged` |
 | `check()` | the places where something is wrong, each `{ from, to }`: the good rows before and after it, or the time of a cut-off newest row. Empty when nothing is |
 
 - **The callers write to it**, today `VaultService`, `VaultEntries` and `VaultAccess`. `VaultStore` logs nothing itself: it does not know who asked, or why.
@@ -393,6 +395,17 @@ Schemas: `packages/protocol/src/vault.ts`. A row is `{ seq, at, event }`, and th
   break stays visible.
 - **While locked**, `append` keeps rows in memory, and the next unlock writes them with their own time. **They are lost if
   oIDE stops before that unlock.** An unlock that cannot write them fails, and the Vault stays locked.
+
+The person reads it on [the Vault's screen](screen-vault.md#the-log), with the Vault open and without the passphrase:
+
+| Command | Input | Answer |
+| --- | --- | --- |
+| `vault.readLog` | `entryId`, `agentId`, `projectId`, `before`, `limit`, each optional | `{ rows, next, existing, agents, projects }`: a page, which of its agents can still be opened, and every agent and project to filter by |
+| `vault.checkLog` | | `{ problems }`, from `check()` |
+
+- **Event** `vault.logChanged`: `{}`, after rows were written. It says nothing of them; read the newest page again.
+- **An answer for all agents of the project** keeps the agent that asked on its row; access given to a project in advance, or revoked, has none.
+- **A use joins the request before it** only when it is the same agent, entry and reason, the use is what was asked for, and the same access let it in; else it is a row of its own.
 
 What the log cannot show:
 
