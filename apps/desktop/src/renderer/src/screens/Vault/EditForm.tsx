@@ -6,7 +6,7 @@ import { asPerson } from '../../stores/vault';
 import { listOf, NO_PLACES, placesOf, placesProblem, problemFrom, wordsProblem, type FormState, type PlacesDraft, type UsedAt, type WordsDraft } from './draft';
 import { PlaceFields, WordsFields } from './fields';
 import { noPassphrase, useVaultForm, type Problem } from './form';
-import { FormProblem, KINDS, Places } from './parts';
+import { FormProblem, KINDS, PanelActions, Places } from './parts';
 import { PassphraseField } from './PassphraseField';
 import { whoHas } from './useEntries';
 
@@ -122,14 +122,14 @@ export function EditForm({ entry, access, onState, onCancel, onSaved }: { entry:
         )}
         <FormProblem text={form.errorAt('form')} />
       </div>
-      <div className="shrink-0 flex flex-wrap justify-end gap-2 px-4 py-3 border-t border-line">
+      <PanelActions>
         <Button size={32} disabled={busy} onClick={onCancel}>
           Cancel
         </Button>
         <Button ref={submitRef} size={32} variant="primary" type="submit" loading={busy}>
           Save
         </Button>
-      </div>
+      </PanelActions>
     </form>
   );
 }
