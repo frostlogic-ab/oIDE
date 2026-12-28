@@ -51,6 +51,7 @@ import { trackArtifactCompareLayout, trackArtifactCompareOpened, trackArtifactPr
 import { isWebMode, webDesignExport } from '../../lib/web/bridge';
 import { MAIN_MIN_CLASS } from '../../lib/panels';
 import { usePhone } from '../../lib/phone';
+import { useKeyboardOpen } from '../../lib/viewport';
 import { useKeymapScope } from '../../lib/useKeymap';
 import { useAgents } from '../../stores/agents';
 import { toast, useUi } from '../../stores/ui';
@@ -75,6 +76,7 @@ import { InsertTools } from './InsertTools';
 import { loadPins, useArtifactFeedback, type ContentView } from './feedbackStore';
 import { AgentSide, ArtifactPartSwitch, useArtifactPart } from './phone';
 import { PHONE_EDGES, PHONE_TOOLS } from './phoneClasses';
+import { PhonePreviewMenu } from './PhonePreviewMenu';
 import { usePreviewSizes, usePreviewSizing } from './previewSizeStore';
 import { DesignCanvas, canvasPages } from './Canvas';
 import { FixImportPanel } from './FixImportPanel';
@@ -627,6 +629,13 @@ export function Viewer({
     if (t === 'comment' && commentOnDraft) return;
     setTool((cur) => (cur === t ? null : t));
   };
+  // On a phone with the keyboard open (a comment, a field of the Design sheet, text in the page) the switches and tools
+  // give their room to the page and the form. Not for a field among the tools: hiding it would close the keyboard again.
+  const keyboard = useKeyboardOpen();
+  const tools = useRef<HTMLDivElement>(null);
+  const [typing, setTyping] = useState(false);
+  useLayoutEffect(() => setTyping(keyboard && !tools.current?.contains(document.activeElement)), [keyboard]);
+  const quiet = phone && typing && part === 'artifact' && canComment && otherPath === null;
   const canCheck = canComment && view === 'preview' && kind === 'design';
   const checkBlocked = !pickable ? 'Checks need the live preview, which the desktop app serves for the saved version.' : undefined;
 
@@ -684,8 +693,8 @@ export function Viewer({
   };
   // Not over History and Compare: they show whole versions, and need the room.
   const filesButton = phone && multi && (otherPath !== null || (view !== 'history' && view !== 'compare')) && (
-    <Button icon="folder" aria-haspopup="dialog" onClick={() => setSheet('files')} className="shrink-0">
-      Files
+    <Button icon="folder" aria-haspopup="dialog" onClick={() => setSheet('files')} className="shrink-0" {...(canSize && otherPath === null ? { 'aria-label': 'Files' } : {})}>
+      {canSize && otherPath === null ? null : 'Files'}
     </Button>
   );
   const jumpTo = (id: string) => setOutlineJump((j) => ({ id, n: (j?.n ?? 0) + 1 }));
@@ -1243,7 +1252,7 @@ export function Viewer({
         </div>
       ) : (
       <>
-      {phone && <ArtifactPartSwitch meta={meta} label={research ? 'Record' : extType ? extType.label : KIND_LABEL[kind]} part={part} />}
+      {phone && !quiet && <ArtifactPartSwitch meta={meta} label={research ? 'Record' : extType ? extType.label : KIND_LABEL[kind]} part={part} />}
       <div className="flex-1 min-h-0 flex phone:relative">
         <AgentSide part={part} meta={meta} version={base.version} versions={detail.versions} onCompare={(from, to) => openCompare({ from, to })} />
       <main aria-label={`${meta.title} content`} className={cn('flex-1 min-h-0 flex gap-4 p-4 phone:p-0', MAIN_MIN_CLASS, phone && part === 'agent' && 'invisible')}>
@@ -1270,16 +1279,16 @@ export function Viewer({
           />
         ) : (
       <div className="flex-1 min-w-0 min-h-0 flex flex-col gap-3 phone:gap-0">
-        <div className="flex items-center gap-2 flex-wrap phone:gap-y-1 phone:py-1">
+        <div ref={tools} className={cn('flex items-center gap-2 flex-wrap phone:gap-y-1 phone:py-1', quiet && 'hidden')}>
           <SegmentedControl label="View" options={views} value={view} onChange={setMode} className="phone:mx-2" />
-          <div className={cn('contents phone:flex phone:w-full phone:items-center phone:gap-2 phone:empty:hidden', PHONE_TOOLS)}>
+          <div className={cn('contents phone:flex phone:w-full phone:items-center phone:gap-2 phone:empty:hidden', canSize ? 'phone:gap-1.5 phone:flex-wrap phone:px-2' : PHONE_TOOLS)}>
           {filesButton}
           {view === 'preview' && kind === 'doc' && !extType && <DocOutline source={draft} onJump={jumpTo} {...(phone ? { onSheet: () => setSheet('outline') } : {})} />}
           {canSize && (
-            <PreviewSizeControl sizing={sizing} fit={fit} onChange={(next) => changeSizing(next, 'preview', 'click')} />
+            <PreviewSizeControl sizing={sizing} fit={fit} inRow onChange={(next) => changeSizing(next, 'preview', 'click')} />
           )}
           {canSize && previewPage && (
-            <span className="flex items-center gap-1 text-[11.5px] text-ink-3">
+            <span className="flex items-center gap-1 text-[11.5px] text-ink-3 phone:order-last phone:basis-full phone:min-w-0 phone:flex-wrap">
               {previewVariant ? (
                 <span className="text-ink-2">
                   Variant <strong className="font-semibold text-ink">{previewVariant.name}</strong>
@@ -1298,8 +1307,8 @@ export function Viewer({
             </span>
           )}
           {!phone && <span className="flex-1" />}
-          {canCheck && <CheckButton running={checking} onCheck={() => setCheckRequest((n) => n + 1)} disabledReason={checkBlocked} />}
-          {canSize && !previewVariant && <InsertTools onInsert={requestInsert} {...(commentBlocked ? { disabledReason: 'Inserting needs the live preview, which the desktop app serves for the saved version.' } : {})} />}
+          {canCheck && !phone && <CheckButton running={checking} onCheck={() => setCheckRequest((n) => n + 1)} disabledReason={checkBlocked} />}
+          {canSize && !phone && !previewVariant && <InsertTools onInsert={requestInsert} {...(commentBlocked ? { disabledReason: 'Inserting needs the live preview, which the desktop app serves for the saved version.' } : {})} />}
           {canSize && (
             <button
               type="button"
@@ -1309,18 +1318,28 @@ export function Viewer({
               disabled={!!commentBlocked}
               onClick={() => setLayersOpen(!layersOpen)}
               className={cn(
-                'h-7 px-2.5 rounded-md border text-[12px] flex items-center gap-1.5 shrink-0 disabled:opacity-50',
+                'h-7 touch:min-h-11 px-2.5 phone:min-w-11 phone:justify-center rounded-md border text-[12px] flex items-center gap-1.5 shrink-0 disabled:opacity-50',
                 layersOpen ? 'border-accent bg-selected text-ink' : 'border-line-3 bg-transparent text-ink-2 hover:bg-raised',
               )}
             >
               <Icon name="layers" size={14} />
-              Layers
-              <span aria-hidden className="text-[10.5px] text-ink-3 font-mono">
+              <span className="phone:sr-only">Layers</span>
+              <span aria-hidden className="phone:hidden touch:hidden text-[10.5px] text-ink-3 font-mono">
                 Alt+1
               </span>
             </button>
           )}
-          {canComment && <PreviewToolSwitch tool={shownTool} onTool={setTool} select={kind === 'design'} disabledReason={commentBlocked} commentDisabledReason={commentOnDraft} />}
+          {canComment && <PreviewToolSwitch tool={shownTool} onTool={setTool} select={kind === 'design'} disabledReason={commentBlocked} commentDisabledReason={commentOnDraft} compact={phone && canSize} />}
+          {canSize && phone && (
+            <PhonePreviewMenu
+              landscape={sizing.size !== 'fit' && !!sizing.landscape}
+              {...(sizing.size === 'fit' ? {} : { onLandscape: () => changeSizing({ ...sizing, landscape: !sizing.landscape }, 'preview', 'click') })}
+              onCheck={() => setCheckRequest((n) => n + 1)}
+              checking={checking}
+              {...(previewVariant ? {} : { onInsert: requestInsert })}
+              {...(commentBlocked ? { disabledReason: commentBlocked } : {})}
+            />
+          )}
           </div>
         </div>
       <div className="flex-1 min-w-0 min-h-0 flex gap-4">
@@ -1862,8 +1881,12 @@ function PreviewPane({
  * Custom, its field. Then Landscape (not at Fit: the device turned, the page laid out at its height)
  * and the width the page is laid out at and, when the pane is narrower than that, the scale it is
  * drawn at. Shared by Preview and Compare › Visual (`fit` null: no pane measured, no scale note).
+ * On a phone the sizes are a select. `inRow` (Preview): the select shares one row with the other tools, so Landscape is
+ * in their menu, Custom's field goes on a row of its own and the two notes are left out.
  */
-function PreviewSizeControl({ sizing, fit, onChange }: { sizing: PreviewSizing; fit: FrameFit | null; onChange: (next: PreviewSizing) => void }) {
+function PreviewSizeControl({ sizing, fit, inRow, onChange }: { sizing: PreviewSizing; fit: FrameFit | null; inRow?: boolean; onChange: (next: PreviewSizing) => void }) {
+  const phone = usePhone();
+  const alone = phone && !!inRow;
   const value = sizing.size;
   const options: Array<{ value: PreviewSize; label: ReactNode }> = [
     ...PREVIEW_SIZES.map((s) => ({
@@ -1883,9 +1906,22 @@ function PreviewSizeControl({ sizing, fit, onChange }: { sizing: PreviewSizing; 
   const landscape = value !== 'fit' && !!sizing.landscape;
   return (
     <>
-      <SegmentedControl label="Size" options={options} value={value} onChange={(size) => onChange({ ...sizing, size })} />
-      {value === 'custom' && <CustomSizeField dims={sizing.custom ?? DEFAULT_CUSTOM} onCommit={(custom) => onChange({ ...sizing, custom })} />}
-      <button
+      {phone ? (
+        <Select
+          label="Size"
+          hideLabel
+          size={28}
+          containerClassName={alone ? 'flex-1 min-w-0' : undefined}
+          className={cn('pl-2', alone && 'w-full')}
+          options={[...PREVIEW_SIZES.map((s) => ({ value: s.value, label: s.width ? `${s.label} ${s.width}` : s.label })), { value: 'custom', label: 'Custom' }]}
+          value={value}
+          onChange={(e) => onChange({ ...sizing, size: e.target.value as PreviewSize })}
+        />
+      ) : (
+        <SegmentedControl label="Size" options={options} value={value} onChange={(size) => onChange({ ...sizing, size })} />
+      )}
+      {value === 'custom' && <CustomSizeField {...(alone ? { className: 'order-last basis-full' } : {})} dims={sizing.custom ?? DEFAULT_CUSTOM} onCommit={(custom) => onChange({ ...sizing, custom })} />}
+      {!alone && <button
         type="button"
         aria-label="Landscape"
         aria-pressed={landscape}
@@ -1893,18 +1929,18 @@ function PreviewSizeControl({ sizing, fit, onChange }: { sizing: PreviewSizing; 
         title={value === 'fit' ? 'Landscape: pick a size first' : landscape ? 'Landscape (Shift+R): back to portrait' : 'Landscape (Shift+R): turn the device'}
         onClick={() => onChange({ ...sizing, landscape: !landscape })}
         className={cn(
-          'inline-flex items-center justify-center w-7 h-7 rounded-sm border disabled:opacity-50 disabled:cursor-not-allowed',
+          'inline-flex items-center justify-center w-7 h-7 touch:min-w-11 touch:min-h-11 rounded-sm border disabled:opacity-50 disabled:cursor-not-allowed',
           landscape ? 'bg-selected text-ink border-line-3' : 'bg-transparent text-ink-3 border-transparent not-disabled:hover:bg-raised not-disabled:hover:text-ink',
         )}
       >
         <Icon name="rotate" size={16} />
-      </button>
-      {!!width && (
+      </button>}
+      {!alone && !!width && (
         <span className="font-mono text-[11.5px] text-ink-3" title="The width the page is laid out at">
           {Math.round(width)} px
         </span>
       )}
-      {scaled !== null && (
+      {!alone && scaled !== null && (
         <span role="note" className="text-[11.5px] text-ink-3">
           Scaled to {scaled}%
         </span>
@@ -1917,7 +1953,7 @@ function PreviewSizeControl({ sizing, fit, onChange }: { sizing: PreviewSizing; 
  * Size › Custom: "1440" or "375×667" (also "375x667"), each side 240 to 2560. Enter or leaving the
  * field sets it; Esc puts back the current size; anything else is marked invalid and not used.
  */
-function CustomSizeField({ dims, onCommit }: { dims: PreviewDims; onCommit: (dims: PreviewDims) => void }) {
+function CustomSizeField({ dims, className, onCommit }: { dims: PreviewDims; className?: string; onCommit: (dims: PreviewDims) => void }) {
   const shown = formatPreviewDims(dims);
   const [text, setText] = useState(shown);
   useEffect(() => setText(shown), [shown]);
@@ -1947,7 +1983,7 @@ function CustomSizeField({ dims, onCommit }: { dims: PreviewDims; onCommit: (dim
           setText(shown);
         }
       }}
-      className={fieldClass(28, 'card', !parsed, 'w-[104px] font-mono')}
+      className={fieldClass(28, 'card', !parsed, cn('w-[104px] font-mono', className))}
     />
   );
 }
