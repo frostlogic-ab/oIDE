@@ -42,6 +42,9 @@ const lines = () => panel().getByRole('list', { name: 'Orchestrator transcript' 
 const banner = () => page.getByTestId('drive-banner');
 const pills = () => page.getByRole('group', { name: /^Confirm: / });
 const voice = () => page.getByRole('status', { name: 'Voice', exact: true }).locator('..');
+/** The two offers to download a voice: the panel's, for both models, and the one for a line that could not be spoken. */
+const setUpVoice = () => panel().getByRole('group', { name: 'Set up voice' });
+const voiceOffer = () => page.getByRole('dialog', { name: 'Download the voice model' });
 const topBar = () => page.locator('header.h-header');
 const rect = async (l: Locator) => (await l.boundingBox())!;
 
@@ -131,7 +134,7 @@ test.beforeAll(async () => {
   const titles = [LONG, SHORT, ...DRIVEN];
   const added = (await invoke('artifacts.boardApply', { id: boardId, ops: titles.map((title) => ({ op: 'add_card', title, column: 'Proposed' })) })) as { results: Array<{ cardId?: string }> };
   titles.forEach((title, i) => (cards[title] = added.results[i]!.cardId!));
-  // `speakReplies` off: no offer to download the voice. `tapSend`: the test decides when a spoken request ends.
+  // `speakReplies` off: a countdown offers no download of the voice. `tapSend`: the test decides when a spoken request ends.
   await settings({ enabled: true, presentation: 'background', confirmSeconds: 15, driveSpeed: 'slow', speakReplies: false, tapSend: 'press' });
   await invoke('orchestrator.start');
   await page.addInitScript(() => {
@@ -203,6 +206,8 @@ test('everything of the panel is in reach at 390 and 360px, also with the keyboa
       if (s === keyboard) await box().tap();
       await resize(s);
       await expect(primaryNav(page)).toHaveCount(s === keyboard ? 0 : 1);
+      // The keyboard leaves no room for the offer.
+      await expect(setUpVoice()).toHaveCount(s === keyboard ? 0 : 1);
       await expectPanelFits();
       await expectFieldText(panel());
       await expect(last).toBeInViewport({ ratio: 0.99 });
@@ -249,8 +254,10 @@ test('a question and a permission prompt are read and answered in the panel, als
   await expect(page.getByRole('button', { name: 'Orchestrator, ready' })).toBeVisible({ timeout: 60_000 });
 });
 
-for (const [where, title] of [['open', LONG], ['closed', SHORT]] as const) {
-  test(`a countdown with the panel ${where}: all of it in view, no key named, and a tap on Cancel stops it`, async () => {
+// Open with Speak replies on, so the countdown's line asks for the voice; closed with it off, so nothing does.
+for (const [where, title, speakReplies] of [['open', LONG, true], ['closed', SHORT, false]] as const) {
+  test(`a countdown with the panel ${where}: all of it in view, one offer of a voice at most, no key named, and a tap on Cancel stops it`, async () => {
+    await settings({ speakReplies });
     await ask(`Approve ${title}.`, await approve(title));
     if (where === 'closed') await closePanel();
     const pill = pills();
@@ -258,19 +265,16 @@ for (const [where, title] of [['open', LONG], ['closed', SHORT]] as const) {
     await expect(pill).toContainText(title);
     expect(await pill.innerText()).not.toMatch(/Esc/);
     if (where === 'open') {
-      // The first countdown is spoken, and the voice for it is not downloaded: that offer stands above the countdown.
-      const offer = page.getByRole('dialog', { name: 'Download the voice model' });
-      await expect(offer).toBeVisible();
-      await expectWhole(offer);
-      await expectApart(offer, pill);
-      await offer.getByRole('button', { name: 'Not now' }).tap();
-      await expect(offer).toBeHidden();
+      // The panel offers the voice already, so the line that could not be spoken does not.
+      await expect(setUpVoice()).toBeVisible();
     }
     for (const size of [SMALL_PHONE, KEYBOARD, PHONE]) {
       await resize(size);
       await expectWhole(pill);
       expect(await rect(pill)).toMatchObject({ x: 8, width: size.width - 16 });
       if (where === 'open') await expectApart(pill, box());
+      await expect(voiceOffer()).toHaveCount(0);
+      expect(await setUpVoice().count()).toBeLessThanOrEqual(where === 'open' ? 1 : 0);
     }
     await phoneShot(page, AREA, `countdown-panel-${where}`);
     await pill.getByRole('button', { name: 'Cancel' }).tap();

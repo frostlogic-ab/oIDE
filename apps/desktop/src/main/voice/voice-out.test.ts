@@ -189,6 +189,19 @@ describe('VoiceOutService', () => {
     ]);
   });
 
+  it("offers no download for a countdown's line with Speak replies off, and still does for the orchestrator's own say", async () => {
+    const h = harness({ installed: false, settings: { speakReplies: false } });
+    const offers = () => h.events.filter((e) => e.kind === 'needs-model').length;
+    expect(await h.service.say('Approve "Fix login" for work', 'oide')).toEqual({ spoken: false, reason: 'needs-model' });
+    expect(offers()).toBe(0);
+    expect(h.lines).toMatchObject([{ source: 'say', outcome: 'needs-model' }]);
+    await h.service.say('Looking at the board.');
+    expect(offers()).toBe(1);
+    h.set({ speakReplies: true });
+    await h.service.say('Approve "Fix login" for work', 'oide');
+    expect(offers()).toBe(2);
+  });
+
   it('reads Markdown, code and links as speech', async () => {
     const h = harness();
     await h.service.say('Opened **3 PRs** in `oIDE`: see [the board](https://example.com/b).');

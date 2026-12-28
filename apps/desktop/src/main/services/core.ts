@@ -937,7 +937,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   const confirmations = new ConfirmationService({
     emit: (e) => ctx.emit('orchestrator.event', e),
     // Voice out (ADR 0061): the countdown is spoken too, so the person hears what goes ahead.
-    speak: (line) => void voiceOut.service.say(line).catch(() => undefined),
+    speak: (line) => void voiceOut.service.say(line, 'oide').catch(() => undefined),
     seconds: () => settings.get().orchestrator.confirmSeconds,
     bypass: () => settings.get().orchestrator.bypassApprovals,
     paused,
@@ -1205,7 +1205,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       opensOwnDialog: async (command, input) => (await ctx.opensOwnDialog?.(command, input)) === true && ctx.hasWindow(),
       // The countdown's line would have been spoken: so is this one, but not while Bypass skips countdowns.
       asksInDialog: (label) => {
-        if (!settings.get().orchestrator.bypassApprovals) void voiceOut.service.say(`${label}? Answer in the dialog.`).catch(() => undefined);
+        if (!settings.get().orchestrator.bypassApprovals) void voiceOut.service.say(`${label}? Answer in the dialog.`, 'oide').catch(() => undefined);
       },
       dialogOpened: () => {
         const closed = orchestratorLate.current?.dialogOpened();
