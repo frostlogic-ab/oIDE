@@ -88,6 +88,8 @@ describe('badge tooltips: one source of wording', () => {
     expect(AUTOPILOT_HOLD_TIPS.signed_out({ signedOut: { provider: 'codex', label: 'Codex' } })).toEqual(['Codex is not signed in, so every start would fail.', 'Sign in from Settings › Codex.']);
     expect(AUTOPILOT_HOLD_TIPS.signed_out({ signedOut: { provider: 'claude', label: 'Work' } })[0]).toBe('Work (Claude Code) is not signed in, so every start would fail.');
     expect(AUTOPILOT_HOLD_TIPS.signed_out({}).join(' ')).not.toMatch(/Claude|Codex|Antigravity/);
+    expect(autopilotHoldText('review_wip')).toBe('too many agents wait for you');
+    expect(autopilotHoldText('review_wip', { waiting: { count: 1, limit: 1 } })).toBe('1 agent waits for you (limit 1)');
     expect(autopilotHoldText('signed_out')).toBe('the agent CLI is not signed in');
     expect(autopilotHoldText('signed_out', { signedOut: { provider: 'codex', label: 'Codex' } })).toBe('Codex is not signed in');
     // Nothing to open while main does not say which one.

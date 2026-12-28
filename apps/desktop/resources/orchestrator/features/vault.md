@@ -3,9 +3,9 @@ id: vault
 title: The Vault
 summary: An encrypted place in oIDE for the person's credentials (tokens, logins, SSH keys). Only the person can make, unlock, lock or recover it; the orchestrator cannot, whatever it is allowed.
 areas: [vault]
-screens: []
+screens: [vault]
 commands: []
-tools: []
+tools: [ui_open]
 stations: []
 guide: []
 ---
@@ -13,9 +13,9 @@ guide: []
 # The Vault
 
 ## What it is
-An encrypted place for credentials: tokens, logins, SSH keys and small files. Its key is made from a passphrase only the person knows and is in memory only while the Vault is unlocked. Whoever forgets the passphrase needs the recovery code, which oIDE shows once. **Only the person can do any of this.** Every Vault command is refused to you, also those that only look, also with Bypass all permissions on and also when the person tells you to go ahead.
+An encrypted place for credentials: tokens, logins, SSH keys and small files. Its key is made from a passphrase only the person knows and is in memory only while the Vault is unlocked. Whoever forgets the passphrase needs the recovery code, which oIDE shows once. **Only the person can do any of this.** Every Vault command is refused to you, also those that only look, also with Bypass all permissions on and also when the person tells you to go ahead. You may open its screen for them, nothing more.
 
-It is not finished: it is off in a normal oIDE, has no screen yet, and no agent can use an entry.
+Its screen is in the sidebar under Source control (on a phone: More › Vault). It is not finished: it is off in a normal oIDE, where the sidebar does not show it and its screen only says that it is not available, and no agent can use an entry.
 
 ## When not to use it
 - Never ask for the passphrase, the recovery code or a credential, and never repeat one. If the person types or says one to you, tell them it is now in this conversation: they should change that credential, or the passphrase, and keep the new one to themselves.
@@ -32,4 +32,4 @@ Nothing yet. It locks when oIDE stops, and stays locked after a restart until th
 No plan quota.
 
 ## How to drive it
-You cannot. Say that the Vault is the person's own, and go on with work that does not need it. Do not promise that a credential is in it or that it is unlocked: you cannot see that.
+`ui_open { target: 'screen', id: 'vault' }` shows the person its screen, where they make, unlock, lock or recover it themselves. You can do nothing on it. Say that the Vault is the person's own, and go on with work that does not need it. Do not promise that a credential is in it or that it is unlocked: you cannot see that.

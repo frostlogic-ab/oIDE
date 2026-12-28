@@ -8,7 +8,8 @@
  * it is the whole pool ("Holding: every account Autopilot may use is at the usage ceiling (80%)").
  *
  * What a person can do about a hold is a link beside the line (`autopilotHoldAction`): Resume all boards, Change the limit,
- * Sign in to <CLI>, Trust this project…, Check main again.
+ * Sign in to <CLI>, Trust this project…, Check main again. At the review limit, Show them comes first: the agents that wait
+ * for the person, whatever board or project they are on (WaitingAgentsDialog.tsx).
  *
  * When the switch can't go on, it stays focusable (aria-disabled) and says why on hover and focus,
  * and the one action that fixes it sits next to it: Trust this project…, or Columns and properties….
@@ -26,7 +27,7 @@ import { useArtifactFeedback } from '../feedbackStore';
 import { ipcErrorMessage } from '../../../lib/bridge';
 import { formatResetTime, plural } from '../../../lib/format';
 import { openProjectSettings, returnToBoard } from '../../../lib/projectSettings';
-import { trackHoldAction } from '../../../lib/telemetry';
+import { trackHoldAction, trackWaitingList } from '../../../lib/telemetry';
 import { pauseAutopilot, useAutopilot } from '../../../stores/autopilot';
 import { useProjects } from '../../../stores/projects';
 import { navigate } from '../../../stores/router';
@@ -35,6 +36,7 @@ import { useTerminals } from '../../../stores/terminals';
 import { toast } from '../../../stores/ui';
 import { OnceTip } from '../../../components/OnceTip';
 import { readyCount, type Station } from './readiness';
+import { WaitingAgentsDialog } from './WaitingAgentsDialog';
 
 const LINK = 'shrink-0 bg-transparent border-0 p-0 text-link hover:text-link-hover hover:underline cursor-pointer text-[12px] whitespace-nowrap';
 
@@ -123,7 +125,7 @@ function autopilotLineFrom(status: AutopilotBoardStatus, { nextTitle, queueName 
   if (reason === 'no_slot') return `Next: ${nextTitle} · ${autopilotHoldText('no_slot', pool)}`;
   if (reason === 'gate_reserve') return `Next: ${nextTitle} · ${autopilotHoldText('gate_reserve')}`;
   const until = status.holdUntil !== undefined && status.holdUntil > Date.now() ? ` · starts again at ${formatResetTime(status.holdUntil)}` : '';
-  return `Holding: ${autopilotHoldText(reason, { ...opts, ...pool, ...(status.mainFailing ? { mainFailing: status.mainFailing } : {}), ...(status.signedOut ? { signedOut: status.signedOut } : {}) })}${until}`;
+  return `Holding: ${autopilotHoldText(reason, { ...opts, ...pool, ...(status.mainFailing ? { mainFailing: status.mainFailing } : {}), ...(status.signedOut ? { signedOut: status.signedOut } : {}), ...(status.waitingForYou ? { waiting: status.waitingForYou } : {}) })}${until}`;
 }
 
 /** What keeps the switch from going on, and the action that fixes it. Undefined when it can go on. */
@@ -298,6 +300,7 @@ export function AutopilotBar({
       if (on && missing) onOpenReadiness?.('switch');
     }
   };
+  const [showWaiting, setShowWaiting] = useState(false);
   const lineRef = useRef<HTMLSpanElement>(null);
   const holding = enabled && !!status && !!board && autopilotHolding(status, board, paused);
   const line = enabled && status && board ? autopilotLine(status, board, { paused, triage, ...(ceiling !== undefined ? { usageCeiling: ceiling } : {}) }) : undefined;
@@ -312,6 +315,8 @@ export function AutopilotBar({
   };
   const cut = useCutShort(lineRef, line);
   const action = status ? autopilotLineAction(status, { paused, triage }) : undefined;
+  // Beside the line that gives the number (`action` is unset when the line is about something else); an older main names nobody.
+  const waiting = !paused && status?.holding === 'review_wip' && action ? status.waitingForYou : undefined;
   // The fix shows while the switch can't go on, and while Autopilot is on but holds on that same reason.
   const fix = off ? blocker?.fix : action?.kind === 'trust' ? 'trust' : undefined;
   const tip = off
@@ -367,6 +372,21 @@ export function AutopilotBar({
           </span>
         </Tooltip>
       )}
+      {line && !!waiting?.agents.length && (
+        <button
+          type="button"
+          className={LINK}
+          onClick={() => {
+            trackWaitingList({ action: 'opened' });
+            setShowWaiting(true);
+          }}
+          title="List the agents that wait for you, on every board and project"
+          data-testid="show-waiting-agents"
+        >
+          Show them
+        </button>
+      )}
+      {showWaiting && <WaitingAgentsDialog boardId={meta.id} onClose={() => setShowWaiting(false)} />}
       {line && action && action.kind !== 'trust' && <HoldActionLink boardId={meta.id} reason={paused ? 'paused' : status!.holding!} action={action} />}
       {line && toApprove > 0 && onApproveCards && (
         <button type="button" className={LINK} onClick={onApproveCards} title="Read the cards in the queue that are not approved, and approve the ones you tick" data-testid="approve-cards">

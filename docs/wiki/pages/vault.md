@@ -5,7 +5,8 @@ An encrypted place in oIDE for credentials: tokens, logins, SSH keys and small f
 [ADR 0068](../../adr/0068-the-vault.md). Related: [storage](storage.md), [security](security.md).
 
 **Built so far: the storage, the audit log, the commands that make, unlock, lock and recover the Vault, those for its entries,
-the check that a command comes from the person, and who may use an entry.** There is no screen yet, and no way for an agent to ask. **It is off** until its
+the check that a command comes from the person, and who may use an entry.** The person makes, unlocks, locks and recovers it on [its screen](screen-vault.md), which does not show the entries or requests yet.
+There is no way for an agent to ask yet. **It is off** until its
 security review has passed: start oIDE with `OIDE_VAULT_PREVIEW=1` to try it, and put no real key in.
 
 ## Why not `SecretStore`

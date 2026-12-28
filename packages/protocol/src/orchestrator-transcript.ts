@@ -85,6 +85,7 @@ const SCREEN_NAMES: Record<string, string> = {
   wall: 'the Wall',
   spawn: 'Spawn',
   'source-control': 'Source control',
+  vault: 'the Vault',
   autopilot: 'Autopilot',
   files: 'Files',
   artifacts: 'Artifacts',

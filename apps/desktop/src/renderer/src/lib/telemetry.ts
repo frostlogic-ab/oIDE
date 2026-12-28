@@ -40,6 +40,7 @@ import {
   type AgentProvider,
   type ArtifactKind,
   type AutopilotHoldReason,
+  type AutopilotPersonWait,
   type ContextMenuSurface,
   type DesignCheckRule,
   type LineNode,
@@ -380,6 +381,12 @@ export function trackReadinessAction(station: 'project' | 'board' | 'cards' | 'c
 export function trackHoldAction(reason: AutopilotHoldReason): void {
   if (!usageOn()) return;
   send({ type: 'event', name: 'autopilot_hold_action', props: { reason } });
+}
+
+/** The list behind the review limit's "Show them": opened, or an agent opened from it and what that one waits for. Never which agent. */
+export function trackWaitingList(props: { action: 'opened' } | { action: 'open_agent'; wait: AutopilotPersonWait }): void {
+  if (!usageOn()) return;
+  send({ type: 'event', name: 'autopilot_waiting_list', props });
 }
 
 /** A setting changed from the Autopilot screen's inspector: the part and the setting's name, never its value. */

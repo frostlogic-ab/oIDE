@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { AgentProvider } from '../../agent.js';
-import { AUTOPILOT_HOLD_REASONS, DispatchWaitReason } from '../../autopilot.js';
+import { AUTOPILOT_HOLD_REASONS, AUTOPILOT_PERSON_WAITS, DispatchWaitReason } from '../../autopilot.js';
 import { LINE_NODES, LINE_SETTING_KEYS, LINE_SETTING_PARTS } from '../../autopilot-line.js';
 import { AUTOPILOT_PICKS, AUTOPILOT_POOL_BUCKETS } from '../../autopilot-pool.js';
 import { LINE_RUN_OUTCOMES } from '../../autopilot-runs.js';
@@ -90,6 +90,12 @@ export const AUTOPILOT_EVENTS = {
     question:
       "Do people use the action beside a board's Autopilot line (autopilot.md › UI: Resume, Change the limit, Sign in, Trust, Check main again), and for which hold? Sent per click; never the board, the project, a limit's value or which CLI or account.",
     props: z.object({ reason: z.enum(AUTOPILOT_HOLD_REASONS) }),
+  }),
+  autopilot_waiting_list: def({
+    from: 'renderer',
+    question:
+      'When the review limit holds Autopilot, do people open the list of agents that wait for them (autopilot.md › UI: Show them), and which kind of wait do they go to from it (`wait`, with `open_agent` only)? Never which agent, its title, project or board, nor how many wait.',
+    props: z.object({ action: z.enum(['opened', 'open_agent']), wait: z.enum(AUTOPILOT_PERSON_WAITS).optional() }),
   }),
   autopilot_run_opened: def({
     from: 'renderer',
