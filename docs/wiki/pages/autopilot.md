@@ -271,7 +271,7 @@ At most one start per evaluation, only when every line holds; otherwise each boa
 | Line | Holds with | Rule |
 | --- | --- | --- |
 | Pause | `paused` | the status bar's Pause (global, local state) |
-| Back pressure | `review_wip` | fewer than `agents.autopilot.reviewWip` (5) Autopilot agents wait for the person: ready for review and not Verified (and not in the gate), gate failed or needs a person, has a question, needs permission, or an error (as "Needs you" counts it, so a broken setup cannot use up the queue), or its turn ended without a submit or a question (`turn-ended`: not in Needs you, but someone has to look), or it has waited more than an hour on a command it left running (`waiting-on-job`, `jobWaitSince`, `JOB_WAIT_MAX_MS`; before that it is busy and counts as building) (`waitsForPerson`). Work whose checks fail on main too (`base-failing`) waits for main, not the person, and does not count |
+| Back pressure | `review_wip` | fewer than `agents.autopilot.reviewWip` (5) Autopilot agents wait for the person: ready for review and not Verified (and not in the gate), gate failed or needs a person, has a question, needs permission, or an error (as "Needs you" counts it, so a broken setup cannot use up the queue), or its turn ended without a submit or a question (`turn-ended`: not in Needs you, but someone has to look), or it has waited more than an hour on a command it left running (`waiting-on-job`, `jobWaitSince`, `JOB_WAIT_MAX_MS`; before that it is busy and counts as building) (`waitsForPerson`; `personWaitOf` says which of these). They count over every board and project. Work whose checks fail on main too (`base-failing`) waits for main, not the person, and does not count |
 | Signed in | `signed_out` | the Claude Code account is not known to be signed out (an agent on it hit an auth error); opening its sign-in terminal clears that (`AccountsService.signInStarted`). Codex: not known to be signed out (`codex login status`, or an agent's auth error) |
 | Trust | `untrusted` | the board's project is open and trusted |
 | Something to start | `nothing_eligible` | an eligible card |
@@ -594,6 +594,9 @@ start, that it runs only while oIDE is open. Declined: `forbidden`, still off.
   no reset); with a pool, for the first member. `signedOut { provider, label, account? }` (with `signed_out`) is the CLI and
   Claude Code account to sign in to; with a pool, its first signed-out member. A signed-out Codex the person chose counts,
   though the effective pool leaves it out and falls back to Claude Code. Unset (an older main): no text names a CLI.
+  `waitingForYou { count, limit, agents }` (with `review_wip`) is how many agents wait for the person, the limit then, and the
+  first 20 of them as `{ id, wait }` (`AUTOPILOT_WAITING_AGENTS_MAX`; `wait`: `AutopilotPersonWait`). Unset (an older main): the
+  text gives no number and there is no list.
 - `autopilot.setEnabled { boardId, enabled }`, `autopilot.pause { paused }` → the same status.
 - `autopilot.checkMain { boardId }` → `{ status, outcome }`: Check main again for the board's project (trusted
   only); `outcome.state` is `passing`, `failing`, `unknown` (with `why`) or `none` (nothing held).
@@ -635,6 +638,13 @@ No MCP tool, extension API or file reaches these ([security](security.md#autopil
   | `untrusted` | **Trust this project…** | the project's trust switch in Settings › Projects |
   | `main_failing` | **Check main again** | [as above](#the-governor-hard-rule-6) |
   | `rate_limited`, `nothing_eligible`, `triaging` | none | they end by themselves, and the tooltip says so |
+
+  At the review limit the line reads "Holding: 5 agents wait for you (limit 5)" and **Show them** comes before Change the
+  limit. It opens `Board/WaitingAgentsDialog.tsx`: the agents main counted, whatever board or project they are on, each with its
+  title, project and what it waits for in words (`PERSON_WAIT_TEXT`), then "and 3 more" past the first 20. A row opens Review for
+  finished work (`review`, `needs_person`) and Focus for every other wait; Back returns to the board. The list reads the status
+  main pushes, so an agent the person dealt with leaves it, and once fewer wait than the limit it says that Autopilot is no
+  longer held by them. An older main sends no agents: the line says "too many agents wait for you", without Show them.
 
   A failed Resume or Check main again says why in an error toast (`pauseAutopilot` in `stores/autopilot.ts`, also behind the
   status bar's Pause / Resume). With a known end (`holdUntil`) the line adds "· starts again at 4:02 PM". No link while the
@@ -915,6 +925,7 @@ per change of reason per board; `reordered` on a start: it passed over cards of 
 files running work touches, [above](#cards-that-touch-different-files-first); `main_failing` among the reasons), `autopilot_main_hold { kind: started | ended | check_again, outcome? }` (a hold on main starting, ending and why, and each Check main again with its answer), `autopilot_budget_hit { kind: tokens | time }` (once per hit), `autopilot_triage { outcome: started | round | ready | needs_person | failed, cards, pick?, pool? }` ([How Autopilot drives triage](#how-autopilot-drives-triage); `cards` a count bucket), `autopilot_long_wait { reason, cards, when: running | start }` (with each warning that [cards wait too long](#cards-that-wait-too-long)), `main_fix { outcome: started | landed | failed | waiting_person, source: checks | ci | both }` ([Fix main on its own](#fix-main-on-its-own), once per step per fixer; `source`: what was red, a declared check, main's CI or both), `main_ci_watch { outcome: red | green }` (once per change, per
 workflow), setting keys `agents.autopilot.*`; from the renderer
 `autopilot_hold_action { reason }` (the link beside the board's line was used, by hold),
+`autopilot_waiting_list { action: opened | open_agent, wait? }` (Show them, and what the agent opened from it waits for),
 `autopilot_readiness_opened { from, ready }` and `autopilot_readiness_action { station }` (`accounts` for the
 Accounts station's Choose…); from main `pool_saved { pick, size }` when the account pool or its strategy is
 saved (a count bucket, never which accounts or CLIs) ([telemetry](telemetry.md)).

@@ -69,6 +69,8 @@ export const BUILTIN_COMMAND_IDS = [
   'oide.go.files',
   'oide.files.search',
   'oide.go.sourceControl',
+  'oide.go.vault',
+  'oide.vault.unlock',
   'oide.go.marketplace',
   'oide.go.settings',
   'oide.go.usage',

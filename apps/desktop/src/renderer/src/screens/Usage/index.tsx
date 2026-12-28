@@ -3,15 +3,23 @@
  * year, per project and model, when you start sessions, and a few facts about how you work. All of
  * it is measured locally by oIDE (`usage.stats`); see docs/wiki/pages/screen-usage.md.
  */
-import { useEffect, useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { CHECKS_HASH_SHOWN, tokenSum, type ConflictHotspot, type FlowStage, type LandingState, type SubscriptionUsage, type UsageFlow, type UsageRange, type UsageStats } from '@oide/protocol';
 import { Button, EmptyState, SegmentedControl, Spinner, cn } from '@oide/ui';
 import { ipcErrorMessage, oide } from '../../lib/bridge';
 import { formatTokens, plural } from '../../lib/format';
+import { usePhone } from '../../lib/phone';
 import { trackUsageSubscriptionChart } from '../../lib/telemetry';
 import { navigate, useRouter } from '../../stores/router';
-import { RANGE_LABEL, ROUND_LABELS, batchFailedBars, batchRunBars, changeText, chartable, dayBars, facts, flakyBars, notBranchBars, setupBars, flowDuration, flowProjects, flowTiles, hourBars, landingRows, leadBars, stageRows, type LandingRow, type StageRow, niceMax, percent, runsPerSubmission, runsText, weekdayBars, yieldBars, type Bar, planWindowName, subscriptionChart, subscriptionFootnote, windowKind } from './model';
+import { RANGE_LABEL, ROUND_LABELS, batchFailedBars, batchRunBars, changeText, chartable, dayBars, facts, fitLabels, flakyBars, notBranchBars, setupBars, flowDuration, flowProjects, flowTiles, hourBars, landingRows, leadBars, stageRows, type LandingRow, type StageRow, niceMax, percent, runsPerSubmission, runsText, weekdayBars, yieldBars, type Bar, planWindowName, subscriptionChart, subscriptionFootnote, windowKind } from './model';
+import { Readout, useTapToRead, useWidth } from './Readout';
 import { SubscriptionChart, SubscriptionLegend } from './SubscriptionChart';
+
+/** Beside `truncate`: where nothing hovers, no tooltip has the rest of the text, so it wraps. */
+const WRAP = 'phone:whitespace-normal phone:wrap-anywhere touch:whitespace-normal touch:wrap-anywhere';
+/** A picker with its label: beside each other, on a phone in two columns that share the width. */
+const PICKERS = 'flex items-center gap-2 mb-3 flex-wrap phone:grid phone:grid-cols-[auto_minmax(0,1fr)]';
+const SELECT = 'h-[28px] px-2 rounded-md border border-line-3 bg-card text-ink text-[12.5px] outline-none focus:border-accent phone:w-full touch:min-h-11';
 
 const RANGES: Array<{ value: UsageRange; label: string }> = [
   { value: '7d', label: '7 days' },
@@ -53,7 +61,7 @@ export default function UsageScreen() {
     // positioned ancestor inside this scroller they escape it, stretch the document past the window
     // and scroll the whole app (header and status bar included) instead of this page.
     <div className="relative flex-1 min-w-0 h-full overflow-y-auto bg-ground" data-testid="usage-scroll">
-      <div className="max-w-[1120px] mx-auto px-6 py-5 flex flex-col gap-4">
+      <div className="max-w-[1120px] mx-auto px-6 py-5 flex flex-col gap-4 phone:px-3 phone:py-3">
         <div className="flex items-center gap-3 flex-wrap">
           <SegmentedControl label="Time range" options={RANGES} value={range} onChange={setRange} variant="inset" size={28} />
           {loading && stats && <Spinner size={14} label="Updating" />}
@@ -142,7 +150,14 @@ function Stats({ stats, range, stale, onVersion }: { stats: UsageStats; range: U
             <Card title="By project">
               <MeterList
                 caption="Sessions and tokens per project"
-                rows={stats.projects.map((p) => ({ key: p.projectId ?? 'unknown', name: p.name, value: p.tokens, cells: [plural(p.sessions, 'session'), formatTokens(p.tokens)] }))}
+                rows={stats.projects.map((p) => ({
+                  key: p.projectId ?? 'unknown',
+                  name: p.name,
+                  value: p.tokens,
+                  cells: [plural(p.sessions, 'session'), formatTokens(p.tokens)],
+                  block: [`${formatTokens(p.tokens)} tokens`, percent(p.tokens, total), plural(p.sessions, 'session')],
+                }))}
+                blockHeaders={['Tokens', 'Share', 'Sessions']}
                 headers={['Sessions', 'Tokens']}
                 empty="No projects in this range."
               />
@@ -188,8 +203,8 @@ function Stats({ stats, range, stale, onVersion }: { stats: UsageStats; range: U
                 {list.map((f) => (
                   <div key={f.id} className="flex flex-col gap-0.5 min-w-0" data-testid={`fact-${f.id}`}>
                     <dt className="text-[11.5px] text-ink-3">{f.label}</dt>
-                    <dd className="m-0 text-[14px] font-semibold text-ink truncate">{f.value}</dd>
-                    {f.detail && <dd className="m-0 text-[11.5px] text-ink-3 truncate">{f.detail}</dd>}
+                    <dd className={cn('m-0 text-[14px] font-semibold text-ink truncate', WRAP)}>{f.value}</dd>
+                    {f.detail && <dd className={cn('m-0 text-[11.5px] text-ink-3 truncate', WRAP)}>{f.detail}</dd>}
                   </div>
                 ))}
               </dl>
@@ -272,14 +287,14 @@ function PerSubscription({ range }: { range: UsageRange }) {
       )}
       {data && model && (
         <>
-          <div className="flex items-center gap-2 mb-3 flex-wrap">
+          <div className={PICKERS}>
             <label htmlFor={subId} className="text-[12px] text-ink-3">
               Subscription
             </label>
             <select
               id={subId}
               aria-label="Subscription"
-              className="h-[28px] px-2 rounded-md border border-line-3 bg-card text-ink text-[12.5px] outline-none focus:border-accent"
+              className={SELECT}
               value={data.key ?? ''}
               onChange={(e) => pickSubscription(e.target.value)}
               data-testid="subscription-picker"
@@ -293,13 +308,13 @@ function PerSubscription({ range }: { range: UsageRange }) {
             </select>
             {sub && sub.windows.length > 0 && (
               <>
-                <label htmlFor={windowId} className="ml-2 text-[12px] text-ink-3">
+                <label htmlFor={windowId} className="ml-2 phone:ml-0 text-[12px] text-ink-3">
                   Plan window
                 </label>
                 <select
                   id={windowId}
                   aria-label="Plan window"
-                  className="h-[28px] px-2 rounded-md border border-line-3 bg-card text-ink text-[12.5px] outline-none focus:border-accent"
+                  className={SELECT}
                   value={data.window ?? ''}
                   onChange={(e) => pickWindow(e.target.value)}
                   data-testid="subscription-window"
@@ -312,7 +327,11 @@ function PerSubscription({ range }: { range: UsageRange }) {
                 </select>
               </>
             )}
-            {loading && <Spinner size={14} label="Updating" />}
+            {loading && (
+              <span className="contents phone:hidden">
+                <Spinner size={14} label="Updating" />
+              </span>
+            )}
           </div>
 
           <div className={cn('transition-opacity', stale && 'opacity-60')} aria-busy={stale} data-testid="subscription-body">
@@ -327,7 +346,7 @@ function PerSubscription({ range }: { range: UsageRange }) {
                 )}
                 <SubscriptionChart model={model} windowName={windowName} tokensOnly={antigravity} />
                 <div className="mt-2">
-                  <SubscriptionLegend windowName={windowName} burn={!antigravity && model.hasBurn} />
+                  <SubscriptionLegend windowName={windowName} burn={!antigravity && model.hasBurn} resets={model.resets.length > 0} />
                 </div>
                 <p className="m-0 mt-2 text-[11.5px] text-ink-3" data-testid="subscription-footnote">
                   {subscriptionFootnote(data)}
@@ -373,13 +392,13 @@ function Flow({ flow, hotspots, onVersion }: { flow: UsageFlow; hotspots?: Confl
   return (
     <Card title="Flow" aside="From start or a card's approval to merge">
       {(recorded.length > 0 || flow.oideVersion) && (
-        <div className="flex items-center gap-2 mb-3 flex-wrap">
+        <div className={PICKERS}>
           <label htmlFor={versionId} className="text-[12px] text-ink-3">
             oIDE version
           </label>
           <select
             id={versionId}
-            className="h-[28px] px-2 rounded-md border border-line-3 bg-card text-ink text-[12.5px] outline-none focus:border-accent"
+            className={SELECT}
             value={flow.oideVersion ?? ''}
             onChange={(e) => onVersion(e.target.value || undefined)}
             data-testid="flow-version"
@@ -391,7 +410,7 @@ function Flow({ flow, hotspots, onVersion }: { flow: UsageFlow; hotspots?: Confl
               </option>
             ))}
           </select>
-          {flow.oideVersion && <span className="text-[11.5px] text-ink-3">Only the gates oIDE {flow.oideVersion} ran, and the agents they ran on.</span>}
+          {flow.oideVersion && <span className="phone:col-span-2 text-[11.5px] text-ink-3">Only the gates oIDE {flow.oideVersion} ran, and the agents they ran on.</span>}
         </div>
       )}
       <dl className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 m-0" data-testid="flow-tiles">
@@ -400,7 +419,7 @@ function Flow({ flow, hotspots, onVersion }: { flow: UsageFlow; hotspots?: Confl
             <dt className="text-[11.5px] text-ink-3">{t.label}</dt>
             <dd className="m-0 text-[18px] leading-6 font-semibold text-ink font-mono truncate">{t.value}</dd>
             {t.detail && (
-              <dd className="m-0 text-[11.5px] text-ink-3 truncate" title={t.detail}>
+              <dd className={cn('m-0 text-[11.5px] text-ink-3 truncate', WRAP)} title={t.detail}>
                 {t.detail}
               </dd>
             )}
@@ -582,7 +601,7 @@ function LandingTimes({ rows }: { rows: LandingRow[] }) {
       {rows.map((r) => (
         <li key={r.key} className="min-w-0">
           <div className="flex items-baseline gap-3 flex-wrap">
-            <span className="text-[12.5px] text-ink-2 truncate min-w-0" title={r.name}>
+            <span className={cn('text-[12.5px] text-ink-2 truncate min-w-0', WRAP)} title={r.name}>
               {r.name}
             </span>
             <span className="ml-auto text-[11.5px] font-mono text-ink-2">{r.time}</span>
@@ -637,7 +656,7 @@ function StageTimes({ rows }: { rows: StageRow[] }) {
       {rows.map((r) => (
         <li key={r.key} className="min-w-0">
           <div className="flex items-baseline gap-3 flex-wrap">
-            <span className="text-[12.5px] text-ink-2 truncate min-w-0" title={r.name}>
+            <span className={cn('text-[12.5px] text-ink-2 truncate min-w-0', WRAP)} title={r.name}>
               {r.name}
             </span>
             <span className="ml-auto text-[11.5px] font-mono text-ink-2">{r.time}</span>
@@ -707,7 +726,7 @@ function Tile({ label, value, detail }: { label: string; value: string; detail: 
     <div className="flex flex-col gap-1 px-4 py-3 rounded-[10px] bg-card border border-line min-w-0">
       <span className="text-[11.5px] text-ink-3">{label}</span>
       <span className="text-[22px] leading-7 font-semibold text-ink font-mono truncate">{value}</span>
-      <span className="text-[11.5px] text-ink-3 truncate">{detail}</span>
+      <span className={cn('text-[11.5px] text-ink-3 truncate', WRAP)}>{detail}</span>
     </div>
   );
 }
@@ -716,7 +735,7 @@ function Card({ title, aside, children }: { title: string; aside?: string; child
   const id = useId();
   return (
     <section aria-labelledby={id} className="rounded-[12px] bg-panel border border-line px-4 py-3.5 min-w-0">
-      <div className="flex items-baseline gap-2 mb-3">
+      <div className="flex items-baseline gap-2 mb-3 phone:flex-wrap phone:gap-y-0.5">
         <h2 id={id} className="m-0 text-[13px] font-semibold text-ink">
           {title}
         </h2>
@@ -730,10 +749,23 @@ function Card({ title, aside, children }: { title: string; aside?: string; child
 
 /**
  * A single-series column chart in HTML: accent bars on a recessive grid, a tooltip on hover and
- * keyboard focus (each column, wider than its bar, is the hit target), and a table for screen readers.
+ * keyboard focus (each column, wider than its bar, is the hit target), and a table for screen readers. On a phone or
+ * under a finger the numbers go in a line under it (`Readout`), and a phone gets the x labels that fit.
  */
 export function BarChart({ bars, name, format, height, max: fixedMax }: { bars: Bar[]; name: string; format: (n: number) => string; height: number; max?: number }) {
-  const [hover, setHover] = useState<number | null>(null);
+  const phone = usePhone();
+  const plot = useRef<HTMLDivElement>(null);
+  const plotWidth = useWidth(plot, phone, 250);
+  const tap = useTapToRead(bars.map((b) => b.key));
+  const [hovered, setHover] = useState<number | null>(null);
+  const hover = tap.on ? (tap.index < 0 ? null : tap.index) : hovered;
+  const point = tap.on ? tap.pick : setHover;
+  const tapNear = tap.on
+    ? (e: MouseEvent) => {
+        const r = plot.current!.getBoundingClientRect();
+        tap.pickNear(e.clientX, r.left, r.width);
+      }
+    : undefined;
   const max = fixedMax ?? niceMax(Math.max(0, ...bars.map((b) => b.value)));
   // A period with nothing to measure reads "No data", never as a zero.
   const show = (b: Bar) => (b.missing ? 'No data' : format(b.value));
@@ -741,18 +773,18 @@ export function BarChart({ bars, name, format, height, max: fixedMax }: { bars: 
   const active = hover !== null ? bars[hover] : undefined;
 
   return (
-    <div className="flex flex-col gap-1.5" onMouseLeave={() => setHover(null)}>
-      <div className="relative flex" style={{ height }}>
+    <div className="flex flex-col gap-1.5" data-testid="bar-chart" onMouseLeave={() => setHover(null)}>
+      <div className="relative flex" style={{ height }} onClick={tapNear}>
         {/* y axis + grid */}
         <div className="absolute inset-0 pointer-events-none" aria-hidden="true">
           {ticks.map((t, i) => (
             <div key={i} className="absolute left-0 right-0 flex items-center gap-2" style={{ top: `${(i / (ticks.length - 1)) * 100}%`, transform: 'translateY(-50%)' }}>
-              <span className="w-10 shrink-0 text-right text-[10.5px] font-mono text-ink-3">{format(t)}</span>
+              <span className="w-10 shrink-0 text-right text-[10.5px] phone:text-[11px] phone:whitespace-nowrap font-mono text-ink-3">{format(t)}</span>
               <span className={cn('flex-1 h-px', t === 0 ? 'bg-line-3' : 'bg-line')} />
             </div>
           ))}
         </div>
-        <div className="absolute top-0 bottom-0 left-12 right-0 flex items-end" role="presentation">
+        <div ref={plot} className="absolute top-0 bottom-0 left-12 right-0 flex items-end" role="presentation">
           {bars.map((b, i) => {
             const pct = (b.value / max) * 100;
             return (
@@ -761,8 +793,8 @@ export function BarChart({ bars, name, format, height, max: fixedMax }: { bars: 
                 tabIndex={0}
                 role="img"
                 aria-label={b.missing ? `${b.label}: no data` : `${b.label}: ${format(b.value)} ${name.toLowerCase()}`}
-                onMouseEnter={() => setHover(i)}
-                onFocus={() => setHover(i)}
+                onMouseEnter={() => point(i)}
+                onFocus={() => point(i)}
                 onBlur={() => setHover((h) => (h === i ? null : h))}
                 className="relative flex-1 h-full flex items-end justify-center outline-none focus-visible:bg-selected rounded-[4px]"
                 data-testid="bar"
@@ -771,7 +803,7 @@ export function BarChart({ bars, name, format, height, max: fixedMax }: { bars: 
                   className={cn('w-[calc(100%-2px)] max-w-[28px] rounded-t-[4px] bg-accent transition-opacity', hover !== null && hover !== i && 'opacity-55')}
                   style={{ height: b.value > 0 && !b.missing ? `max(${Math.min(pct, 100)}%, 2px)` : 0 }}
                 />
-                {hover === i && active && (
+                {hover === i && active && !tap.on && (
                   <div
                     role="tooltip"
                     className={cn(
@@ -791,30 +823,55 @@ export function BarChart({ bars, name, format, height, max: fixedMax }: { bars: 
           })}
         </div>
       </div>
-      <div className="flex pl-12" aria-hidden="true">
-        {bars.map((b) => (
-          <div key={b.key} className="flex-1 min-w-0 relative h-3.5">
-            {b.tick && <span className="absolute left-1/2 -translate-x-1/2 text-[10.5px] text-ink-3 whitespace-nowrap">{b.tick}</span>}
-          </div>
-        ))}
-      </div>
-      <table className="sr-only">
-        <caption>{name}</caption>
-        <thead>
-          <tr>
-            <th scope="col">Period</th>
-            <th scope="col">{name}</th>
-          </tr>
-        </thead>
-        <tbody>
-          {bars.map((b) => (
-            <tr key={b.key}>
-              <th scope="row">{b.label}</th>
-              <td>{show(b)}</td>
-            </tr>
+      {phone ? (
+        <div className="relative h-4 ml-12" aria-hidden="true" onClick={tapNear}>
+          {fitLabels(bars.map((b) => b.tick), plotWidth).map(({ index, center }) => (
+            <span key={bars[index]!.key} className="absolute -translate-x-1/2 text-[11px] leading-4 text-ink-3 whitespace-nowrap" style={{ left: center }} data-testid="bar-tick">
+              {bars[index]!.tick}
+            </span>
           ))}
-        </tbody>
-      </table>
+        </div>
+      ) : (
+        <div className="flex pl-12" aria-hidden="true" onClick={tapNear}>
+          {bars.map((b) => (
+            <div key={b.key} className="flex-1 min-w-0 relative h-3.5">
+              {b.tick && <span className="absolute left-1/2 -translate-x-1/2 text-[10.5px] text-ink-3 whitespace-nowrap">{b.tick}</span>}
+            </div>
+          ))}
+        </div>
+      )}
+      {tap.on && (
+        <Readout tap={tap}>
+          {active && (
+            <>
+              <div className="text-[12.5px] font-semibold text-ink font-mono">{show(active)}</div>
+              <div>
+                {active.label} · {name}
+              </div>
+            </>
+          )}
+        </Readout>
+      )}
+      {/* The box hides it, not the table: a table ignores the width of `sr-only` and would make the page scroll sideways. */}
+      <div className="sr-only">
+        <table>
+          <caption>{name}</caption>
+          <thead>
+            <tr>
+              <th scope="col">Period</th>
+              <th scope="col">{name}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {bars.map((b) => (
+              <tr key={b.key}>
+                <th scope="row">{b.label}</th>
+                <td>{show(b)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }
@@ -824,13 +881,41 @@ interface MeterRow {
   name: string;
   value: number;
   cells: string[];
+  /** The values on a phone, when they are not `cells` in the same order (`blockHeaders` names them). */
+  block?: string[];
   mono?: boolean;
 }
 
-/** Rows with a name, a thin single-hue meter (share of the largest row) and values: a table. */
-function MeterList({ rows, headers, caption, empty }: { rows: MeterRow[]; headers: string[]; caption: string; empty: string }) {
+/**
+ * Rows with a name, a thin single-hue meter (share of the largest row) and values: a table. On a phone a list with one
+ * block per row, whose name and values wrap.
+ */
+function MeterList({ rows, headers, blockHeaders = headers, caption, empty }: { rows: MeterRow[]; headers: string[]; blockHeaders?: string[]; caption: string; empty: string }) {
+  const phone = usePhone();
   const max = Math.max(0, ...rows.map((r) => r.value));
   if (!rows.length) return empty ? <p className="m-0 text-[12px] text-ink-3">{empty}</p> : null;
+  if (phone)
+    return (
+      <ul className="m-0 p-0 list-none flex flex-col gap-3 text-[12.5px]" aria-label={caption}>
+        {rows.map((r) => (
+          <li key={r.key} className="min-w-0">
+            <div className={cn('text-ink-2 wrap-anywhere', r.mono && 'font-mono text-[11.5px]')}>{r.name}</div>
+            <div className="my-1 h-1 rounded-full bg-line overflow-hidden" aria-hidden="true">
+              <div className="h-full rounded-full bg-accent" style={{ width: `${max > 0 ? (r.value / max) * 100 : 0}%` }} />
+            </div>
+            <div className="flex flex-wrap gap-x-4 gap-y-0.5 font-mono text-[11.5px] text-ink-2">
+              {(r.block ?? r.cells).map((c, i) => (
+                <span key={i}>
+                  {/* Without a column above it a dash needs its name; the other values say what they are. */}
+                  <span className={c === '—' ? 'text-ink-3' : 'sr-only'}>{blockHeaders[i]}: </span>
+                  {c}
+                </span>
+              ))}
+            </div>
+          </li>
+        ))}
+      </ul>
+    );
   return (
     <table className="w-full border-collapse text-[12.5px]">
       <caption className="sr-only">{caption}</caption>
@@ -848,7 +933,7 @@ function MeterList({ rows, headers, caption, empty }: { rows: MeterRow[]; header
         {rows.map((r) => (
           <tr key={r.key} className="align-middle">
             <th scope="row" className="py-1.5 pr-3 text-left font-normal w-[45%] max-w-0">
-              <div className={cn('text-ink-2 truncate', r.mono && 'font-mono text-[11.5px]')} title={r.name}>
+              <div className={cn('text-ink-2 truncate', WRAP, r.mono && 'font-mono text-[11.5px]')} title={r.name}>
                 {r.name}
               </div>
               <div className="mt-1 h-1 rounded-full bg-line overflow-hidden" aria-hidden="true">
