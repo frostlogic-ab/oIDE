@@ -7,8 +7,8 @@ import { gitIn, invoker, type Invoke } from './autopilot-setup';
 import { launchWebApp, type LaunchedWebApp } from './web-app';
 
 /**
- * Settings with something in every list and long names in all of them (e2e/phone-settings-forms.spec.ts): two agent CLIs more, a
- * second account, two models of one's own, rules, a technique, a schedule, and a trusted project with checks and worktrees no
+ * Settings with something in every list, and long names (e2e/phone-settings.spec.ts): the replayed agy and Codex CLIs, a
+ * second account, two custom models, rules, a technique, a schedule, and a trusted project with checks and with worktrees no
  * agent uses any more.
  */
 
