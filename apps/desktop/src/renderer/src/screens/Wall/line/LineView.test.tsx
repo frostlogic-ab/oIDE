@@ -227,10 +227,10 @@ describe('The line: bar', () => {
     expect(useScope.getState().scope).toBe('all');
   });
 
-  it('Spawn agents opens Spawn on the project in scope', () => {
+  it('Spawn agent opens Spawn on the project in scope', () => {
     useScope.setState({ scope: 'oide' });
     render(<WallScreen />);
-    fireEvent.click(screen.getByRole('button', { name: 'Spawn agents' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Spawn agent' }));
     expect(useRouter.getState().route).toMatchObject({ screen: 'spawn', params: { projectId: 'oide' } });
   });
 });
@@ -432,7 +432,7 @@ describe('The line: what landed and how long steps take', () => {
     past.runs = waiting(19);
     await renderLine();
     expect(help('Finished')).toBe('Usually 6m');
-    expect(sentence()).toBe('Nothing finished is waiting for you.');
+    expect(sentence()).toBe('Nothing finished is waiting, but 9 agents need you.');
   });
 
   it.each<[string, typeof past]>([
@@ -903,7 +903,7 @@ describe('The line: notices and empty states', () => {
     useProjects.setState({ list: [], loaded: true });
     render(<WallScreen />);
     expect(screen.getByText('Start a project')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Spawn agents' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Spawn agent' })).toBeNull();
     expect(within(screen.getByRole('complementary', { name: 'Projects' })).getByRole('button', { name: 'New project' })).toBeTruthy();
   });
 });

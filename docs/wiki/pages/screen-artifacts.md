@@ -149,10 +149,10 @@ Artifacts" is found by boards and kanban too.
     https://www.figma.com/design/…") checked live with `classifyDesignLink` (reason inline, `role="alert"`,
     `aria-invalid`; a half-typed link waits for blur; a Figma file without a frame says "Copy a link
     to a frame: right-click it › Copy link."), hint "An agent opens the link with your
-    Claude Code CLI and copies its files here. You can follow it on the Wall; the artifact fills in
+    Claude Code CLI and copies its files here. You can follow it on the Agents screen; the artifact fills in
     when it's done." (for a Figma frame: "An agent reads the frame with the Figma connector of your
     Claude Code CLI and writes it as a design here, with the frame's screenshot and variables. You can
-    follow it on the Wall."), Title (optional, "Uses the artifact's own title" / "Uses the frame's
+    follow it on the Agents screen."), Title (optional, "Uses the artifact's own title" / "Uses the frame's
     name"), Kind (Detect, Design, Doc, Whiteboard; a Figma frame is always Design, the select is
     disabled and `kind: 'design'` is sent). Project is required (no "No project"; hint "The agent runs in this project.").
     **Retrieve**. Reasons: "Paste a claude.ai or Figma link first.", "Fix the link first.", "Choose the
@@ -215,7 +215,7 @@ Artifacts" is found by boards and kanban too.
   dialog leaves it open, saying nothing). A design without an open project (a Personal one): main answers
   `needs_project`, and the form, kept as it was and without an error toast, shows **Run the agent under** (the open
   projects, the first preselected; "Add a project first" when there is none); Make video then sends that
-  `projectId`. The toast "Video of <title> started on the Wall" has **Open** (the
+  `projectId`. The toast "Video of <title> started on the Agents screen" has **Open** (the
   agent's Focus). The design stays open. See [video-export](video-export.md).
 - **Take toasts** (app-wide, `connectVideoTakeToasts` in `boot.ts`): when an agent summary's `videoExport.takes`
   grows, "Take 2 of <title> saved" with **Show in folder** (`artifacts.revealExport` with that take's path) and

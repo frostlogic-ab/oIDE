@@ -70,7 +70,9 @@ test('locked: the agent on that model waits and says why, Settings says to unloc
   await phoneShot(page, AREA, '3-waiting');
 
   await rail('Settings');
-  await page.getByRole('main').getByRole('button', { name: /^Edit/ }).first().click();
+  await page.getByRole('tab', { name: 'Models' }).click();
+  await expect(page.getByText('Key stored in the locked vault')).toBeVisible();
+  await page.getByRole('button', { name: `Edit ${MODEL.name}` }).click();
   await expect(page.getByLabel('API key or token')).toBeDisabled();
   await page.getByRole('button', { name: 'Unlock the vault' }).scrollIntoViewIfNeeded();
   await phoneShot(page, AREA, '4-form-locked');

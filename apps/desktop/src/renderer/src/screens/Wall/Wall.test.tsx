@@ -639,6 +639,13 @@ describe('permission answers', () => {
     expect(useRouter.getState().route.screen).toBe('wall');
   });
 
+  it.each(['has-question', 'waiting-on-job', 'ready-for-review'] as const)('%s: what the agent wrote shows without its Markdown', async (status) => {
+    const base = useAgents.getState().byId['a-invoice']!;
+    useAgents.setState((s) => ({ byId: { ...s.byId, 'a-invoice': { ...base, status, review: undefined, lastMessage: 'The **checkout** reads `x-total` now:\n\n- one' } } }));
+    render(<WallScreen />);
+    expect(within(tile('a-invoice')).getByText('The checkout reads x-total now: • one')).toBeTruthy();
+  });
+
   it('a turn that asked nothing: its last message and the reply box without amber; it can be answered and archived (ADR 0064)', async () => {
     const base = useAgents.getState().byId['a-invoice']!;
     useAgents.setState((s) => ({ byId: { ...s.byId, 'a-invoice': { ...base, status: 'turn-ended', lastMessage: 'All done.' } } }));

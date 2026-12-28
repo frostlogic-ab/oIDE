@@ -101,6 +101,16 @@ describe('lineMarkOf', () => {
     for (const status of ['rate-limited', 'needs-permission', 'has-question', 'error', 'paused'] as const) expect(row(agent({ status, verification: fixing }))).toEqual(BY_STATUS[status]);
   });
 
+  it('an open question is a question, not a permission, here and on the tile', () => {
+    const asks = (toolName: string) => agent({ status: 'needs-permission', pendingPermission: { requestId: 'r', agentId: 'a1', toolUseId: 't', toolName, input: {}, summary: 'x', createdAt: 60_000 } });
+    const question = asks('AskUserQuestion');
+    expect(row(question)).toEqual(BY_STATUS['has-question']);
+    expect(tileStatusLabel(question, agentStatusMeta('needs-permission').label)).toBe('Has a question');
+    expect(statusTime(question, 'question', 240_000)).toBe('3m');
+    expect(isNeedsYou(question)).toBe(true);
+    expect(row(asks('Bash'))).toEqual(BY_STATUS['needs-permission']);
+  });
+
   it('uses the words of the tile for a turn that ended, and never the question mark', () => {
     const ended = agent({ status: 'turn-ended' });
     const words = tileStatusLabel(ended, agentStatusMeta('turn-ended').label);

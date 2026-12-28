@@ -468,7 +468,8 @@ the `command.invoke` event. Typing in command mode also offers matching sessions
 **Quick open** (`lib/quickOpen.ts`, VS Code style). Plain text searches file names in the checkout
 Files shows for each project in scope (`files.findByName`, ranked in main: exact name > name prefix >
 name substring > name subsequence > path, shorter paths first; recently opened files first) and the
-rows come in sections: Recently opened, Files, the command groups, Sessions. Commands lead when the
+rows come in sections: Recently opened, Files, the command groups, Sessions. Each group has one heading, in the order of its
+best match (`byGroup`). Commands lead when the
 text is part of a command title ("marketpl" still runs Go to Marketplace on Enter). A `>` prefix
 lists commands only; `name:42` or `name:42:7` opens at that line. The empty query lists recently
 opened files above the commands. Enter on a file asks Files to open it (`filesStore.requestOpen`):

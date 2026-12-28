@@ -135,7 +135,7 @@ test('Export video: the tile on the Wall, take 1 on disk, a reply makes take 2, 
     await folderDialogAnswers(out);
     await page.screenshot({ path: join(shots, 'artifact-video-export-dialog.png') });
     await dialog.getByRole('button', { name: 'Make video' }).click();
-    await expect(page.getByText(`${title} started on the Wall`)).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByText(`${title} started on the Agents screen`)).toBeVisible({ timeout: 30_000 });
     await expect(dialog).toHaveCount(0);
 
     // The tile on the Wall; its brief names the voice id and speed (and the fake agent read them from it).
@@ -304,7 +304,7 @@ test("Export video that fails: the agent's reason on the tile and in a toast, no
     await dialog.getByRole('switch', { name: 'Voice-over' }).click();
     await folderDialogAnswers(out);
     await dialog.getByRole('button', { name: 'Make video' }).click();
-    await expect(page.getByText(`${title} started on the Wall`)).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByText(`${title} started on the Agents screen`)).toBeVisible({ timeout: 30_000 });
 
     await expect(page.getByText(`The video of E2E video offline failed: ${reason}`)).toBeVisible({ timeout: 60_000 });
     await openTiles(page);

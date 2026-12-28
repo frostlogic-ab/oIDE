@@ -193,7 +193,7 @@ function ConfirmDelete({
       open
       onClose={onClose}
       title="Delete this schedule?"
-      description={`"${scheduleLabel(s.spec.goal, 60)}" will not run again. Agents it started stay on the Wall.`}
+      description={`"${scheduleLabel(s.spec.goal, 60)}" will not run again. Agents it started stay on the Agents screen.`}
       width={440}
       footer={
         <>
