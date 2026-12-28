@@ -54,7 +54,7 @@ vi.mock('@excalidraw/excalidraw', async () => {
   const React = await import('react');
   let n = 0;
   function Excalidraw(p: {
-    initialData: { elements?: StubElement[] };
+    initialData: { elements?: StubElement[]; appState: { activeTool: { type: string } } };
     onChange: (els: StubElement[], a: unknown, f: unknown) => void;
     excalidrawAPI: (api: unknown) => void;
   }) {
@@ -62,6 +62,7 @@ vi.mock('@excalidraw/excalidraw', async () => {
     const ref = React.useRef(elements);
     ref.current = elements;
     React.useEffect(() => {
+      appState.current.activeTool = { type: p.initialData.appState.activeTool.type };
       p.excalidrawAPI({ getSceneElements: () => ref.current, getFiles: () => ({}), getAppState: () => appState.current });
       p.onChange(ref.current, appState.current, {});
       // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -350,6 +351,64 @@ describe('Sketch button', () => {
     expect(button).toHaveProperty('disabled', true);
     expect(button.getAttribute('title')).toBe(`At most ${ATTACHMENT_LIMITS.count} attachments per message: remove one to add a sketch.`);
     expect(button.parentElement?.getAttribute('title')).toBe(button.getAttribute('title'));
+  });
+});
+
+describe('the tool a sketch starts with', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const tool = () => appState.current.activeTool.type;
+  const canvasEsc = () => fireEvent.keyDown(screen.getByTestId('sketch-canvas'), { key: 'Escape' });
+
+  it('is the selection tool with a mouse, also in a narrow window', async () => {
+    render(<Harness />);
+    await openSketch();
+    expect(tool()).toBe('selection');
+    cleanup();
+    stubMedia({ phone: true });
+    render(<Harness />);
+    await openSketch();
+    expect(tool()).toBe('selection');
+  });
+
+  it('is the pen by touch for a new sketch, and the selection tool for an existing one', async () => {
+    stubMedia({ touch: true });
+    render(<Harness />);
+    await openSketch();
+    expect(tool()).toBe('freedraw');
+    fireEvent.click(screen.getByRole('button', { name: 'Draw a rectangle' }));
+    fireEvent.click(screen.getByRole('button', { name: /Attach sketch/ }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: 'Edit sketch' }));
+    await screen.findByRole('dialog', { name: 'Edit sketch' });
+    expect(tool()).toBe('selection');
+  });
+
+  it('does not keep Esc in the canvas from closing: at once when empty, with the question after a stroke', async () => {
+    stubMedia({ touch: true });
+    render(<Harness />);
+    await openSketch();
+    canvasEsc();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await openSketch();
+    fireEvent.click(screen.getByRole('button', { name: 'Draw a rectangle' }));
+    canvasEsc();
+    expect(screen.getByRole('dialog', { name: 'Discard this sketch?' })).toBeTruthy();
+  });
+
+  it('leaves Esc to Excalidraw while the person has picked another tool, and the pen too with a mouse', async () => {
+    stubMedia({ touch: true });
+    render(<Harness />);
+    await openSketch();
+    appState.current.activeTool = { type: 'rectangle' };
+    canvasEsc();
+    expect(screen.getByRole('dialog', { name: 'Sketch' })).toBeTruthy();
+    cleanup();
+    vi.unstubAllGlobals();
+    render(<Harness />);
+    await openSketch();
+    appState.current.activeTool = { type: 'freedraw' };
+    canvasEsc();
+    expect(screen.getByRole('dialog', { name: 'Sketch' })).toBeTruthy();
   });
 });
 

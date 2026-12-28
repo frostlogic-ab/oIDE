@@ -1946,10 +1946,13 @@ screen should look like: boxes, arrows, a few labels, sent as an image like a pa
   shared with the whiteboard editor): a modal about 90% of the window (at least 640 x 480; on a phone the whole visible window) with the embedded
   Excalidraw as in the whiteboard editor (dark theme on the oIDE tokens from `excalidraw-theme.css`, bundled
   fonts through `excalidraw-env.ts`, `keepKeysInEditor` so app shortcuts do not fire; no AI, embeds, file
-  open/save, image export, and the library trigger hidden). Footer: **Attach sketch** (primary,
+  open/save, image export, and the library trigger hidden). By touch a new sketch opens with the pen
+  (`freedraw`), so a finger's first stroke draws; with a mouse, or on an existing sketch, it opens with the
+  selection tool. On a phone by touch the buttons of Excalidraw's toolbar share the canvas's width
+  (`excalidraw-theme.css`): at its own size it is wider than the canvas at 390px. Footer: **Attach sketch** (primary,
   Ctrl/Cmd+Enter; off with "Draw something first." while the canvas is empty) and **Cancel**.
 - **Closing**: Esc (from the footer, or in the canvas when Excalidraw has nothing to cancel: no selection,
-  tool, menu or text being edited) and Cancel close at once when nothing is drawn; with a drawing they ask
+  picked tool, menu or text being edited; the pen a sketch opened with does not count as picked) and Cancel close at once when nothing is drawn; with a drawing they ask
   "Discard this sketch?" (**Keep drawing** / **Discard**). Editing, "Discard these changes?" asks only when
   the scene changed, and the attachment stays as it was. A press on the scrim never closes it.
 - **Export** (`lib/sketch.ts`): Excalidraw's `exportToBlob` (PNG through a canvas, no WebAssembly) of every
@@ -1972,7 +1975,8 @@ screen should look like: boxes, arrows, a few labels, sent as an image like a pa
 - Tests: `components/SketchDialog.test.tsx` (Excalidraw stubbed), `lib/sketch.test.ts` (sizing helper), one
   "Sketch next to Attach" assertion in each surface's test, and the e2e in `e2e/artifacts.spec.ts` (draw a
   rectangle in a design's Agent panel; the tray's thumbnail is dark lines on white; no CSP violations or
-  failed font loads).
+  failed font loads). `e2e/phone-focus.spec.ts` draws with a finger without picking a tool, looks for the
+  stroke in the attached picture, and checks that every toolbar button is whole on screen at 390 and 360px.
 - Bundle: the Artifacts chunk grows 0.4 kB; `SketchDialog` is 10.5 kB; the shared `Attachments` chunk
   (16.8 kB) is now part of the first-load `index` chunk (+17 kB there, about the same in total).
 

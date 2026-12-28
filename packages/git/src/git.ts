@@ -1,4 +1,4 @@
-import { execFile, spawn } from 'node:child_process';
+import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -318,10 +318,10 @@ export class Git {
 
   /**
    * Like `run`, but streams stdout to `onStdout` instead of buffering it (no size cap), and stops
-   * git when `signal` aborts (on Windows the whole process tree: `git.exe` from `cmd/` is a
-   * launcher). Same binary, env, config overrides and safety flags as `run`. Resolves with stderr
-   * and the exit code (`null` when killed); rejects only when git cannot start or exits with a code
-   * outside `okExitCodes`.
+   * git and everything it started when `signal` aborts: `git clone` leaves the connection to a helper
+   * (`git-remote-http`, ssh), and on Windows `git.exe` from `cmd/` is a launcher. Same binary, env,
+   * config overrides and safety flags as `run`. Resolves with stderr and the exit code (`null` when
+   * killed); rejects only when git cannot start or exits with a code outside `okExitCodes`.
    */
   async stream(
     args: readonly string[],
@@ -335,20 +335,36 @@ export class Git {
     const ok = opts.okExitCodes ?? [0];
     if (opts.signal?.aborted) return { stderr: '', exitCode: null, aborted: true };
     return new Promise((resolve, reject) => {
-      const child = spawn(this.gitBinary, fullArgs, { cwd, env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+      const isWin = process.platform === 'win32';
+      // Elsewhere git leads its own process group, so an abort reaches the helpers it started.
+      const child = spawn(this.gitBinary, fullArgs, { cwd, env, windowsHide: true, detached: !isWin, stdio: ['ignore', 'pipe', 'pipe'] });
       let stderr = '';
       let aborted = false;
+      let hardKill: NodeJS.Timeout | undefined;
+      let pipeTimer: NodeJS.Timeout | undefined;
+      const clear = () => {
+        clearTimeout(hardKill);
+        clearTimeout(pipeTimer);
+        opts.signal?.removeEventListener('abort', kill);
+      };
+      // Aborted and git itself has ended: a helper that still holds the pipes must not keep the caller waiting.
+      const giveUpPipes = () => {
+        pipeTimer ??= setTimeout(() => {
+          clear();
+          if (!isWin) signalGroup(child, 'SIGKILL');
+          child.stdout.destroy();
+          child.stderr.destroy();
+          resolve({ stderr, exitCode: child.exitCode, aborted: true });
+        }, ABORT_PIPE_GRACE_MS);
+      };
       const kill = () => {
         aborted = true;
-        if (child.exitCode !== null) return;
-        if (process.platform === 'win32' && child.pid !== undefined) {
-          try {
-            const tk = spawn(windowsTaskkill(), ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
-            tk.on('error', () => child.kill());
-            return;
-          } catch {}
+        if (child.exitCode !== null || child.signalCode !== null) giveUpPipes();
+        else if (isWin) taskkillTree(child);
+        else {
+          signalGroup(child, 'SIGTERM');
+          hardKill = setTimeout(() => signalGroup(child, 'SIGKILL'), KILL_GRACE_MS);
         }
-        child.kill();
       };
       opts.signal?.addEventListener('abort', kill, { once: true });
       child.stdout.on('data', (d: Buffer) => {
@@ -360,11 +376,14 @@ export class Git {
         if (!aborted) opts.onStderr?.(d);
       });
       child.on('error', (err: NodeJS.ErrnoException) => {
-        opts.signal?.removeEventListener('abort', kill);
+        clear();
         reject(err.code === 'ENOENT' ? startError(this.gitBinary, cwd, args, stderr, '') : err);
       });
+      child.on('exit', () => {
+        if (aborted) giveUpPipes();
+      });
       child.on('close', (code) => {
-        opts.signal?.removeEventListener('abort', kill);
+        clear();
         if (aborted) return resolve({ stderr, exitCode: code, aborted: true });
         if (code !== null && !ok.includes(code)) {
           const first = stderr.trim().split(/\r?\n/).filter(Boolean).slice(-3).join(' ') || `exit ${code}`;
@@ -447,6 +466,34 @@ export function toGit(repo: Repo): Git {
 const KILL_GRACE_MS = 3000;
 /** After the shell ends: how long oIDE still waits for pipes a process it left running holds open. */
 const EXIT_PIPE_GRACE_MS = 5000;
+/** After an aborted `Git.stream` ends: how long oIDE still waits for pipes a helper of git holds open. */
+const ABORT_PIPE_GRACE_MS = 1000;
+
+/** Signals the process group `child` leads (spawned `detached`), or only `child` when it has none. Not for Windows. */
+function signalGroup(child: ChildProcess, sig: NodeJS.Signals): void {
+  try {
+    if (child.pid !== undefined) process.kill(-child.pid, sig);
+    else child.kill(sig);
+  } catch {
+    try {
+      child.kill(sig);
+    } catch {}
+  }
+}
+
+/** Windows: ends `child` and everything it started. */
+function taskkillTree(child: ChildProcess): void {
+  if (child.pid === undefined) {
+    child.kill();
+    return;
+  }
+  try {
+    const tk = spawn(windowsTaskkill(), ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
+    tk.on('error', () => child.kill());
+  } catch {
+    child.kill();
+  }
+}
 
 export interface StreamResult {
   exitCode: number | null;
@@ -493,16 +540,6 @@ export function runShellCommand(
       opts.signal?.removeEventListener('abort', kill);
       resolve(r);
     };
-    const killGroup = (sig: NodeJS.Signals) => {
-      try {
-        if (child.pid !== undefined) process.kill(-child.pid, sig);
-        else child.kill(sig);
-      } catch {
-        try {
-          child.kill(sig);
-        } catch {}
-      }
-    };
     // Stop waiting for the pipes: a grandchild that escaped a kill, or that the shell left running when it
     // ended (a build server, a daemon), holds them open forever and 'close' would never come.
     let killed = false;
@@ -520,17 +557,11 @@ export function runShellCommand(
     function kill() {
       killed = true;
       if (child.exitCode === null && child.signalCode === null) {
-        if (isWin && child.pid !== undefined) {
-          try {
-            const tk = spawn(windowsTaskkill(), ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
-            tk.on('error', () => child.kill());
-          } catch {
-            child.kill();
-          }
-        } else if (!isWin) {
-          killGroup('SIGTERM');
-          setTimeout(() => killGroup('SIGKILL'), KILL_GRACE_MS).unref?.();
-        } else child.kill();
+        if (isWin) taskkillTree(child);
+        else {
+          signalGroup(child, 'SIGTERM');
+          setTimeout(() => signalGroup(child, 'SIGKILL'), KILL_GRACE_MS).unref?.();
+        }
       }
       // Also when the shell has already ended: what still holds the pipes is no longer ours to wait for.
       giveUpPipes(KILL_GRACE_MS * 4);
