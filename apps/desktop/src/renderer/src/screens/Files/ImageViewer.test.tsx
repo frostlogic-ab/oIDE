@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { files as mockFiles } from '../../lib/mock/scm';
 import { setupMockApp } from '../SourceControl/testing';
 import { ImageView, RasterImage } from './ImageViewer';
@@ -213,5 +213,77 @@ describe('Files image tools, edge cases', () => {
     loadImage('a.svg', 100, 100);
     expect(screen.queryByRole('alert')).toBeNull();
     expect(within(tools).getByRole('button', { name: 'Save copy' })).toHaveProperty('disabled', false);
+  });
+});
+
+describe('Files images by touch', () => {
+  /** The image on the screen: 200 × 100 for its 400 × 200 pixels, from 0,0. */
+  const place = (img: HTMLElement) => {
+    img.parentElement!.getBoundingClientRect = () => new DOMRect(0, 0, 200, 100);
+  };
+  const finger = (x: number, y: number) => ({ clientX: x, clientY: y, pointerId: 1, isPrimary: true, button: 0 });
+  const field = (label: string) => Number((screen.getByLabelText(label) as HTMLInputElement).value);
+  const crop = () => ['X', 'Y', 'W', 'H'].map(field);
+  const setup = async () => {
+    await setupMockApp({ screen: 'files', params: {} });
+    const view = render(<ImageView src="data:image/png;base64,AAAA" path="pic.png" root={OIDE} source="raster" />);
+    const img = loadImage('pic.png', 400, 200);
+    place(img);
+    return { ...view, box: img.parentElement! };
+  };
+
+  it('two fingers zoom, and take back a crop the first one began', async () => {
+    const { box } = await setup();
+    const zoom = () => screen.getByLabelText('Zoom').textContent;
+    const stage = screen.getByTestId('image-stage');
+    const touches = (apart: number) => ({ touches: [{ clientX: 100 - apart, clientY: 50 }, { clientX: 100 + apart, clientY: 50 }] });
+    fireEvent.click(screen.getByRole('button', { name: 'Edit image' }));
+    fireEvent.click(within(screen.getByRole('complementary')).getByRole('button', { name: 'Crop' }));
+    fireEvent.change(screen.getByLabelText('W'), { target: { value: '100' } });
+    fireEvent.pointerDown(box, finger(150, 50));
+    fireEvent.pointerMove(box, finger(190, 90));
+    expect(crop()).toEqual([300, 100, 80, 80]);
+    // The browser must not zoom the page: both are cancelled.
+    expect(fireEvent.touchStart(stage, touches(20))).toBe(false);
+    expect(fireEvent.touchMove(stage, touches(40))).toBe(false);
+    expect(crop()).toEqual([0, 0, 100, 200]);
+    expect(zoom()).toBe('200%');
+    fireEvent.touchMove(stage, touches(4000));
+    expect(zoom()).toBe('1600%');
+    fireEvent.touchEnd(stage, { touches: [] });
+    fireEvent.touchMove(stage, touches(20));
+    expect(zoom()).toBe('1600%');
+  });
+
+  it('a handle moves as far as the finger, and a tap beside the crop keeps it', async () => {
+    const { box, container } = await setup();
+    fireEvent.click(screen.getByRole('button', { name: 'Edit image' }));
+    fireEvent.click(within(screen.getByRole('complementary')).getByRole('button', { name: 'Crop' }));
+    // 10px inside the lower right corner, then 50px to the left and 25px up: 100 × 50 image pixels.
+    const handle = container.querySelector('[data-handle="se"]')!;
+    fireEvent.pointerDown(handle, finger(190, 90));
+    fireEvent.pointerMove(box, finger(140, 65));
+    fireEvent.pointerUp(box, finger(140, 65));
+    expect(crop()).toEqual([0, 0, 300, 150]);
+    fireEvent.pointerDown(box, finger(180, 90));
+    fireEvent.pointerMove(box, finger(183, 92));
+    fireEvent.pointerUp(box, finger(183, 92));
+    expect(crop()).toEqual([0, 0, 300, 150]);
+  });
+
+  it('on a phone the tools show one part at a time and keep their settings', async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} }));
+    onTestFinished(() => void vi.unstubAllGlobals());
+    await setup();
+    fireEvent.click(screen.getByRole('button', { name: 'Edit image' }));
+    const tools = within(screen.getByRole('complementary', { name: 'Image tools' }));
+    const parts = () => tools.getAllByRole('region').map((r) => r.querySelector('h3')!.textContent);
+    expect(parts()).toEqual(['Crop']);
+    fireEvent.click(tools.getByRole('radio', { name: 'Resize' }));
+    expect(parts()).toEqual(['Resize']);
+    fireEvent.change(tools.getByLabelText('Width'), { target: { value: '100' } });
+    fireEvent.click(tools.getByRole('radio', { name: 'Save' }));
+    expect(parts()).toEqual(['Result']);
+    expect(screen.getByTestId('image-estimate').textContent).toContain('100 × 50');
   });
 });

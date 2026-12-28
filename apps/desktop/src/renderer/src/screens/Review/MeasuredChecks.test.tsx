@@ -387,12 +387,14 @@ describe('Review › Checks oIDE ran', () => {
     invoke.mockImplementation(async (command, input) => (command === 'checks.forProject' ? reply : real(command, input)) as never);
     const first = panel(agentWith({ checksRun: undefined }));
     expect(await screen.findByText(/Checks never run in untrusted projects/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Settings › Projects' }));
+    expect(useRouter.getState().route).toEqual({ screen: 'settings', params: { section: 'projects', anchor: 'project', projectId: 'billing-api' } });
     first.unmount();
     reply = { checks: [], trusted: true, accepted: true, hash: '', exists: false, errors: [] };
     panel(agentWith({ checksRun: undefined }));
     expect(await screen.findByText('Declare your check commands and oIDE runs them on every submit.')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Declare checks…' }));
-    expect(useRouter.getState().route).toMatchObject({ screen: 'settings', params: { section: 'projects' } });
+    expect(useRouter.getState().route).toEqual({ screen: 'settings', params: { section: 'projects', anchor: 'checks', projectId: 'billing-api' } });
   });
 
   it('offers no Run for an agent in the project folder', async () => {

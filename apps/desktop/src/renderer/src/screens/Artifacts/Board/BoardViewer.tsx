@@ -13,7 +13,7 @@ import { applyBoardOps, cardContentHash, parseBoard, resolveRoles, serializeBoar
 import { Button, Dialog, Icon, IconButton, Menu, Tooltip, cn } from '@oide/ui';
 import { ipcErrorMessage, oide } from '../../../lib/bridge';
 import { boardFlowLine, plural } from '../../../lib/format';
-import { MAIN_MIN_CLASS } from '../../../lib/panels';
+import { MAIN_MIN_CLASS, PANELS } from '../../../lib/panels';
 import { usePhone } from '../../../lib/phone';
 import { useKeymapScope } from '../../../lib/useKeymap';
 import { useAgents } from '../../../stores/agents';
@@ -99,7 +99,14 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
   }, []);
   /** What to do once the user agreed to drop that text: open another card, close it, leave the board, start an agent. */
   const [leaving, setLeaving] = useState<{ run: () => void } | null>(null);
-  const guard = (run: () => void) => (cardDirty.current ? setLeaving({ run }) : run());
+  const guard = (run: () => void) => {
+    if (cardDirty.current) return setLeaving({ run });
+    // The title and the properties save when they lose the focus, which the browser's Back does not take from them
+    // (nor does a tap on an iPhone), and a field that is removed gets no blur. The question above takes it by itself.
+    const field = document.activeElement;
+    if (field instanceof HTMLElement && field.closest(`[data-panel="${PANELS.boardCard.id}"]`)) field.blur();
+    run();
+  };
   const goTo = (to: string | null) => {
     if (to !== openCard) guard(() => setOpenCard(to));
   };
@@ -296,6 +303,7 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
   }, [local, saved]);
   const card = board && openCard ? board.cards.find((c) => c.id === openCard) : undefined;
   const last = detail.versions[0];
+  const showReadiness = !!board && readinessOpen;
 
   /** Start triage under the plan column (kanban-boards.md › Triage proposed cards): the conversation it started here, and a click main has not answered. */
   const [startedTriage, setStartedTriage] = useState<string | null>(null);
@@ -403,7 +411,8 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
         {message}
       </div>
       {phone && <ArtifactPartSwitch meta={meta} label="Board" part={part} />}
-      <div className="flex-1 min-h-0 flex phone:relative">
+      {/* The box that a phone's board and agent fill. An open card or the readiness sheet takes the whole screen area instead, over the header too. */}
+      <div className={cn('flex-1 min-h-0 flex', !card && !showReadiness && 'phone:relative')}>
         <AgentSide part={part} meta={meta} version={meta.version} versions={detail.versions} board={board} onPlan={() => setPlanning('agent_panel')} onResearch={() => setResearching('board_panel')} />
         <main aria-label={`${meta.title} board`} className={cn('flex-1 min-h-0 flex flex-col p-4 phone:p-2', MAIN_MIN_CLASS, phone && part === 'agent' && 'invisible')}>
           {board ? (
@@ -433,7 +442,7 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
             </div>
           )}
         </main>
-        {board && readinessOpen && (
+        {showReadiness && (
           <ReadinessPanel
             meta={meta}
             stations={readiness.stations}
@@ -538,6 +547,8 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
             ? {
                 onOpenReadiness: () => {
                   setSettings(false);
+                  // On a phone the open card would lie over it.
+                  if (phone) goTo(null);
                   openReadiness('board_settings');
                 },
               }

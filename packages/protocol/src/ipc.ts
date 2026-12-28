@@ -43,6 +43,8 @@ import { RealtimeVoiceEvent } from './realtime-voice.js';
 import { VoiceOutEvent, VoiceOutPlayedInput, VoiceOutStatus } from './voice-out.js';
 import { VoiceModelDownloadInput, VoiceSetupDismissInput, VoiceSetupEvent, VoiceSetupStatus } from './voice-setup.js';
 import { ProjectScript } from './scripts.js';
+// The Vault (ADR 0068). Its own line, so the lists above merge cleanly.
+import { VaultCreated, VaultCreateInput, VaultRecoverInput, VaultRecoveryCodeReplaced, VaultReplaceRecoveryCodeInput, VaultStatus, VaultUnlockInput } from './vault.js';
 import {
   LspAt,
   LspCompletionItem,
@@ -1849,6 +1851,19 @@ export const Commands = {
    * drives: the window is theirs and the request goes on in the background), `resume` (Show me again) and `stop` (Stop, or Esc twice: the drive ends and the running turn stops).
    */
   'orchestrator.drive': cmd(OrchestratorDriveInput, Ok),
+  // The Vault (ADR 0068, wiki vault.md): the person's alone. Every `vault.*` command is in `ORCHESTRATOR_LEFT_OUT`.
+  /** Whether there is a Vault, whether it is unlocked and since when, and since when oIDE runs. `off`: not available here. */
+  'vault.status': cmd(Void, VaultStatus),
+  /** Make the Vault with a passphrase and leave it unlocked. The answer holds the recovery code, this one time. */
+  'vault.create': cmd(VaultCreateInput, VaultCreated),
+  /** Unlock with the passphrase, until oIDE stops or someone locks it. While unlocked it only checks the passphrase. */
+  'vault.unlock': cmd(VaultUnlockInput, VaultStatus),
+  /** Lock it now, for everyone. An unlock still under way fails. */
+  'vault.lock': cmd(Void, VaultStatus),
+  /** Unlock with the recovery code and set a new passphrase; the old passphrase stops working, the code stays valid. */
+  'vault.recover': cmd(VaultRecoverInput, VaultStatus),
+  /** A new recovery code, given this one time; the old one stops working. Needs the Vault unlocked and its passphrase. */
+  'vault.replaceRecoveryCode': cmd(VaultReplaceRecoveryCodeInput, VaultRecoveryCodeReplaced),
 } as const;
 
 export type CommandName = keyof typeof Commands;
@@ -1958,6 +1973,8 @@ export const Events = {
   'voiceOut.event': VoiceOutEvent,
   /** Voice setup: both models' state and the setup's combined progress. To every window. */
   'voiceSetup.event': VoiceSetupEvent,
+  /** The Vault was made, unlocked or locked, or wrong tries made it wait. To every window and tab; never a secret. */
+  'vault.changed': VaultStatus,
 } as const;
 
 export type EventName = keyof typeof Events;

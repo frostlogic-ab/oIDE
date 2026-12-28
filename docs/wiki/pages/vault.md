@@ -4,8 +4,9 @@ An encrypted place in oIDE for credentials: tokens, logins, SSH keys and small f
 grant, and never see its value where oIDE can use it for them. Decisions and the exact format:
 [ADR 0068](../../adr/0068-the-vault.md). Related: [storage](storage.md), [security](security.md).
 
-**Built so far: the storage and the audit log.** There is no command, screen, grant or use by agents yet, and nothing in the
-app calls them. Telemetry comes with the commands: nobody can use the Vault before those.
+**Built so far: the storage, the audit log, and the commands that make, unlock, lock and recover the Vault.** There is no
+screen, command for entries, grant or use by agents yet. **It is off** until its security review has passed: start oIDE with
+`OIDE_VAULT_PREVIEW=1` to try it, and put no real key in.
 
 ## Why not `SecretStore`
 
@@ -48,8 +49,40 @@ unused.
 - While the Vault is open, a passphrase or code must unwrap the same key that is in memory. An agent that writes its own
   wrapped key into the header does not pass.
 
-**Left to the callers** (the commands that come next): how strong a passphrase must be, the wait after wrong tries, that an
-entry has at least one host or command and what those look like, and refusing Claude sign-in credentials (hard rule 3).
+**Left to the callers**: how strong a passphrase must be and the wait after wrong tries ([Commands](#commands)); and, for the
+entry commands that come next, that an entry has at least one host or command and what those look like, and refusing Claude
+sign-in credentials (hard rule 3).
+
+## Commands
+
+`VaultService` (`apps/desktop/src/main/services/vault/vault.ts`, `services.vault`) is the one caller of `store.vault`; its
+handlers are in `handlers/vault.ts`, the schemas in `packages/protocol/src/vault.ts`.
+
+| Command | Input | Answer |
+| --- | --- | --- |
+| `vault.status` | | `state`: `off`, `none`, `locked` or `unlocked` (with `unlockedSince`); `runningSince`, when oIDE started; `retryAt` while there is a wait |
+| `vault.create` | `passphrase` | `{ recoveryCode, status }`: the only time that code is given. The Vault is left unlocked |
+| `vault.unlock` | `passphrase` | the status. While it is unlocked already, this only checks the passphrase |
+| `vault.lock` | | the status. At once, for everyone; an unlock under way fails |
+| `vault.recover` | `code`, `passphrase` (the new one) | the status. The code stays valid. When the new passphrase cannot be set, the Vault is locked again |
+| `vault.replaceRecoveryCode` | `passphrase` | `{ recoveryCode }`, once. Needs the Vault unlocked |
+
+- **Event** `vault.changed`: the new status, to every window and tab, after each change and when a wait begins. None is sent when
+  a wait ends: `retryAt` says when.
+- **Locked at every start and at quit.** Once unlocked it stays so, with no time limit.
+- **A new passphrase** has at least 12 characters, without spaces around it. One that is only checked has no such rule.
+- **The wait.** The third wrong passphrase or code in a row starts a wait of 5 seconds, and each further one doubles it, up to
+  5 minutes. During it even the right one is refused (`wait`). One count for all callers and commands, in memory; a right one
+  or a restart ends it.
+- **Error codes**: `unavailable` (off), `wait`, and those of `VaultError`: `wrong_passphrase`, `wrong_code`, `locked`, `none`,
+  `exists`, `damaged`, `invalid`.
+- **Logged**: `create`, `unlock`, `lock`, `recovery-code-used`, `recovery-code-replaced`, and `restarted` with the time oIDE
+  started, written by the next unlock. Wrong tries are not logged. An unlock that cannot be logged leaves the Vault locked;
+  a new recovery code is answered even if its row fails, since it is given only once.
+- **The orchestrator** is refused all of them, and its feature file `vault.md` says so.
+- **Telemetry**: `vault_created` and `vault_unlocked` ([telemetry](telemetry.md)).
+
+More on what is protected: [security](security.md#the-vault).
 
 ## The audit log (`store.vault.log`, `vault/log.ts`)
 
@@ -67,7 +100,7 @@ Schemas: `packages/protocol/src/vault.ts`. A row is `{ seq, at, event }`, and th
 | `list({ entryId, agentId, projectId, before, limit })` | newest first, 50 a page (at most 200); `next` is the `before` of the next page. `unreadable` counts rows passed that cannot be read |
 | `check()` | the places where something is wrong, each `{ from, to }`: the good rows before and after it, or the time of a cut-off newest row. Empty when nothing is |
 
-- **The callers write to it.** `VaultStore` logs nothing itself: it does not know who asked, or why.
+- **The callers write to it**, today `VaultService`. `VaultStore` logs nothing itself: it does not know who asked, or why.
 - **No value.** No field is for one, and a field the row does not have is refused. Hosts and commands go in as the agent gave
   them, before any secret is filled in; the caller must keep to that, since a text cannot be checked for it.
 - **Names are copies.** Removing an entry keeps its rows, with the name it had at the time.
@@ -101,4 +134,5 @@ Vault or to agents yet). It needs OpenSSH 8.9 or later as the client; on Windows
   removed credential at its provider too.
 
 Tests: `packages/store/test/vault-log.test.ts` for the log, and `packages/store/test/vault.test.ts`, which also searches the raw bytes of the database, its WAL file and a
-`VACUUM INTO` copy for texts, passphrases, codes and the key.
+`VACUUM INTO` copy for texts, passphrases, codes and the key. For the commands: `services/vault/vault.test.ts`,
+`handlers/vault.test.ts` (which searches the logs and errors for passphrases and codes) and `test/integration/vault.test.ts`.

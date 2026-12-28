@@ -98,7 +98,7 @@ export function CardDesigns({
                     <ArtifactThumbnail meta={m} placeholder={designPlaceholder} className="w-14 h-10 shrink-0 rounded-[4px] border border-line-2" />
                     <a
                       href="#artifacts"
-                      className="flex-1 min-w-0 truncate text-link hover:text-link-hover"
+                      className="flex-1 min-w-0 truncate touch:py-3.5 text-link hover:text-link-hover"
                       title={`Open ${m.title}`}
                       onClick={(e) => {
                         e.preventDefault();
@@ -146,13 +146,13 @@ export function CardDesigns({
                 setSearching(false);
               }
             }}
-            className="w-full h-7 px-2 rounded-md border border-line-3 bg-card text-[12.5px] text-ink outline-none focus:border-accent placeholder:text-ink-4"
+            className="w-full h-7 touch:min-h-11 px-2 rounded-md border border-line-3 bg-card text-[12.5px] text-ink outline-none focus:border-accent placeholder:text-ink-4"
           />
           {searching && (
             <ul id={listId} aria-label="Designs to link" className="list-none m-0 p-0 flex flex-col gap-0.5 text-[12.5px]">
               {matches.map((m) => (
                 <li key={m.id}>
-                  <button type="button" onClick={() => link(m)} className="w-full flex items-center gap-2 text-left rounded-md px-2 py-1 hover:bg-raised focus-visible:bg-raised outline-none">
+                  <button type="button" onClick={() => link(m)} className="w-full touch:min-h-11 flex items-center gap-2 text-left rounded-md px-2 py-1 hover:bg-raised focus-visible:bg-raised outline-none">
                     <Icon name="plus" size={12} className="text-ink-3 shrink-0" />
                     <span className="flex-1 min-w-0 truncate text-ink">{m.title}</span>
                     <span className="shrink-0 text-[11px] text-ink-3">{m.kind === 'whiteboard' ? 'Whiteboard' : 'Design'}</span>

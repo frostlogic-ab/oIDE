@@ -101,6 +101,8 @@ const select = (item) => { …; if (isPhone()) setDetailsOpen(true); };
 
 - **The screen owns `open`.** Close, Esc and Back only call `onClose`. A panel that exists only while something is picked (a
   board's card) passes `open: true` and is unmounted by `onClose`.
+- **The panel's own header** (its title, its Close) is `phone:hidden`: the sheet has one. Its other icon buttons go in `sheet.actions`,
+  before Close (a board's card: Delete).
 - **`MAIN_MIN_CLASS`** (`lib/panels.ts`) replaces `min-w-[360px]` on the screen's `<main>` and lifts it on a phone. Use it once
   every panel of the screen is a sheet: beside a panel that stays, main would shrink to nothing.
 - **Never mount a panel twice**, one for the phone and one for the desktop: a draft would be lost when the phone is turned
@@ -111,7 +113,7 @@ const select = (item) => { …; if (isPhone()) setDetailsOpen(true); };
   main in one scrolling column: a flex box around both that is `phone:flex-col phone:overflow-y-auto`, `phone:flex-none!
   phone:w-full! phone:min-w-0!` on the panel (they beat its own width), `handleClassName="phone:hidden"`.
 - Something that scrolls and holds `sr-only` text needs `relative`: that text is absolute, and otherwise makes the app itself scrollable.
-- Focus goes to the sheet, Tab stays in it, and it returns to what opened it (`lib/useSheet.ts`).
+- Focus goes to the sheet, Tab stays in it, and it returns to what opened it, without scrolling there (`lib/useSheet.ts`).
 
 Something that is no panel elsewhere (a doc's outline, an artifact's files) goes in `Sheet` (`components/Sheet.tsx`: `title`, `onClose`).
 Mount it only while it is open, outside positioned boxes: it fills the nearest one.
@@ -123,7 +125,7 @@ When every panel is what people come for, and all of them do not fit in one colu
 and its agent). `ResizableAside` takes `part={{ shown }}` for that: on a phone it
 fills the nearest positioned box while shown and is `hidden` otherwise, always mounted, without a handle; elsewhere it is the panel
 it always was. Hide `<main>` with `visibility: hidden`, not `hidden`: it keeps its scroll place.
-With Monaco in it, also `opacity: 0` and `inert`: its minimap sets its own visibility ([Files](screen-files.md#on-a-phone)).
+With Monaco in it, also `opacity: 0` and `inert`: parts of it set their own visibility ([Files](screen-files.md#on-a-phone)).
 
 **Back closes what is open.** The router keeps its routes in memory, so the browser's Back leaves oIDE. `useBackStep(open, close)`
 (`lib/backStep.ts`) gives whatever is open an entry of its own in the browser's history: Back, or Android's back gesture, calls
@@ -145,6 +147,8 @@ and the other is dropped.
 - Fields, Monaco (`.monaco-editor`) and Excalidraw (`.excalidraw`) keep their own long press.
 - A long press is invisible: whatever only a right-click menu offers also needs a visible way in (`···`):
   `useContextMenu().openFrom(button, target)` opens the same menu under a button (the Artifacts grid, a message in Focus).
+- A long press moves no focus. By touch the menu, and a `Dialog`, give the focus back without scrolling: what had it may be far
+  from the finger.
 - By touch a menu stays open when the page scrolls or resizes (opening it closes the keyboard, which does both); a finger
   that goes down outside closes it. `Menu` and `ContextMenu` stay inside the window and scroll when they are taller.
 - Telemetry: `context_menu_opened` has `via: touch`.
@@ -189,9 +193,11 @@ toasts and the banner.
 `phone-marketplace.spec.ts` covers the [Marketplace](screen-marketplace.md#on-a-phone) and Add custom.
 `phone-artifacts.spec.ts` covers the Artifacts grid ([screen-artifacts](screen-artifacts.md#on-a-phone)), `phone-artifact-viewer.spec.ts`
 [an open artifact and its agent](screen-artifacts.md#an-open-artifact-on-a-phone).
+`phone-board.spec.ts` covers [a kanban board](kanban-boards.md#on-a-phone).
 `phone-orchestrator.spec.ts` covers [the orchestrator](orchestrator.md#on-a-phone): its panel, countdown, driving banner and voice lines.
 `phone-settings.spec.ts` covers [Settings](screen-settings.md#on-a-phone).
-`phone-files.spec.ts` covers the tree, search, tabs and activity of [Files](screen-files.md#on-a-phone).
+`phone-files.spec.ts` covers the tree, search, tabs and activity of [Files](screen-files.md#on-a-phone), `phone-files-editor.spec.ts`
+[an open file](screen-files.md#an-open-file-on-a-phone).
 `phone-autopilot.spec.ts` covers [Autopilot](screen-autopilot.md#on-a-phone).
 `phone-dialogs.spec.ts` covers [New project](new-project.md#on-a-phone), [web mode's picker and questions](web-mode.md#dialogs-on-a-phone),
 Research, What's new, the shortcuts and the [teaching tips](design-system.md#teaching-tips).

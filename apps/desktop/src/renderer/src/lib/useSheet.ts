@@ -35,7 +35,8 @@ export function useSheet(ref: RefObject<HTMLElement | null>, open: boolean, onCl
       const now = document.activeElement;
       // Closing it moved the focus on (a dialog, a field): leave it there.
       if (hasFocus(now) && !sheet.contains(now)) return;
-      if (opener.current?.isConnected) opener.current.focus();
+      // Without a scroll: what the sheet covered is where the person left it.
+      if (opener.current?.isConnected) opener.current.focus({ preventScroll: true });
     };
   }, [ref, open]);
 

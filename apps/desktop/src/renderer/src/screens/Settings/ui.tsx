@@ -20,6 +20,12 @@ export const inpInvalid = '!border-bad';
 export const outlineBtn =
   'inline-flex items-center justify-center h-[30px] touch:min-h-11 touch:min-w-11 px-3 rounded-[7px] border border-line-3 bg-transparent text-ink text-[12.5px] hover:bg-raised disabled:opacity-50 whitespace-nowrap';
 
+/** The filled button that saves a form. */
+export const primaryBtn =
+  'inline-flex items-center justify-center h-[30px] touch:min-h-11 px-3 rounded-[7px] border border-transparent bg-accent text-on-accent font-semibold text-[12.5px] hover:brightness-110 disabled:opacity-50';
+/** A field with a width of its own has the whole row on a phone. */
+export const fullOnPhone = 'phone:w-full';
+
 /** A section's heading. On a phone the bar with the Back button names the section instead (index.tsx). */
 export function H1({ children }: { children: ReactNode }) {
   return <h1 className="phone:hidden m-0 mb-1.5 text-[20px] font-semibold">{children}</h1>;
