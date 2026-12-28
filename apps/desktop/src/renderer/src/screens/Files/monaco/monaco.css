@@ -56,7 +56,7 @@
     font-size: 16px;
   }
 }
-@media (pointer: coarse) and (width < 700px) {
+@media (pointer: coarse) and ((width < 700px) or ((pointer: coarse) and (height < 500px) and ((device-width < 500px) or (device-height < 500px)))) {
   .monaco-editor .find-widget.find-widget {
     left: 0 !important;
     right: 0 !important;

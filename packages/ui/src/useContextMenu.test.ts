@@ -218,6 +218,17 @@ describe('useContextMenu by touch', () => {
     expect(menu()).toBeNull();
   });
 
+  it('stays inside the window when the phone is turned under it', () => {
+    const row = mount();
+    fireEvent.touchStart(row, at(70, 600));
+    hold(LONG_PRESS_MS);
+    fireEvent.touchEnd(row);
+    expect(menu()!.style.top).toBe('600px');
+    vi.stubGlobal('innerHeight', 390);
+    fireEvent(window, new Event('resize'));
+    expect(parseFloat(menu()!.style.top)).toBeLessThan(390);
+  });
+
   it('with a mouse a scroll or a resize still closes it', () => {
     vi.stubGlobal('matchMedia', () => ({ matches: false }));
     const row = mount();

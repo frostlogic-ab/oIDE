@@ -29,7 +29,7 @@ export function LineSentence({ scope }: { scope: Scope }) {
   const sentence = hasWork || hasLanded ? lineSentence({ ready, needs, waitMs, usualMs }) : undefined;
   if (!sentence) return null;
   return (
-    <p data-testid="line-sentence" className="m-0 min-w-[200px] basis-0 grow-3 text-[13px] leading-4 text-ink-3 @max-[705px]/wall:order-last @max-[705px]/wall:basis-full">
+    <p data-testid="line-sentence" className="m-0 min-w-[200px] basis-0 grow-3 text-[13px] leading-4 text-ink-3 wall-narrow:order-last wall-narrow:basis-full">
       {sentence.slowest && (
         <>
           <span aria-hidden="true" className="inline-block w-[7px] h-[7px] mr-2 rounded-full bg-review align-[1px]" />

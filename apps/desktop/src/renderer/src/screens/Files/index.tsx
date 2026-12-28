@@ -37,7 +37,7 @@ import { useSearch } from './searchStore';
 import { TreePanel, type Marker, type ProjectTreeInfo } from './TreePanel';
 import { ResizableAside } from '../../components/ResizableAside';
 import { MAIN_MIN_CLASS, PANELS } from '../../lib/panels';
-import { usePhone, useTouch } from '../../lib/phone';
+import { usePhone, useTouch, useTurned } from '../../lib/phone';
 import { useBackStep } from '../../lib/backStep';
 import { onResize } from '../../lib/roomAbove';
 import { useTerminals } from '../../stores/terminals';
@@ -186,6 +186,11 @@ export default function FilesScreen() {
   const searchAsked = useSearch((st) => st.focusNonce);
   const [part, setPart] = useState<'browse' | 'editor'>('browse');
   const [activityOpen, setActivityOpen] = useState(false);
+  // Turned, there is room for one of the two: the one opened, touched or focused last is in front.
+  const turned = useTurned();
+  const [front, setFront] = useState<'editor' | 'terminal'>('terminal');
+  const editorInFront = () => setFront('editor');
+  const terminalInFront = () => setFront('terminal');
   const browse = () => {
     setPart('browse');
     setActivityOpen(false);
@@ -193,7 +198,10 @@ export default function FilesScreen() {
   const [seen, setSeen] = useState({ opened: files.opened, searchAsked, shownTerminal });
   if (seen.opened !== files.opened || seen.searchAsked !== searchAsked || seen.shownTerminal !== shownTerminal) {
     setSeen({ opened: files.opened, searchAsked, shownTerminal });
-    if (seen.opened !== files.opened || (shownTerminal && seen.shownTerminal !== shownTerminal)) setPart('editor');
+    const newTerminal = shownTerminal && seen.shownTerminal !== shownTerminal;
+    if (newTerminal) setFront('terminal');
+    else if (seen.opened !== files.opened) setFront('editor');
+    if (seen.opened !== files.opened || newTerminal) setPart('editor');
     else if (seen.searchAsked !== searchAsked) browse();
   }
   // With the last tab and the terminal closed there is nothing to show but the tree.
@@ -201,11 +209,14 @@ export default function FilesScreen() {
   useBackStep(phone && searchOpen, () => setSearchOpen(false));
   useBackStep(phone && !browsing, browse);
 
-  const terminalShown = terminalOpen && !(phone && browsing);
+  const terminalBehind = turned && front === 'editor' && files.tabs.length > 0;
+  const terminalShown = terminalOpen && !(phone && browsing) && !terminalBehind;
   const toggleTerminal = () => {
-    // Behind the tree of a phone: show it, do not close it.
-    if (terminalOpen && !terminalShown) setPart('editor');
-    else toggleFilesTerminal(termHome?.cwd, termHome?.context);
+    // Behind the tree of a phone, or the editor of a turned one: show it, do not close it.
+    if (terminalOpen && !terminalShown) {
+      setPart('editor');
+      setFront('terminal');
+    } else toggleFilesTerminal(termHome?.cwd, termHome?.context);
   };
   const searchKey = keymap.label('files.search');
   const terminalKey = keymap.label('files.terminal');
@@ -514,7 +525,14 @@ export default function FilesScreen() {
 
       {/* Hidden behind the tree of a phone, not removed: the editor keeps its place. Parts of Monaco (the minimap) stay visible
           inside a hidden box, so it is see-through and `inert` too. */}
-      <main className={`relative flex-1 ${MAIN_MIN_CLASS} min-h-0 flex flex-col`} inert={phone && browsing} style={phone && browsing ? { visibility: 'hidden', opacity: 0 } : undefined}>
+      <main
+        className={`relative flex-1 ${MAIN_MIN_CLASS} min-h-0 flex flex-col`}
+        inert={phone && browsing}
+        style={phone && browsing ? { visibility: 'hidden', opacity: 0 } : undefined}
+        // The terminal inside says the same of itself, after this.
+        onPointerDownCapture={phone ? editorInFront : undefined}
+        onFocusCapture={phone ? editorInFront : undefined}
+      >
         <div className="flex items-stretch bg-chrome border-b border-line min-h-9">
           {phone && (
             <button
@@ -749,7 +767,7 @@ export default function FilesScreen() {
             )}
           </footer>
         )}
-        <TerminalDock newCwd={termHome?.cwd} newContext={termHome?.context} />
+        <TerminalDock newCwd={termHome?.cwd} newContext={termHome?.context} inFront={!phone || front === 'terminal'} behind={terminalBehind} onUse={phone ? terminalInFront : undefined} />
       </main>
 
       <ResizableAside

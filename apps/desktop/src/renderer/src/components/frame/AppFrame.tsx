@@ -36,7 +36,8 @@ export function AppFrame() {
   return (
     // `relative` so the frame clips any absolutely positioned descendant that escapes its screen
     // (e.g. a `sr-only` element with no positioned ancestor): the window itself never scrolls.
-    <div className="relative h-full flex flex-col bg-ground text-ink overflow-hidden">
+    // Turned with the keyboard open, bringing a field into view would scroll a hidden overflow; a clipped one stays.
+    <div className="relative h-full flex flex-col bg-ground text-ink overflow-hidden turned:overflow-clip">
       <Header def={def} />
       <div className="flex-1 min-h-0 flex">
         {!phone && <Rail active={def.rail} />}
@@ -72,7 +73,7 @@ function SpawnHost() {
     <ScreenErrorBoundary
       screen="spawn"
       // Over the screen area (between header, rail and status bar), as a screen's own error panel is.
-      fallbackClassName="fixed top-11 left-14 right-0 bottom-[26px] phone:left-0 phone:bottom-14 z-40 flex items-center justify-center p-6 bg-ground"
+      fallbackClassName="fixed top-11 left-14 right-0 bottom-[26px] phone:left-0 phone:bottom-14 turned:bottom-11 z-40 flex items-center justify-center p-6 bg-ground"
       onError={() => {
         // A crashed draft cannot be restored or discarded: drop the dock tab so it does not linger.
         if (!useSpawnDock.getState().docked) return;

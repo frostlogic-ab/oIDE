@@ -264,7 +264,8 @@ export interface PanelSheet {
   actions?: ReactNode;
   /**
    * The lower half of the screen area only, for a panel about something the person must keep in view and can still tap
-   * (a design's element): under the main area, in a parent that is `phone:flex-col`. It is no dialog: the focus stays
+   * (a design's element): under the main area, in a parent that is `phone:flex-col turned:flex-row`: a turned
+   * phone has it in the right half. It is no dialog: the focus stays
    * where it is. The panel shows its own header, with its own Close; `title` and `actions` are not used.
    */
   half?: boolean;
@@ -317,7 +318,7 @@ export function ResizableAside({ panel: spec, style, handleClassName, id, childr
         onSheetKeyDown(e);
       }}
       hidden={asPart && !part.shown}
-      className={over ? 'absolute inset-0 z-30 flex flex-col bg-panel outline-none' : half ? 'order-last flex-1 min-h-0 flex flex-col bg-panel border-t border-line-3' : phone ? 'hidden' : asPart ? cn(className, 'absolute inset-0 border-0!') : className}
+      className={over ? 'absolute inset-0 z-30 flex flex-col bg-panel outline-none' : half ? 'order-last flex-1 min-h-0 min-w-0 flex flex-col bg-panel border-t border-line-3 turned:border-t-0 turned:border-l' : phone ? 'hidden' : asPart ? cn(className, 'absolute inset-0 border-0!') : className}
       style={phone || asPart ? style : { ...style, flex: `0 1 ${panel.width}px`, width: panel.width, minWidth: spec.min }}
     >
       {over && (

@@ -136,7 +136,7 @@ function Tab({
       {...(expanded !== undefined ? { 'aria-haspopup': 'dialog' as const, 'aria-expanded': expanded } : {})}
       onClick={onClick}
       className={cn(
-        'relative flex-auto min-w-11 h-14 px-1 flex flex-col items-center justify-center gap-1 border-0 bg-transparent text-[11px] whitespace-nowrap select-none',
+        'relative flex-auto min-w-11 h-14 turned:h-11 px-1 flex flex-col items-center justify-center gap-1 turned:gap-0 border-0 bg-transparent text-[11px] whitespace-nowrap select-none',
         active ? 'text-accent' : 'text-ink-3 hover:text-ink',
       )}
     >

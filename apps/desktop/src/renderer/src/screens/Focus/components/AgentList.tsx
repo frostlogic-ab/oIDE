@@ -79,21 +79,21 @@ export const AgentList = memo(function AgentList({ groups, currentId, subagentId
       id={PANEL_ID.list}
       aria-label="Other agents"
       className={cn(
-        'flex flex-col bg-panel border-r border-line box-border min-h-0 @max-[705px]/focus:absolute @max-[705px]/focus:inset-0 @max-[705px]/focus:z-30 @max-[705px]/focus:!w-full @max-[705px]/focus:border-r-0',
-        !over && '@max-[705px]/focus:hidden',
+        'flex flex-col bg-panel border-r border-line box-border min-h-0 focus-narrow:absolute focus-narrow:inset-0 focus-narrow:z-30 focus-narrow:!w-full focus-narrow:border-r-0',
+        !over && 'focus-narrow:hidden',
       )}
-      handleClassName="@max-[705px]/focus:hidden"
+      handleClassName="focus-narrow:hidden"
     >
       <div className="shrink-0 flex items-center gap-1 px-2 pt-2.5">
         <button type="button" onClick={onBack} className="flex-1 min-w-0 h-7 touch:h-11 flex items-center gap-1.5 px-1.5 border-0 rounded-md bg-transparent text-left text-[12px] text-ink-3 hover:bg-raised hover:text-ink">
           <Icon name="chevron-left" size={14} />
           <span className="flex-1">{backLabel}</span>
           {/* Over the session, Esc closes the list first. */}
-          <span className="flex @max-[705px]/focus:hidden touch:hidden">
+          <span className="flex focus-narrow:hidden touch:hidden">
             <Kbd>{labels.back}</Kbd>
           </span>
         </button>
-        <ClosePanelButton label="Close the agent list" className="@max-[705px]/focus:flex" />
+        <ClosePanelButton label="Close the agent list" className="focus-narrow:flex" />
       </div>
       <div className="flex-1 min-h-0 overflow-y-auto px-2 pb-3">
         <ul ref={list} className={cn('m-0 p-0 list-none', !groups[0]?.group && 'pt-2')}>

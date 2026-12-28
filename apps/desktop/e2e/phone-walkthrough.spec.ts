@@ -24,24 +24,13 @@ const SIZES = {
 type Size = keyof typeof SIZES;
 const ALL: Size[] = ['phone', 'small', 'turned', 'keyboard'];
 const WITH_KEYBOARD: Size[] = ['phone', 'keyboard'];
+const AND_TURNED: Size[] = ['phone', 'turned', 'keyboard'];
 
 /** What the checks find and the walkthrough (card c_z8am1pc2hp) did not fix. `card`: the card on the board, or why it is fine as it is. */
-const CUT_OFF = 'cut off by a box that does not scroll to it';
-const TURNED = 'c_acw1symb06: a turned phone gets the desktop layout';
 const OPENS_BY_CARD = 'fine: a tap anywhere on a card opens it, not only on its title';
 /** The board's cards by title (walkthrough-data.ts), up to where a fault cuts the name. */
 const CARD = '(Show the totals on the receipt|Round the search|Speed up why a payment was refused|Explain the emails) \\(\\d+\\)|Export the usage table as a file people can open in a spread|Translate saved cards at checkout, with every state a card c';
 const KNOWN: Array<{ shot: RegExp; fault: RegExp; card: string }> = [
-  { shot: /-844x390$/, fault: new RegExp(`^button "Notifications": ${CUT_OFF}`), card: TURNED },
-  { shot: /^(board|design|doc|whiteboard)-844x390$/, fault: new RegExp(`^(textarea "Message a new agent for this artifact"|button "(Attach artifact|Attach file|Photo from this device|Sketch|Start the agent)"): ${CUT_OFF}`), card: TURNED },
-  { shot: /^orchestrator-844x390$/, fault: new RegExp(`^(textarea "Message the orchestrator"|button "(Talk to the orchestrator|Send)"): ${CUT_OFF}`), card: TURNED },
-  { shot: /^design-844x390$/, fault: new RegExp(`^button "(CommentC|SelectV|LayersAlt\\+1|Insert (Button|Divider|Image…|Input))": ${CUT_OFF}`), card: TURNED },
-  { shot: /^whiteboard-844x390$/, fault: new RegExp(`^button "": ${CUT_OFF}`), card: `${TURNED} (a button of Excalidraw's own)` },
-  { shot: /^files-editor-844x390$/, fault: new RegExp(`^button "(Error: Property expectedLn 1|Fix with an agent)": ${CUT_OFF}`), card: TURNED },
-  { shot: /^files-terminal-844x390$/, fault: new RegExp(`^button "(Close README.md|README.md, preview)": ${CUT_OFF}`), card: TURNED },
-  { shot: /^marketplace-844x390$/, fault: new RegExp(`^button "(Built in|git\\.(commit|push): asks first|git\\.worktree: read only)": ${CUT_OFF}`), card: TURNED },
-  { shot: /^review-844x390$/, fault: new RegExp(`^button "(Merge into main|Open pull request|Request a review|Send feedback to agent)": ${CUT_OFF}`), card: TURNED },
-  { shot: /^source-control-844x390$/, fault: new RegExp(`^(a "Review |button "More actions for ).*": ${CUT_OFF}`), card: TURNED },
   { shot: /^(board|board-search|task-card-3)-(390x844|360x800)$/, fault: new RegExp(`^button "(${CARD})": (18|36)px high$`), card: OPENS_BY_CARD },
   { shot: /^focus-(slash|artifact-picker)-390x844$/, fault: /^button "(Actions for this message|Jump to latest)": covered by/, card: 'fine: the list lies over the transcript while it is open' },
   { shot: /^(review-(diff|comment)|task-merge-2)-390x844$/, fault: /^button "Comment on line \d+": 32px high$/, card: 'fine: a diff row is 32px (wiki screen-review.md); a tap on the line itself does the same' },
@@ -327,7 +316,7 @@ test('Focus: what each agent shows and asks', async () => {
   const states = ['wide', 'permission', 'question', 'plan', 'failed', 'limited', 'subagents', 'background', 'checks', 'stopped'] as const;
   for (const state of states) {
     await openAgent(AGENTS[state]);
-    await look(state === 'wide' ? 'focus' : `focus-${state}`, { sizes: state === 'wide' ? ALL : state === 'permission' || state === 'question' ? WITH_KEYBOARD : ['phone'] });
+    await look(state === 'wide' ? 'focus' : `focus-${state}`, { sizes: state === 'wide' ? ALL : state === 'permission' || state === 'question' ? AND_TURNED : ['phone'] });
   }
   await openAgent(AGENTS.subagents);
   await button(/^Open subagent/, main()).last().tap();
@@ -516,7 +505,7 @@ test('Review: files, diff, a comment, the summary and Merge', async () => {
   await look('review-file-menu');
   await tapBeside(menu());
   await reviewPart('Diff');
-  await look('review-diff', { sizes: WITH_KEYBOARD });
+  await look('review-diff', { sizes: AND_TURNED });
   await page.getByText('committed by the agent').first().tap();
   await settle();
   await look('review-comment', { sizes: WITH_KEYBOARD });
@@ -526,7 +515,7 @@ test('Review: files, diff, a comment, the summary and Merge', async () => {
   await look('review-comment-discard');
   await button('Throw away', dialog()).tap();
   await reviewPart('Summary');
-  await look('review-summary');
+  await look('review-summary', { sizes: ['phone', 'turned'] });
   await pages('review-summary', page.locator('#root'));
   await button('Merge into main').tap();
   await settle();
@@ -584,7 +573,7 @@ test('Files: the tree, search, an open file and a terminal', async () => {
   await page.keyboard.type('checkout');
   await button('Toggle replace').tap();
   await settle(900);
-  await look('files-search', { sizes: WITH_KEYBOARD });
+  await look('files-search', { sizes: AND_TURNED });
   await button('Close search').tap();
 
   const file = (name: string) => tree.getByRole('treeitem', { name: new RegExp(name) }).first();
@@ -741,7 +730,7 @@ test('a doc, a design and a whiteboard', async () => {
     await look(slug(`doc ${name}`));
   }
   await page.getByRole('radio', { name: /^Agent/ }).tap();
-  await look('doc-agent', { sizes: WITH_KEYBOARD });
+  await look('doc-agent', { sizes: AND_TURNED });
 
   await page.reload();
   await openArtifact(DESIGN);
@@ -861,7 +850,7 @@ test('a board: a card, its menus and the dialogs', async () => {
   await button('Close search').tap();
   await button(READY_CARD).first().tap();
   await settle();
-  await look('board-card', { sizes: ['phone', 'small', 'keyboard'] });
+  await look('board-card', { sizes: ALL });
   await pages('board-card', dialog());
   await button('Edit', dialog()).tap();
   await look('board-card-edit', { sizes: WITH_KEYBOARD });

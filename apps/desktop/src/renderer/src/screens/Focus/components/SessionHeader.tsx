@@ -36,10 +36,10 @@ const SEP = (
  * words stay as the accessible name). Where the session is the only column (`NARROW_ROW`), the buttons are a row of their
  * own and the title gets the full width under them. On a phone that row is Agents, one action and More (PhoneActions.tsx).
  */
-export const HEADER_ROW = 'flex items-center gap-3 @max-[700px]:gap-2 px-5 py-3 border-b border-line min-w-0';
+export const HEADER_ROW = 'flex items-center gap-3 @max-[700px]:gap-2 px-5 py-3 turned:pt-4 border-b border-line min-w-0';
 /** `reading-flow`: Tab follows the order on screen. */
-export const NARROW_ROW = '@max-[705px]/focus:flex-wrap @max-[705px]/focus:[reading-flow:flex-visual]';
-export const NARROW_TITLE = '@max-[705px]/focus:order-last @max-[705px]/focus:basis-full';
+export const NARROW_ROW = 'focus-narrow:flex-wrap focus-narrow:[reading-flow:flex-visual] turned:flex-nowrap';
+export const NARROW_TITLE = 'focus-narrow:order-last focus-narrow:basis-full turned:order-none turned:basis-0';
 const NARROW_LABEL = '@max-[700px]:sr-only';
 /** Meta line: one line; items keep their size except the one marked to shrink. */
 const META = 'flex items-center gap-2 text-[12px] text-ink-3 whitespace-nowrap overflow-hidden min-w-0 py-0.5 -my-0.5 px-0.5 -mx-0.5';
@@ -188,7 +188,7 @@ function AgentTitle({ agent, onRename, noPencil }: { agent: AgentSummary; onRena
   return (
     <>
       <h1
-        className="m-0 min-w-0 text-[17px] font-semibold tracking-[-0.01em] truncate @max-[705px]/focus:whitespace-normal @max-[705px]/focus:line-clamp-2 @max-[705px]/focus:max-w-[calc(100%-32px)] phone:max-w-full!"
+        className="m-0 min-w-0 text-[17px] font-semibold tracking-[-0.01em] truncate focus-narrow:whitespace-normal focus-narrow:line-clamp-2 focus-narrow:max-w-[calc(100%-32px)] phone:max-w-full!"
         title={agent.title}
         onDoubleClick={start}
       >
@@ -217,9 +217,9 @@ function HeaderFrame({ agent, onRename, status, needs, phoneActions, children }:
   const touch = useTouch();
   return (
     <div className="flex flex-col gap-1.5 px-5 pt-3 pb-1 border-b border-line min-w-0">
-      <div className={cn('flex items-center gap-2 min-w-0 h-[30px] @max-[705px]/focus:h-auto', NARROW_ROW)}>
+      <div className={cn('flex items-center gap-2 min-w-0 h-[30px] focus-narrow:h-auto', NARROW_ROW)}>
         <AgentListButton />
-        <div className={cn('flex-1 min-w-0 flex items-center gap-2 @max-[705px]/focus:flex-wrap @max-[705px]/focus:gap-y-0.5', NARROW_TITLE)}>
+        <div className={cn('flex-1 min-w-0 flex items-center gap-2 focus-narrow:flex-wrap focus-narrow:gap-y-0.5', NARROW_TITLE)}>
           <AgentTitle agent={agent} onRename={onRename} noPencil={!!phoneActions} />
           {status}
         </div>

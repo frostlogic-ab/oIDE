@@ -13,6 +13,8 @@ const keyboardListeners = new Set<() => void>();
 function setKeyboardOpen(open: boolean): void {
   if (open === keyboardOpen) return;
   keyboardOpen = open;
+  // For the `writing-low:` variant (tokens.css).
+  document.documentElement.toggleAttribute('data-keyboard', open);
   for (const l of keyboardListeners) l();
 }
 const followKeyboard = (l: () => void) => {

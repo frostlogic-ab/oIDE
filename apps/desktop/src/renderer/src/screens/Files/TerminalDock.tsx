@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } fr
 import { IconButton } from '@oide/ui';
 import { TerminalTabs } from '../../components/terminal/TerminalTabs';
 import { useBackStep } from '../../lib/backStep';
-import { usePhone, useTouch } from '../../lib/phone';
+import { usePhone, useTouch, useTurned } from '../../lib/phone';
 import { useTerminals } from '../../stores/terminals';
 
 /** The Files terminal group (stores/terminals.ts). */
@@ -29,9 +29,18 @@ export function toggleFilesTerminal(cwd: string | undefined, context: string | u
  * Files › Terminal panel, under the editor: several terminals (shells, and scripts started from
  * Files › Run) with a drag handle on its top edge. Hiding it keeps the terminals running; closing
  * the last tab hides it. By touch and on a phone the handle is a bar of its own, with buttons for full height (over the
- * whole editor) and Hide.
+ * whole editor) and Hide. A turned phone is too low to share: there it always has the full height, with Hide beside the tabs,
+ * and is `behind` the editor, still running and mounted, once that was used last (`inFront` is false).
  */
-export function TerminalDock({ newCwd, newContext }: { newCwd?: string; newContext?: string }) {
+export function TerminalDock({ newCwd, newContext, inFront = true, behind = false, onUse }: {
+  newCwd?: string;
+  newContext?: string;
+  /** On a phone: whether the terminal was used after the editor. If not, it takes no focus by itself. */
+  inFront?: boolean;
+  behind?: boolean;
+  /** It was touched or got the focus. */
+  onUse?: (() => void) | undefined;
+}) {
   const g = useTerminals((s) => s.groups[FILES_TERMINALS]);
   const setPanelOpen = useTerminals((s) => s.setPanelOpen);
   const setHeight = useTerminals((s) => s.setHeight);
@@ -40,20 +49,21 @@ export function TerminalDock({ newCwd, newContext }: { newCwd?: string; newConte
   const drag = useRef<{ y: number; h: number } | null>(null);
   const phone = usePhone();
   const handheld = useTouch() || phone;
+  const turned = useTurned();
   const [fullAsked, setFull] = useState(false);
   const open = g?.open ?? false;
-  const full = open && handheld && fullAsked;
-  useBackStep(full, () => setFull(false));
+  const full = open && handheld && (fullAsked || turned);
+  useBackStep(open && handheld && fullAsked, () => setFull(false));
 
   useEffect(() => {
     if (prevCount.current > 0 && count === 0) setPanelOpen(FILES_TERMINALS, false);
     prevCount.current = count;
   }, [count, setPanelOpen]);
 
-  // Shown again, it has the height it was dragged to.
+  // Shown again, or once a file is opened over it, it has the height it was dragged to.
   useEffect(() => {
-    if (!open) setFull(false);
-  }, [open]);
+    if (!open || !inFront) setFull(false);
+  }, [open, inFront]);
 
   if (!g?.open) return null;
   const height = clamp(g.height ?? DEFAULT_H);
@@ -110,9 +120,13 @@ export function TerminalDock({ newCwd, newContext }: { newCwd?: string; newConte
     // The keyboard makes the visible window lower: the dragged height gives way, the editor above keeps its share.
     <div
       className={full ? 'absolute inset-0 z-20 flex flex-col bg-chrome' : 'relative shrink-0 flex flex-col border-t border-line bg-chrome'}
-      style={full ? undefined : { height, ...(handheld ? { maxHeight: 'calc(var(--app-height) * 0.7)' } : {}) }}
+      inert={behind}
+      onPointerDownCapture={onUse}
+      onFocusCapture={onUse}
+      // Behind it keeps its size, so the program in it is not told of another one.
+      style={full ? (behind ? { visibility: 'hidden', opacity: 0 } : undefined) : { height, ...(handheld ? { maxHeight: 'calc(var(--app-height) * 0.7)' } : {}) }}
     >
-      {handheld ? (
+      {turned ? null : handheld ? (
         <div className="shrink-0 flex items-center pl-[88px] border-b border-line bg-panel">
           {handle}
           <IconButton icon={full ? 'chevron-down' : 'chevron-up'} aria-label="Full height" aria-pressed={full} onClick={() => setFull(!full)} />
@@ -121,7 +135,7 @@ export function TerminalDock({ newCwd, newContext }: { newCwd?: string; newConte
       ) : (
         handle
       )}
-      <TerminalTabs group={FILES_TERMINALS} label="Terminals" newCwd={newCwd} newContext={newContext} visible onHide={handheld ? undefined : hide} />
+      <TerminalTabs group={FILES_TERMINALS} label="Terminals" newCwd={newCwd} newContext={newContext} visible={!behind} autoFocus={inFront} onHide={handheld && !turned ? undefined : hide} />
     </div>
   );
 }

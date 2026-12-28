@@ -117,7 +117,9 @@ iPhone or Android phone.
   screen. A crop handle is 44px for a finger and moves as far as the finger does; a tap beside the crop does not replace it. Back
   closes the tools.
 - **The terminal panel** by touch has a 44px bar on top: drag it, or press **Full height** (over the whole editor; Back or a drag
-  ends it) or Hide. With the keyboard open it takes at most 70% of what is left of the window.
+  ends it) or Hide. With the keyboard open it takes at most 70% of what is left of the window. On [a turned phone](phone.md#a-turned-phone) it covers the
+  whole editor, and either is in front: the one opened, touched or focused last (`front` in `index.tsx`). A file opened from the tree or the search shows
+  in front of the terminal, which keeps running; the header's Terminal button brings it back. Upright both show again.
 
 ## Tree (`filesStore.ts`)
 

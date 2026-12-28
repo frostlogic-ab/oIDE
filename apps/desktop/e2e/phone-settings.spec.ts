@@ -477,7 +477,7 @@ test.describe('the forms inside the sections, on a phone', () => {
   });
 });
 
-test('a field that saves when it loses the focus is saved by leaving with Back, and kept when the phone is turned', async () => {
+test('a field that saves when it loses the focus is saved by leaving with Back, and kept when a wide window gets narrow', async () => {
   const ctx = await launch(true);
   const { page } = ctx;
   const saved = async () => ((await invoker(page)('settings.get', undefined)) as { orchestrator: { confirmSeconds: number } }).orchestrator.confirmSeconds;
@@ -498,7 +498,7 @@ test('a field that saves when it loses the focus is saved by leaving with Back, 
       await expect.poll(saved).toBe(seconds);
     }
 
-    await page.setViewportSize({ width: 844, height: 390 });
+    await page.setViewportSize({ width: 844, height: 900 });
     await goToScreen(page, 'Settings');
     const flags = page.getByRole('textbox', { name: 'Extra CLI flags' });
     await flags.fill('--verbose');

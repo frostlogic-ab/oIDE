@@ -213,7 +213,7 @@ export default function SketchDialog({ state, editKey, surface, onClose }: Sketc
         }
       >
         <div
-          className="oide-whiteboard oide-sketch relative w-full shrink-0 min-h-[320px] h-[calc(90vh-150px)] phone:min-h-0 phone:h-[calc(var(--app-height)-148px)] rounded-[8px] overflow-hidden border border-line-3"
+          className="oide-whiteboard oide-sketch relative w-full shrink-0 min-h-[320px] h-[calc(90vh-150px)] phone:min-h-0 phone:h-[calc(var(--app-height)-148px)] writing-low:min-h-[120px] rounded-[8px] overflow-hidden border border-line-3"
           onKeyDownCapture={onCanvasKeyDownCapture}
           onKeyDown={keepKeysInEditor}
         >

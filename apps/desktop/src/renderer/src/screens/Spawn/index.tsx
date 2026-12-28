@@ -565,7 +565,7 @@ export default function SpawnScreen() {
               rows={3}
               resizable
               // No edge to drag by touch: the box grows with the text instead.
-              className="max-h-[60vh] touch:field-sizing-content phone:min-h-[calc(5lh+22px)]! phone:max-h-[calc(var(--app-height)*0.5)]"
+              className="max-h-[60vh] touch:field-sizing-content phone:min-h-[calc(5lh+22px)]! writing-low:min-h-[calc(2lh+22px)]! phone:max-h-[calc(var(--app-height)*0.5)]"
               value={form.goal}
               placeholder={atts.dragging ? 'Drop to attach' : 'What should the agent do? For example: Add a usage panel that opens from the status bar.'}
               onChange={(e) => update({ goal: e.target.value })}
