@@ -49,6 +49,8 @@ conversations. Exports run locally. A video export is a separate Wall agent that
   design follows (a doc, a project file, none, or the project's default).
 - `artifacts.writeDesignRules`: have an agent write the project's rules into a doc and make it the default.
 - `artifacts.previewUrl`: the preview address of a page.
-- `artifacts.export`: PNG, PDF, clipboard or a folder of files; the person picks where it is saved.
+- `artifacts.export`: PNG, PDF, clipboard or a folder of files. All but the clipboard ask the person where to save, in a
+  dialog that opens in drive mode only: say what to choose, then run it with mode "drive"; in the background it is
+  refused. In a browser a PNG or PDF is downloaded instead, in either mode.
 - `artifacts.designCards`: the cards that link the design.
 - `artifacts.list`, `artifacts.get`, `artifacts_read`: find and read designs.
