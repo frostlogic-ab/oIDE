@@ -176,6 +176,10 @@ through the gate, so the suite must pass under load.
   after `findBy…` has returned. A click that only changes a store then shows nothing at once: wait for what it changes
   (`await waitFor(() => expect(banner()).toBeNull())` in `AgentPanel.test.tsx`, which failed on windows-latest). To reproduce, make
   `setImmediate`, which React's scheduler uses, 3 ms late in a setup file.
+- **Wait for what stays true, not for a moment on the way** (2026-12-28): a test in spannercg's `cloud.test.ts` waited for one sync
+  of a project that is always synced twice (once after the start, once for the press). That was true for some 35 ms, so a slow
+  poll missed it and then waited 30 s for nothing. Wait for the final list, and hold the first job (`jobsDo('hold', true)`) to
+  test the other order. To find such a wait, give that one `vi.waitFor` an `interval` of a second: it should still pass.
 - **Rules**: wait for an event or a state, never for a fixed time; a test that needs a git repo, a temp
   folder or a port makes its own; on Windows, expect a file another part of the app reads to be open
   at any moment. Raise a timeout only where the work is genuinely slow, with a comment saying why.
