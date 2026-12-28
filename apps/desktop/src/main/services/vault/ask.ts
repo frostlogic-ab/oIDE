@@ -1,4 +1,4 @@
-import type { AgentSummary, VaultEntryKind, VaultHostKey, VaultLogTarget, VaultNotice, VaultNotWoken, VaultStatus, VaultUnlocked, VaultWait } from '@oide/protocol';
+import type { AgentSummary, VaultEntryKind, VaultHostKey, VaultNotice, VaultNotWoken, VaultStatus, VaultUnlocked, VaultUse, VaultWait } from '@oide/protocol';
 import { VAULT_ACCESS_LIMITS, VAULT_ANSWER_WAIT_MS } from '@oide/protocol';
 import { mayUseVault } from '@oide/agent-core';
 import type { VaultAskOutcome, VaultBackend, VaultListing } from '@oide/mcp-server';
@@ -13,7 +13,7 @@ export interface VaultAsksOptions {
   access: Pick<VaultAccess, 'ask' | 'askIfAllowed' | 'isAllowed' | 'onClosed' | 'isOpen' | 'agentsAsking' | 'noAnswer' | 'noAnswerLocked' | 'keepUntold' | 'told' | 'unlocked'>;
   agent: (id: string) => VaultAgent | undefined;
   /** For an SSH key (`AgentSockets.prepare`): the server's keys when the entry has none. Throws when git and ssh could not use it. */
-  prepareSsh?: (agent: string, entry: string, use: VaultLogTarget) => Promise<VaultHostKey[] | undefined>;
+  prepareSsh?: (agent: string, entry: string, use: VaultUse) => Promise<VaultHostKey[] | undefined>;
   /** What the agent waits for; undefined: nothing any more. */
   setWait: (agent: string, wait: VaultWait | undefined) => void;
   /** Messages the agent, which wakes it. Answers why not when it may not be woken now; the agent then got nothing. */
@@ -34,7 +34,7 @@ export interface VaultAsksOptions {
 
 interface Asked {
   entry: string;
-  use: VaultLogTarget;
+  use: VaultUse;
   reason: string;
   /** Throws when the entry (its id) cannot be used like that. It runs once the Vault is open, before a request is. */
   check?: (entry: string) => void;
@@ -49,7 +49,7 @@ interface Call {
   asked: Asked;
   /** The Vault was locked when the agent called. */
   locked: boolean;
-  request?: { id: string; name: string; kind: VaultEntryKind; use: VaultLogTarget; newHost?: NewHost };
+  request?: { id: string; name: string; kind: VaultEntryKind; use: VaultUse; newHost?: NewHost };
   /** `prepareSsh` is at work, for seconds. Until it is done there is nothing the person could answer. */
   preparing?: boolean;
   /** Its time was up meanwhile. */
@@ -91,7 +91,7 @@ interface Untold {
  * What a call or an agent waits for changes in one step, never between two: an answer finds either a call that waits, and
  * ends it, or none, and messages the agent.
  */
-export class VaultAsks implements VaultBackend {
+export class VaultAsks implements Omit<VaultBackend, 'fetch'> {
   private readonly now: () => number;
   private readonly after: NonNullable<VaultAsksOptions['after']>;
   /** Oldest first. */

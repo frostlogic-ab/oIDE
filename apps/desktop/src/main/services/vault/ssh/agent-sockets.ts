@@ -1,7 +1,7 @@
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { mayUseVault, type SshAgentRef } from '@oide/agent-core';
-import type { AgentSpec, VaultEntrySummary, VaultHostKey, VaultLogTarget } from '@oide/protocol';
+import type { AgentSpec, VaultEntrySummary, VaultHostKey, VaultUse } from '@oide/protocol';
 import type { VaultStore } from '@oide/store';
 import { IpcError, type Logger } from '../../../ipc/router.js';
 import type { VaultAccess, VaultAccessEnd } from '../access.js';
@@ -220,7 +220,7 @@ export class AgentSockets {
    * For `vault_ask`, before the person is asked: the keys of a server the entry has none of, to show with the request.
    * Throws, with what to do, when `git` and `ssh` of this agent could not use the key whatever the person says.
    */
-  async prepare(agentId: string, entryId: string, use: VaultLogTarget): Promise<VaultHostKey[] | undefined> {
+  async prepare(agentId: string, entryId: string, use: VaultUse): Promise<VaultHostKey[] | undefined> {
     const entry = this.o.store.readEntry(entryId);
     const host = entry.kind === 'ssh-key' && 'host' in use ? readHost(use.host, entry.kind) : undefined;
     if (entry.kind !== 'ssh-key' || host === undefined) return undefined; // `VaultAccess.ask` says what is wrong

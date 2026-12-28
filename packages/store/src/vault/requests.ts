@@ -1,4 +1,4 @@
-import { VaultHostKey, VaultLogTarget } from '@oide/protocol';
+import { VaultHostKey, VaultUse } from '@oide/protocol';
 import { z } from 'zod';
 
 /** What a row's blob holds, as JSON: an agent's request that is still open. `name`: of the entry, when it was asked for. */
@@ -8,7 +8,7 @@ export const StoredVaultRequest = z.object({
   project: z.string(),
   entry: z.string(),
   name: z.string(),
-  use: VaultLogTarget,
+  use: VaultUse,
   reason: z.string(),
   /** For an SSH key at a host whose keys the entry does not have: a yes is for these. */
   hostKeys: z.array(VaultHostKey).optional(),

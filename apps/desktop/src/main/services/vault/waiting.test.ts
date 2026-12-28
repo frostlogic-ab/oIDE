@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { oideNoticeText, Supervisor, type SettingsProvider } from '@oide/agent-core';
 import { formatVaultAnswer, OideMcpServer } from '@oide/mcp-server';
-import { AgentSpec, AgentSummary, CliInfo, OideNoticeMessage, Settings, VAULT_ANSWER_WAIT_MS, VaultRequest, VaultUnlocked, VaultWait, type AgentEvent, type AgentSpecInput, type Project, type VaultHostKey, type VaultLogEvent, type VaultLogTarget, type VaultNotice, type VaultNotWoken } from '@oide/protocol';
+import { AgentSpec, AgentSummary, CliInfo, OideNoticeMessage, Settings, VAULT_ANSWER_WAIT_MS, VaultRequest, VaultUnlocked, VaultWait, type AgentEvent, type AgentSpecInput, type Project, type VaultHostKey, type VaultLogEvent, type VaultUse, type VaultNotice, type VaultNotWoken } from '@oide/protocol';
 import { defaultSettings, openDatabase, openStore, VaultStore, type Database } from '@oide/store';
 import type { InvokeMeta } from '../../ipc/router.js';
 import { AgentsService } from '../agents.js';
@@ -55,7 +55,7 @@ interface Hooks {
   setWait: (id: string, wait: VaultWait | undefined) => void;
   wake: (id: string, msg: VaultNotice) => VaultNotWoken | undefined;
   stopped?: (id: string) => boolean;
-  prepareSsh?: (agent: string, entry: string, use: VaultLogTarget) => Promise<VaultHostKey[] | undefined>;
+  prepareSsh?: (agent: string, entry: string, use: VaultUse) => Promise<VaultHostKey[] | undefined>;
 }
 
 /** The Vault as core.ts puts it together, on a database that outlives it. */
@@ -607,7 +607,7 @@ describe('with Max running 1, on the real supervisor and the fake CLI', () => {
     });
     await t.vault.create(PASS);
     t.entries.add({ name: NPM, note: '', hosts: [], commands: ['npm publish'], value: { kind: 'token', token: 'the-value' } });
-    const mcp = new OideMcpServer({ appDataDir: mkdtempSync(join(tmpdir(), 'oide-vault-')), vault: t.asks });
+    const mcp = new OideMcpServer({ appDataDir: mkdtempSync(join(tmpdir(), 'oide-vault-')), vault: Object.assign(t.asks, { fetch: () => Promise.reject(new Error('fetch.test.ts is for this')) }) });
     await mcp.start();
     const provider: SettingsProvider = { get: () => settings, cli: () => cli, project: () => ({ path: '/repo', name: 'repo', trusted: true, rules: { allow: [], deny: [] } }) };
     const events: AgentEvent[] = [];

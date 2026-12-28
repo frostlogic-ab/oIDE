@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { AgentProvider } from '../../agent.js';
-import { VaultEntryKind, VaultNotWoken, VaultUseStopped } from '../../vault.js';
+import { VaultEntryKind, VaultFetchFailed, VaultNotWoken, VaultUseStopped } from '../../vault.js';
 import { DurationBucket } from '../buckets.js';
 import { def } from '../define.js';
 
@@ -48,6 +48,18 @@ export const VAULT_EVENTS = {
     question:
       "Do agents push and log in with SSH keys from the Vault, and what stops them: a server whose host key the entry does not have, access that ended, or an ssh program oIDE cannot find? One per login that ssh asked the agent's own SSH agent to sign.",
     props: z.object({ provider: AgentProvider, outcome: z.enum(['signed', 'failed', 'host_key', 'no_access', 'no_process']) }),
+  }),
+  vault_fetch_ended: def({
+    from: 'main',
+    question:
+      'Do web requests that oIDE sends with an entry work, which way does the credential go in, and what stops them: the service (`refused`: a 4xx), the connection, the time limit, or a revoke? One per request that was allowed.',
+    props: z.object({
+      provider: AgentProvider,
+      kind: VaultEntryKind,
+      as: z.enum(['bearer', 'header', 'basic', 'form', 'json']),
+      result: z.enum(['ok', 'redirect', 'refused', 'server-error', ...VaultUseStopped.options, ...VaultFetchFailed.options]),
+      took: DurationBucket,
+    }),
   }),
   vault_command_run: def({
     from: 'main',
