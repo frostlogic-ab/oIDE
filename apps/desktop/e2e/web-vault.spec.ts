@@ -34,18 +34,30 @@ async function ask(page: Page): Promise<string> {
 test.beforeAll(async () => {
   const made = makeRepo();
   dir = made.dir;
-  ctx = await launchWebApp({ OIDE_VAULT_PREVIEW: '1', OIDE_WEB_BROWSE_ROOT: made.repo, OIDE_WEB_START_PATH: made.repo });
+  ctx = await launchWebApp({ OIDE_WEB_BROWSE_ROOT: made.repo, OIDE_WEB_START_PATH: made.repo });
   const opened = invoke('projects.open', {});
   await ctx.page.getByRole('button', { name: 'Select this folder' }).click();
   await ctx.page.getByRole('button', { name: 'Trust project' }).click();
   projectId = ((await opened) as { id: string }).id;
-  await makeEntries(invoke, { server: true });
-  // A tab that has not given the passphrase yet.
-  await ctx.page.reload();
 });
 test.afterAll(async () => {
   await ctx?.close();
   if (dir) await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
+});
+
+test('a fresh server has the Vault directly under Source control, with no vault in it', async () => {
+  const { page } = ctx;
+  const rail = page.getByRole('navigation', { name: 'Primary' });
+  await expect(rail.getByRole('button', { name: 'Vault', exact: true })).toBeVisible();
+  const names = await rail.getByRole('button').evaluateAll((all) => all.map((b) => b.getAttribute('aria-label')));
+  expect(names[names.indexOf('Source control') + 1]).toBe('Vault');
+  await rail.getByRole('button', { name: 'Vault', exact: true }).click();
+  await expect(page.getByText('No vault yet')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Create vault…' })).toBeVisible();
+
+  await makeEntries(invoke, { server: true });
+  // A tab that has not given the passphrase yet.
+  await page.reload();
 });
 
 test('the first Allow in a tab asks for the passphrase, and says what it allows', async () => {

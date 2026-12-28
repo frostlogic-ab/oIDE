@@ -36,7 +36,7 @@ async function setup(opts: { web?: boolean } = {}) {
   const clock = { now: START };
   const now = () => clock.now;
   const store = new VaultStore(d, { scryptCost: { N: 2 ** 10, r: 8, p: 1 }, now });
-  const vault = new VaultService({ store, enabled: true, changed: () => {}, log: { warn: () => {} }, now });
+  const vault = new VaultService({ store, changed: () => {}, log: { warn: () => {} }, now });
   const person = new VaultPerson({ vault, web: opts.web ?? true, now });
   await vault.create(PASS);
   if (opts.web ?? true) for (const t of [A, B]) person.tab(t, true);

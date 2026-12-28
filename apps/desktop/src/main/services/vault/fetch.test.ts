@@ -110,11 +110,11 @@ async function vaultWith(entry: Entry, o: Pick<VaultFetchesOptions, 'connection'
   cleanups.push(() => db.close());
   const store = new VaultStore(db, { scryptCost: { N: 2 ** 10, r: 8, p: 1 } });
   const log = logs.main;
-  const vault: VaultService = new VaultService({ store, enabled: true, changed: () => asks.vaultChanged(), log });
+  const vault: VaultService = new VaultService({ store, changed: () => asks.vaultChanged(), log });
   const person = new VaultPerson({ vault, web: false });
   const known = agent ?? ((id: string) => (id === 'a' ? { title: 'Agent a', live: true, spec: { projectId: 'p1' } } : undefined));
-  const access = new VaultAccess({ store, vault, person, agent: known, projectName: () => 'Project one', scheduleName: () => undefined, changed: () => {}, log });
-  const entries = new VaultEntries({ store, vault, person, changed: () => {} });
+  const access = new VaultAccess({ store, person, agent: known, projectName: () => 'Project one', scheduleName: () => undefined, changed: () => {}, log });
+  const entries = new VaultEntries({ store, person, changed: () => {} });
   entries.onRemoved((id) => access.entryRemoved(id));
   const asks: VaultAsks = new VaultAsks({ store, vault, access, agent: known, setWait: () => {}, wake: () => undefined, log, ...waiting });
   const sent: unknown[] = [];

@@ -97,10 +97,10 @@ async function vaultOn({ web = true, create = true }: { web?: boolean; create?: 
     cleanups.push(close);
     const store = new VaultStore(db, { scryptCost: { N: 2 ** 10, r: 8, p: 1 }, now });
     const agent = (id: string) => AGENTS[id];
-    const vault: VaultService = new VaultService({ store, enabled: true, changed: (s) => (events.push(s), asks.vaultChanged()), log: logs.main, now });
+    const vault: VaultService = new VaultService({ store, changed: (s) => (events.push(s), asks.vaultChanged()), log: logs.main, now });
     const person = new VaultPerson({ vault, web, now });
-    const entries = new VaultEntries({ store, vault, person, changed: (id) => void events.push(id) });
-    const access = new VaultAccess({ store, vault, person, agent, projectName: () => 'Project', scheduleName: () => undefined, changed: (id) => void events.push(id), log: logs.main, now });
+    const entries = new VaultEntries({ store, person, changed: (id) => void events.push(id) });
+    const access = new VaultAccess({ store, person, agent, projectName: () => 'Project', scheduleName: () => undefined, changed: (id) => void events.push(id), log: logs.main, now });
     entries.onRemoved((id) => access.entryRemoved(id));
     const asks: VaultAsks = new VaultAsks({ store, vault, access, agent, setWait: () => {}, wake: () => undefined, log: logs.main, now });
     const fetches = new VaultFetches({ store, vault, access, asks });
@@ -512,7 +512,6 @@ describe('4. with all of oIDE', { timeout: 60_000 }, () => {
   });
 
   it('Bypass, rules of the project and an answer to a permission do not allow a use; the value is in no file', async () => {
-    vi.stubEnv('OIDE_VAULT_PREVIEW', '1');
     const h = await startHarness();
     open.push(h);
     const repo = makeRepo();
@@ -542,7 +541,6 @@ describe('4. with all of oIDE', { timeout: 60_000 }, () => {
   });
 
   it('L3, a known limit: an agent started with a command of the page counts as started by the person, so it gets what an Autopilot agent does not', async () => {
-    vi.stubEnv('OIDE_VAULT_PREVIEW', '1');
     const h = await startHarness();
     open.push(h);
     const repo = makeRepo();
@@ -557,15 +555,6 @@ describe('4. with all of oIDE', { timeout: 60_000 }, () => {
     const [started] = await h.call('agents.spawn', spec);
     const use = (agent: string) => h.services.vaultAccess.request({ agent, entry, use: { host: 'github.com' }, reason: 'x' }).state;
     expect([use(auto!.id), use(started!.id)]).toEqual(['waiting', 'allowed']);
-  });
-
-  it('without OIDE_VAULT_PREVIEW=1 there is no Vault', async () => {
-    vi.stubEnv('OIDE_VAULT_PREVIEW', undefined);
-    const h = await startHarness();
-    open.push(h);
-    dirs.push(h.userData);
-    expect((await h.call('vault.status', undefined)).state).toBe('off');
-    expect(await h.fails('vault.create', { passphrase: PASS })).toBe('unavailable');
   });
 });
 

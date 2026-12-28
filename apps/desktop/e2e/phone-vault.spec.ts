@@ -24,7 +24,7 @@ let project: { dir: string; repo: string };
 test.describe.configure({ mode: 'serial', timeout: 120_000 });
 test.beforeAll(async () => {
   project = makeRepo();
-  ctx = await launchWebApp({ OIDE_VAULT_PREVIEW: '1', OIDE_WEB_BROWSE_ROOT: project.repo, OIDE_WEB_START_PATH: project.repo, PATH: makePrograms(project.dir) }, { phone: true, hosts: [PLAIN_HOST], browserArgs: [`--host-resolver-rules=MAP ${PLAIN_HOST} 127.0.0.1`] });
+  ctx = await launchWebApp({ OIDE_WEB_BROWSE_ROOT: project.repo, OIDE_WEB_START_PATH: project.repo, PATH: makePrograms(project.dir) }, { phone: true, hosts: [PLAIN_HOST], browserArgs: [`--host-resolver-rules=MAP ${PLAIN_HOST} 127.0.0.1`] });
   page = ctx.page;
 });
 test.afterAll(async () => {
@@ -481,7 +481,7 @@ test.describe('an agent asks for an entry', () => {
 
   test.beforeAll(async () => {
     made = makeRepo();
-    own = await launchWebApp({ OIDE_VAULT_PREVIEW: '1', OIDE_WEB_BROWSE_ROOT: made.repo, OIDE_WEB_START_PATH: made.repo, ...SHORT_WAIT_ENV, ...knownServer(made.dir) }, { phone: true });
+    own = await launchWebApp({ OIDE_WEB_BROWSE_ROOT: made.repo, OIDE_WEB_START_PATH: made.repo, ...SHORT_WAIT_ENV, ...knownServer(made.dir) }, { phone: true });
     const opened = invoke('projects.open', {});
     await own.page.getByRole('button', { name: 'Select this folder' }).tap();
     await own.page.getByRole('button', { name: 'Trust project' }).tap();

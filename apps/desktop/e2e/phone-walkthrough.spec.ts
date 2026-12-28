@@ -215,7 +215,7 @@ async function ask(open: Locator, name: string, { sizes, no = 'Cancel' }: { size
 test.beforeAll(async () => {
   walk = await launchWalk({
     // With a browser on the server, as the Docker image has: a design's Export is offered.
-    env: { OIDE_VAULT_PREVIEW: '1', OIDE_E2E_STT: 'List the projects.', OIDE_WEB_CHROMIUM: findChromium(process.env.OIDE_WEB_CHROMIUM, process.platform) ?? 'off' },
+    env: { OIDE_E2E_STT: 'List the projects.', OIDE_WEB_CHROMIUM: findChromium(process.env.OIDE_WEB_CHROMIUM, process.platform) ?? 'off' },
     browserArgs: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'],
   });
   page = walk.page;

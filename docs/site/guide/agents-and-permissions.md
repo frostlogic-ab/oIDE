@@ -78,6 +78,12 @@ artifact's Agent panel:
 
 Writing to the agent or changing its mode yourself also clears the banner.
 
+### The Vault asks in every mode
+
+A request to use an entry of [the Vault](/guide/screens/vault) is not a permission prompt. Whatever the agent's mode, Auto and Bypass
+included, it waits for you unless you gave access to that entry before. "Allow all", the rules below and the orchestrator do not answer it, and nothing about
+it is saved in `.oide/permissions.json`. See [Answer a request](/guide/screens/vault#answer-a-request).
+
 ## Rules and defaults
 
 Rules use the CLI's own syntax (`Edit`, `Bash(npm test)`, `mcp__server__tool`) and are passed as

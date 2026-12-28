@@ -22,7 +22,7 @@ On a phone `AppFrame` has no rail and no status bar. From top to bottom: the top
 (`renderer/src/components/frame/PhoneNav.tsx`).
 
 - **The bottom bar**: Agents, Artifacts (with its count of waiting artifact agents), Source control, Autopilot and **More**, 56px high.
-  More opens a sheet with the [Vault](screen-vault.md#on-a-phone) (unless it is off), Files, Marketplace, Settings and every full-screen extension panel by name, then Status. The current
+  More opens a sheet with the [Vault](screen-vault.md#on-a-phone), Files, Marketplace, Settings and every full-screen extension panel by name, then Status. The current
   screen has `aria-current="page"`, on the bar or in More; More itself then has `aria-current="true"`. A new item of the rail
   (`RAIL_TOP`, `RAIL_BOTTOM` in `screens/registry.tsx`) is on the bar unless `IN_MORE` (`PhoneNav.tsx`) lists it, in the order it has in More: there is no room for a sixth.
 - **Status** (`StatusSheet.tsx`) is the status bar: the same parts from the same hooks (`useStatusData`, `useCliEntries`,

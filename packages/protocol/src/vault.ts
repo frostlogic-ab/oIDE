@@ -36,8 +36,6 @@ const RetryAt = z.number().int().optional();
 const Refused = z.literal('insecure').optional();
 
 export const VaultStatus = z.discriminatedUnion('state', [
-  /** Not available in this oIDE: every other `vault.*` command is refused. */
-  z.strictObject({ state: z.literal('off'), runningSince: RunningSince, refused: Refused }),
   /** Nobody has made one yet. */
   z.strictObject({ state: z.literal('none'), runningSince: RunningSince, refused: Refused }),
   z.strictObject({ state: z.literal('locked'), runningSince: RunningSince, retryAt: RetryAt, refused: Refused }),
