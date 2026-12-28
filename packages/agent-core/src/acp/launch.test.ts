@@ -38,6 +38,12 @@ describe('buildAntigravityLaunch', () => {
     expect(merged).toMatch(/mcp_oide_submit_for_review/);
   });
 
+  it('asks for Conventional Commits when the project uses them', () => {
+    const at = (patch = {}) => buildAntigravityLaunch(spec(), { ...base(dir()), branch: 'oide/x', baseRef: 'main', prDraft: false, ...patch }).acp.systemPromptAppend;
+    expect(at({ conventionalCommits: true })).toContain('This project uses Conventional Commits.');
+    expect(at()).not.toContain('Conventional Commits');
+  });
+
   it('points git and ssh at its own SSH agent for keys in the Vault, but a reviewer never', () => {
     const sshAgent = { socket: '/run/oide/a.sock', gitSshCommand: 'ssh -o ControlMaster=no' };
     expect(buildAntigravityLaunch(spec(), { ...base(), sshAgent }).env).toMatchObject({ SSH_AUTH_SOCK: sshAgent.socket, GIT_SSH_COMMAND: sshAgent.gitSshCommand });

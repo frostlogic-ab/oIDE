@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { AgentSpec, CliInfo, GATES_TECHNIQUE_TEXT, Technique } from '@oide/protocol';
-import { allowListEnv, ARTIFACT_SUBAGENTS_CONTRACT, ORCHESTRATOR_LOOKUP_TOOLS, ORCHESTRATOR_TOOLS_BUILTIN, orchestratorAgents, artifactContract, askRuleCovers, prContract, researchAgents, researchContract, RESEARCH_AGENT_NAMES, subagentTiers, videoExportContract, buildLaunch, projectReadOnlyRules, editStaysInside, requestTargetsProtectedPath, customModelEnv, disallowedModelEnvKeys, filterExtraFlags, isAllowedModelEnvEntry, isAllowedModelEnvKey, LaunchError, shellSplit, type LaunchContext } from './args.js';
+import { allowListEnv, ARTIFACT_SUBAGENTS_CONTRACT, ORCHESTRATOR_LOOKUP_TOOLS, ORCHESTRATOR_TOOLS_BUILTIN, orchestratorAgents, artifactContract, askRuleCovers, CONVENTIONAL_COMMITS_CONTRACT, prContract, researchAgents, researchContract, RESEARCH_AGENT_NAMES, subagentTiers, videoExportContract, buildLaunch, projectReadOnlyRules, editStaysInside, requestTargetsProtectedPath, customModelEnv, disallowedModelEnvKeys, filterExtraFlags, isAllowedModelEnvEntry, isAllowedModelEnvKey, LaunchError, shellSplit, type LaunchContext } from './args.js';
 import { linkSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tempDir, testSettings } from '../test/helpers.js';
@@ -763,6 +763,32 @@ describe('pull request contract', () => {
     for (const [s, c] of cases) {
       const sys = (prDraft?: boolean) => flagValue(buildLaunch(spec(s), ctx({ ...c, ...(prDraft === undefined ? {} : { prDraft }) })).args, '--append-system-prompt');
       expect(sys(false), JSON.stringify(s)).toBe(sys());
+    }
+  });
+});
+
+describe('Conventional Commits contract', () => {
+  const prompt = (patch: Partial<LaunchContext> = {}, s: Partial<AgentSpec> = {}) => flagValue(buildLaunch(spec(s), ctx({ baseRef: 'main', ...patch })).args, '--append-system-prompt')!;
+
+  it('asks for them right after the commit line when the project uses them, and says nothing otherwise', () => {
+    const plain = prompt();
+    expect(plain).not.toContain(CONVENTIONAL_COMMITS_CONTRACT);
+    expect(prompt({ conventionalCommits: false })).toBe(plain);
+    const asked = prompt({ conventionalCommits: true });
+    expect(asked).toMatch(/End every commit message with this trailer line: .+\n- This project uses Conventional Commits\./);
+    expect(asked.replace(`${CONVENTIONAL_COMMITS_CONTRACT}\n`, '')).toBe(plain);
+  });
+
+  it('asks for them without a pull request draft too: Merge into main lands the commits as they are', () => {
+    const merged = prompt({ prDraft: false, conventionalCommits: true });
+    expect(merged).toContain(CONVENTIONAL_COMMITS_CONTRACT);
+    expect(merged).not.toContain('pull request');
+  });
+
+  it('asks an agent in the project folder too, and leaves reviewers and artifact agents unchanged', () => {
+    expect(prompt({ branch: undefined, conventionalCommits: true })).toContain(CONVENTIONAL_COMMITS_CONTRACT);
+    for (const s of [{ reviewOf: 'agt-builder', mode: 'default' }, { workIn: 'artifact-folder', artifactId: 'art-1' }] as Partial<AgentSpec>[]) {
+      expect(prompt({ conventionalCommits: true }, s), JSON.stringify(s)).toBe(prompt({}, s));
     }
   });
 });
