@@ -1,6 +1,6 @@
 import { memo, useCallback, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import type { Project } from '@oide/protocol';
+import { restsOnVault, type Project } from '@oide/protocol';
 import { Button, Icon, IconButton, SectionLabel, Spinner, StatusDot, cn, useContextMenu } from '@oide/ui';
 import { onWall, useAgents } from '../../../stores/agents';
 import { useProjects } from '../../../stores/projects';
@@ -276,6 +276,8 @@ function selectFromArchived(agentId: string): void {
 const SidebarAgent = memo(function SidebarAgent({ agentId, onChosen }: { agentId: string; onChosen: () => void }) {
   const title = useAgents((s) => s.byId[agentId]?.title ?? '');
   const status = useAgents((s) => s.byId[agentId]?.status);
+  // Its turn is over, but it needs the person: amber, as its mark on the line.
+  const forVault = useAgents((s) => Boolean(s.byId[agentId] && restsOnVault(s.byId[agentId])));
   const purpose = useAgents((s) => s.byId[agentId]?.purpose);
   const videoExport = useAgents((s) => s.byId[agentId]?.videoExport);
   const focused = useWall((s) => s.focusedId === agentId);
@@ -316,7 +318,7 @@ const SidebarAgent = memo(function SidebarAgent({ agentId, onChosen }: { agentId
         )}
       >
         {/* Full titles wrap to two lines (the canvas lists short names; ours are the agent's goal). */}
-        {status && <StatusDot status={status} size={7} className="mt-[5px] touch:mt-0" />}
+        {status && <StatusDot status={status} color={forVault ? 'var(--color-warn)' : undefined} size={7} className="mt-[5px] touch:mt-0" />}
         <span className="line-clamp-2 min-w-0 break-words">{title}</span>
       </button>
       {agent && menu.menu(agentMenuItems(agent, { surface: 'wall_sidebar_agent', archive: () => void archive() }), agentMenuLabel(agent))}

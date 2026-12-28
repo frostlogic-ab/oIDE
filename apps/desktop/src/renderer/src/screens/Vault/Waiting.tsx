@@ -33,9 +33,11 @@ export function WaitingForYou({ leave }: { leave: (then: () => void) => void }) 
               </Button>
             }
           >
-            Wants <b className="font-semibold text-ink">{r.entry.name}</b> for{' '}
-            <span className="font-mono text-[11.5px] line-clamp-2 [overflow-wrap:anywhere]">
-              <VisibleText text={use.text} code />
+            <span className="line-clamp-3 [overflow-wrap:anywhere]">
+              Wants <b className="font-semibold text-ink">{r.entry.name}</b> for{' '}
+              <span className="font-mono text-[11.5px]">
+                <VisibleText text={use.text} code />
+              </span>
             </span>
           </Row>
         );

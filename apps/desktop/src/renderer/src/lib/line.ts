@@ -210,7 +210,7 @@ const PARTS: Partial<Record<LineStep, readonly LinePart[]>> = {
     { mark: 'running', label: () => 'running', short: () => 'running' },
     { mark: 'failing', label: () => 'failing checks', short: () => 'failing' },
     { mark: 'failed', label: (n) => `failed, ${needYou(n)}`, short: () => 'failed' },
-    { mark: 'vault', label: (n) => (n === 1 ? 'waits for the vault' : 'wait for the vault'), short: () => 'vault' },
+    { mark: 'vault', label: (n) => (n === 1 ? 'waits for the vault' : 'wait for the vault'), short: () => 'for the vault' },
     { mark: 'permission', label: (n) => (n === 1 ? 'needs permission' : 'need permission'), short: () => 'permission' },
     { mark: 'question', label: questions, short: questions },
     { mark: 'stopped', label: () => 'stopped', short: () => 'stopped' },
