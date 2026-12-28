@@ -17,8 +17,10 @@ export function knownServer(dir: string): Record<string, string> {
   return { [process.platform === 'win32' ? 'USERPROFILE' : 'HOME']: home };
 }
 
-export async function makeEntries(invoke: Invoke): Promise<void> {
+/** `server`: only a tab that gave the passphrase may add entries there. It keeps that until it is loaded again. */
+export async function makeEntries(invoke: Invoke, { server = false } = {}): Promise<void> {
   await invoke('vault.create', { passphrase: PASSPHRASE });
+  if (server) await invoke('vault.confirmTab', { passphrase: PASSPHRASE });
   await invoke('vault.addEntry', { name: TOKEN, note: 'For releases', hosts: ['registry.npmjs.org'], commands: ['npm publish'], value: { kind: 'token', token: 'MARKER-value' } });
   await invoke('vault.makeSshKey', { name: KEY, hosts: ['staging.example.com'] });
 }

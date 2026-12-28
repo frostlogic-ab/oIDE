@@ -87,7 +87,7 @@ has at least one host or command and what those look like, and refusing Claude s
 - **The orchestrator** is refused all of them, and its feature file `vault.md` says so.
 - **Telemetry**: `vault_created`, `vault_unlocked`, `vault_entry_added`, `vault_entry_managed`, `vault_request_decided`, `vault_access_given`, `vault_access_revoked`, `vault_ask_waited`, `vault_agent_told`, `vault_fetch_ended`, `vault_command_run` and `vault_ssh_login` ([telemetry](telemetry.md)).
 
-More on what is protected: [security](security.md#the-vault).
+More on what is protected: [security](security.md#the-vault). What was attacked, and what is left: [the security review](vault-security-review.md).
 
 ## Is it the person?
 
@@ -96,7 +96,7 @@ More on what is protected: [security](security.md#the-vault).
 
 | `level` | Desktop | Server |
 | --- | --- | --- |
-| `approve` (once, this session) | passes | the tab's proof, or `needs_proof` |
+| `approve` (once, this session, changing entries) | passes | the tab's proof, or `needs_proof` |
 | `always` (also Show and Copy) | the passphrase in the same command, or `needs_passphrase` | the same, each time; a proof is not enough |
 
 - **Why.** On a server any program can load the page, take the session token and choose a tab id, so neither proves anything.
@@ -107,6 +107,9 @@ More on what is protected: [security](security.md#the-vault).
 - **The proof**: 32 random bytes, answered to `vault.confirmTab`. Main keeps it in memory per tab id and compares it in constant
   time. The page has it only in the memory of its web bridge (`lib/web/bridge.ts`), which sends it with that tab's later
   `vault.*` commands (`x-oide-vault-proof`, `InvokeMeta.vaultProof`), so no command has a field for it.
+- **Changing an entry** (`addEntry`, `makeSshKey`, `editEntry`, `replaceValue`, `replaceSshKey`, `removeEntry`) needs `approve`: `change(…)` in
+  `handlers/vault.ts`. Otherwise a program could rename an entry before the person reads a request for it, put its own key in one, or make
+  the Vault itself and wait for real keys. An edit with the passphrase needs no proof. While the Vault is not open the answer is why (`locked`).
 - **It ends** after 12 hours, when the Vault locks, and when the tab is gone: 2 minutes without its event stream (`TAB_PROOF`).
   A phone that loses its network for less keeps it. A reload is a new tab.
 - **The orchestrator's sender never passes**, whatever its settings.
@@ -137,7 +140,7 @@ need the Vault unlocked.
 - **Event** `vault.entryChanged`: `{ id }`, after each change. Read the entry again.
 - **The passphrase** is needed (`requirePerson` at the level [`always`](#is-it-the-person)) for each `reveal`, and for an edit that adds a host or command, since agents that have access
   then get more (`needs_passphrase` without it). Every one that was not in the list counts, also a narrower command. Taking
-  one away, a name, a note and a new value need none. A wrong one counts for [the wait](#commands).
+  one away, a name, a note and a new value need none, but on a server [the tab's proof](#is-it-the-person). A wrong one counts for [the wait](#commands).
 - **An SSH key** pasted in is read first ([vault-ssh](vault-ssh.md#keys-keysts)); its errors say what is wrong. One made by
   oIDE leaves main only through `reveal`, like every other value.
 - **A copied value** is taken off the clipboard after a minute, and at quit, unless something else is there by then (`VaultClipboard`,
@@ -163,7 +166,8 @@ At least one host or command (`no_place`). SSH keys take hosts, files take comma
 
 ### Claude sign-ins are refused
 
-Hard rule 3: `claude_sign_in`, by the shape of the text, in every field of an entry. Access, refresh and web session tokens
+Hard rule 3: `claude_sign_in`, by the shape of the text, in every field of an entry, and in what an agent asks or has sent: its reason, command, address,
+headers and body (`refuseSignInFromAgent`), also while locked. Access, refresh and web session tokens
 (`sk-ant-` with `oat`, `ort` or `sid`), also with a line break inside; and the sign-in as JSON, by a token field next to one
 only Claude's has, even when the tokens in it look different. API keys (`sk-ant-api…`, `sk-ant-admin…`) can go in. It finds a
 mistake, not someone who hides the text, for example as base64.
@@ -187,6 +191,8 @@ answer them, and nothing is written to `.oide/permissions.json`.
   also with access (`outside`), and `session` and `always` are refused as the answer (`once_only`). The entry as it is at the answer counts.
 - **An SSH key at a host whose keys the entry does not have** asks also with access, so the person sees the fingerprints once.
 - **While locked** nothing is granted: every call fails with `locked`. Requests, session and always access are there again after the unlock, and open requests that access covers are then allowed.
+- **Access put back in the database** by another program after it was revoked, or after its entry was removed, lets nobody in and is under `damaged`: while oIDE runs
+  `VaultStore` knows the blobs it replaced or removed, and after a restart the log says which access ended (`seen()`).
 - **Removing an entry** ends all access to it. A project removed while the Vault is locked leaves its rows, which then let nobody in.
 
 ### Asking (`vault_list` and `vault_ask`)
@@ -277,7 +283,7 @@ oIDE sends one web request with a token or a login added, and gives the agent th
   written as `xn--…`); plain HTTP, but to `localhost` or `127.0.0.1` when the entry names that host and port (`localhost:3000`; port 80 is `localhost:80`);
   the headers `Host`, `Authorization`, `Cookie`, `Accept-Encoding` and those for proxies, the connection and the length; headers that tell a server
   another method or address than the person saw (`X-HTTP-Method-Override`, `X-Original-URL`); a line break in a header.
-- **The request** the person sees has the method and the full URL. The agent's body and headers are not shown. A `once` is for exactly that method and URL; a
+- **The request** the person sees has the method and the full URL. The agent's body and headers are not shown, and the card says so. A `once` is for exactly that method and URL; a
   `once` from `vault_ask` for the host is for any one request there.
 - **Another host or port than the entry's**, also a look-alike one, always asks (`outside`) and can only be allowed once. Before the
   value is read the sender checks again: the entry's host, or a `once` for this host.
@@ -396,7 +402,7 @@ Schemas: `packages/protocol/src/vault.ts`. A row is `{ seq, at, event }`, and th
 | `append(event)` | adds a row with the time of now. In the caller's `transaction`, the row and its change are written together or not at all |
 | `list({ entryId, agentId, projectId, before, limit })` | newest first, 50 a page (at most 200); `next` is the `before` of the next page. `unreadable` counts rows passed that cannot be read |
 | `lastUses()` | the newest row with a `result` for each entry, from `seen()` |
-| `seen()` | those, and each agent and project in the log by the name it had last. Reads the whole log once after an unlock, then only new rows; a lock forgets it |
+| `seen()` | those, the access that `ended` and the entries that were `removed`, and each agent and project in the log by the name it had last. Reads the whole log once after an unlock, then only new rows; a lock forgets it |
 | `onAdded` | a function to run after rows were written: `core.ts` sends `vault.logChanged` |
 | `check()` | the places where something is wrong, each `{ from, to }`: the good rows before and after it, or the time of a cut-off newest row. Empty when nothing is |
 
@@ -441,8 +447,8 @@ Revoke, archive and lock also end the `ssh` that logged in with the key. It need
 - A weak passphrase, guessed on a copy of the files; a recovery code kept on the same computer.
 - Someone who controls the OS account while the Vault is open: the key is in oIDE's memory. Strings that held a passphrase
   or a value cannot be overwritten in JavaScript.
-- An older copy of an entry, of access or of the database put back, or entries deleted. So a program that can write to the
-  database can undo a revoke with a copy it made before. For the log, see above.
+- An older copy of the whole Vault put back, or entries deleted. After a restart also an older copy of an entry that was only changed, and
+  access that was revoked when the log was deleted too. For the log, see above.
 - Old database backups: they open with the passphrase and code of their time, and may hold entries removed since. Revoke a
   removed credential at its provider too.
 

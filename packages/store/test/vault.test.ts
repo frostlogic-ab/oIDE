@@ -418,6 +418,25 @@ describe('what is on disk', () => {
     expect(vault.log.list().rows).toEqual([]);
   });
 
+  it('an entry or access that another program put back after it was changed or removed is damaged', async () => {
+    const { d, vault } = await made();
+    const { id } = vault.addEntry(token());
+    const old = blobOf(d, id);
+    vault.change(() => vault.updateEntry(id, { hosts: ['b.example'] }));
+    const now = blobOf(d, id);
+    putBlob(d, id, old);
+    expect(errorOf(() => vault.readEntry(id)).code).toBe('damaged');
+    expect(vault.listEntries()).toEqual({ entries: [], damaged: [id] });
+    putBlob(d, id, now);
+    expect(vault.readEntry(id).hosts).toEqual(['b.example']);
+
+    const { id: grant } = vault.addGrant({ entry: id, holder: { kind: 'agent', id: 'a', name: 'A', projectId: 'p' } });
+    const { data } = d.db.prepare('SELECT data FROM vault_grants').get() as { data: Uint8Array };
+    vault.change(() => vault.removeGrant(grant));
+    d.db.prepare('INSERT INTO vault_grants (id, data) VALUES (?, ?)').run(grant, data);
+    expect(vault.listGrants()).toEqual({ grants: [], damaged: [grant] });
+  });
+
   it('keeps only an id or a number and a blob in each row besides the header', () => {
     const d = database();
     const columns = (t: string) => (d.db.prepare(`PRAGMA table_info(${t})`).all() as Array<{ name: string; type: string }>).map((c) => `${c.name} ${c.type}`);

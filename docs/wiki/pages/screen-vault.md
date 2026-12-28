@@ -161,6 +161,9 @@ the rows come from: [vault](vault.md#the-audit-log-storevaultlog-vaultlogts).
 | `recover` | the code and a new passphrase twice; closes like `unlock` |
 | `replace` | the passphrase; then the new code |
 
+- **Confirm that it is you** (`ConfirmTabDialog`), only on a server: a change to an entry in a tab that has not given the passphrase opens it over the
+  form, and goes on once it is right (`asPerson` in `stores/vault.ts`). Cancel changes nothing. Creating, unlocking and recovering the Vault in the tab
+  give the passphrase too, so it does not ask again there.
 - **The recovery code is shown once.** Only Done closes it, after the tick; Escape and a click beside it do nothing. It stays when the
   screen below changes or another window locks the Vault. A reload loses it: Replace code… makes a new one.
 - `create` and `replace` cannot be closed while main works, since the answer holds that code.

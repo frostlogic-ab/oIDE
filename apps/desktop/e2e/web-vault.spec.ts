@@ -39,7 +39,9 @@ test.beforeAll(async () => {
   await ctx.page.getByRole('button', { name: 'Select this folder' }).click();
   await ctx.page.getByRole('button', { name: 'Trust project' }).click();
   projectId = ((await opened) as { id: string }).id;
-  await makeEntries(invoke);
+  await makeEntries(invoke, { server: true });
+  // A tab that has not given the passphrase yet.
+  await ctx.page.reload();
 });
 test.afterAll(async () => {
   await ctx?.close();
