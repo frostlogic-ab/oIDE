@@ -1,7 +1,7 @@
-import type { VaultAccessRevoked, VaultCreated, VaultEntrySummary, VaultGiveAccessInput, VaultRequestAnswered, VaultRevealInput, VaultStatus } from '@oide/protocol';
+import type { VaultAccessRevoked, VaultCreated, VaultEntrySummary, VaultGiveAccessInput, VaultLogCheck, VaultRequestAnswered, VaultRevealInput, VaultStatus } from '@oide/protocol';
 import type { ObserverContext, ObserverSection } from './state.js';
 
-/** The Vault: made, opened with what, which kinds of entries it gets and what is done with them, how requests for them are answered, and access given in advance and revoked. Of a command's input only whether a value was shown or copied, and to whom in kind access was given, is read here; never a recovery code or an entry's or a request's text. */
+/** The Vault: made, opened with what, which kinds of entries it gets and what is done with them, how requests for them are answered, access given in advance and revoked, and whether its log was looked at and is whole. Of a command's input only whether a value was shown or copied, and to whom in kind access was given, is read here; never a recovery code or an entry's or a request's text. */
 
 /** True when `status` is an opening of the Vault not seen before. */
 function openedNow({ state }: ObserverContext, status: VaultStatus): boolean {
@@ -31,6 +31,7 @@ export const vault: ObserverSection = {
     'vault.replaceSshKey': (ctx) => ctx.emit('vault_entry_managed', { action: 'new-key' }),
     'vault.removeEntry': (ctx) => ctx.emit('vault_entry_managed', { action: 'remove' }),
     'vault.reveal': (ctx, { input }) => ctx.emit('vault_entry_managed', { action: (input as VaultRevealInput).how }),
+    'vault.checkLog': (ctx, { output }) => ctx.emit('vault_log_checked', { damaged: (output as VaultLogCheck).problems.length > 0 }),
     'vault.answerRequest': (ctx, { output }) => {
       const { request, decision } = output as VaultRequestAnswered;
       ctx.emit('vault_request_decided', { kind: request.entry.kind, decision, attended: !request.unattended });

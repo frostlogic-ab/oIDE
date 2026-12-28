@@ -26,6 +26,11 @@ export const VAULT_EVENTS = {
     question: 'What do people come back to an entry for: a new value, other places or a note, to see or copy the value themselves, or to remove it? One per action that worked.',
     props: z.object({ action: z.enum(['edit', 'replace', 'new-key', 'remove', 'show', 'copy']) }),
   }),
+  vault_log_checked: def({
+    from: 'main',
+    question: "Do people read the Vault's audit log, and does its check ever find it damaged? One each time the log of an entry or of the whole Vault is opened.",
+    props: z.object({ damaged: z.boolean() }),
+  }),
   vault_request_decided: def({
     from: 'main',
     question: 'How do people answer an agent that asks for an entry: once, for the session, always or no, and does it differ for agents that work with nobody watching? One per request the person answered.',

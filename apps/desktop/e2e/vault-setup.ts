@@ -1,7 +1,10 @@
 import { execFileSync } from 'node:child_process';
 import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { expect, type Page } from '@playwright/test';
 
 /** A project and an agent for the Vault specs, so that an entry has someone with access to it. */
@@ -36,7 +39,7 @@ export async function giveAccess(page: Page, { entry, projectId, passphrase }: {
   await invoke('vault.giveAccess', { how: 'always', entry: id, to: { kind: 'agent', id: agent!.id }, passphrase });
 }
 
-export const NPM = 'npm publish token';
+export const RELEASE = 'Release token';
 const PUBLISH = 'publish-release';
 const WATCH = 'watch-release';
 
@@ -52,11 +55,11 @@ export function makePrograms(dir: string): string {
 
 /** Adds a token for those two programs. */
 export const addCommandToken = (page: Page) =>
-  invoker(page)('vault.addEntry', { name: NPM, note: 'For releases.', hosts: [], commands: [PUBLISH, WATCH], value: { kind: 'token', token: 'MARKER-npm' } });
+  invoker(page)('vault.addEntry', { name: RELEASE, note: 'For releases.', hosts: [], commands: [PUBLISH, WATCH], value: { kind: 'token', token: 'MARKER-npm' } });
 
 /** Starts an agent of the project whose one step is to run a command with that token. Resolves to its id. */
 export async function runWithToken(page: Page, projectId: string, title: string, does: 'publish' | 'watch'): Promise<string> {
-  const args = { entry: NPM, program: does === 'publish' ? PUBLISH : WATCH, secretIn: { way: 'env', variable: 'NODE_AUTH_TOKEN' }, reason: 'Publishing is the last step.' };
+  const args = { entry: RELEASE, program: does === 'publish' ? PUBLISH : WATCH, secretIn: { way: 'env', variable: 'NODE_AUTH_TOKEN' }, reason: 'Publishing is the last step.' };
   const goal = `[fake-scenario:mcp-tool] [fake-tool:mcp__oide__vault_run] [fake-args:${JSON.stringify(args)}]`;
   const [agent] = (await invoker(page)('agents.spawn', { projectId, title, goal, mode: 'acceptEdits', strategy: { kind: 'single', lead: { model: 'sonnet' } } })) as Array<{ id: string }>;
   return agent!.id;
@@ -93,4 +96,49 @@ export async function settleToasts(page: Page, clear = true): Promise<void> {
     }).toPass({ timeout: 15_000 });
   }
   await page.getByTestId('toasts').evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)));
+}
+
+/** A service on this computer that answers every request with 200. An entry that names `host` can be used at it over plain HTTP. */
+export async function startService(): Promise<{ host: string; close(): void }> {
+  const server = createServer((_req, res) => res.end('published'));
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  return { host: `127.0.0.1:${(server.address() as AddressInfo).port}`, close: () => void server.close() };
+}
+
+export interface Use {
+  projectId: string;
+  /** Of the agent. */
+  title: string;
+  entry: string;
+  host: string;
+  reason: string;
+  decision: 'once' | 'session' | 'denied';
+}
+
+/** An agent asks to send one web request with the entry, the person answers, and the agent's turn ends. Resolves to the agent's id. */
+export async function useEntry(page: Page, { projectId, title, entry, host, reason, decision }: Use): Promise<string> {
+  const invoke = invoker(page);
+  const args = JSON.stringify({ entry, method: 'PUT', url: `http://${host}/packages/oide`, reason });
+  const goal = `[fake-scenario:mcp-tool] [fake-tool:mcp__oide__vault_fetch] [fake-args:${args}]`;
+  const [agent] = (await invoke('agents.spawn', { projectId, title, goal, mode: 'acceptEdits', strategy: { kind: 'single', lead: { model: 'sonnet' } } })) as Array<{ id: string }>;
+  const { id } = agent!;
+  const request = async () => ((await invoke('vault.listRequests', undefined)) as Array<{ id: string; agent: { id: string } }>).find((r) => r.agent.id === id);
+  await expect.poll(async () => Boolean(await request()), { timeout: 30_000 }).toBe(true);
+  await invoke('vault.answerRequest', { id: (await request())!.id, decision });
+  const status = async () => ((await invoke('agents.list', undefined)) as Array<{ id: string; status: string }>).find((a) => a.id === id)?.status;
+  await expect.poll(status, { timeout: 30_000 }).toMatch(/turn-ended|has-question|ready-for-review/);
+  return id;
+}
+
+/** Changes the newest but one row of the Vault's log in the database, as another program could. */
+export function damageLog(userData: string): void {
+  const db = new DatabaseSync(join(userData, 'oide.db'));
+  try {
+    const rows = db.prepare('SELECT seq, data FROM vault_log WHERE seq > 0 ORDER BY seq DESC LIMIT 2').all() as Array<{ seq: number; data: Uint8Array }>;
+    const { seq, data } = rows[1]!;
+    data[data.length - 1]! ^= 1;
+    db.prepare('UPDATE vault_log SET data = ? WHERE seq = ?').run(data, seq);
+  } finally {
+    db.close();
+  }
 }

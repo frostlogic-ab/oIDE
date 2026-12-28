@@ -25,6 +25,17 @@ describe('vault observers', () => {
     expect(events).toEqual(['edit', 'replace', 'new-key', 'remove', 'show', 'copy'].map((action) => ({ name: 'vault_entry_managed', props: { action } })));
   });
 
+  it('reports that the log was opened and whether it is damaged, and nothing of its rows', () => {
+    const { o, events } = make();
+    o.command('vault.checkLog', undefined, { problems: [] });
+    o.command('vault.checkLog', undefined, { problems: [{ from: 1, to: 2 }, { from: 3 }] });
+    o.command('vault.readLog', { agentId: 'MARKER' }, { rows: [], existing: ['MARKER'], agents: [{ id: 'MARKER', name: 'MARKER' }], projects: [] });
+    expect(events).toEqual([
+      { name: 'vault_log_checked', props: { damaged: false } },
+      { name: 'vault_log_checked', props: { damaged: true } },
+    ]);
+  });
+
   it('reports how a request was answered: the kind of entry, the decision and whether someone was watching the agent', () => {
     const { o, events } = make();
     const MARK = { id: 'MARKER', name: 'MARKER' };

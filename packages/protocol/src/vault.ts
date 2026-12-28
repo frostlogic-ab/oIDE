@@ -257,7 +257,7 @@ export type VaultLogEntryAction = z.infer<typeof VaultLogEntryAction>;
 export const VaultLogEditPart = z.enum(['name', 'note', 'hosts-added', 'hosts-removed', 'commands-added', 'commands-removed']);
 export type VaultLogEditPart = z.infer<typeof VaultLogEditPart>;
 
-/** The access that let an agent in: `at` is when the person gave it, `to` who has it. */
+/** The access that let an agent in, or that a decision gave or ended: `at` is when the person gave it, `to` who has it. */
 export const VaultLogAccess = z.strictObject({ id: Id, at: z.number().int(), to: Named.extend({ kind: z.enum(['agent', 'project']) }) });
 export type VaultLogAccess = z.infer<typeof VaultLogAccess>;
 
@@ -266,7 +266,9 @@ export const VaultLogEvent = z.union([
   z
     .strictObject({
       kind: z.literal('access'),
-      /** Missing when a decision is about all agents of the project. */
+      /** The rows of one ask have the same one: the request, no answer in time, the decision, and the use that followed. */
+      ask: Id.optional(),
+      /** Missing when access for a project was given in advance, or revoked. */
       agent: Named.optional(),
       project: Named.optional(),
       work: VaultLogWork.optional(),
@@ -321,6 +323,18 @@ export const VaultLogPage = z.strictObject({
 });
 export type VaultLogPage = z.infer<typeof VaultLogPage>;
 
+/** `vault.readLog`: a page of the log for the person. */
+export const VaultLogRead = z.strictObject({
+  rows: z.array(VaultLogRow),
+  next: z.number().int().positive().optional(),
+  /** Those of the page's agents that are on the Wall or in the archive, so they can be opened. */
+  existing: z.array(Id),
+  /** Every agent and project of the whole log, by the name it had last, the newest first: what it can be filtered by. */
+  agents: z.array(Named),
+  projects: z.array(Named),
+});
+export type VaultLogRead = z.infer<typeof VaultLogRead>;
+
 /**
  * Something is wrong between two times: rows were changed, removed, added or moved there. `from` is the last good row
  * before it (missing: from the start of the log), `to` the first good one after it, or the time of a cut-off newest row
@@ -328,6 +342,11 @@ export type VaultLogPage = z.infer<typeof VaultLogPage>;
  */
 export const VaultLogProblem = z.strictObject({ from: z.number().int().optional(), to: z.number().int().optional() });
 export type VaultLogProblem = z.infer<typeof VaultLogProblem>;
+/** `vault.checkLog`: every such place, oldest first. Empty: no row was changed or is missing. */
+export const VaultLogCheck = z.strictObject({ problems: z.array(VaultLogProblem) });
+export type VaultLogCheck = z.infer<typeof VaultLogCheck>;
+/** A row was added: read the newest page again. It says nothing of the row. */
+export const VaultLogChanged = z.strictObject({});
 
 /**
  * Who may use an entry (wiki vault.md › Access). An agent asks inside main; the person answers with the commands below.
