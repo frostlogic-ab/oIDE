@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { FAKE_CLAUDE, launchApp, type LaunchedApp } from './app';
-import { addCommandToken, asking, damageLog, expectAsksAndDeny, expectSaid, giveAccess, invoker, makePrograms, makeRepo, RELEASE, runWithToken, settleToasts, startService, useEntry } from './vault-setup';
+import { addCommandToken, asking, damageLog, expectAsksAndDeny, expectSaid, giveAccess, invoker, makePrograms, makeRepo, RELEASE, runWithToken, startService, toastsIn, useEntry } from './vault-setup';
 
 /**
  * The Vault on the desktop (wiki screen-vault.md), with the keyboard alone: made, its code saved, locked by a restart,
@@ -39,8 +39,8 @@ test.afterAll(async () => {
 
 const page = (): Page => ctx.page;
 const dialog = (name: string) => page().getByRole('dialog', { name, exact: true });
-const shot = async (name: string) => {
-  for (const close of await page().getByRole('button', { name: /^Dismiss: / }).all()) await close.dispatchEvent('click', undefined, { timeout: 1000 }).catch(() => undefined);
+const shot = async (name: string, { messages = false } = {}) => {
+  if (!messages) for (const close of await page().getByRole('button', { name: /^Dismiss: / }).all()) await close.dispatchEvent('click', undefined, { timeout: 1000 }).catch(() => undefined);
   mkdirSync(OUT, { recursive: true });
   await page().screenshot({ path: join(OUT, `${name}-1280x800.png`) });
 };
@@ -420,7 +420,6 @@ test('a project gets access in advance: its agent uses the entry without asking;
   const entry = panel(RELEASE);
   await openAccess(entry);
   await expect(entry.getByText('Nobody has access')).toBeVisible();
-  await settleToasts(page());
   await shot('40-nobody-has-access');
   await tabTo('Give access', 'button', entry);
   await page().keyboard.press('Enter');
@@ -439,14 +438,13 @@ test('a project gets access in advance: its agent uses the entry without asking;
 
   const watcher = await runWithToken(page(), projectId, 'Watch the release', 'watch');
   await expect(holders(entry)).toHaveText(/in use now/, { timeout: 30_000 });
-  await settleToasts(page());
   await shot('42-in-use-now');
   await tabTo('Revoke access for All agents in oide', 'button', entry);
   await page().keyboard.press('Enter');
   await expect(entry.getByText('Nobody has access')).toBeFocused();
   await expect(page().getByText(`All agents in oide can no longer use ${RELEASE}. 1 use under way was stopped.`)).toBeVisible();
-  await settleToasts(page(), false);
-  await shot('43-revoked');
+  await toastsIn(page());
+  await shot('43-revoked', { messages: true });
   await expectSaid(page(), watcher, 'the user took the access back');
   await expect(row(RELEASE)).toContainText('No access given');
 
@@ -458,7 +456,6 @@ test('shows an agent and a project that have access, and gives one agent access 
   const entry = panel('GitHub deploy key');
   await expect(entry.getByRole('tab', { name: 'Access' })).toHaveAttribute('aria-selected', 'true');
   await expect(holders(entry)).toHaveText([/^All agents in oide/, /^Publish version 1\.14\.1Agent in oide/]);
-  await settleToasts(page());
   await shot('44-who-has-access');
 
   await openEntry(RELEASE);
@@ -468,7 +465,6 @@ test('shows an agent and a project that have access, and gives one agent access 
   await page().keyboard.press('ArrowLeft');
   await expect(panel(RELEASE).getByRole('radio', { name: 'This session', exact: true })).toBeChecked();
   await expect(panel(RELEASE).getByLabel('Passphrase')).toHaveCount(0);
-  await settleToasts(page());
   await shot('45-give-one-agent-access');
   const who = panel(RELEASE).getByLabel('Agent', { exact: true });
   await who.selectOption({ label: 'Publish version 1.14.1 (oide)' });
@@ -476,7 +472,6 @@ test('shows an agent and a project that have access, and gives one agent access 
   await page().keyboard.press('Enter');
   await expect(holders(panel(RELEASE))).toHaveText(/^Publish version 1\.14\.1Agent in oide · since \d\d:\d\d · not used yetRevokeThis session$/);
   await expect(row(RELEASE)).toContainText('1 agent');
-  await settleToasts(page());
   await shot('46-one-agent-has-access');
   await tabTo('Revoke access for Publish version 1.14.1', 'button', panel(RELEASE));
   await page().keyboard.press('Enter');

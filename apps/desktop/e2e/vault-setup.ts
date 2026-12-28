@@ -85,18 +85,8 @@ export async function expectAsksAndDeny(page: Page, agentId: string): Promise<vo
   await expect.poll(() => asking(page)).toEqual([]);
 }
 
-/** For a picture: closes the messages, or with `clear` false waits only until those there have come in. */
-export async function settleToasts(page: Page, clear = true): Promise<void> {
-  const all = page.getByRole('button', { name: /^Dismiss: / });
-  // Another can still come in, such as that an agent's turn ended.
-  if (clear) {
-    await expect(async () => {
-      if (await all.count()) await all.first().click({ timeout: 1000 });
-      await expect(all).toHaveCount(0, { timeout: 500 });
-    }).toPass({ timeout: 15_000 });
-  }
-  await page.getByTestId('toasts').evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)));
-}
+/** For a picture with a message: it has come in. */
+export const toastsIn = (page: Page) => page.getByTestId('toasts').evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)));
 
 /** A service on this computer that answers every request with 200. An entry that names `host` can be used at it over plain HTTP. */
 export async function startService(): Promise<{ host: string; close(): void }> {
