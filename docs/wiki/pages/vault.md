@@ -1,11 +1,11 @@
 # The Vault
 
-An encrypted place in oIDE for credentials: tokens, logins, SSH keys and small files. Agents will use an entry only with a
-grant, and never see its value where oIDE can use it for them. Decisions and the exact format:
+An encrypted place in oIDE for credentials: tokens, logins, SSH keys and small files. Agents will use an entry only with
+[access](#access) the person gave, and never see its value where oIDE can use it for them. Decisions and the exact format:
 [ADR 0068](../../adr/0068-the-vault.md). Related: [storage](storage.md), [security](security.md).
 
 **Built so far: the storage, the audit log, the commands that make, unlock, lock and recover the Vault, those for its entries,
-and the check that a command comes from the person.** There is no screen, grant or use by agents yet. **It is off** until its
+the check that a command comes from the person, and who may use an entry.** There is no screen yet, and no way for an agent to ask. **It is off** until its
 security review has passed: start oIDE with `OIDE_VAULT_PREVIEW=1` to try it, and put no real key in.
 
 ## Why not `SecretStore`
@@ -22,8 +22,8 @@ never on disk unwrapped. The two share no code and no key.
 - Each blob is bound to its table and row id. A changed blob, or one moved to another row, is refused as `damaged`.
 - Besides the header, a row is an id or a number and one blob. Not even an entry's kind or time is readable.
 
-Tables (migration 20): `vault_header`, `vault_entries`, `vault_grants`, `vault_log`. `vault_grants` is still
-unused.
+Tables (migration 20): `vault_header`, `vault_entries`, `vault_grants`, `vault_log`. `vault_grants` holds
+access that lasts.
 
 ## `VaultStore` (`packages/store/src/vault/`, `store.vault`)
 
@@ -39,6 +39,7 @@ unused.
 | `listEntries()` | `{ entries, damaged }`: entries without their secret, and the ids of rows that cannot be read |
 | `readEntry(id)` | one entry with its secret |
 | `addEntry(input)`, `updateEntry(id, patch)`, `removeEntry(id)` | the kind cannot change; a new `secret` replaces the old one whole |
+| `listGrants()`, `addGrant({ entry, holder })`, `removeGrant(id)` | access that lasts ([Access](#access)); `removeEntry` also removes its entry's |
 | `change(work)` | runs such calls and `log.append` together, all or none. What they replace or remove is overwritten in the database file (`secure_delete`), and the write-ahead log is emptied; while another program reads the database, that waits for a later checkpoint |
 
 - **Kinds**: `token` (`value`), `login` (`username`, `password`), `ssh-key` (`privateKey`, optional `publicKey`), `file`
@@ -56,7 +57,7 @@ has at least one host or command and what those look like, and refusing Claude s
 ## Commands
 
 `VaultService` (`apps/desktop/src/main/services/vault/vault.ts`, `services.vault`) opens and closes `store.vault`;
-[`VaultEntries`](#entries) uses it for the entries, and nothing else does. The handlers are in `handlers/vault.ts`, the schemas in `packages/protocol/src/vault.ts`.
+[`VaultEntries`](#entries) uses it for the entries and [`VaultAccess`](#access) for who may use them; nothing else does. The handlers are in `handlers/vault.ts`, the schemas in `packages/protocol/src/vault.ts`.
 
 | Command | Input | Answer |
 | --- | --- | --- |
@@ -82,7 +83,7 @@ has at least one host or command and what those look like, and refusing Claude s
   started, written by the next unlock. Wrong tries are not logged. An unlock that cannot be logged leaves the Vault locked;
   a new recovery code is answered even if its row fails, since it is given only once.
 - **The orchestrator** is refused all of them, and its feature file `vault.md` says so.
-- **Telemetry**: `vault_created`, `vault_unlocked` and `vault_entry_added` ([telemetry](telemetry.md)).
+- **Telemetry**: `vault_created`, `vault_unlocked`, `vault_entry_added` and `vault_request_decided` ([telemetry](telemetry.md)).
 
 More on what is protected: [security](security.md#the-vault).
 
@@ -160,13 +161,67 @@ Hard rule 3: `claude_sign_in`, by the shape of the text, in every field of an en
 only Claude's has, even when the tokens in it look different. API keys (`sk-ant-api…`, `sk-ant-admin…`) can go in. It finds a
 mistake, not someone who hides the text, for example as base64.
 
+## Access
+
+`VaultAccess` (`services/vault/access.ts`, `services.vaultAccess`) decides who may use an entry. It shares nothing with the
+permission prompts: the broker in `packages/mcp-server` does not know its requests, "Allow all", Bypass and the orchestrator cannot
+answer them, and nothing is written to `.oide/permissions.json`.
+
+| `how` | Lets in | Kept | Ends |
+| --- | --- | --- | --- |
+| `once` | that agent, at that host or in that exact command | in memory | with that one use, on archive, restart or revoke |
+| `session` | that agent | in memory | when the agent is archived or removed, on restart or revoke. A lock does not end it |
+| `always`, an agent | that agent, also one Autopilot or a schedule started | encrypted (`vault_grants`) | on revoke, or when the agent is deleted. Not on archive |
+| `always`, a project | all agents of the project. Unattended ones only with its mark `unattended`, off by default | encrypted | on revoke, or when the project is removed |
+
+- **Unattended** is an agent that Autopilot or a schedule started, a board's triage agent, and every agent started by such a one
+  or reviewing its work, however far back. Also one whose starter cannot be found any more. It is read from the agent's spec.
+- **Only for the entry's hosts and commands** ([rules](#where-an-entry-may-be-used-servicesvaultplacests)). Any other use asks
+  also with access (`outside`), and `session` and `always` are refused as the answer (`once_only`). The entry as it is at the answer counts.
+- **While locked** nothing is granted: every call fails with `locked`. Requests, session and always access are there again after the unlock.
+- **Removing an entry** ends all access to it. A project removed while the Vault is locked leaves its rows, which then let nobody in.
+
+### Asking (inside main)
+
+`request({ agent, entry, use, reason })`, with `use` as `{ host }` or `{ command }`. The caller says which agent asks; it must know that itself, not from the agent.
+
+- **`{ state: 'allowed', access, done }`**: this one use may go ahead. Call `done({ ok, code })` after it, for the log. The check and
+  the use of a `once` are one step, so two uses at the same moment cannot share it.
+- **`{ state: 'waiting', request }`**: the person has not answered. The same agent, entry and use again gives the same request, with its first reason.
+- A reason is needed, at most 1,000 characters; at most 5 requests are open per agent (`too_many`).
+- `invalid_host` and `invalid_command` refuse what the person could not read as it is, such as a command with a line break or an
+  invisible character. The orchestrator cannot ask (`forbidden`).
+- **`onClosed(fn)`**: a request is not open any more, with the answer or `gone` (its agent, entry or project went away). After a yes, call `request` again: that uses the access.
+- **`onEnd(fn)`**: access ended before its time. Close the uses under way with it (`access` is its id; without one, all of the entry) and return how many. A `once` is used up when its use starts, so only removing the entry reaches that use.
+
+### Answering
+
+| Command | Input | Answer |
+| --- | --- | --- |
+| `vault.listRequests` | | the open ones, oldest first: agent, project, card or schedule, who started it, `unattended`, entry, `use`, `outside`, `reason` |
+| `vault.answerRequest` | `id`, `decision` (`once`, `session`, `denied`, or `always` with `to` and `passphrase`) | `{ request, decision }` |
+| `vault.listAccess` | | `{ access, damaged }`; what is damaged lets nobody in and can only be revoked |
+| `vault.giveAccess` | `how: 'session'`, `entry`, `agent`; or `how: 'always'`, `entry`, `to`, `passphrase` | the access |
+| `vault.revokeAccess` | `id` | `{ closed }`: how many uses under way were ended |
+
+- **Who may** ([`requirePerson`](#is-it-the-person)): `once` and `session` are `approve`, `always` is `always`. Denying, revoking
+  and looking need no passphrase; the orchestrator is refused those too.
+- **An answer counts for that open request only.** Any other id is `not_found`, also when it was closed while the passphrase was checked.
+- `always` for the project without the mark is refused for an unattended agent (`unattended`), since it would not let it in.
+- Other open requests that new access covers are closed with it.
+- **One `always` per holder**: giving a project another mark replaces the old access and ends the uses under way with it.
+- An agent can have session and always access at once. Each is revoked on its own.
+- **Event** `vault.accessChanged`: `{ entry }`. Read both lists again.
+- **Logged**: each request, decision, use and result, and `no-answer` for a request that nobody can answer any more. What cannot be
+  logged is not allowed; a revoke works all the same.
+
 ## The audit log (`store.vault.log`, `vault/log.ts`)
 
 Schemas: `packages/protocol/src/vault.ts`. A row is `{ seq, at, event }`, and the event one of:
 
 | `kind` | Holds |
 | --- | --- |
-| `access` | an agent's request, a decision or a use: agent, project, `work` (card or schedule), `startedBy`, entry, `reason` (the agent's own words), `target` (host or command), `decision` (`once`, `session`, `always`, `denied`, `no-answer`, `revoked`), `decidedBy` (`person` or an earlier `grant`), `result` (`ok` and an HTTP status or exit code) |
+| `access` | an agent's request, a decision or a use: agent, project, `work` (card or schedule), `startedBy`, entry, `reason` (the agent's own words), `target` (host or command), `decision` (`once`, `session`, `always`, `denied`, `no-answer`, `revoked`), `decidedBy` (`person` or an earlier `grant`), `result` (`ok` and an HTTP status or exit code), `unattended` (with `always` for a project) |
 | `person` | `create`, `unlock`, `lock`, `recovery-code-used`, `recovery-code-replaced`; with an entry `add`, `edit` (and `changed`, which parts), `replace`, `remove`, `show`, `copy` |
 | `oide` | `restarted`, which leaves the Vault locked |
 
@@ -176,7 +231,7 @@ Schemas: `packages/protocol/src/vault.ts`. A row is `{ seq, at, event }`, and th
 | `list({ entryId, agentId, projectId, before, limit })` | newest first, 50 a page (at most 200); `next` is the `before` of the next page. `unreadable` counts rows passed that cannot be read |
 | `check()` | the places where something is wrong, each `{ from, to }`: the good rows before and after it, or the time of a cut-off newest row. Empty when nothing is |
 
-- **The callers write to it**, today `VaultService` and `VaultEntries`. `VaultStore` logs nothing itself: it does not know who asked, or why.
+- **The callers write to it**, today `VaultService`, `VaultEntries` and `VaultAccess`. `VaultStore` logs nothing itself: it does not know who asked, or why.
 - **No value.** No field is for one, and a field the row does not have is refused. Hosts and commands go in as the agent gave
   them, before any secret is filled in; the caller must keep to that, since a text cannot be checked for it.
 - **Names are copies.** Removing an entry keeps its rows, with the name it had at the time.
@@ -205,11 +260,12 @@ with it; its SSH agent is built, but not connected to the Vault or to agents yet
 - A weak passphrase, guessed on a copy of the files; a recovery code kept on the same computer.
 - Someone who controls the OS account while the Vault is open: the key is in oIDE's memory. Strings that held a passphrase
   or a value cannot be overwritten in JavaScript.
-- An older copy of an entry or of the database put back, or entries deleted. For the log, see above.
+- An older copy of an entry, of access or of the database put back, or entries deleted. So a program that can write to the
+  database can undo a revoke with a copy it made before. For the log, see above.
 - Old database backups: they open with the passphrase and code of their time, and may hold entries removed since. Revoke a
   removed credential at its provider too.
 
 Tests: `packages/store/test/vault-log.test.ts` for the log, and `packages/store/test/vault.test.ts`, which also searches the raw bytes of the database, its WAL file and a
 `VACUUM INTO` copy for texts, passphrases, codes and the key. For the commands: `services/vault/vault.test.ts`,
-`services/vault/entries.test.ts`, `services/vault/person.test.ts`, `server/http.test.ts`, `handlers/vault.test.ts` (which searches the
+`services/vault/entries.test.ts`, `services/vault/access.test.ts` (who is let in, as a table), `services/vault/person.test.ts`, `server/http.test.ts`, `handlers/vault.test.ts` (which searches the
 answers, events, logs and errors for passphrases, codes and values) and `test/integration/vault.test.ts`.

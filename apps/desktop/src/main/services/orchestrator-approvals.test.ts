@@ -1,5 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CANCELLED_APPROVAL_MESSAGE, NO_UI_APPROVAL_MESSAGE, type AgentSummary, type OrchestratorEvent, type PermissionAnswer, type PermissionRequest } from '@oide/protocol';
+import { openDatabase, VaultStore } from '@oide/store';
+import { registerVaultHandlers } from '../handlers/vault.js';
+import { IpcRouter, ORCHESTRATOR_SENDER } from '../ipc/router.js';
+import type { Services } from './index.js';
+import { OrchestratorCommandsService } from './orchestrator-commands.js';
+import { VaultAccess } from './vault/access.js';
+import { VaultEntries } from './vault/entries.js';
+import { VaultPerson } from './vault/person.js';
+import { VaultService } from './vault/vault.js';
 import { ConfirmationService, PromptApprovals, PromptAnswerRefused } from './orchestrator-approvals.js';
 import { OrchestratorService, type OrchestratorDeps } from './orchestrator.js';
 
@@ -113,6 +122,70 @@ describe('voice approvals: Bypass all permissions', () => {
     const t = setup({ bypass: true });
     expect(await t.confirmations.confirm({ for: 'command', label: 'Merge work', signal: AbortSignal.abort() })).toBe('aborted');
     expect(t.tracked).toEqual([]);
+  });
+});
+
+describe('a request for the Vault, with Bypass all permissions on', () => {
+  it('is neither listed for the orchestrator nor answered by it, in no way it has', async () => {
+    vi.useRealTimers();
+    const t = setup({ bypass: true });
+    const d = openDatabase(':memory:');
+    try {
+      const store = new VaultStore(d, { scryptCost: { N: 2 ** 10, r: 8, p: 1 } });
+      const vault = new VaultService({ store, enabled: true, changed: () => {}, log: { warn: () => {} } });
+      const person = new VaultPerson({ vault, web: false });
+      const entries = new VaultEntries({ store, vault, person, changed: () => {} });
+      const access = new VaultAccess({
+        store,
+        vault,
+        person,
+        agent: () => ({ title: 'Agent agt-1', live: true, spec: { projectId: 'p1' } }),
+        projectName: () => 'Project',
+        scheduleName: () => undefined,
+        changed: () => {},
+        log: { warn: () => {} },
+      });
+      await vault.create('correct horse battery staple');
+      const entry = entries.add({ name: 'Mine', note: '', hosts: ['github.com'], commands: [], value: { kind: 'token', token: 'x' } }).id;
+      const ask = () => access.request({ agent: 'agt-1', entry, use: { host: 'github.com' }, reason: 'To push' });
+      const asked = ask();
+      if (asked.state !== 'waiting') throw new Error('It was allowed.');
+      const id = asked.request;
+
+      // prompts_list and prompt_answer: only the two permission prompts are there.
+      expect(t.approvals.list().map((p) => p.requestId)).toEqual(['perm-q', 'perm-1']);
+      for (const decision of ['allow', 'always', 'deny'] as const) await expect(t.approvals.answer({ requestId: id, decision })).rejects.toThrow(PromptAnswerRefused);
+
+      // oide_invoke, and the same commands if they ever got past it.
+      const router = new IpcRouter();
+      registerVaultHandlers(router, { vault, vaultPerson: person, vaultEntries: entries, vaultAccess: access } as unknown as Services);
+      const dispatched: unknown[] = [];
+      const commands = new OrchestratorCommandsService({
+        isOrchestrator: () => true,
+        bypass: () => true,
+        turnFromPerson: () => true,
+        confirmations: t.confirmations,
+        dispatch: (request: unknown) => {
+          dispatched.push(request);
+          return router.dispatch(request, ORCHESTRATOR_SENDER);
+        },
+      } as unknown as ConstructorParameters<typeof OrchestratorCommandsService>[0]);
+      const tries = [
+        { command: 'vault.listRequests', input: undefined },
+        { command: 'vault.answerRequest', input: { id, decision: 'once' } },
+        { command: 'vault.answerRequest', input: { id, decision: 'denied' } },
+        { command: 'vault.listAccess', input: undefined },
+        { command: 'vault.giveAccess', input: { how: 'session', entry, agent: 'agt-1' } },
+      ];
+      for (const x of tries) {
+        expect(await commands.invoke({ agentId: 'agt-orch' }, x)).toMatchObject({ ok: false, error: { message: expect.stringContaining("The Vault is the person's alone") } });
+        expect(await router.dispatch(x, ORCHESTRATOR_SENDER)).toMatchObject({ ok: false, error: { code: 'forbidden' } });
+      }
+      expect(dispatched).toEqual([]);
+      expect(ask()).toEqual(asked);
+    } finally {
+      d.close();
+    }
   });
 });
 

@@ -11,6 +11,7 @@ import { LogManager } from '../reliability/logger.js';
 import { Redactor } from '../reliability/redact.js';
 import type { Services } from '../services/index.js';
 import { VaultPerson } from '../services/vault/person.js';
+import { VaultAccess } from '../services/vault/access.js';
 import { VaultEntries } from '../services/vault/entries.js';
 import { generateSshKey } from '../services/vault/ssh/keys.js';
 import { VaultService } from '../services/vault/vault.js';
@@ -48,6 +49,7 @@ function setup(opts: { enabled?: boolean; web?: boolean } = {}) {
   const failures: unknown[] = [];
   /** Which entries the windows were told to read again. */
   const entryEvents: unknown[] = [];
+  const accessEvents: unknown[] = [];
   /** oIDE starts, again when called a second time. */
   const start = () => {
     const store = new VaultStore(d, { scryptCost: { N: 2 ** 10, r: 8, p: 1 } });
@@ -55,8 +57,18 @@ function setup(opts: { enabled?: boolean; web?: boolean } = {}) {
     const router = new IpcRouter({ log: logs.main, observeFailure: (_c, f) => void failures.push(f) });
     const vaultPerson = new VaultPerson({ vault, web: opts.web ?? false });
     const vaultEntries = new VaultEntries({ store, vault, person: vaultPerson, changed: (id) => void entryEvents.push(Events['vault.entryChanged'].parse({ id })) });
-    registerVaultHandlers(router, { vault, vaultPerson, vaultEntries } as unknown as Services);
-    return { vault, store, run: (command: string, input?: unknown, meta = desktop) => router.dispatch({ command, input }, meta) };
+    const vaultAccess = new VaultAccess({
+      store,
+      vault,
+      person: vaultPerson,
+      agent: (id) => (id === 'agt-1' ? { title: 'Agent', live: true, spec: { projectId: 'p1' } } : undefined),
+      projectName: () => 'Project',
+      scheduleName: () => undefined,
+      changed: (entry) => void accessEvents.push(Events['vault.accessChanged'].parse({ entry })),
+      log: logs.main,
+    });
+    registerVaultHandlers(router, { vault, vaultPerson, vaultEntries, vaultAccess } as unknown as Services);
+    return { vault, vaultAccess, store, run: (command: string, input?: unknown, meta = desktop) => router.dispatch({ command, input }, meta) };
   };
   const files = () => {
     logs.flush();
@@ -65,7 +77,7 @@ function setup(opts: { enabled?: boolean; web?: boolean } = {}) {
       .filter((f) => statSync(f).isFile())
       .map((f) => readFileSync(f, 'utf8'));
   };
-  return { d, told, entryEvents, failures, logs, crashes, redactor, files, start, ...start() };
+  return { d, told, entryEvents, accessEvents, failures, logs, crashes, redactor, files, start, ...start() };
 }
 
 /** An input the schema takes, for every command but the status, so a new one cannot be forgotten. */
@@ -84,6 +96,11 @@ const INPUTS: Record<string, unknown> = {
   'vault.replaceValue': { id: 'x', value: { kind: 'token', token: 'x' } },
   'vault.removeEntry': { id: 'x' },
   'vault.reveal': { id: 'x', how: 'show', passphrase: PASS },
+  'vault.listRequests': undefined,
+  'vault.answerRequest': { id: 'x', decision: 'denied' },
+  'vault.listAccess': undefined,
+  'vault.giveAccess': { how: 'session', entry: 'x', agent: 'x' },
+  'vault.revokeAccess': { id: 'x' },
 };
 
 it('every vault.* command has an input here', () => {
@@ -209,6 +226,26 @@ describe('the commands for entries', () => {
     expect(await t.run('vault.addEntry', file(`${most}x`))).toMatchObject({ ok: false, error: { code: 'invalid_input', message: expect.stringContaining('At most 64 KB.') } });
     for (const value of VALUES) expect(await t.run('vault.addEntry', { name: 'x', value }), value.kind).toMatchObject({ ok: false, error: { code: 'no_place' } });
     expect(await t.run('vault.makeSshKey', { name: 'x', hosts: [] })).toMatchObject({ ok: false, error: { code: 'no_place' } });
+  });
+});
+
+describe('the commands for access', () => {
+  it('list and answer a request, give access, list it and revoke it, and tell the windows', async () => {
+    const t = setup();
+    await ok(t.run('vault.create', { passphrase: PASS }));
+    const { id: entry } = await ok<VaultEntrySummary>(t.run('vault.addEntry', { name: 'Mine', hosts: ['a.example'], value: VALUES[0] }));
+    const ask = () => t.vaultAccess.request({ agent: 'agt-1', entry, use: { host: 'a.example' }, reason: 'For a test' });
+    ask();
+    const [request] = await ok<Array<{ id: string }>>(t.run('vault.listRequests'));
+    expect(await t.run('vault.answerRequest', { id: request!.id, decision: 'always', to: { kind: 'project' } })).toMatchObject({ ok: false, error: { code: 'invalid_input' } });
+    expect(await ok(t.run('vault.answerRequest', { id: request!.id, decision: 'always', to: { kind: 'project' }, passphrase: PASS }))).toEqual({ request, decision: 'always' });
+    expect(ask().state).toBe('allowed');
+    const given = await ok<{ id: string }>(t.run('vault.giveAccess', { how: 'session', entry, agent: 'agt-1' }));
+    const { access } = await ok<{ access: Array<{ id: string }> }>(t.run('vault.listAccess'));
+    expect(access).toMatchObject([{ how: 'always', holder: { kind: 'project', id: 'p1', unattended: false } }, given]);
+    for (const { id } of access) expect(await ok(t.run('vault.revokeAccess', { id }))).toEqual({ closed: 0 });
+    expect(ask().state).toBe('waiting');
+    expect(new Set(t.accessEvents.map((e) => JSON.stringify(e)))).toEqual(new Set([JSON.stringify({ entry })]));
   });
 });
 
