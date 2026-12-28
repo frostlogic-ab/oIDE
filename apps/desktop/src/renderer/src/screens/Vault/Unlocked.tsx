@@ -6,18 +6,22 @@ import { ipcErrorMessage } from '../../lib/bridge';
 import { PANELS } from '../../lib/panels';
 import { toast } from '../../stores/ui';
 import { lockVault, openVaultDialog } from '../../stores/vault';
-import { EntryDetails, type JustAdded } from './EntryDetails';
-import { EntryForm, type FormState } from './EntryForm';
+import type { FormState } from './draft';
+import { EditForm } from './EditForm';
+import { EntryActions, EntryDetails, type JustDone } from './EntryDetails';
+import { RemoveDialog, ReplaceDialog, RevealDialog, type EntryDialogId } from './EntryDialogs';
+import { EntryForm } from './EntryForm';
 import { KINDS, StateText, VaultPage } from './parts';
 import { sinceTime, usedText } from './time';
 import { accessText, useEntries, type VaultEntries } from './useEntries';
+import { useShown } from './useShown';
 
-type Panel = { show: 'add' } | { show: 'entry'; id: string; added?: JustAdded };
+type Panel = { show: 'add' } | { show: 'entry'; id: string; done?: JustDone } | { show: 'edit'; id: string };
 
 const TABS = 'vault';
 const ENTRY_TABS = 'vault-entry';
 
-/** The unlocked Vault: its entries, with one of them or the form for a new one in the panel beside them. */
+/** The unlocked Vault: its entries, with one of them or a form in the panel beside them. */
 export function Unlocked({ since, stateRef }: { since: number; stateRef: Ref<HTMLElement> }) {
   const data = useEntries();
   const [panel, setPanel] = useState<Panel>();
@@ -25,11 +29,24 @@ export function Unlocked({ since, stateRef }: { since: number; stateRef: Ref<HTM
   /** What the person asked for while the form was half filled: it happens once they say that it may go. */
   const [asked, setAsked] = useState<{ then: () => void }>();
   const listRef = useRef<HTMLDivElement>(null);
-  const entry = panel?.show === 'entry' ? data.entries?.find((e) => e.id === panel.id) : undefined;
+  const editRef = useRef<HTMLButtonElement>(null);
+  const entry = panel && panel.show !== 'add' ? data.entries?.find((e) => e.id === panel.id) : undefined;
+  const editing = panel?.show === 'edit';
+  /** What is asked about an entry, which may be gone by now. */
+  const [dialog, setDialog] = useState<{ id: string; do: EntryDialogId }>();
+  const asks = !editing && entry && dialog?.id === entry.id ? dialog.do : undefined;
+  const closeDialog = () => setDialog(undefined);
+  const shown = useShown(editing ? undefined : entry);
+  const access = data.access.filter((a) => a.entry === entry?.id);
+  const finish = (changed: VaultEntrySummary, what: JustDone['what']) => {
+    data.put(changed);
+    setPanel({ show: 'entry', id: changed.id, done: { what } });
+    closeDialog();
+  };
 
   /** Does `then` unless that would lose what is in the form. */
   const leave = (then: () => void) => {
-    if (panel?.show !== 'add') return then();
+    if (panel?.show !== 'add' && !editing) return then();
     if (form.current.busy) return;
     if (form.current.dirty) setAsked({ then });
     else then();
@@ -39,12 +56,14 @@ export function Unlocked({ since, stateRef }: { since: number; stateRef: Ref<HTM
   const onForm = useCallback((state: FormState) => void (form.current = state), []);
 
   // Closing the panel took the focus with it: back to what opened it. On a phone the sheet did that already.
-  const shown = useRef<Panel>(undefined);
+  const last = useRef<Panel>(undefined);
   useEffect(() => {
-    const was = shown.current;
-    shown.current = panel;
+    const was = last.current;
+    last.current = panel;
+    // Cancel in the form went with the form.
+    if (was?.show === 'edit' && panel?.show === 'entry' && !panel.done) return editRef.current?.focus({ preventScroll: true });
     if (panel || !was || (document.activeElement && document.activeElement !== document.body)) return;
-    const row = was.show === 'entry' && [...(listRef.current?.querySelectorAll<HTMLElement>('[data-entry]') ?? [])].find((b) => b.dataset.entry === was.id);
+    const row = was.show !== 'add' && [...(listRef.current?.querySelectorAll<HTMLElement>('[data-entry]') ?? [])].find((b) => b.dataset.entry === was.id);
     (row || listRef.current?.querySelector<HTMLElement>('[data-add-entry]'))?.focus({ preventScroll: true });
   }, [panel]);
 
@@ -57,24 +76,26 @@ export function Unlocked({ since, stateRef }: { since: number; stateRef: Ref<HTM
               <EntryForm
                 onState={onForm}
                 onCancel={close}
-                onAdded={(added, made) => {
-                  data.put(added);
-                  setPanel({ show: 'entry', id: added.id, added: { made } });
-                }}
+                onAdded={(added, made) => finish(added, made ? 'made' : 'added')}
               />
             </SidePanel>
           ) : (
-            panel &&
-            entry && (
+            entry &&
+            (editing ? (
+              <SidePanel title={`Edit ${entry.name}`} onClose={close}>
+                <EditForm key={entry.id} entry={entry} access={access} onState={onForm} onCancel={() => leave(() => setPanel({ show: 'entry', id: entry.id }))} onSaved={(saved) => finish(saved, 'saved')} />
+              </SidePanel>
+            ) : (
               <SidePanel title={entry.name} icon={KINDS[entry.kind].icon} onClose={close}>
                 <div className="shrink-0 px-3 pt-1 border-b border-line">
                   <Tabs tabs={[{ id: 'details', label: 'Details' }]} value="details" onChange={() => undefined} label="Entry" idPrefix={ENTRY_TABS} />
                 </div>
                 <div {...tabPanelProps(ENTRY_TABS, 'details')} className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-4 px-4 py-4">
-                  <EntryDetails key={entry.id} entry={entry} use={data.uses.get(entry.id)} added={panel.added} />
+                  <EntryDetails key={entry.id} entry={entry} use={data.uses.get(entry.id)} done={panel?.show === 'entry' ? panel.done : undefined} shown={shown} onAsk={(what) => setDialog({ id: entry.id, do: what })} />
                 </div>
+                <EntryActions editRef={editRef} onEdit={() => setPanel({ show: 'edit', id: entry.id })} onAsk={(what) => setDialog({ id: entry.id, do: what })} />
               </SidePanel>
-            )
+            ))
           )
         }
       >
@@ -115,12 +136,27 @@ export function Unlocked({ since, stateRef }: { since: number; stateRef: Ref<HTM
           </section>
         </div>
       </VaultPage>
+      {entry && (asks === 'show' || asks === 'copy') && <RevealDialog key={asks} entry={entry} how={asks} onClose={closeDialog} onShow={shown.show} />}
+      {entry && asks === 'replace' && <ReplaceDialog entry={entry} onClose={closeDialog} onReplaced={(replaced, made) => finish(replaced, made ? 'made' : 'replaced')} />}
+      {entry && asks === 'remove' && (
+        <RemoveDialog
+          entry={entry}
+          access={access}
+          onClose={closeDialog}
+          onRemoved={() => {
+            closeDialog();
+            setPanel(undefined);
+            data.drop(entry.id);
+            toast('Entry removed', 'success');
+          }}
+        />
+      )}
       {asked && (
         <Dialog
           open
           onClose={() => setAsked(undefined)}
-          title="Discard this entry?"
-          description="It is not added yet. What you typed is lost."
+          title={editing ? 'Discard your changes?' : 'Discard this entry?'}
+          description={editing ? 'They are not saved yet.' : 'It is not added yet. What you typed is lost.'}
           dismissOnScrim={false}
           footer={
             <>
