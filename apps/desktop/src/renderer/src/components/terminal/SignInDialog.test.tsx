@@ -1,14 +1,25 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { useState } from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { OideBridge } from '@oide/protocol';
 import { installFallbackBridge } from '../../lib/bridge';
 import { useTerminals } from '../../stores/terminals';
+import { ClipboardBox } from './ClipboardBox';
 import { SignInDialog } from './SignInDialog';
 
 // xterm does not run in jsdom: stand in for the view, which starts the pty itself.
 vi.mock('./TerminalView', () => ({
-  default: ({ label }: { label: string }) => <div aria-label={label} />,
+  default: function View({ label }: { label: string }) {
+    const [pasting, setPasting] = useState(false);
+    return (
+      <>
+        <div aria-label={label} />
+        <button onClick={() => setPasting(true)}>Open the paste box</button>
+        {pasting && <ClipboardBox onPaste={() => {}} onClose={() => setPasting(false)} />}
+      </>
+    );
+  },
 }));
 
 const invoke = vi.fn(async (command: string): Promise<unknown> => {
@@ -69,6 +80,23 @@ describe('SignInDialog', () => {
 
   it.each(['antigravity', 'codex'] as const)('checks %s again after its sign-in', async (provider) => {
     expect(await closeAfter(undefined, provider, provider)).toEqual([['providers.detect', { provider, refresh: true }]]);
+  });
+
+  it('by touch it fills the visible window and the terminal takes the room that is left; with a mouse its height is fixed', async () => {
+    render(<SignInDialog />);
+    act(() => void useTerminals.getState().openSignIn());
+    const terminal = (await screen.findByLabelText('Sign-in terminal for Claude Code')).parentElement!;
+    expect(screen.getByRole('dialog').classList).toContain('touch:h-full');
+    expect([...terminal.classList]).toEqual(expect.arrayContaining(['h-[440px]', 'touch:h-auto', 'touch:flex-1', 'touch:min-h-0']));
+  });
+
+  it("the box a terminal pastes into closes on Escape by itself: the sign-in goes on", async () => {
+    render(<SignInDialog />);
+    act(() => void useTerminals.getState().openSignIn());
+    fireEvent.click(await screen.findByRole('button', { name: 'Open the paste box' }));
+    fireEvent.keyDown(screen.getByRole('textbox', { name: 'Text to paste' }), { key: 'Escape' });
+    expect(screen.queryByRole('dialog', { name: 'Paste into the terminal' })).toBeNull();
+    expect(screen.getByRole('dialog', { name: 'Sign in to Claude Code' })).toBeTruthy();
   });
 
   it('keeps Escape for claude instead of closing', async () => {

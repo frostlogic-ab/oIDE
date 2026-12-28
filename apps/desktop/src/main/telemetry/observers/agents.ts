@@ -9,6 +9,7 @@ import {
   type AgentSummary,
   type ArchiveReason,
   type BackgroundStopResult,
+  type CommandInput,
   type MessageAttachment,
   type PermissionAnswer,
   type PermissionMode,
@@ -102,7 +103,9 @@ const commands: CommandHandlers = {
     const o = output as BackgroundStopResult;
     ctx.emit('background_command_stopped', { cli: o.cli, outcome: o.outcome, ran_for: durationBucket(o.ranForMs) });
   },
-  'shell.openLink': (ctx, { output }) => {
+  'shell.openLink': (ctx, { input, output }) => {
+    // The window reports a terminal's links itself (`terminal_bar_used`).
+    if ((input as CommandInput<'shell.openLink'>).from === 'terminal') return;
     // A link in the chat. Never the URL: only whether it opened and whether main had to ask first.
     const out = output as { opened?: boolean; asked?: boolean } | undefined;
     if (out?.opened) ctx.emit('chat_link_opened', { asked: !!out.asked });

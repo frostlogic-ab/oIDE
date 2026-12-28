@@ -1,3 +1,6 @@
 /* Terminal sessions (TerminalView.tsx): xterm fills its host, on the chrome colour. */
 .oide-term .xterm { height: 100%; padding: 8px 0 0 10px; }
 .oide-term .xterm-viewport { background-color: var(--color-chrome) !important; }
+/* xterm's own field stays where the cursor was until the next output. In a terminal that got lower (a phone's keyboard opened) that is
+   under its edge, and a browser that brings the focused field into view would scroll the whole app. `hidden` would scroll this box. */
+.oide-term { overflow: clip; }
