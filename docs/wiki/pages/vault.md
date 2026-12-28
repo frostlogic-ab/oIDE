@@ -23,8 +23,8 @@ never on disk unwrapped. The two share no code and no key.
 - Each blob is bound to its table and row id. A changed blob, or one moved to another row, is refused as `damaged`.
 - Besides the header, a row is an id or a number and one blob. Not even an entry's kind or time is readable.
 
-Tables (migration 20): `vault_header`, `vault_entries`, `vault_grants`, `vault_log`. `vault_grants` holds
-access that lasts.
+Tables (migration 20): `vault_header`, `vault_entries`, `vault_grants`, `vault_log`; and `vault_requests` (migration 22). `vault_grants`
+holds access that lasts, `vault_requests` the requests nobody has answered yet.
 
 ## `VaultStore` (`packages/store/src/vault/`, `store.vault`)
 
@@ -41,6 +41,7 @@ access that lasts.
 | `readEntry(id)` | one entry with its secret |
 | `addEntry(input)`, `updateEntry(id, patch)`, `removeEntry(id)` | the kind cannot change; a new `secret` replaces the old one whole |
 | `listGrants()`, `addGrant({ entry, holder })`, `removeGrant(id)` | access that lasts ([Access](#access)); `removeEntry` also removes its entry's |
+| `listRequests()`, `addRequest(request)`, `removeRequest(id)` | `{ requests, damaged }`, open requests kept [over a restart](#no-answer-yet). `removeRequest` also works while locked |
 | `change(work)` | runs such calls and `log.append` together, all or none. What they replace or remove is overwritten in the database file (`secure_delete`), and the write-ahead log is emptied; while another program reads the database, that waits for a later checkpoint |
 
 - **Kinds**: `token` (`value`), `login` (`username`, `password`), `ssh-key` (`privateKey`, optional `publicKey`), `file`
@@ -64,9 +65,9 @@ has at least one host or command and what those look like, and refusing Claude s
 | --- | --- | --- |
 | `vault.status` | | `state`: `off`, `none`, `locked` or `unlocked` (with `unlockedSince`); `runningSince`, when oIDE started; `retryAt` while there is a wait; `refused: 'insecure'` when this page came over plain HTTP |
 | `vault.create` | `passphrase` | `{ recoveryCode, status }`: the only time that code is given. The Vault is left unlocked |
-| `vault.unlock` | `passphrase` | the status. While it is unlocked already, this only checks the passphrase |
+| `vault.unlock` | `passphrase` | the status, with `agents: { carryOn, needAnswer }`: [what it did for the agents that waited](#after-an-unlock). While it is unlocked already, this only checks the passphrase |
 | `vault.lock` | | the status. At once, for everyone; an unlock under way fails |
-| `vault.recover` | `code`, `passphrase` (the new one) | the status. The code stays valid. When the new passphrase cannot be set, the Vault is locked again |
+| `vault.recover` | `code`, `passphrase` (the new one) | as `vault.unlock`. The code stays valid. When the new passphrase cannot be set, the Vault is locked again |
 | `vault.replaceRecoveryCode` | `passphrase` | `{ recoveryCode }`, once. Needs the Vault unlocked |
 | `vault.confirmTab` | `passphrase` | `{ proof, validUntil }`, for [this browser tab](#is-it-the-person). Needs the Vault unlocked; on the desktop `unavailable` |
 
@@ -84,7 +85,7 @@ has at least one host or command and what those look like, and refusing Claude s
   started, written by the next unlock. Wrong tries are not logged. An unlock that cannot be logged leaves the Vault locked;
   a new recovery code is answered even if its row fails, since it is given only once.
 - **The orchestrator** is refused all of them, and its feature file `vault.md` says so.
-- **Telemetry**: `vault_created`, `vault_unlocked`, `vault_entry_added`, `vault_request_decided` and `vault_ask_waited` ([telemetry](telemetry.md)).
+- **Telemetry**: `vault_created`, `vault_unlocked`, `vault_entry_added`, `vault_request_decided`, `vault_ask_waited` and `vault_agent_told` ([telemetry](telemetry.md)).
 
 More on what is protected: [security](security.md#the-vault).
 
@@ -179,7 +180,7 @@ answer them, and nothing is written to `.oide/permissions.json`.
   or reviewing its work, however far back. Also one whose starter cannot be found any more. It is read from the agent's spec.
 - **Only for the entry's hosts and commands** ([rules](#where-an-entry-may-be-used-servicesvaultplacests)). Any other use asks
   also with access (`outside`), and `session` and `always` are refused as the answer (`once_only`). The entry as it is at the answer counts.
-- **While locked** nothing is granted: every call fails with `locked`. Requests, session and always access are there again after the unlock.
+- **While locked** nothing is granted: every call fails with `locked`. Requests, session and always access are there again after the unlock, and open requests that access covers are then allowed.
 - **Removing an entry** ends all access to it. A project removed while the Vault is locked leaves its rows, which then let nobody in.
 
 ### Asking (`vault_list` and `vault_ask`)
@@ -196,11 +197,44 @@ Two tools of [oIDE's MCP server](mcp-server.md). `VaultAsks` (`services/vault/as
 - **No permission prompt.** They are pre-allowed in every CLI, and `vault_ask` waits for the person in every mode, Auto and Bypass too.
 - **Who asks**: the agent whose endpoint was called. Project, card or schedule and starter come from its spec. What the agent
   writes about that is ignored.
+- **A call waits 10 minutes at most** (`VAULT_ANSWER_WAIT_MS`), also for a locked Vault: [No answer yet](#no-answer-yet).
 - **While a call waits** the agent is `needs-permission`, with `vaultWait` in its summary: `since`, `locked`, and `requestId` once there is a request.
   It is the oldest one when several wait; at most 5 do. The notice says that the agent waits for the Vault, and names no entry.
-- **While locked** nothing can be looked up, so the call waits for the unlock and asks then. A call dropped before that leaves no request.
-- **A dropped call** (the CLI gave up, the agent was stopped) stops waiting. Its request stays open, and a yes after that is there for the next call or use.
+- **While locked** nothing can be looked up, so the call waits for the unlock and asks then. A call that is over before that leaves no request.
+- **A dropped call** (the CLI gave up, the agent was stopped) stops waiting. Its request stays open. The agent hears the answer as after 10 minutes, unless the person stopped it.
 - After a no: "`<name>` was denied. Do not ask for the same thing again. Carry on without it, or say what is blocked."
+
+### No answer yet
+
+After 10 minutes `vault_ask` returns: there is no answer yet (or: the Vault is still locked), carry on with other work, or end the turn and say what
+is blocked. This holds for every agent. The words are `VAULT_WORDS` (`packages/protocol/src/vault.ts`), shared by the tool's answers and the later messages.
+
+- **The request stays open**, and the log gets `no-answer` with `stillOpen`, once per request. For a locked Vault the row has no entry, since what the agent called it was not looked up.
+- **`vaultWait` stays**, now with `noAnswer`, also after the turn ended. It says nothing about the status and holds no running slot. The transcript gets a `vault-no-answer` line.
+- **Asking the same again** waits another 10 minutes for the same request.
+- **The later answer is one message** to the agent, an [oIDE notice](agent-supervisor.md): `vault-allowed`, `vault-denied`, `vault-gone` (the entry was removed) or
+  `vault-unlocked` ("Ask again for what you need and carry on"). It goes through `AgentsService.send`, so an agent whose turn ended is queued under
+  Max running. At a permission prompt it goes out once that is answered. A call that still waits gets the answer itself, and then there is no message.
+- **Not woken** (`AgentsService.sendVaultNotice` answers why): `budget` (its card is over budget), `stopped` (by the person), `limit` (its plan limit) or `blocked` (`send` refused).
+  The agent has `vaultWait.notWoken`, and `vault.listRequests` keeps the answered request with `untold: { decision, why }`. The message goes out when that has changed.
+  Until then the answer is in memory only: after a restart such an agent is told to ask again.
+- **Archived or removed**: its requests are closed, and it gets no message.
+
+#### After an unlock
+
+Calls that still wait ask now. Of the agents whose call was over, one whose request is covered by always access goes on, one whose request is still open waits on, and one
+that waited only for the unlock is told to ask again (or that it can use the entry, when it has access). Each gets one message at most: with several things to say it is `vault-unlocked`.
+
+`agents` counts each agent once. `needAnswer`: it has an open request, or was told to ask again for something it has no access to. `carryOn`: every other
+agent that goes on. An agent that could not be woken is in neither.
+
+#### After a restart
+
+The Vault is locked at every start. Requests made while it was unlocked are encrypted in `vault_requests` and open again after the unlock. What was asked while it was locked was only in
+memory: that agent is told to ask again. The supervisor keeps `vaultWait` for both.
+
+**For a tool that uses an entry**: wait with `VaultAsks.ask`, and call `VaultAccess.request` after its yes. A tool that waits on `onClosed` by itself is not known as a
+waiting call, so the agent would get a message as well.
 
 ### Asking (inside main)
 
@@ -212,7 +246,7 @@ Two tools of [oIDE's MCP server](mcp-server.md). `VaultAsks` (`services/vault/as
 - A reason is needed, at most 1,000 characters; at most 5 requests are open per agent (`too_many`).
 - `invalid_host` and `invalid_command` refuse what the person could not read as it is, such as a command with a line break or an
   invisible character. The orchestrator cannot ask (`forbidden`).
-- **`onClosed(fn)`**: a request is not open any more, with the answer or `gone` (its agent, entry or project went away). After a yes, call `request` again: that uses the access.
+- **`onClosed(fn)`**: a request is not open any more, with the answer or `gone` (its agent, entry or project went away), and `{ request, tell }`; `tell`: the agent is there and does not know yet. After a yes, call `request` again: that uses the access.
 - **`ask(…)`**, for `vault_ask`: as `request`, but it uses nothing and has no `done`. It answers with the entry's name and kind too.
 - **`onEnd(fn)`**: access ended before its time. Close the uses under way with it (`access` is its id; without one, all of the entry) and return how many. A `once` is used up when its use starts, so only removing the entry reaches that use.
 
@@ -220,7 +254,7 @@ Two tools of [oIDE's MCP server](mcp-server.md). `VaultAsks` (`services/vault/as
 
 | Command | Input | Answer |
 | --- | --- | --- |
-| `vault.listRequests` | | the open ones, oldest first: agent, project, card or schedule, who started it, `unattended`, entry, `use`, `outside`, `reason` |
+| `vault.listRequests` | | the open ones, oldest first: agent, project, card or schedule, who started it, `unattended`, entry, `use`, `outside`, `reason`. Then answered ones whose agent [could not be woken](#no-answer-yet) (`untold`); they cannot be answered again |
 | `vault.answerRequest` | `id`, `decision` (`once`, `session`, `denied`, or `always` with `to` and `passphrase`) | `{ request, decision }` |
 | `vault.listAccess` | | `{ access, damaged }`; what is damaged lets nobody in and can only be revoked |
 | `vault.giveAccess` | `how: 'session'`, `entry`, `agent`; or `how: 'always'`, `entry`, `to`, `passphrase` | the access |
@@ -235,7 +269,7 @@ Two tools of [oIDE's MCP server](mcp-server.md). `VaultAsks` (`services/vault/as
 - **One `always` per holder**: giving a project another mark replaces the old access and ends the uses under way with it.
 - An agent can have session and always access at once. Each is revoked on its own.
 - **Event** `vault.accessChanged`: `{ entry }`, also after a use. Read the lists again.
-- **Logged**: each request, decision, use and result, and `no-answer` for a request that nobody can answer any more. What cannot be
+- **Logged**: each request, decision, use and result, and `no-answer` for a request that nobody can answer any more, or, with `stillOpen`, whose agent went on without an answer. What cannot be
   logged is not allowed; a revoke works all the same.
 
 ## The audit log (`store.vault.log`, `vault/log.ts`)
@@ -244,7 +278,7 @@ Schemas: `packages/protocol/src/vault.ts`. A row is `{ seq, at, event }`, and th
 
 | `kind` | Holds |
 | --- | --- |
-| `access` | an agent's request, a decision or a use: agent, project, `work` (card or schedule), `startedBy`, entry, `reason` (the agent's own words), `target` (host or command), `decision` (`once`, `session`, `always`, `denied`, `no-answer`, `revoked`), `decidedBy` (`person` or an earlier `grant`), `result` (`ok` and an HTTP status or exit code), `unattended` (with `always` for a project) |
+| `access` | an agent's request, a decision or a use: agent, project, `work` (card or schedule), `startedBy`, entry, `reason` (the agent's own words), `target` (host or command), `decision` (`once`, `session`, `always`, `denied`, `no-answer`, `revoked`), `stillOpen` (with `no-answer`: it can still be answered), `decidedBy` (`person` or an earlier `grant`), `result` (`ok` and an HTTP status or exit code), `unattended` (with `always` for a project) |
 | `person` | `create`, `unlock`, `lock`, `recovery-code-used`, `recovery-code-replaced`; with an entry `add`, `edit` (and `changed`, which parts), `replace`, `remove`, `show`, `copy` |
 | `oide` | `restarted`, which leaves the Vault locked |
 
@@ -291,5 +325,5 @@ with it; its SSH agent is built, but not connected to the Vault or to agents yet
 
 Tests: `packages/store/test/vault-log.test.ts` for the log, and `packages/store/test/vault.test.ts`, which also searches the raw bytes of the database, its WAL file and a
 `VACUUM INTO` copy for texts, passphrases, codes and the key. For the commands: `services/vault/vault.test.ts`,
-`services/vault/entries.test.ts`, `services/vault/access.test.ts` (who is let in, as a table), `services/vault/ask.test.ts` (the two tools over HTTP, with a real supervisor and the fake CLI), `services/vault/person.test.ts`, `server/http.test.ts`, `handlers/vault.test.ts` (which searches the
+`services/vault/entries.test.ts`, `services/vault/access.test.ts` (who is let in, as a table), `services/vault/ask.test.ts` (the two tools over HTTP, with a real supervisor and the fake CLI), `services/vault/waiting.test.ts` (no answer in time, late answers, unlock, restart, Max running, with a fake clock), `services/vault/person.test.ts`, `server/http.test.ts`, `handlers/vault.test.ts` (which searches the
 answers, events, logs and errors for passphrases, codes and values) and `test/integration/vault.test.ts`.

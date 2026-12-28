@@ -33,7 +33,7 @@ Only `node:crypto`; no new dependency.
 - **Blob**: format (1 byte), nonce (12), tag (16), ciphertext; AES-256-GCM with a fresh random nonce for each write. The
   associated data is the JSON array `["oide-vault", 1, <table>, <row id>]`, so a blob opens only in its own row. The wrapped
   keys are blobs too, with the table `vault_header` and the slot's name (`passphrase`, `recovery`) as id.
-- **Rows** (`vault_entries`, `vault_grants`, `vault_log`): a random id or a sequence number, and one blob. Kind, name, note,
+- **Rows** (`vault_entries`, `vault_grants`, `vault_requests`, `vault_log`): a random id or a sequence number, and one blob. Kind, name, note,
   hosts, times, project and agent are inside it.
 - **Log**: row n's blob holds its time, the event and `prev`, an HMAC-SHA256 (base64) over `<n-1>:` and the stored blob of row
   n-1. The first row's `prev` is the HMAC of `start`. The HMAC key comes from the vault key by HKDF-SHA256 (no salt, info
@@ -55,7 +55,7 @@ The web server has no login of its own, so a program on it, an agent included, c
 ### Access apart from the permission prompts
 The orchestrator, "Allow all" and Bypass can answer permission prompts, and a rule for them is in a project file. So requests for
 an entry are their own (`VaultAccess`), with their own commands, which the orchestrator is refused. What lasts is encrypted in
-`vault_grants`; once and This session are only in memory.
+`vault_grants`, open requests in `vault_requests`; once and This session are only in memory.
 
 ## Consequences
 - A stolen disk or a copied database gives away that a Vault exists, how many rows it has and about how long each is.
