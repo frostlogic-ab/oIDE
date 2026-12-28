@@ -2,11 +2,16 @@ name: Release Please
 
 # The release pipeline (docs/wiki/pages/release-pipeline.md):
 #   1. Pull requests are squash-merged into main with a Conventional Commit title (pr-title.yml).
-#   2. On every push to main, release-please opens or updates one release PR ("chore: release X.Y.Z")
-#      that bumps the version in package.json and apps/desktop/package.json and writes CHANGELOG.md.
-#   3. Merging that PR makes release-please create a DRAFT release vX.Y.Z plus its tag; the `release`
-#      job below then calls release.yml, which builds the installers on Windows, macOS and Linux,
-#      uploads them to the draft and publishes it.
+#   2. Every hour, release-please opens or updates one release PR ("chore: release X.Y.Z") that bumps
+#      the version in package.json and apps/desktop/package.json and writes CHANGELOG.md.
+#   3. Merging that PR starts this workflow at once: release-please creates a DRAFT release vX.Y.Z
+#      plus its tag; the `release` job below then calls release.yml, which builds the installers on
+#      Windows, macOS and Linux, uploads them to the draft and publishes it.
+#
+# Not on every push: release-please asks the API for the files of every commit since the last release,
+# one request each (up to 500 a run). With many merges an hour that used up the hourly API quota all
+# workflows of this repository share, and CodeQL failed with it. Commits merged after
+# the last refresh ship without a changelog line, so run this workflow by hand before merging the PR.
 #
 # Config: release-please-config.json and .release-please-manifest.json (the last released version).
 #
@@ -19,6 +24,13 @@ name: Release Please
 on:
   push:
     branches: [main]
+    # The release PR always changes the manifest, so merging it releases right away.
+    paths:
+      - .release-please-manifest.json
+      - release-please-config.json
+      - .github/workflows/release-please.yml
+  schedule:
+    - cron: '37 * * * *'
   workflow_dispatch:
 
 permissions:

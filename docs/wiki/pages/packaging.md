@@ -184,7 +184,7 @@ header Update button ([desktop-shell](desktop-shell.md)).
   Playwright output is uploaded on failure. `codeql.yml` (security-extended, no build) runs on PRs
   except docs-only ones, on every push to main (the baseline PR alerts are compared against, also
   never cancelled) and weekly.
-- `release-please.yml` (push to main): release-please keeps the release PR current; merging it
+- `release-please.yml` (hourly, and when the release PR merges): release-please keeps the release PR current; merging it
   creates a draft release + tag and calls `release.yml`. `pr-title.yml` checks that PR titles follow
   Conventional Commits. See [release-pipeline](release-pipeline.md).
 - `release.yml` (`workflow_call` from release-please with a `tag`, or manual `workflow_dispatch` with
