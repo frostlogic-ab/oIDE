@@ -475,6 +475,8 @@ export class ChecksService {
   private lastGatedStart = -Infinity;
   /** Per project: reads of its list started, and the newest one applied to the queued runs (an older one that ends later is dropped). */
   private readonly listReads = new Map<string, { started: number; applied: number }>();
+  /** Per project: saves of its list begun (`begun`), and the end of the one under way (written and accepted, or failed). Never rejects. */
+  private readonly saves = new Map<string, { begun: number; end?: Promise<void> }>();
   /** Per project: the list (hash) a person was already asked to accept for its waiting runs. */
   private readonly askedFor = new Map<string, string>();
   /** Per launched builder: the checks its prompt (or the last note) says the gate runs (`promptKey`). */
@@ -504,17 +506,24 @@ export class ChecksService {
   /**
    * The list in the project's main checkout, or else the one committed on its default branch (empty when
    * untrusted), and whether it is accepted here. The project's waiting runs take it over (`applyList`).
+   * Never what a save half done looks like (the new list written, not accepted yet): it waits for a save under
+   * way, and reads again when one began during the read. So nobody is asked to accept the list they are saving.
    */
   async forProject(projectId: string): Promise<ProjectChecksInfo> {
     const reads = this.listReads.get(projectId) ?? { started: 0, applied: 0 };
     this.listReads.set(projectId, reads);
-    const n = ++reads.started;
-    const list = await this.readList(projectId);
-    if (n > reads.applied) {
-      reads.applied = n;
-      this.applyList(projectId, list);
+    for (;;) {
+      for (let end = this.saves.get(projectId)?.end; end; end = this.saves.get(projectId)?.end) await end;
+      const begun = this.saves.get(projectId)?.begun;
+      const n = ++reads.started;
+      const list = await this.readList(projectId);
+      if (this.saves.get(projectId)?.begun !== begun) continue;
+      if (n > reads.applied) {
+        reads.applied = n;
+        this.applyList(projectId, list);
+      }
+      return list;
     }
-    return list;
   }
 
   private async readList(projectId: string): Promise<ProjectChecksInfo> {
@@ -608,11 +617,34 @@ export class ChecksService {
   async save(projectId: string, checks: ProjectCheck[]): Promise<{ hash: string }> {
     const p = this.project(projectId);
     if (!p.trusted) throw new IpcError("Checks run only in trusted projects. Trust the project first.", 'forbidden');
-    const saved = await writeOideFile(p.path, 'checks', { version: 1, checks });
-    const hash = checksHash(saved.checks);
-    this.o.kv.set(ACCEPTED_KEY(p.id), hash);
+    const hash = await this.writeAccepted(p, checks);
     await this.listChanged(p.id, 'saved');
     return { hash };
+  }
+
+  /** Write the list and accept it, as one step for `forProject`; one save of a project at a time. A failed write accepts nothing. */
+  private async writeAccepted(p: Project, checks: ProjectCheck[]): Promise<string> {
+    const saves = this.saves.get(p.id) ?? { begun: 0 };
+    this.saves.set(p.id, saves);
+    saves.begun++;
+    const before = saves.end;
+    const work = (async () => {
+      await before;
+      const saved = await writeOideFile(p.path, 'checks', { version: 1, checks });
+      const hash = checksHash(saved.checks);
+      this.o.kv.set(ACCEPTED_KEY(p.id), hash);
+      return hash;
+    })();
+    const end = work.then(
+      () => undefined,
+      () => undefined,
+    );
+    saves.end = end;
+    try {
+      return await work;
+    } finally {
+      if (saves.end === end) delete saves.end;
+    }
   }
 
   /** A person saved or accepted the list: the waiting runs and the builders get it now. Never throws. */
