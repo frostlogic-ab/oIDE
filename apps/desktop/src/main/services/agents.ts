@@ -1195,6 +1195,13 @@ export class AgentsService {
       desktop(`${s.title} stopped`, what, focus);
       return;
     }
+    if (s.status === 'needs-permission' && s.vaultWait && !s.pendingPermission) {
+      if (!n.needsPermission) return;
+      const what = s.vaultWait.locked ? 'It waits until you unlock the Vault.' : 'It asks to use an entry of the Vault.';
+      this.o.ctx.emit('notify', { level: 'warning', message: `${s.title} waits for the Vault. ${what}`, agentId: s.id, kind: 'needs-permission' });
+      desktop(`${s.title} waits for the Vault`, what, focus);
+      return;
+    }
     if (s.status === 'needs-permission' && n.needsPermission) {
       const what = s.pendingPermission?.summary ?? 'a tool call';
       // An AskUserQuestion waits for answers, not a permission.

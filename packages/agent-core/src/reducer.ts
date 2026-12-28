@@ -17,6 +17,7 @@ import {
   type SubagentInfo,
   type TokenUsage,
   type WorkIn,
+  type VaultWait,
 } from '@oide/protocol';
 import { z } from 'zod';
 import type { TierInfo } from './args.js';
@@ -520,7 +521,7 @@ export class AgentReducer {
             s.interruptedPermission = { toolName: p.toolName, ...(p.summary ? { summary: p.summary } : {}), at: e.ts };
           }
           delete s.pendingPermission;
-          if (s.status === 'needs-permission') s.status = this.reviewSinceSend ? 'ready-for-review' : 'running';
+          if (s.status === 'needs-permission' && !s.vaultWait) s.status = this.reviewSinceSend ? 'ready-for-review' : 'running';
           if (subId) {
             const sub = this.tracker.setNeedsPermission(subId, false);
             if (sub) subChanges.push(sub);
@@ -571,6 +572,7 @@ export class AgentReducer {
       case 'exit':
         s.exitCode = e.code;
         delete s.pendingPermission;
+        delete s.vaultWait;
         s.backgroundTasks = 0;
         if (s.workingBackgroundTasks !== undefined) s.workingBackgroundTasks = 0;
         if (s.status === 'stopped' || s.status === 'paused') {
@@ -622,6 +624,9 @@ export class AgentReducer {
         break;
     }
 
+    // A message to the agent or an answered prompt would show it as running while its `vault_ask` call still waits.
+    if (s.vaultWait && s.status === 'running') s.status = 'needs-permission';
+
     // The reset time belongs to one wait, which ends when a turn runs again (not while it is queued, starting or paused): a
     // later limit without a time must not show it.
     if (s.status === 'running') delete s.rateLimitResetAt;
@@ -640,6 +645,29 @@ export class AgentReducer {
     if (changed) s.updatedAt = e.ts;
     this.summary = s;
     return { summary: s, changed, subagents: dedupeById(subChanges) };
+  }
+
+  /**
+   * A `vault_ask` call waits for the person, or none does any more. Not an event: the transcript has the tool call
+   * itself. The status follows as for a permission prompt. False when nothing changed.
+   */
+  setVaultWait(wait: VaultWait | undefined, at: number): boolean {
+    const before = this.summary;
+    const s: AgentSummary = { ...before };
+    if (wait) {
+      s.vaultWait = wait;
+      if (s.status === 'running' || s.status === 'starting' || WOKEN.has(s.status)) s.status = 'needs-permission';
+    } else {
+      delete s.vaultWait;
+      if (before.vaultWait && s.status === 'needs-permission' && !s.pendingPermission) s.status = this.reviewSinceSend ? 'ready-for-review' : 'running';
+    }
+    if (s.status !== 'waiting-on-job') delete s.jobWaitSince;
+    if (s.status !== 'running') delete s.runningSince;
+    else if (before.status !== 'running') s.runningSince = at;
+    if (!summaryChanged(before, s)) return false;
+    s.updatedAt = at;
+    this.summary = s;
+    return true;
   }
 
   /**

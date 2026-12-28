@@ -6,7 +6,7 @@ import { AGY_DEFAULT_MODEL, CODEX_DEFAULT_MODEL, ToolUseOrigins, type AgentDrive
 import { Git, WorktreeManager, baseMergedInFiles, changedFiles as gitChangedFiles, commit as gitCommit, diffSince as gitDiffSince, isInside, mergedInOnly, onlyBaseMergedIn, resolvedBaseMerge, resolveTool, samePath, setRepoTrustResolver, status as gitStatus, worktreeFingerprint, type GhCli } from '@oide/git';
 import { ArtifactWriteConflict, OideMcpServer, type ArtifactsBackend as McpArtifactsBackend } from '@oide/mcp-server';
 import { z } from 'zod';
-import { forgeAutoMergeOn, landingModeOf, notificationsPausedUntil, migrateLandingModes, appVersionValue, FLOW_CHECKS_HASH_LENGTH, shortCliVersion, BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, BoardPlanError, BoardTriageError, boardDesignLinkActions, boardOpsArea, checkPlanningOps, checkTriageOps, resolveRoles, triageNeedsPersonComment, planProposal, type ProposalPlan, type ProposedBy, type BoardPlanRefusal, type BoardTriageRefusal, countBucket, durationBucket, landingTotalMs, DEFAULT_ACCOUNT, newAgentAccountId, reachCommands, parseBoard, PERMISSION_MODE_LABELS, autopilotAccountText, providerOf, resolveModel, resolveStrategy, serializeBoard, takesRunningSlot, isArtifactConversation, type AgentArtifactFileInput, type ArtifactMeta, type BoardOp, type AgentProvider, type ModelStrategy, type PermissionMode, checkProposedTriageOps, type BoardTriageScope, PROPOSED_TRIAGE_NO_VERDICT } from '@oide/protocol';
+import { forgeAutoMergeOn, landingModeOf, notificationsPausedUntil, migrateLandingModes, appVersionValue, FLOW_CHECKS_HASH_LENGTH, shortCliVersion, BOARD_OIDE_AUTHOR, BOARD_OIDE_AUTHOR_NAME, BoardPlanError, BoardTriageError, boardDesignLinkActions, boardOpsArea, checkPlanningOps, checkTriageOps, resolveRoles, triageNeedsPersonComment, planProposal, type ProposalPlan, type ProposedBy, type BoardPlanRefusal, type BoardTriageRefusal, countBucket, durationBucket, landingTotalMs, DEFAULT_ACCOUNT, newAgentAccountId, reachCommands, parseBoard, PERMISSION_MODE_LABELS, autopilotAccountText, providerOf, resolveModel, resolveStrategy, serializeBoard, takesRunningSlot, isArtifactConversation, type AgentArtifactFileInput, type ArtifactMeta, type BoardOp, type AgentProvider, type ModelStrategy, type PermissionMode, type VaultStatus, checkProposedTriageOps, type BoardTriageScope, PROPOSED_TRIAGE_NO_VERDICT } from '@oide/protocol';
 import { ArtifactError, ArtifactFolderError, ArtifactStore, SqliteSecretStore, secretKeys, type ArtifactFoldersRepo, openStore, readOideFile, type Store } from '@oide/store';
 import type { MainContext } from '../context.js';
 import { CleanupQueue, CleanupScheduler, isLockedFileError, isRetryableDeleteError } from '../reliability/cleanup-queue.js';
@@ -90,7 +90,8 @@ import { CardBudgetService } from './card-budget.js';
 import type { TerminalService } from './terminals.js';
 import type { UpdaterService } from './updater.js';
 import { bundledChangelog, WhatsNewService } from './whats-new.js';
-import { VaultAccess } from './vault/access.js';
+import { VaultAccess, type VaultAgent } from './vault/access.js';
+import { VaultAsks } from './vault/ask.js';
 import { VaultEntries } from './vault/entries.js';
 import { VaultPerson } from './vault/person.js';
 import { VaultService } from './vault/vault.js';
@@ -674,27 +675,41 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     notices.push({ level: 'warning', message: 'Secure storage (the OS keychain) is not available, so oIDE will not save API keys or tokens. Custom model keys and MCP secrets cannot be stored until it is.' });
   }
   settings.onChange((s) => ctx.emit('settings.changed', s));
+  const vaultChanged = (status: VaultStatus) => {
+    ctx.emit('vault.changed', status);
+    vaultAsks.vaultChanged();
+  };
   // Off until its security review has passed, so that nobody puts a real key in.
-  const vault = new VaultService({ store: store.vault, enabled: process.env.OIDE_VAULT_PREVIEW === '1', changed: (status) => void ctx.emit('vault.changed', status), log: ctx.log });
+  const vault = new VaultService({ store: store.vault, enabled: process.env.OIDE_VAULT_PREVIEW === '1', changed: vaultChanged, log: ctx.log });
   const vaultPerson = new VaultPerson({ vault, web: !!ctx.activeTab });
   const vaultEntries = new VaultEntries({ store: store.vault, vault, person: vaultPerson, changed: (id) => void ctx.emit('vault.entryChanged', { id }) });
+  const vaultAgent = (id: string): VaultAgent | undefined => {
+    const live = late.agents?.supervisor;
+    const [summary, spec] = [live?.get(id), live?.spec(id)];
+    if (summary && spec) return { title: summary.title, spec, live: true };
+    const r = store.agents.get(id);
+    return r && { title: r.summary?.title ?? r.spec.title, spec: r.spec, live: false };
+  };
   const vaultAccess = new VaultAccess({
     store: store.vault,
     vault,
     person: vaultPerson,
-    agent: (id) => {
-      const live = late.agents?.supervisor;
-      const [summary, spec] = [live?.get(id), live?.spec(id)];
-      if (summary && spec) return { title: summary.title, spec, live: true };
-      const r = store.agents.get(id);
-      return r && { title: r.summary?.title ?? r.spec.title, spec: r.spec, live: false };
-    },
+    agent: vaultAgent,
     projectName: (id) => store.projects.get(id)?.name,
     scheduleName: (id) => store.schedules.get(id)?.spec.title,
     changed: (entry) => void ctx.emit('vault.accessChanged', { entry }),
     log: ctx.log,
   });
   vaultEntries.onRemoved((id) => vaultAccess.entryRemoved(id));
+  // `vault_list` and `vault_ask`.
+  const vaultAsks = new VaultAsks({
+    store: store.vault,
+    vault,
+    access: vaultAccess,
+    agent: vaultAgent,
+    setWait: (id, wait) => late.agents?.supervisor.setVaultWait(id, wait),
+    waited: (id, { outcome, locked, ms }) => void ctx.telemetry?.service.track('vault_ask_waited', { provider: providerOf(vaultAgent(id)?.spec ?? {}), outcome, locked, waited: durationBucket(ms) }),
+  });
   // Do not disturb: while notifications are paused the orchestrator says nothing aloud (read at each line).
   const paused = () => notificationsPausedUntil(settings.get().agents.notifications) !== undefined;
 
@@ -999,6 +1014,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       available: (c) => agentMessages.available(c.agentId),
       send: (c, input) => agentMessages.send(c.agentId, input),
     },
+    vault: vaultAsks,
     // Video export sessions (ADR 0052): the design of a video-export agent on the Wall (archived ones are not in
     // the supervisor), and its takes saved by the video export service.
     videoExport: {
