@@ -5,7 +5,7 @@ import { LaunchError, Supervisor, WORKTREE_GONE, type AgentDriver, type DesignRu
 import { BranchGoneError, Git, WorktreePathTakenError, isInside, pathKey, samePath, type CreatedWorktree, type CreateWorktreeOptions, type WorktreeManager } from '@oide/git';
 import type { OideMcpServer } from '@oide/mcp-server';
 import { ENTRY_FILES, entryFileOf, readOideFile, type PlanUsageRepo, type SecretStore, type SettingsService, type Store } from '@oide/store';
-import { askedQuestions, bareModelFamily, budgetHeld, landingModeOf, notificationsPausedUntil, cleanAgentTitle, DEFAULT_ACCOUNT, isArtifactConversation, isEmptyOideBoard, isOverBudget, overBudgetText, providerOf, waitsAfterAutoBlock, isImportStubContent, modelFamilyOf, needsPerson, isSafeArtifactPath, LEGACY_IMPORT_STUB_MAX_BYTES, repairAgentSummary, type AgentEvent, type AgentSpec, type AgentSpecInput, type AgentStatus, type AgentSummary, type ArchiveReason, type ArtifactKind, type AutoBlocked, type Effort, type ModelFamily, type FlowDispatch, type FlowEventKind, type FlowGateBatch, type PermissionAnswer, type PermissionMode, type Project, type Settings, type UserMessage } from '@oide/protocol';
+import { askedQuestions, bareModelFamily, budgetHeld, landingModeOf, notificationsPausedUntil, cleanAgentTitle, DEFAULT_ACCOUNT, isArtifactConversation, isEmptyOideBoard, isOverBudget, overBudgetText, providerOf, waitsAfterAutoBlock, isImportStubContent, modelFamilyOf, needsPerson, isSafeArtifactPath, LEGACY_IMPORT_STUB_MAX_BYTES, repairAgentSummary, type AgentEvent, type AgentSpec, type AgentSpecInput, type AgentStatus, type AgentSummary, type ArchiveReason, type ArtifactKind, type AutoBlocked, type Effort, type ModelFamily, type FlowDispatch, type FlowEventKind, type FlowGateBatch, type PermissionAnswer, type PermissionMode, type Project, type Settings, type UserMessage, type VaultNotice, type VaultNotWoken } from '@oide/protocol';
 import type { MainContext } from '../context.js';
 import { IpcError } from '../ipc/router.js';
 import { boundModelKey } from '../security/model-keys.js';
@@ -1198,7 +1198,7 @@ export class AgentsService {
       desktop(`${s.title} stopped`, what, focus);
       return;
     }
-    if (s.status === 'needs-permission' && s.vaultWait && !s.pendingPermission) {
+    if (s.status === 'needs-permission' && s.vaultWait && !s.vaultWait.noAnswer && !s.pendingPermission) {
       if (!n.needsPermission) return;
       const what = s.vaultWait.locked ? 'It waits until you unlock the Vault.' : 'It asks to use an entry of the Vault.';
       this.o.ctx.emit('notify', { level: 'warning', message: `${s.title} waits for the Vault. ${what}`, agentId: s.id, kind: 'needs-permission' });
@@ -1395,6 +1395,28 @@ export class AgentsService {
     } catch (err) {
       if (err instanceof LaunchError) throw new IpcError(err.message, 'conflict');
       throw err;
+    }
+  }
+
+  /**
+   * The Vault's late answer to an agent (wiki vault.md › No answer yet), through `send`: an idle one wakes, queued under Max
+   * running. Nothing is sent, and the answer says why, to one that only the person may start again: over its budget, stopped
+   * by them or by its plan limit (hard rule 6), or without a folder to go on in.
+   */
+  sendVaultNotice(agentId: string, msg: VaultNotice): VaultNotWoken | undefined {
+    const a = this.supervisor.get(agentId);
+    if (!a) return undefined;
+    if (budgetHeld(a)) return 'budget';
+    if (a.status === 'stopped') return 'stopped';
+    if (a.status === 'rate-limited') return 'limit';
+    try {
+      // At a permission prompt it goes out once that is answered: a message now would hide the prompt (`sendOrHold`).
+      if (a.pendingPermission) this.supervisor.sendOrHold(agentId, msg);
+      else void this.send(agentId, msg);
+      return undefined;
+    } catch (err) {
+      this.o.ctx.log.warn('[vault] could not wake an agent', agentId, err);
+      return 'blocked';
     }
   }
 

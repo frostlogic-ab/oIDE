@@ -1,4 +1,4 @@
-import { AGENT_PROVIDER_LABELS, autopilotHoldText, HEARD_NOTICE_LIMITS, ORCHESTRATOR_QUIET_REPLY, LANDED_NOTICE_LIMITS, type HeardAutopilot, type HeardAutopilotBoard, type HeardEvent, type HeardEventsNotice, type DriveNotice, OVERLAP_NOTICE_LIMITS, PEER_MESSAGE_LIMITS, type CheckFailureMessage, type ChecksNoticeMessage, type CiFailureMessage, type ContextChip, type MergeConflictsMessage, type MessageAttachment, type LandedNoticeMessage, type OideNoticeMessage, type OverlapNoticeMessage, type PeerMessageNotice, type PlanFeedbackMessage, type UserMessage } from '@oide/protocol';
+import { AGENT_PROVIDER_LABELS, autopilotHoldText, HEARD_NOTICE_LIMITS, ORCHESTRATOR_QUIET_REPLY, LANDED_NOTICE_LIMITS, type HeardAutopilot, type HeardAutopilotBoard, type HeardEvent, type HeardEventsNotice, type DriveNotice, OVERLAP_NOTICE_LIMITS, PEER_MESSAGE_LIMITS, type CheckFailureMessage, type ChecksNoticeMessage, type CiFailureMessage, type ContextChip, type MergeConflictsMessage, type MessageAttachment, type LandedNoticeMessage, type OideNoticeMessage, type OverlapNoticeMessage, type PeerMessageNotice, type PlanFeedbackMessage, type UserMessage, VAULT_WORDS, type VaultAllowedNotice } from '@oide/protocol';
 
 export type StreamJsonTextBlock = { type: 'text'; text: string };
 /** Verified on CLI 2.1.325: accepted on stdin, kept in the session as image content (see cli-integration.md). */
@@ -208,7 +208,20 @@ export function oideNoticeText(msg: OideNoticeMessage, tool: OideToolName = clau
   if (msg.notice === 'drive') return driveNoticeText(msg);
   if (msg.notice === 'waiting') return `${OIDE_NOTICE_HEADER} ${WAITING_NOTICE_TEXT}`;
   if (msg.notice === 'resume') return `${OIDE_NOTICE_HEADER} Your plan limit stopped you in the middle of your work. The user resumed you: carry on with your task where you left off.`;
+  if (msg.notice === 'vault-allowed') return `${OIDE_NOTICE_HEADER} ${vaultAllowedText(msg)}`;
+  if (msg.notice === 'vault-denied') return `${OIDE_NOTICE_HEADER} ${VAULT_WORDS.denied(vaultName(msg.name))}`;
+  if (msg.notice === 'vault-gone') return `${OIDE_NOTICE_HEADER} ${VAULT_WORDS.gone(vaultName(msg.name))}`;
+  if (msg.notice === 'vault-unlocked') return `${OIDE_NOTICE_HEADER} ${VAULT_WORDS.unlocked}`;
+  if (msg.notice === 'vault-no-answer') return `${OIDE_NOTICE_HEADER} ${msg.name === undefined ? VAULT_WORDS.locked : VAULT_WORDS.noAnswer(vaultName(msg.name))}`;
   return msg.notice === 'landed' ? landedNoticeText(msg) : overlapNoticeText(msg, tool);
+}
+
+/** An entry's name is the person's own, but still one line. */
+const vaultName = (name: string): string => oneLine(name, 200);
+
+/** The Vault's late yes. The command is the agent's own, whole: a cut one would not be what was allowed. */
+function vaultAllowedText({ name, how, use }: VaultAllowedNotice): string {
+  return `You can use ${vaultName(name)} now, ${VAULT_WORDS.howLong[how]}, ${VAULT_WORDS.use(use)}. Carry on where you stopped.`;
 }
 
 function overlapNoticeText(msg: OverlapNoticeMessage, tool: OideToolName): string {
@@ -331,6 +344,11 @@ function heardNoticeText(msg: HeardEventsNotice): string {
 /** The one line Focus shows for an oIDE notice (the whole text stays behind a disclosure). */
 export function oideNoticeSummary(msg: OideNoticeMessage): string {
   if (msg.notice === 'waiting') return "oIDE told the orchestrator that the person's next request is waiting";
+  if (msg.notice === 'vault-allowed') return `oIDE told the agent that it can use ${vaultName(msg.name)} now`;
+  if (msg.notice === 'vault-denied') return `oIDE told the agent that ${vaultName(msg.name)} was denied`;
+  if (msg.notice === 'vault-gone') return `oIDE told the agent that ${vaultName(msg.name)} was removed from the Vault`;
+  if (msg.notice === 'vault-unlocked') return 'oIDE told the agent that the Vault is unlocked';
+  if (msg.notice === 'vault-no-answer') return msg.name === undefined ? 'The Vault is still locked: oIDE told the agent to go on without it' : `No answer yet for ${vaultName(msg.name)}: oIDE told the agent to go on without it`;
   if (msg.notice === 'resume') return 'Resumed after its plan limit: oIDE told the agent to carry on';
   if (msg.notice === 'drive') return msg.state === 'paused' ? 'The person has the window: the request goes on in the background' : 'The person pressed Show me again';
   if (msg.notice === 'event') return `oIDE told the orchestrator what happened: ${msg.events.length === 1 ? '1 event' : `${msg.events.length} events`}`;

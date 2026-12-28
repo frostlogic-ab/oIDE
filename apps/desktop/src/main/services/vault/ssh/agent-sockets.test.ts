@@ -61,7 +61,7 @@ async function setup(hosts: string[], over: Partial<AgentSocketsOptions> = {}) {
   entries.onRemoved((id) => access.entryRemoved(id));
   access.onEnd((end) => sockets.accessEnded(end));
   vault.onLock(() => sockets.locked());
-  const asks: VaultAsks = new VaultAsks({ store, vault, access, agent: (id) => agents.get(id), prepareSsh: (...a) => sockets.prepare(...a), setWait: () => {} });
+  const asks: VaultAsks = new VaultAsks({ store, vault, access, agent: (id) => agents.get(id), prepareSsh: (...a) => sockets.prepare(...a), setWait: () => {}, wake: () => undefined, log: { warn: () => {} } });
 
   await vault.create(PASS);
   const entry = entries.makeSshKey({ name: 'Deploy key', note: '', hosts });

@@ -651,10 +651,15 @@ export interface OrchestratorTopicsBackend {
 export type VaultListedEntry = Pick<VaultEntrySummary, 'id' | 'name' | 'note' | 'kind' | 'hosts' | 'commands'>;
 export type VaultListing = { locked: true } | { locked: false; entries: VaultListedEntry[] };
 
-/** How a `vault_ask` ended. `gone`: the entry was removed meanwhile. `dropped`: the CLI gave the call up; its request stays open. */
+/**
+ * How a `vault_ask` ended. `gone`: the entry was removed meanwhile. `dropped`: the CLI gave the call up; its request stays
+ * open. `no-answer`: nobody answered within `VAULT_ANSWER_WAIT_MS`, and the request stays open too; without `name` the Vault
+ * is still locked.
+ */
 export type VaultAskOutcome =
   | { outcome: 'allowed'; how: 'once' | 'session' | 'always'; name: string; kind: VaultEntryKind; use: VaultLogTarget; /** An SSH server that is not in the person's `known_hosts`: `ssh` may not know it either. */ newHost?: { fingerprints: string[] } }
   | { outcome: 'denied' | 'gone'; name: string }
+  | { outcome: 'no-answer'; name?: string }
   | { outcome: 'dropped' };
 
 /**
@@ -665,7 +670,7 @@ export interface VaultBackend {
   /** True when the tools are offered to this agent: there is a Vault, and it is no orchestrator, reviewer, planner or triage agent. */
   available(ctx: ArtifactContext): boolean;
   list(ctx: ArtifactContext): VaultListing;
-  /** Waits for the person, in every permission mode. `signal`: the CLI dropped the call. */
+  /** Waits for the person, in every permission mode, for `VAULT_ANSWER_WAIT_MS` at most. `signal`: the CLI dropped the call. */
   ask(ctx: ArtifactContext, input: { entry: string; use: VaultLogTarget; reason: string }, signal?: AbortSignal): Promise<VaultAskOutcome>;
 }
 

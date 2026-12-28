@@ -45,7 +45,7 @@ import { VoiceOutEvent, VoiceOutPlayedInput, VoiceOutStatus } from './voice-out.
 import { VoiceModelDownloadInput, VoiceSetupDismissInput, VoiceSetupEvent, VoiceSetupStatus } from './voice-setup.js';
 import { ProjectScript } from './scripts.js';
 // The Vault (ADR 0068). Its own line, so the lists above merge cleanly.
-import { VaultConfirmTabInput, VaultCreated, VaultCreateInput, VaultRecoverInput, VaultRecoveryCodeReplaced, VaultReplaceRecoveryCodeInput, VaultStatus, VaultTabConfirmed, VaultUnlockInput } from './vault.js';
+import { VaultConfirmTabInput, VaultCreated, VaultCreateInput, VaultRecoverInput, VaultRecoveryCodeReplaced, VaultReplaceRecoveryCodeInput, VaultStatus, VaultTabConfirmed, VaultUnlocked, VaultUnlockInput } from './vault.js';
 // Its entries.
 import { VaultAccessChanged, VaultAccessInfo, VaultAccessList, VaultAccessRevoked, VaultAnswerRequestInput, VaultGiveAccessInput, VaultLastUse, VaultRequest, VaultRequestAnswered, VaultRevokeAccessInput } from './vault.js';
 import { VaultAddEntryInput, VaultEditEntryInput, VaultEntryChanged, VaultEntryIdInput, VaultEntryList, VaultEntrySummary, VaultMakeSshKeyInput, VaultReplaceValueInput, VaultRevealInput, VaultValue } from './vault.js';
@@ -1871,12 +1871,12 @@ export const Commands = {
   'vault.status': cmd(Void, VaultStatus),
   /** Make the Vault with a passphrase and leave it unlocked. The answer holds the recovery code, this one time. */
   'vault.create': cmd(VaultCreateInput, VaultCreated),
-  /** Unlock with the passphrase, until oIDE stops or someone locks it. While unlocked it only checks the passphrase. */
-  'vault.unlock': cmd(VaultUnlockInput, VaultStatus),
+  /** Unlock with the passphrase, until oIDE stops or someone locks it, and say how many agents go on. While unlocked it only checks the passphrase. */
+  'vault.unlock': cmd(VaultUnlockInput, VaultUnlocked),
   /** Lock it now, for everyone. An unlock still under way fails. */
   'vault.lock': cmd(Void, VaultStatus),
   /** Unlock with the recovery code and set a new passphrase; the old passphrase stops working, the code stays valid. */
-  'vault.recover': cmd(VaultRecoverInput, VaultStatus),
+  'vault.recover': cmd(VaultRecoverInput, VaultUnlocked),
   /** A new recovery code, given this one time; the old one stops working. Needs the Vault unlocked and its passphrase. */
   'vault.replaceRecoveryCode': cmd(VaultReplaceRecoveryCodeInput, VaultRecoveryCodeReplaced),
   /**
