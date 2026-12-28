@@ -7,4 +7,5 @@ export {
   type VaultEntryPatch,
   type VaultEntrySummary,
 } from './entries.js';
+export { VaultLog } from './log.js';
 export { VaultStore, type VaultState } from './vault-store.js';

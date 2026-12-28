@@ -35,7 +35,7 @@ one file per entry (entries up to 2026-11-27 are in the frozen [log.md](log.md))
 - [pages/mcp-server.md](pages/mcp-server.md): oIDE's MCP server (permission prompt, submit_for_review, artifacts).
 - [pages/git-worktrees.md](pages/git-worktrees.md): worktree manager, diffs, overlaps, merge, cleanup.
 - [pages/storage.md](pages/storage.md): node:sqlite schema, migrations, `.oide/` files, keychain.
-- [pages/vault.md](pages/vault.md): the Vault (ADR 0068): credentials encrypted with a key made from a passphrase or a recovery code; format, `VaultStore`, what it does not protect. Storage only so far.
+- [pages/vault.md](pages/vault.md): the Vault (ADR 0068): credentials encrypted with a key made from a passphrase or a recovery code; format, `VaultStore`, the chained audit log, what neither protects or shows. Storage and log only so far.
 - [pages/extensions.md](pages/extensions.md): manifest, extension host, API, risk labels.
 - [pages/marketplace.md](pages/marketplace.md): the static index, install flow, Add custom.
 - [pages/artifacts.md](pages/artifacts.md): local artifacts, kinds, versions, MCP tools, claude.ai import rules (never without content), React design preview.
