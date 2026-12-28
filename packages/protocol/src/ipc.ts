@@ -47,6 +47,7 @@ import { ProjectScript } from './scripts.js';
 // The Vault (ADR 0068). Its own line, so the lists above merge cleanly.
 import { VaultConfirmTabInput, VaultCreated, VaultCreateInput, VaultRecoverInput, VaultRecoveryCodeReplaced, VaultReplaceRecoveryCodeInput, VaultStatus, VaultTabConfirmed, VaultUnlockInput } from './vault.js';
 // Its entries.
+import { VaultAccessChanged, VaultAccessInfo, VaultAccessList, VaultAccessRevoked, VaultAnswerRequestInput, VaultGiveAccessInput, VaultRequest, VaultRequestAnswered, VaultRevokeAccessInput } from './vault.js';
 import { VaultAddEntryInput, VaultEditEntryInput, VaultEntryChanged, VaultEntryIdInput, VaultEntryList, VaultEntrySummary, VaultMakeSshKeyInput, VaultReplaceValueInput, VaultRevealInput, VaultValue } from './vault.js';
 import {
   LspAt,
@@ -1900,6 +1901,17 @@ export const Commands = {
   'vault.removeEntry': cmd(VaultEntryIdInput, Ok),
   /** The value, to show or to copy. Needs the passphrase each time, and is logged. */
   'vault.reveal': cmd(VaultRevealInput, VaultValue),
+  // Who may use an entry, while the Vault is unlocked. Apart from the permission prompts: nothing that answers those answers these.
+  /** The open requests of agents, oldest first. */
+  'vault.listRequests': cmd(Void, z.array(VaultRequest)),
+  /** Allow an open request once, for this session or always, or deny it. Always needs the passphrase; on a server, once and session need the tab's proof. */
+  'vault.answerRequest': cmd(VaultAnswerRequestInput, VaultRequestAnswered),
+  /** Who has access to which entry, oldest first. */
+  'vault.listAccess': cmd(Void, VaultAccessList),
+  /** Give access before an agent asks. Always needs the passphrase. */
+  'vault.giveAccess': cmd(VaultGiveAccessInput, VaultAccessInfo),
+  /** End access at once, also for uses under way. Needs no passphrase. */
+  'vault.revokeAccess': cmd(VaultRevokeAccessInput, VaultAccessRevoked),
 } as const;
 
 export type CommandName = keyof typeof Commands;
@@ -2013,6 +2025,8 @@ export const Events = {
   'vault.changed': VaultStatus,
   /** An entry of the Vault was added, edited, replaced or removed. To every window and tab; only its id. */
   'vault.entryChanged': VaultEntryChanged,
+  /** A request for an entry or the access to it changed. To every window and tab; only the entry's id. */
+  'vault.accessChanged': VaultAccessChanged,
 } as const;
 
 export type EventName = keyof typeof Events;

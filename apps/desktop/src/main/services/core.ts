@@ -90,6 +90,7 @@ import { CardBudgetService } from './card-budget.js';
 import type { TerminalService } from './terminals.js';
 import type { UpdaterService } from './updater.js';
 import { bundledChangelog, WhatsNewService } from './whats-new.js';
+import { VaultAccess } from './vault/access.js';
 import { VaultEntries } from './vault/entries.js';
 import { VaultPerson } from './vault/person.js';
 import { VaultService } from './vault/vault.js';
@@ -117,6 +118,8 @@ export interface Services {
   vaultPerson: VaultPerson;
   /** The Vault's entries: the rules for them, and their audit log. */
   vaultEntries: VaultEntries;
+  /** Who may use an entry: agents' requests, the person's answers and the access they gave. Not part of the permission prompts. */
+  vaultAccess: VaultAccess;
   worktrees: WorktreeManager;
   /** Warm worktrees: finished builders' worktrees kept ready for the next ones. */
   pool: WorktreePool;
@@ -675,6 +678,23 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   const vault = new VaultService({ store: store.vault, enabled: process.env.OIDE_VAULT_PREVIEW === '1', changed: (status) => void ctx.emit('vault.changed', status), log: ctx.log });
   const vaultPerson = new VaultPerson({ vault, web: !!ctx.activeTab });
   const vaultEntries = new VaultEntries({ store: store.vault, vault, person: vaultPerson, changed: (id) => void ctx.emit('vault.entryChanged', { id }) });
+  const vaultAccess = new VaultAccess({
+    store: store.vault,
+    vault,
+    person: vaultPerson,
+    agent: (id) => {
+      const live = late.agents?.supervisor;
+      const [summary, spec] = [live?.get(id), live?.spec(id)];
+      if (summary && spec) return { title: summary.title, spec, live: true };
+      const r = store.agents.get(id);
+      return r && { title: r.summary?.title ?? r.spec.title, spec: r.spec, live: false };
+    },
+    projectName: (id) => store.projects.get(id)?.name,
+    scheduleName: (id) => store.schedules.get(id)?.spec.title,
+    changed: (entry) => void ctx.emit('vault.accessChanged', { entry }),
+    log: ctx.log,
+  });
+  vaultEntries.onRemoved((id) => vaultAccess.entryRemoved(id));
   // Do not disturb: while notifications are paused the orchestrator says nothing aloud (read at each line).
   const paused = () => notificationsPausedUntil(settings.get().agents.notifications) !== undefined;
 
@@ -1751,6 +1771,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   agents.supervisor.on('archived', (s) => overlapNotices.forget(s.id));
   agents.supervisor.on('removed', (id) => agentMessages.forget(id));
   agents.supervisor.on('archived', (s) => agentMessages.forget(s.id));
+  agents.supervisor.on('removed', (id) => vaultAccess.agentRemoved(id));
+  agents.supervisor.on('archived', (s) => vaultAccess.agentArchived(s.id));
   // The cloud realtime voice (set once voice in is made, below): while it is connected it says the orchestrator's
   // replies and `say` lines in its own words, so local voice stays quiet.
   const realtimeVoice: { current?: VoiceInSetup['realtime'] } = {};
@@ -2926,6 +2948,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   });
   // After the agents are gone, so host code that reacts to them cannot leave a state behind.
   projects.onRemoved((p) => extensions.projectRemoved(p.id));
+  projects.onRemoved((p) => vaultAccess.projectRemoved(p));
 
   // ---------------------------------------------------------------- startup
   // Each await here holds up the first window: marked for the `startup phases` log line (reliability.md).
@@ -3034,6 +3057,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     vault,
     vaultPerson,
     vaultEntries,
+    vaultAccess,
     worktrees,
     pool,
     artifacts,
