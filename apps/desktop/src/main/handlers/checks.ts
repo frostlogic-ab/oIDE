@@ -1,4 +1,4 @@
-import type { ProjectCheck } from '@oide/protocol';
+import { PROJECT_CHECK_LIMITS, type ProjectCheck } from '@oide/protocol';
 import type { MainContext } from '../context.js';
 import { IpcError, type IpcRouter } from '../ipc/router.js';
 import { confirmNative, confirmOwed, safeDialogText } from '../security/confirm.js';
@@ -15,9 +15,9 @@ export function commandList(checks: readonly ProjectCheck[]): string {
   return checks
     .map((c) =>
       [
-        `• ${safeDialogText(c.name, { max: 60 })}: ${safeDialogText(c.command, { max: 300 })} (${c.timeoutSec} s)`,
-        ...(c.rerunFiles ? [`   Rerun of failing test files: ${safeDialogText(c.rerunFiles.command, { max: 300 })} (report ${safeDialogText(c.rerunFiles.report, { max: 120 })})`] : []),
-        ...(c.relatedFiles ? [`   Related tests only: ${safeDialogText(c.relatedFiles.command, { max: 300 })}`] : []),
+        `• ${safeDialogText(c.name, { max: 60 })}: ${safeDialogText(c.command, { max: PROJECT_CHECK_LIMITS.maxCommandAsked })} (${c.timeoutSec} s)`,
+        ...(c.rerunFiles ? [`   Rerun of failing test files: ${safeDialogText(c.rerunFiles.command, { max: PROJECT_CHECK_LIMITS.maxCommandAsked })} (report ${safeDialogText(c.rerunFiles.report, { max: 120 })})`] : []),
+        ...(c.relatedFiles ? [`   Related tests only: ${safeDialogText(c.relatedFiles.command, { max: PROJECT_CHECK_LIMITS.maxCommandAsked })}`] : []),
       ].join('\n'),
     )
     .join('\n');

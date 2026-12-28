@@ -11,7 +11,7 @@ import { OnceTip } from '../../../components/OnceTip';
 import { APPROVAL_TIPS } from '../../../lib/badgeTips';
 import { ResizableAside } from '../../../components/ResizableAside';
 import { PANELS } from '../../../lib/panels';
-import { useTouch } from '../../../lib/phone';
+import { usePhone, useTouch } from '../../../lib/phone';
 import { useSettings } from '../../../stores/settings';
 import { isImeComposing } from '../../../lib/ime';
 import { useRouter } from '../../../stores/router';
@@ -96,6 +96,22 @@ export function CardPanel({ meta, board, card, agents, approval, onApprove, tria
   const deleteButton = <IconButton icon="trash" aria-label={`Delete ${card.title}`} title="Delete card" onClick={() => setConfirmDelete(true)} />;
   const openDesign = (id: string) => guard(() => useRouter.getState().navigate('artifacts', { artifactId: id, open: true }));
 
+  // On a phone it is read before the card is approved. One keyed element among the same siblings, so React moves it when
+  // the phone is turned, with the text being typed and its focus.
+  const phone = usePhone();
+  const description = (
+    <DescriptionField
+      key={`body-${card.id}`}
+      boardId={meta.id}
+      version={meta.version}
+      body={card.body}
+      onSave={(body, images) => apply([{ op: 'update_card', cardId: card.id, body }], images.length ? { images } : {})}
+      onDirty={setDescDirty}
+      announce={announce}
+      criteriaTip={inQueue && reviewerOn}
+    />
+  );
+
   return (
     <ResizableAside
       panel={PANELS.boardCard}
@@ -141,6 +157,8 @@ export function CardPanel({ meta, board, card, agents, approval, onApprove, tria
           </Button>
         </div>
 
+        {phone && description}
+
         <IssueRow board={board} card={card} imported={issueImported} changed={issueChanged} onRefresh={onRefreshIssue} announce={announce} guard={guard} />
 
         {inQueue && approval?.state === 'changed' && approval.by !== 'setting' && (
@@ -156,7 +174,8 @@ export function CardPanel({ meta, board, card, agents, approval, onApprove, tria
             queueName={queueColumn!.name}
             onMove={() => {
               // The row (and its focused button) goes once the card is in the queue: keep keyboard focus in the panel.
-              columnRef.current?.focus();
+              // On a phone Column is above the whole description: stay here, where the row says Approved next.
+              columnRef.current?.focus({ preventScroll: phone });
               void apply([{ op: 'move_card', cardId: card.id, column: queueColumn!.id }]).then((r) => r && announce(`Moved ${card.title} to ${queueColumn!.name}.`));
             }}
           />
@@ -226,16 +245,7 @@ export function CardPanel({ meta, board, card, agents, approval, onApprove, tria
           <p className="m-0 text-[11.5px] text-ink-3 leading-[1.5]">The agent gets the card as its task and keeps it up to date on the board.</p>
         </section>
 
-        <DescriptionField
-          key={`body-${card.id}`}
-          boardId={meta.id}
-          version={meta.version}
-          body={card.body}
-          onSave={(body, images) => apply([{ op: 'update_card', cardId: card.id, body }], images.length ? { images } : {})}
-          onDirty={setDescDirty}
-          announce={announce}
-          criteriaTip={inQueue && reviewerOn}
-        />
+        {!phone && description}
 
         <Comments card={card} agents={agents} apply={apply} onDirty={setCommentDirty} />
       </div>

@@ -218,7 +218,9 @@ Like the VS Code explorer's git decorations, each shown checkout marks what it c
   deno.json(c) `tasks`; composer.json `scripts`; Makefile targets (not `.PHONY`, variables, pattern
   or file targets); justfile recipes; fixed verbs for Cargo.toml, go.mod, *.sln / *.csproj,
   gradle(w), pom.xml and Django's manage.py. Names that are not plain words (spaces, shell
-  metacharacters) are skipped. At most 100 per source; manifests over 1 MB are ignored.
+  metacharacters) are skipped, and so is the placeholder "test" script `npm init` writes in package.json (its body
+  says "no test specified" and it always fails), so [Suggested checks](screen-settings.md#suggested-checks) never
+  offers it either. At most 100 per source; manifests over 1 MB are ignored.
 - Run (`scriptsStore.ts`, toolbar play button, shown only when scripts were found): like the other
   toolbar buttons it acts on the open trees, a portalled menu of each open checkout's scripts
   (prefixed "project ›" when more than one open tree has scripts; the hint is the package manager or the source file; the

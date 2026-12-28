@@ -2497,6 +2497,40 @@ describe('On a phone (kanban-boards.md › On a phone)', () => {
     expect(document.activeElement).toBe(tile);
   });
 
+  it('has the description after the properties and before the approval, and turning the phone keeps what is typed in it', async () => {
+    let phone = true;
+    const listeners = new Set<() => void>();
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === TOUCH_QUERY || (query === PHONE_QUERY && phone),
+      addEventListener: (_: string, l: () => void) => void listeners.add(l),
+      removeEventListener: (_: string, l: () => void) => void listeners.delete(l),
+    }));
+    const turn = (upright: boolean) => {
+      phone = upright;
+      act(() => listeners.forEach((l) => l()));
+    };
+    render(<Harness />);
+    fireEvent.click(screen.getByRole('button', { name: 'Fix login' }));
+    const panel = document.querySelector<HTMLElement>('[data-panel="artifacts.board-card"]')!;
+    const order = () => within(panel).getAllByRole('region').map((r) => r.getAttribute('aria-label')).filter((n) => ['Description', 'Approval', 'Agents', 'Comments'].includes(n!));
+    const description = () => within(panel).getByRole('region', { name: 'Description' });
+    const priority = within(panel).getByRole('combobox', { name: 'Priority' });
+    await within(panel).findByRole('region', { name: 'Approval' });
+    expect(order()).toEqual(['Description', 'Approval', 'Agents', 'Comments']);
+    expect(priority.compareDocumentPosition(description()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    fireEvent.click(within(description()).getByRole('button', { name: 'Edit' }));
+    const text = within(panel).getByRole('textbox', { name: 'Description (Markdown)' }) as HTMLTextAreaElement;
+    fireEvent.change(text, { target: { value: 'Half a thought' } });
+    for (const upright of [false, true]) {
+      turn(upright);
+      expect(order()).toEqual(upright ? ['Description', 'Approval', 'Agents', 'Comments'] : ['Approval', 'Agents', 'Description', 'Comments']);
+      expect(within(panel).getByRole('textbox', { name: 'Description (Markdown)' })).toBe(text);
+      expect(text.value).toBe('Half a thought');
+      expect(document.activeElement).toBe(text);
+    }
+  });
+
   it('asks before Close drops a comment that was typed', () => {
     media(PHONE_QUERY, TOUCH_QUERY);
     render(<Harness />);

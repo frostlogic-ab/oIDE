@@ -67,6 +67,10 @@ there (`MAIN_MIN_CLASS`, and `phone:min-w-0` on the Line's box).
   Spawn.
 - **Tiles** are one column. In a question's footer the reply has a line of its own, its buttons the next. On a request Deny stands beside Allow once and
   "Always in *project*" under them; a long name is cut, never the button. By touch the buttons of the focused tile name no key, and the tip about the keyboard does not show.
+- **Checks nobody accepted** (`ChecksListHeld.tsx`), in the Line and in Tiles, are two lines and a button: the project, how many agents
+  it holds, and **Accept**, so the river and the first answer card stay on the first screen. The button opens the question that lists
+  every command. That question cuts a command over 300 characters (`PROJECT_CHECK_LIMITS.maxCommandAsked`), so with one the button is
+  **Read commands** and opens the list in full, with its own Accept. The held agents are not named: their rows and tiles say it.
 - **Archived**: a row is 118px high instead of 64px (`PHONE_ROW_HEIGHT` in `ArchivedList.tsx`; the list measures anew when the phone is turned).
   The title has a line, then outcome, project · branch and date, then Open, Unarchive and ··· (the row's menu, with Delete permanently…)
   and, in the room left beside them, the lines added and removed over the files and the cost: numbers too long for that room take a second line
@@ -408,6 +412,9 @@ fewer". It sits beside the row of cards, not in it, so a row that scrolls sidewa
   or an error that cannot be resumed it says what the agents wait for ("No request or question to answer. 2 failed their checks, 1 was not
   checked.", `waitText` in `asks.ts`), and with a search that none of those found waits. The reasons are in the order of the rows
   (`waitingAgents`), and **Show them** selects the first of those rows, focuses it and scrolls to it (`focusTile`, as J, K and N do).
+- **Cards, and agents on none of them**: a line under the cards says what those agents wait for, in the same words and with its own **Show them**
+  ("No card can answer the rest: 1 could not be verified."). An agent on a card behind "and N more" is not counted there, nor is finished
+  work while git is still asked whether it can merge. When every waiting agent is on a card there is no such line.
 - **Keyboard**: "and N more" and "Show them" are ordinary buttons in the tab order after the cards. When one of them goes away while it has the focus, the
   focus goes to the strip, as after an answer.
 - A new request or question also shows its toast on the Line (`promptOnScreen` in `stores/ui.ts`): a row has only a mark, and a

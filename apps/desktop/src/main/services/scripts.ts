@@ -22,6 +22,8 @@ const SAFE_NAME = /^[A-Za-z0-9_][A-Za-z0-9_:.+/@-]{0,199}$/;
 const MAX_PER_SOURCE = 100;
 /** Larger manifests are skipped rather than parsed. */
 const MAX_FILE_BYTES = 1024 * 1024;
+/** In the body of the "test" script `npm init` writes: it only prints an error and exits 1, so it is not offered. */
+const NPM_INIT_PLACEHOLDER = 'no test specified';
 
 export interface ScriptDetectOptions {
   platform?: NodeJS.Platform;
@@ -61,7 +63,7 @@ export async function detectScripts(root: string, opts: ScriptDetectOptions = {}
 
   // ---- Node: package.json scripts
   const pkg = parseJson(await read('package.json'));
-  const pkgScripts = scriptNames(pkg?.scripts);
+  const pkgScripts = scriptNames(pkg?.scripts, (body) => typeof body === 'string' && body.includes(NPM_INIT_PLACEHOLDER));
   if (pkgScripts.length) {
     const pm = packageManager(pkg, names);
     const bin = shim(pm, platform, opts.hasCmdShim);
@@ -167,10 +169,10 @@ export function stripJsonComments(text: string): string {
   return out;
 }
 
-function scriptNames(scripts: unknown): string[] {
+function scriptNames(scripts: unknown, skip: (body: unknown) => boolean = () => false): string[] {
   if (!scripts || typeof scripts !== 'object' || Array.isArray(scripts)) return [];
   return Object.entries(scripts as Record<string, unknown>)
-    .filter(([name, v]) => SAFE_NAME.test(name) && (typeof v === 'string' || (v && typeof v === 'object')))
+    .filter(([name, v]) => SAFE_NAME.test(name) && (typeof v === 'string' || (v && typeof v === 'object')) && !skip(v))
     .map(([name]) => name);
 }
 
