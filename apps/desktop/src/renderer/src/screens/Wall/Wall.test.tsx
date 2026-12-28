@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { PHONE_QUERY, TOUCH_QUERY } from '@oide/ui';
 import { TIP_IDS, type AgentSummary, type AgentVerification, type CliInfo, type OideBridge, type TipId } from '@oide/protocol';
 import { installFallbackBridge } from '../../lib/bridge';
 import { keymap } from '../../lib/keymap';
@@ -376,6 +377,46 @@ describe('Wall tile: paths that always need a person', () => {
     flag('a-webhook', { needsPerson: { count: 1, sample: [{ path: '', pattern: 'unusual path', source: 'unreadable' }], submittedAt: 1 } });
     render(<WallScreen />);
     expect(tipOf(within(tile('a-webhook')).getByText('Needs a person'))).toMatch(/^1 changed file always needs a person's review\. /);
+  });
+});
+
+describe('on a phone', () => {
+  const media = (...queries: string[]) => vi.stubGlobal('matchMedia', (q: string) => ({ matches: queries.includes(q), addEventListener: () => undefined, removeEventListener: () => undefined }));
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.each(['line', 'active', 'archived'] as const)('%s: the Projects button names the scope in place of the title and the picker, and main has no minimum width', (view) => {
+    media(PHONE_QUERY, TOUCH_QUERY);
+    useWall.setState({ view });
+    useScope.setState({ scope: 'oide' });
+    render(<WallScreen />);
+    const main = screen.getByRole('main', { name: 'Agents' });
+    expect(within(main).getByRole('button', { name: 'Projects: oide' }).getAttribute('aria-haspopup')).toBe('dialog');
+    expect(within(main).getByRole('heading', { level: 1 }).className).toBe('sr-only');
+    expect(within(main).queryByRole('button', { name: 'Project: oide' })).toBeNull();
+    const boxes = view === 'line' ? [main.parentElement!] : [main];
+    for (const el of boxes) expect(el.className).toContain('phone:min-w-0');
+  });
+
+  it('with no project open there is no Projects button', () => {
+    media(PHONE_QUERY, TOUCH_QUERY);
+    useProjects.setState({ list: [], loaded: true });
+    useAgents.setState({ byId: {}, order: [] });
+    render(<WallScreen />);
+    expect(screen.getByText('Start a project')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /^Projects: / })).toBeNull();
+  });
+
+  it('the buttons of a focused tile name a key only where the pointer is no finger', () => {
+    const kbds = () => {
+      useWall.setState({ focusedId: 'a-bridge' });
+      render(<WallScreen />);
+      const n = tile('a-bridge').querySelectorAll('kbd').length;
+      cleanup();
+      return n;
+    };
+    expect(kbds()).toBe(2);
+    media(TOUCH_QUERY);
+    expect(kbds()).toBe(0);
   });
 });
 

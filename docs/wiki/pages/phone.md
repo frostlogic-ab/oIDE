@@ -222,6 +222,7 @@ need their own `--output`.
 `phone-frame.spec.ts` covers the frame: the bottom bar, More, Status, the top bar with long names, the command bar, the Spawn chip,
 toasts and the banner.
 `phone-sheets.spec.ts` covers sheets and Back on the Marketplace's details, and that panel at 1280px.
+`phone-agents.spec.ts` covers [Agents](screen-wall.md#on-a-phone): the Projects sheet, Tiles and Archived.
 `phone-source-control.spec.ts` covers [Source control](screen-source-control.md#on-a-phone), `phone-review.spec.ts`
 [Review](screen-review.md#on-a-phone).
 `phone-spawn.spec.ts` covers [Spawn and Save as schedule](screen-spawn.md#on-a-phone).

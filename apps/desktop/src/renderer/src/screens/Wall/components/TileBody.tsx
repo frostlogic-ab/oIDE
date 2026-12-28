@@ -3,6 +3,7 @@ import { ASK_USER_QUESTION_TOOL, budgetLimitText, overBudgetText, screenshotsLab
 import { Button, DiffStat, Icon, IconButton, LinkButton, Tooltip, cn } from '@oide/ui';
 import { commandLabel, commandStatusText, splitCommands } from '../../../lib/background';
 import { clockText, formatResetTime } from '../../../lib/format';
+import { useTouch } from '../../../lib/phone';
 import { useShortcutLabel } from '../../../lib/useKeymap';
 import { useSecondClock } from '../../../lib/useSecondClock';
 import { INTERRUPTED_PERMISSION_NOTE, isVerifying } from '../../../stores/agents';
@@ -283,7 +284,7 @@ function JobLine({ agent }: { agent: AgentSummary }) {
       type="button"
       title={job.command}
       onClick={() => navigate('focus', { agentId: agent.id, commandId: job.id })}
-      className="group flex items-center gap-1.5 min-w-0 p-0 border-0 bg-transparent text-left text-ink-3 hover:text-ink-2"
+      className="group flex items-center gap-1.5 min-w-0 p-0 border-0 bg-transparent text-left text-ink-3 hover:text-ink-2 touch:relative touch:after:absolute touch:after:inset-x-0 touch:after:-inset-y-3.5"
     >
       <Icon name="terminal" size={12} className="shrink-0" />
       <span className="truncate text-ink-2 group-hover:underline">{commandLabel(job)}</span>{' '}
@@ -549,6 +550,9 @@ function PermissionActions({ agent, projectName, focused, open }: { agent: Agent
   const [busy, setBusy] = useState(false);
   const allowKey = useShortcutLabel('permission.allow');
   const denyKey = useShortcutLabel('permission.deny');
+  const touch = useTouch();
+  // No key to name where a finger is the pointer.
+  const hints = focused && !touch;
   const req = agent.pendingPermission!;
   // Allow only what was on screen in full: until then Show all is in its place.
   const seen = useWall((s) => seenOf(s, agent.id, req.requestId) !== undefined);
@@ -568,8 +572,9 @@ function PermissionActions({ agent, projectName, focused, open }: { agent: Agent
     setBusy(false);
   };
   const always = (
-    <Button variant="warn-outline" disabled={busy || !req.suggestedRule} onClick={(e) => allow(e, 'always')}>
-      Always in {projectName}
+    <Button variant="warn-outline" disabled={busy || !req.suggestedRule} onClick={(e) => allow(e, 'always')} className="phone:max-w-full">
+      {/* On a phone Deny sits beside Allow once and this one under them; a long project name is cut, never the button. */}
+      <span className="phone:truncate">Always in {projectName}</span>
     </Button>
   );
   // An agent start is allowed only where its whole goal is shown (ADR 0027): Deny here, Allow in the agent.
@@ -582,17 +587,17 @@ function PermissionActions({ agent, projectName, focused, open }: { agent: Agent
         in this project from now on. With the tile selected, {allowKey} allows and {denyKey} denies.
       </OnceTip>
       {fromTile && !seen && (
-        <Button key="show" variant="warn" kbd={focused ? allowKey : undefined} onClick={showAll}>
+        <Button key="show" variant="warn" kbd={hints ? allowKey : undefined} onClick={showAll}>
           Show all
         </Button>
       )}
       {fromTile && seen && (
-        <Button key="allow" variant="warn" disabled={busy} kbd={focused ? allowKey : undefined} onClick={(e) => allow(e, 'allow')}>
+        <Button key="allow" variant="warn" disabled={busy} kbd={hints ? allowKey : undefined} onClick={(e) => allow(e, 'allow')}>
           Allow once
         </Button>
       )}
-      {fromTile && seen && <Tooltip content={req.suggestedRule ? `Allow and save ${req.suggestedRule} for ${projectName}` : NO_ALWAYS_RULE}>{always}</Tooltip>}
-      <Button variant="warn-outline" disabled={busy} kbd={focused ? denyKey : undefined} onClick={() => void answer('deny')}>
+      {fromTile && seen && <Tooltip content={req.suggestedRule ? `Allow and save ${req.suggestedRule} for ${projectName}` : NO_ALWAYS_RULE} anchorClassName="phone:max-w-full phone:order-last">{always}</Tooltip>}
+      <Button variant="warn-outline" disabled={busy} kbd={hints ? denyKey : undefined} onClick={() => void answer('deny')}>
         {isPlanApproval(req) ? 'Keep planning' : req.toolName === ASK_USER_QUESTION_TOOL ? 'Skip' : 'Deny'}
       </Button>
       <div className={TRAILING}>{open}</div>
