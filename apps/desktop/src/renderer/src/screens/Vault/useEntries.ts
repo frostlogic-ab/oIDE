@@ -12,8 +12,10 @@ export interface VaultEntries {
   uses: ReadonlyMap<string, VaultLastUse>;
   error?: string;
   reload(): void;
-  /** Shows an entry that was just added at once: the list from main may come later. */
+  /** Shows an entry that was just added or changed at once: the list from main may come later. */
   put(entry: VaultEntrySummary): void;
+  /** Leaves out one that was just removed. */
+  drop(id: string): void;
 }
 
 type Loaded = Pick<VaultEntries, 'entries' | 'damaged' | 'access' | 'uses' | 'error'>;
@@ -51,11 +53,15 @@ export function useEntries(): VaultEntries {
     setLoaded((l) => ({ ...l, entries: [...(l.entries ?? []).filter((e) => e.id !== entry.id), entry].sort((a, b) => a.name.localeCompare(b.name) || a.createdAt - b.createdAt) }));
   }, []);
 
-  return { ...loaded, reload, put };
+  const drop = useCallback((id: string) => {
+    setLoaded((l) => ({ ...l, entries: l.entries?.filter((e) => e.id !== id) ?? null }));
+  }, []);
+
+  return { ...loaded, reload, put, drop };
 }
 
-/** "oide and 1 agent", "2 projects" or "No access given". */
-export function accessText(access: readonly VaultAccessInfo[]): string {
+/** "oide and 1 agent" or "2 projects", and whether that is more than one; undefined when nobody has access. */
+export function whoHas(access: readonly VaultAccessInfo[]): { who: string; many: boolean } | undefined {
   const holders = new Map(access.map(({ holder }) => [`${holder.kind} ${holder.id}`, holder]));
   const projects = [...holders.values()].filter((h) => h.kind === 'project');
   const agents = holders.size - projects.length;
@@ -63,5 +69,8 @@ export function accessText(access: readonly VaultAccessInfo[]): string {
     projects.length > 1 ? `${projects.length} projects` : projects[0]?.name,
     agents ? `${agents} ${agents === 1 ? 'agent' : 'agents'}` : undefined,
   ].filter(Boolean);
-  return parts.join(' and ') || 'No access given';
+  return holders.size ? { who: parts.join(' and '), many: holders.size > 1 } : undefined;
 }
+
+/** In the list: "oide and 1 agent" or "No access given". */
+export const accessText = (access: readonly VaultAccessInfo[]): string => whoHas(access)?.who ?? 'No access given';

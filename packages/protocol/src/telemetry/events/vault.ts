@@ -21,6 +21,11 @@ export const VAULT_EVENTS = {
     question: 'What do people keep in the Vault, and do they let oIDE make an SSH key or paste their own? One per entry added.',
     props: z.object({ kind: VaultEntryKind, made: z.boolean() }),
   }),
+  vault_entry_managed: def({
+    from: 'main',
+    question: 'What do people come back to an entry for: a new value, other places or a note, to see or copy the value themselves, or to remove it? One per action that worked.',
+    props: z.object({ action: z.enum(['edit', 'replace', 'new-key', 'remove', 'show', 'copy']) }),
+  }),
   vault_request_decided: def({
     from: 'main',
     question: 'How do people answer an agent that asks for an entry: once, for the session, always or no, and does it differ for agents that work with nobody watching? One per request the person answered.',

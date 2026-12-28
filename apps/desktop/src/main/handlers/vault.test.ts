@@ -12,6 +12,7 @@ import { Redactor } from '../reliability/redact.js';
 import type { Services } from '../services/index.js';
 import { VaultPerson } from '../services/vault/person.js';
 import { VaultAccess } from '../services/vault/access.js';
+import { VaultClipboard } from '../services/vault/clipboard.js';
 import { VaultAsks } from '../services/vault/ask.js';
 import { VaultEntries } from '../services/vault/entries.js';
 import { generateSshKey } from '../services/vault/ssh/keys.js';
@@ -58,6 +59,7 @@ function setup(opts: { enabled?: boolean; web?: boolean } = {}) {
     const router = new IpcRouter({ log: logs.main, observeFailure: (_c, f) => void failures.push(f) });
     const vaultPerson = new VaultPerson({ vault, web: opts.web ?? false });
     const vaultEntries = new VaultEntries({ store, vault, person: vaultPerson, changed: (id) => void entryEvents.push(Events['vault.entryChanged'].parse({ id })) });
+    const vaultClipboard = new VaultClipboard({ clipboard: undefined, log: logs.main });
     const vaultAccess = new VaultAccess({
       store,
       vault,
@@ -69,7 +71,7 @@ function setup(opts: { enabled?: boolean; web?: boolean } = {}) {
       log: logs.main,
     });
     const vaultAsks: VaultAsks = new VaultAsks({ store, vault, access: vaultAccess, agent: () => undefined, setWait: () => {}, wake: () => undefined, log: logs.main });
-    registerVaultHandlers(router, { vault, vaultPerson, vaultEntries, vaultAccess, vaultAsks } as unknown as Services);
+    registerVaultHandlers(router, { vault, vaultPerson, vaultEntries, vaultClipboard, vaultAccess, vaultAsks } as unknown as Services);
     return { vault, vaultAccess, store, run: (command: string, input?: unknown, meta = desktop) => router.dispatch({ command, input }, meta) };
   };
   const files = () => {
@@ -96,8 +98,10 @@ const INPUTS: Record<string, unknown> = {
   'vault.makeSshKey': { name: 'x', hosts: ['a.example'] },
   'vault.editEntry': { id: 'x', name: 'y' },
   'vault.replaceValue': { id: 'x', value: { kind: 'token', token: 'x' } },
+  'vault.replaceSshKey': { id: 'x' },
   'vault.removeEntry': { id: 'x' },
   'vault.reveal': { id: 'x', how: 'show', passphrase: PASS },
+  'vault.clearCopied': { text: 'x' },
   'vault.listRequests': undefined,
   'vault.answerRequest': { id: 'x', decision: 'denied' },
   'vault.listAccess': undefined,
@@ -283,6 +287,9 @@ describe('the value of an entry', () => {
     }
     const made = (await run('vault.makeSshKey', { name: 'Made', hosts: ['github.com'] }, true))!;
     ids.push(made.id);
+    expect((await run('vault.replaceSshKey', { id: made.id }, true))!.publicKey).not.toBe(made.publicKey);
+    await run('vault.replaceSshKey', { id: ids[0] }, false);
+    await run('vault.clearCopied', { text: 'MARKER' }, true);
     // A value pasted in the wrong field.
     await run('vault.editEntry', { id: ids[0], hosts: ['MARKER/token'] }, false);
     await run('vault.editEntry', { id: ids[0], commands: ['MARKER;'] }, false);

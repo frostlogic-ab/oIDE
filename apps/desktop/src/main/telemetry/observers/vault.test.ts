@@ -11,11 +11,18 @@ describe('vault observers', () => {
     const entry = (kind: string) => ({ id: 'MARKER', kind, name: 'MARKER', note: 'MARKER', hosts: ['MARKER'], commands: [], createdAt: 1, updatedAt: 1 });
     o.command('vault.addEntry', { value: { kind: 'token', token: 'MARKER' } }, entry('token'));
     o.command('vault.makeSshKey', { name: 'MARKER' }, entry('ssh-key'));
-    o.command('vault.reveal', { id: 'MARKER', how: 'show', passphrase: 'MARKER' }, { kind: 'token', token: 'MARKER' });
     expect(events).toEqual([
       { name: 'vault_entry_added', props: { kind: 'token', made: false } },
       { name: 'vault_entry_added', props: { kind: 'ssh-key', made: true } },
     ]);
+  });
+
+  it('reports what is done with an entry, and nothing else of it', () => {
+    const { o, events } = make();
+    for (const command of ['vault.editEntry', 'vault.replaceValue', 'vault.replaceSshKey', 'vault.removeEntry']) o.command(command as 'vault.editEntry', { id: 'MARKER' }, { id: 'MARKER', name: 'MARKER' });
+    for (const how of ['show', 'copy']) o.command('vault.reveal', { id: 'MARKER', how, passphrase: 'MARKER' }, { kind: 'token', token: 'MARKER' });
+    o.command('vault.clearCopied', { text: 'MARKER' }, { clears: true });
+    expect(events).toEqual(['edit', 'replace', 'new-key', 'remove', 'show', 'copy'].map((action) => ({ name: 'vault_entry_managed', props: { action } })));
   });
 
   it('reports how a request was answered: the kind of entry, the decision and whether someone was watching the agent', () => {
