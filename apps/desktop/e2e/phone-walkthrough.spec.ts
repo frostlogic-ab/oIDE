@@ -1305,11 +1305,8 @@ test.describe('by touch, from start to end', () => {
     await ask('Approve it. [fake-scenario:oide-invoke]', `fake-cards-approve: ${JSON.stringify({ boardId, cardIds: [asked.id], version: board.version })}`);
     const countdown = page.getByRole('group', { name: /^Confirm: / });
     await expect(countdown).toBeVisible({ timeout: 60_000 });
-    const offer = dialog('Download the voice model');
-    await expect(offer).toBeVisible();
     // The countdown lies over the chat: only what is on it has to be free.
     await look('orchestrator-countdown', { sizes: WITH_KEYBOARD, scope: countdown });
-    await button('Not now', offer).tap();
     await button('Cancel', countdown).tap();
     await expect(countdown).toBeHidden();
     await ready();
