@@ -47,7 +47,7 @@ describe('a CLI path picked in dialog.pickCli', () => {
     const store = openStore(':memory:');
     const pickedCli = new Set([pathKey(resolve('/opt/x'))]);
     const router = new IpcRouter();
-    registerSettingsHandlers(router, { store, pickedCli, secrets: { get: () => undefined, keys: () => [] } } as unknown as Services, { log: { debug() {}, warn() {}, error() {} } } as unknown as MainContext);
+    registerSettingsHandlers(router, { store, pickedCli, modelKeys: { has: () => false } } as unknown as Services, { log: { debug() {}, warn() {}, error() {} } } as unknown as MainContext);
     const r = await router.dispatch({ command: 'settings.update', input: { patch: { claude: { cliPath: '/opt/x' }, codex: { cliPath: '/opt/x' } } } }, meta);
     expect(r.ok).toBe(true);
     expect(asked).toEqual(['Use this Codex CLI?']);
