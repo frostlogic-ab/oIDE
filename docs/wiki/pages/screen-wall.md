@@ -412,6 +412,9 @@ fewer". It sits beside the row of cards, not in it, so a row that scrolls sidewa
   or an error that cannot be resumed it says what the agents wait for ("No request or question to answer. 2 failed their checks, 1 was not
   checked.", `waitText` in `asks.ts`), and with a search that none of those found waits. The reasons are in the order of the rows
   (`waitingAgents`), and **Show them** selects the first of those rows, focuses it and scrolls to it (`focusTile`, as J, K and N do).
+- **Cards, and agents on none of them**: a line under the cards says what those agents wait for, in the same words and with its own **Show them**
+  ("No card can answer the rest: 1 could not be verified."). An agent on a card behind "and N more" is not counted there, nor is finished
+  work while git is still asked whether it can merge. When every waiting agent is on a card there is no such line.
 - **Keyboard**: "and N more" and "Show them" are ordinary buttons in the tab order after the cards. When one of them goes away while it has the focus, the
   focus goes to the strip, as after an answer.
 - A new request or question also shows its toast on the Line (`promptOnScreen` in `stores/ui.ts`): a row has only a mark, and a
