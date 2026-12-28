@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { VaultAccessInfo, VaultEditEntryInput, VaultEntrySummary } from '@oide/protocol';
 import { Button, Icon, isPhone } from '@oide/ui';
 import { oide } from '../../lib/bridge';
 import { listOf, NO_PLACES, placesOf, placesProblem, problemFrom, wordsProblem, type FormState, type PlacesDraft, type UsedAt, type WordsDraft } from './draft';
 import { PlaceFields, WordsFields } from './fields';
 import { noPassphrase, useVaultForm, type Problem } from './form';
-import { FormProblem, KINDS } from './parts';
+import { FormProblem, KINDS, Places } from './parts';
 import { PassphraseField } from './PassphraseField';
 import { whoHas } from './useEntries';
 
@@ -136,12 +136,7 @@ export function EditForm({ entry, access, onState, onCancel, onSaved }: { entry:
 /** Who can use the entry at the new places. Access for one use is for the use it was given for, and no other. */
 function MoreAccess({ noun, places, access }: { noun: string; places: string[]; access: readonly VaultAccessInfo[] }) {
   const has = whoHas(access.filter((a) => a.how !== 'once'));
-  const names: ReactNode[] = places.map((p, i) => (
-    <span key={p}>
-      {i > 0 && (i === places.length - 1 ? ' and ' : ', ')}
-      <span className="font-mono text-[12px] wrap-anywhere">{p}</span>
-    </span>
-  ));
+  const names = <Places places={places} />;
   return (
     <div role="status" className="flex gap-2.5 items-start px-3 py-2.5 rounded-lg border border-warn-line bg-warn-bg text-[12.5px] leading-[1.45] text-ink-2">
       <Icon name="warning" size={16} className="text-warn shrink-0 mt-px" />

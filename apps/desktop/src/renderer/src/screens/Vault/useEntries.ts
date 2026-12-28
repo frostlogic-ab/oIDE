@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { VaultAccessInfo, VaultEntrySummary, VaultLastUse } from '@oide/protocol';
+import type { VaultAccessInfo, VaultAccessListed, VaultEntrySummary, VaultLastUse } from '@oide/protocol';
 import { ipcErrorCode, ipcErrorMessage, oide } from '../../lib/bridge';
 import { onWebResumed } from '../../lib/web/bridge';
 
@@ -8,7 +8,7 @@ export interface VaultEntries {
   entries: VaultEntrySummary[] | null;
   /** How many cannot be read. */
   damaged: number;
-  access: VaultAccessInfo[];
+  access: VaultAccessListed[];
   uses: ReadonlyMap<string, VaultLastUse>;
   error?: string;
   reload(): void;
@@ -16,6 +16,10 @@ export interface VaultEntries {
   put(entry: VaultEntrySummary): void;
   /** Leaves out one that was just removed. */
   drop(id: string): void;
+  /** Shows access that was just given at once, in place of what the same agent or project had for as long. */
+  putAccess(access: VaultAccessInfo): void;
+  /** Leaves out access that was just revoked. */
+  dropAccess(id: string): void;
 }
 
 type Loaded = Pick<VaultEntries, 'entries' | 'damaged' | 'access' | 'uses' | 'error'>;
@@ -57,7 +61,25 @@ export function useEntries(): VaultEntries {
     setLoaded((l) => ({ ...l, entries: l.entries?.filter((e) => e.id !== id) ?? null }));
   }, []);
 
-  return { ...loaded, reload, put, drop };
+  const putAccess = useCallback(
+    (given: VaultAccessInfo) => {
+      const replaced = (a: VaultAccessInfo) => a.id === given.id || (a.entry === given.entry && a.how === given.how && a.holder.kind === given.holder.kind && a.holder.id === given.holder.id);
+      setLoaded((l) => ({ ...l, access: [...l.access.filter((a) => !replaced(a)), given] }));
+      // Also so that an answer from before it does not take it away again.
+      reload();
+    },
+    [reload],
+  );
+
+  const dropAccess = useCallback(
+    (id: string) => {
+      setLoaded((l) => ({ ...l, access: l.access.filter((a) => a.id !== id) }));
+      reload();
+    },
+    [reload],
+  );
+
+  return { ...loaded, reload, put, drop, putAccess, dropAccess };
 }
 
 /** "oide and 1 agent" or "2 projects", and whether that is more than one; undefined when nobody has access. */

@@ -7,6 +7,7 @@ import { PANELS } from '../../lib/panels';
 import { toast } from '../../stores/ui';
 import { lockVault, openVaultDialog } from '../../stores/vault';
 import type { FormState } from './draft';
+import { AccessTab } from './AccessTab';
 import { EditForm } from './EditForm';
 import { EntryActions, EntryDetails, type JustDone } from './EntryDetails';
 import { RemoveDialog, ReplaceDialog, RevealDialog, type EntryDialogId } from './EntryDialogs';
@@ -20,11 +21,14 @@ type Panel = { show: 'add' } | { show: 'entry'; id: string; done?: JustDone } | 
 
 const TABS = 'vault';
 const ENTRY_TABS = 'vault-entry';
+type EntryTab = 'details' | 'access';
 
 /** The unlocked Vault: its entries, with one of them or a form in the panel beside them. */
 export function Unlocked({ since, stateRef }: { since: number; stateRef: Ref<HTMLElement> }) {
   const data = useEntries();
   const [panel, setPanel] = useState<Panel>();
+  /** Of the entry in the panel. It stays while the person goes from entry to entry. */
+  const [tab, setTab] = useState<EntryTab>('details');
   const form = useRef<FormState>({ dirty: false, busy: false });
   /** What the person asked for while the form was half filled: it happens once they say that it may go. */
   const [asked, setAsked] = useState<{ then: () => void }>();
@@ -41,6 +45,7 @@ export function Unlocked({ since, stateRef }: { since: number; stateRef: Ref<HTM
   const finish = (changed: VaultEntrySummary, what: JustDone['what']) => {
     data.put(changed);
     setPanel({ show: 'entry', id: changed.id, done: { what } });
+    setTab('details');
     closeDialog();
   };
 
@@ -88,12 +93,29 @@ export function Unlocked({ since, stateRef }: { since: number; stateRef: Ref<HTM
             ) : (
               <SidePanel title={entry.name} icon={KINDS[entry.kind].icon} onClose={close}>
                 <div className="shrink-0 px-3 pt-1 border-b border-line">
-                  <Tabs tabs={[{ id: 'details', label: 'Details' }]} value="details" onChange={() => undefined} label="Entry" idPrefix={ENTRY_TABS} />
+                  <Tabs<EntryTab>
+                    tabs={[
+                      { id: 'details', label: 'Details' },
+                      { id: 'access', label: 'Access' },
+                    ]}
+                    value={tab}
+                    onChange={setTab}
+                    label="Entry"
+                    idPrefix={ENTRY_TABS}
+                  />
                 </div>
-                <div {...tabPanelProps(ENTRY_TABS, 'details')} className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-4 px-4 py-4">
-                  <EntryDetails key={entry.id} entry={entry} use={data.uses.get(entry.id)} done={panel?.show === 'entry' ? panel.done : undefined} shown={shown} onAsk={(what) => setDialog({ id: entry.id, do: what })} />
-                </div>
-                <EntryActions editRef={editRef} onEdit={() => setPanel({ show: 'edit', id: entry.id })} onAsk={(what) => setDialog({ id: entry.id, do: what })} />
+                {tab === 'details' ? (
+                  <>
+                    <div {...tabPanelProps(ENTRY_TABS, 'details')} className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-4 px-4 py-4">
+                      <EntryDetails key={entry.id} entry={entry} use={data.uses.get(entry.id)} done={panel?.show === 'entry' ? panel.done : undefined} shown={shown} onAsk={(what) => setDialog({ id: entry.id, do: what })} />
+                    </div>
+                    <EntryActions editRef={editRef} onEdit={() => setPanel({ show: 'edit', id: entry.id })} onAsk={(what) => setDialog({ id: entry.id, do: what })} />
+                  </>
+                ) : (
+                  <div {...tabPanelProps(ENTRY_TABS, 'access')} className="flex-1 min-h-0 flex flex-col">
+                    <AccessTab key={entry.id} entry={entry} access={access} reload={data.reload} onGiven={data.putAccess} onRevoked={data.dropAccess} />
+                  </div>
+                )}
               </SidePanel>
             ))
           )
@@ -120,7 +142,16 @@ export function Unlocked({ since, stateRef }: { since: number; stateRef: Ref<HTM
                 Add entry
               </Button>
             </div>
-            <EntryList data={data} current={entry?.id} onOpen={(id) => leave(() => setPanel({ show: 'entry', id }))} />
+            <EntryList
+              data={data}
+              current={entry?.id}
+              onOpen={(id) =>
+                leave(() => {
+                  if (!entry) setTab('details');
+                  setPanel({ show: 'entry', id });
+                })
+              }
+            />
           </section>
           <section className="mt-[22px]">
             <SectionLabel as="h2">Recovery</SectionLabel>

@@ -24,16 +24,21 @@ function dayName(d: Date, now: number): string {
   return d.toLocaleDateString([], { day: 'numeric', month: 'short', ...(d.getFullYear() === today.getFullYear() ? {} : { year: 'numeric' }) });
 }
 
-/** In the list: "Used 13:48", "Used yesterday", "Used 9 Dec" or "Never used". */
-export function usedText(ts: number | undefined, now = Date.now()): string {
-  if (ts === undefined) return 'Never used';
+/** "13:20" today, else "yesterday", "12 Dec" or "12 Dec 2025": for "since …". */
+export function sinceDay(ts: number, now = Date.now()): string {
   const d = new Date(ts);
   const day = dayName(d, now);
-  return `Used ${day === 'Today' ? clock(d) : day === 'Yesterday' ? 'yesterday' : day}`;
+  return day === 'Today' ? clock(d) : day === 'Yesterday' ? 'yesterday' : day;
 }
+
+/** In the list: "Used 13:48", "Used yesterday", "Used 9 Dec" or "Never used". */
+export const usedText = (ts: number | undefined, now = Date.now()): string => (ts === undefined ? 'Never used' : `Used ${sinceDay(ts, now)}`);
 
 /** "Today 13:48", "Yesterday 09:02" or "9 Dec 16:20". */
 export function dayAndTime(ts: number, now = Date.now()): string {
   const d = new Date(ts);
   return `${dayName(d, now)} ${clock(d)}`;
 }
+
+/** In a sentence: "today 13:48", "yesterday 09:02" or "9 Dec 16:20". */
+export const usedWhen = (ts: number, now = Date.now()): string => dayAndTime(ts, now).replace(/^(Today|Yesterday)/, (day) => day.toLowerCase());
