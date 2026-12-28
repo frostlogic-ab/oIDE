@@ -1358,6 +1358,81 @@ describe('BoardViewer (ADR 0022)', () => {
     it('a full review queue offers no limit on a board with nothing to start', async () => {
       await hold({ holding: 'review_wip', next: undefined, eligible: 0 });
       expect(screen.queryByTestId('autopilot-hold-action')).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Show them' })).toBeNull();
+    });
+
+    describe('the review limit names the agents that wait', () => {
+      const agent = (id: string, title: string, projectId: string) => AgentSummary.parse({ id, projectId, title, status: 'running', mode: 'default', model: 'sonnet', createdAt: now, updatedAt: now });
+      const waitingForYou: AutopilotBoardStatus['waitingForYou'] = {
+        count: 7,
+        limit: 5,
+        agents: [
+          { id: 'w1', wait: 'review' },
+          { id: 'w2', wait: 'question' },
+          { id: 'w3', wait: 'permission' },
+          { id: 'w4', wait: 'gate_failed' },
+          { id: 'w5', wait: 'needs_person' },
+        ],
+      };
+      const push = (over: Partial<AutopilotBoardStatus>) => act(() => useAutopilot.getState().apply({ paused: false, boards: [{ boardId: 'art-b', ...autopilot, ...over } as AutopilotBoardStatus] }));
+      const row = (title: string) => within(screen.getByRole('dialog', { name: 'Agents that wait for you' })).getByRole('button', { name: new RegExp(`^${title}`) });
+      const rows = () => within(screen.getByRole('dialog', { name: 'Agents that wait for you' })).queryAllByRole('listitem').map((li) => li.textContent);
+      beforeEach(() => {
+        useProjects.setState({ list: [{ id: 'oide', name: 'oide', path: '/p/oide', trusted: true, createdAt: 1 }, { id: 'shop', name: 'shop', path: '/p/shop', trusted: true, createdAt: 1 }], loaded: true });
+        useAgents.setState({ byId: { w1: agent('w1', 'Fix login', 'oide'), w2: agent('w2', 'Add cart', 'shop'), w3: agent('w3', 'Run it', 'shop'), w4: agent('w4', 'Sort list', 'oide'), w5: agent('w5', 'Edit CI', 'gone') } });
+      });
+
+      it('the line gives the number and the limit; the list gives title, project and wait, and how many more', async () => {
+        const line = await hold({ holding: 'review_wip', waitingForYou });
+        expect(line.textContent).toBe('Holding: 7 agents wait for you (limit 5)');
+        fireEvent.click(screen.getByRole('button', { name: 'Show them' }));
+        expect(rows()).toEqual([
+          'Fix loginoide · Waits for your review',
+          'Add cartshop · Waits for your answer',
+          'Run itshop · Waits for a permission',
+          'Sort listoide · Its verification gate failed',
+          'Edit CIA closed project · Changes files that always need your review',
+        ]);
+        expect(screen.getByText('and 2 more')).toBeTruthy();
+      });
+
+      it.each([
+        ['Fix login', 'review', 'w1'],
+        ['Edit CI', 'review', 'w5'],
+        ['Add cart', 'focus', 'w2'],
+        ['Run it', 'focus', 'w3'],
+        ['Sort list', 'focus', 'w4'],
+      ])('%s opens in %s, and Back returns to the board', async (title, target, agentId) => {
+        await hold({ holding: 'review_wip', waitingForYou });
+        fireEvent.click(screen.getByRole('button', { name: 'Show them' }));
+        fireEvent.click(row(title));
+        expect(useRouter.getState().route).toMatchObject({ screen: target, params: { agentId } });
+        expect(screen.queryByRole('dialog', { name: 'Agents that wait for you' })).toBeNull();
+        act(() => useRouter.getState().goBack());
+        expect(useRouter.getState().route).toEqual({ screen: 'artifacts', params: { artifactId: 'art-b', open: true } });
+      });
+
+      it('the open list and the hold follow main, and the focus stays in the list', async () => {
+        const line = await hold({ holding: 'review_wip', waitingForYou });
+        fireEvent.click(screen.getByRole('button', { name: 'Show them' }));
+        const first = row('Fix login');
+        await waitFor(() => expect(document.activeElement).toBe(first));
+        push({ holding: 'review_wip', waitingForYou: { count: 5, limit: 5, agents: waitingForYou!.agents.slice(1) } });
+        expect(rows()).toHaveLength(4);
+        expect(line.textContent).toBe('Holding: 5 agents wait for you (limit 5)');
+        expect(document.activeElement).toBe(row('Add cart'));
+        push({ holding: undefined });
+        expect(rows()).toEqual([]);
+        expect(screen.getByText('The review limit no longer holds Autopilot on this board.')).toBeTruthy();
+        expect(screen.queryByRole('button', { name: 'Show them' })).toBeNull();
+        expect(line.textContent).toBe('Next: Fix login · starting');
+      });
+
+      it('an older main without the agents: the text without a number, and no list', async () => {
+        const line = await hold({ holding: 'review_wip' });
+        expect(line.textContent).toBe('Holding: too many agents wait for you');
+        expect(screen.queryByRole('button', { name: 'Show them' })).toBeNull();
+      });
     });
   });
 

@@ -197,7 +197,7 @@ export const AUTOPILOT_HOLD_TIPS: Record<AutopilotHoldReason, (n: HoldNumbers) =
   ],
   review_wip: (n) => [
     n.reviewWip !== undefined ? `${n.reviewWip} or more Autopilot agents wait for you.` : 'Too many Autopilot agents wait for you.',
-    'Each waits for your review, a permission, an answer, or after an error or a failed gate. Deal with one to let Autopilot start the next card.',
+    'They count over every board and project. Each waits for your review, a permission, an answer, or after an error or a failed gate. Deal with one to let Autopilot start the next card.',
   ],
   paused: () => ['Autopilot is paused on every board.', 'Agents already running keep running. Nothing new starts until you resume it.'],
   nothing_eligible: () => ['No card in the queue is approved, unchanged, unblocked and without a live agent.', 'Autopilot starts one on its own as soon as there is one.'],
