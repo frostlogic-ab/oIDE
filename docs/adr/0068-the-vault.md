@@ -1,6 +1,6 @@
 # ADR 0068: The Vault
 
-- Status: accepted (the storage, the log and the commands to open and lock it and for its entries are built; screens, grants and use by agents follow)
+- Status: accepted (the storage, the log and the commands to open and lock it and for its entries are built; access, commands and SSH for agents too; web requests and the screens for requests follow)
 - Date: 2026-12-27
 - Departs from: the build brief, which keeps secrets only in the OS keychain through `safeStorage`
 
@@ -67,3 +67,12 @@ an entry are their own (`VaultAccess`), with their own commands, which the orche
 - Database backups keep the old wrapped keys: an old passphrase or code still opens an old backup, and a removed entry may
   still be in one.
 - Unattended agents that need the Vault wait after each restart.
+
+## Amendment (2026-12-28): the host keys of SSH servers are saved in the entry
+An SSH key may sign only for a server whose host key belongs to one of the entry's hosts. The plan was to look that up in the person's
+`known_hosts` at each login. But an agent runs as the same OS user: it can write its own server there just before it logs in, and
+`StrictHostKeyChecking=accept-new` adds one by itself. So the keys are read once, when the entry is saved or first asked for, from
+`known_hosts` or else from the server, and kept encrypted in the entry. Those that were not known when an agent asks are shown in the request.
+
+- A server that changes its key is refused until the person removes the host from the entry and adds it again.
+- An agent that changed `known_hosts` before the entry was saved is not noticed. The fingerprints are in the entry and in the log.

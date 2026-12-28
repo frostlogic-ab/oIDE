@@ -853,6 +853,10 @@ on, text from agents, cards and files that steers the orchestrator meets no coun
 - **Commands with a secret** ([`vault_run`](vault.md#commands-with-a-secret-vault_run)): main runs the command the person allowed, without a shell, and removes the value
   from the output. This keeps a value out of the conversation by accident only; a hostile command, or another program of the same OS
   user, can still get it ([limits](vault.md#what-vault_run-does-not-protect-against)).
+- **SSH keys** ([vault-ssh](vault-ssh.md)): `git` and `ssh` ask the agent's own socket to sign; the key stays in main. The socket is in a folder only this user can open, and
+  offers only keys that agent may use. Signed is only a login at a server that has proved a host key saved in the entry, so changing `known_hosts` or DNS does not
+  lead a login elsewhere. Revoke, archive and lock end the `ssh` sessions too. The orchestrator, reviewers, planning and triage agents get no `SSH_AUTH_SOCK`, and no agent
+  gets the person's own. Another program of the same OS user can use the socket if it finds the path.
 - **Guessing**: after 3 wrong passphrases or codes there is a wait of 5 seconds, doubled by each further one up to 5 minutes,
   counted for all windows, tabs and commands together. A restart starts the count over. It does not slow down guessing on a
   copy of the files; only a strong passphrase does (at least 12 characters are asked for). Whoever can send commands can also
