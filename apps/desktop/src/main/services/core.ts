@@ -704,6 +704,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     changed: (entry) => void ctx.emit('vault.accessChanged', { entry }),
     log: ctx.log,
   });
+  store.vault.log.onAdded = () => void ctx.emit('vault.logChanged', {});
   vaultEntries.onRemoved((id) => vaultAccess.entryRemoved(id));
   // `vault_list` and `vault_ask`.
   const vaultAsks: VaultAsks = new VaultAsks({

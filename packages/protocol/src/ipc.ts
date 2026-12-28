@@ -48,6 +48,7 @@ import { ProjectScript } from './scripts.js';
 import { VaultConfirmTabInput, VaultCreated, VaultCreateInput, VaultRecoverInput, VaultRecoveryCodeReplaced, VaultReplaceRecoveryCodeInput, VaultStatus, VaultTabConfirmed, VaultUnlocked, VaultUnlockInput } from './vault.js';
 // Its entries.
 import { VaultAccessChanged, VaultAccessInfo, VaultAccessList, VaultAccessRevoked, VaultAnswerRequestInput, VaultGiveAccessInput, VaultLastUse, VaultRequest, VaultRequestAnswered, VaultRevokeAccessInput } from './vault.js';
+import { VaultLogChanged, VaultLogCheck, VaultLogQuery, VaultLogRead } from './vault.js';
 import { VaultAddEntryInput, VaultEditEntryInput, VaultEntryChanged, VaultEntryIdInput, VaultEntryList, VaultEntrySummary, VaultMakeSshKeyInput, VaultReplaceValueInput, VaultRevealInput, VaultValue } from './vault.js';
 import {
   LspAt,
@@ -1914,6 +1915,10 @@ export const Commands = {
   'vault.revokeAccess': cmd(VaultRevokeAccessInput, VaultAccessRevoked),
   /** When each entry was last used, and by which agent. An entry that was never used is not in it. */
   'vault.listUses': cmd(Void, z.array(VaultLastUse)),
+  /** The audit log, newest first, a page at a time. */
+  'vault.readLog': cmd(VaultLogQuery, VaultLogRead),
+  /** Reads the whole log and says where rows were changed or are missing. */
+  'vault.checkLog': cmd(Void, VaultLogCheck),
 } as const;
 
 export type CommandName = keyof typeof Commands;
@@ -2029,6 +2034,8 @@ export const Events = {
   'vault.entryChanged': VaultEntryChanged,
   /** A request for an entry or the access to it changed, or it was used. To every window and tab; only the entry's id. */
   'vault.accessChanged': VaultAccessChanged,
+  /** The audit log has a new row. To every window and tab. */
+  'vault.logChanged': VaultLogChanged,
 } as const;
 
 export type EventName = keyof typeof Events;

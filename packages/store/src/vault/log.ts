@@ -26,6 +26,13 @@ export interface VaultUse {
   agent?: { id: string; name: string };
 }
 
+/** From all rows: the newest use of each entry, and the name each agent and project had last, by its id, the newest last. */
+export interface VaultLogSeen {
+  uses: Map<string, VaultUse>;
+  agents: Map<string, string>;
+  projects: Map<string, string>;
+}
+
 interface Keys {
   /** The vault key itself; never overwritten here. */
   vault: Buffer;
@@ -52,8 +59,10 @@ export interface VaultLogKey {
  */
 export class VaultLog {
   private waiting: Array<{ at: number; event: VaultLogEvent }> = [];
-  /** What `lastUses` read up to row `seq`. */
-  private uses: { seq: number; last: Map<string, VaultUse> } | undefined;
+  /** What `seen` read up to row `seq`. */
+  private known: (VaultLogSeen & { seq: number }) | undefined;
+  /** Runs after rows were added; the transaction they are in may still be open. */
+  onAdded: (() => void) | undefined;
 
   constructor(
     private readonly d: Database,
@@ -105,23 +114,31 @@ export class VaultLog {
     return { rows, unreadable };
   }
 
-  /** The newest use of each entry, by its id. Reads the whole log once after an unlock, then only the rows added since. */
+  /** The newest use of each entry, by its id. */
   lastUses(): ReadonlyMap<string, VaultUse> {
+    return this.seen().uses;
+  }
+
+  /** Reads the whole log once after an unlock, then only the rows added since. */
+  seen(): Readonly<VaultLogSeen> {
     const vault = this.key.require();
-    const uses = (this.uses ??= { seq: HEAD_SEQ, last: new Map() });
-    const added = this.d.db.prepare('SELECT seq, data FROM vault_log WHERE seq > ? AND seq < ? ORDER BY seq').iterate(uses.seq, MAX_SEQ);
+    const known = (this.known ??= { seq: HEAD_SEQ, uses: new Map(), agents: new Map(), projects: new Map() });
+    const added = this.d.db.prepare('SELECT seq, data FROM vault_log WHERE seq > ? AND seq < ? ORDER BY seq').iterate(known.seq, MAX_SEQ);
     for (const r of added as Iterable<Row>) {
-      uses.seq = Number(r.seq);
-      const stored = openRow(vault, uses.seq, r.data);
+      known.seq = Number(r.seq);
+      const stored = openRow(vault, known.seq, r.data);
       const event = stored && VaultLogEvent.safeParse(stored.event).data;
-      if (event?.kind === 'access' && event.result && event.entry) uses.last.set(event.entry.id, { at: stored!.at, ...(event.agent ? { agent: event.agent } : {}) });
+      if (event?.kind !== 'access') continue;
+      if (event.agent) setLast(known.agents, event.agent);
+      if (event.project) setLast(known.projects, event.project);
+      if (event.result && event.entry) known.uses.set(event.entry.id, { at: stored!.at, ...(event.agent ? { agent: event.agent } : {}) });
     }
-    return uses.last;
+    return known;
   }
 
   /** For `VaultStore.lock`: what was read of the log is not kept while it is locked. */
   forget(): void {
-    this.uses = undefined;
+    this.known = undefined;
   }
 
   /** Every place where the log is not as it was written, oldest first; empty when nothing is wrong. */
@@ -176,6 +193,7 @@ export class VaultLog {
         this.writeHead(keys, head);
       }),
     );
+    this.onAdded?.();
   }
 
   /**
@@ -216,6 +234,12 @@ export class VaultLog {
       chain.fill(0);
     }
   }
+}
+
+/** A Map keeps the order in which keys were first set, so one seen again is taken out first. */
+function setLast(names: Map<string, string>, { id, name }: { id: string; name: string }): void {
+  names.delete(id);
+  names.set(id, name);
 }
 
 const span = (from?: number, to?: number): VaultLogProblem => ({ ...(from !== undefined ? { from } : {}), ...(to !== undefined ? { to } : {}) });

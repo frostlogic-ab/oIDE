@@ -12,8 +12,12 @@ import {
   type VaultEntrySummary,
   type VaultGiveAccessInput,
   type VaultLastUse,
+  type VaultLogAccess,
+  type VaultLogCheck,
   type VaultLogEntryRef,
   type VaultLogEvent,
+  type VaultLogQuery,
+  type VaultLogRead,
   type VaultLogResult,
   type VaultLogStarter,
   type VaultLogWork,
@@ -91,6 +95,17 @@ interface Asked {
   access: VaultAccessInfo | undefined;
 }
 
+/** An ask that was allowed, until the use that follows it. */
+interface Granted {
+  ask: string;
+  agent: string;
+  entry: string;
+  use: VaultUse;
+  reason: string;
+}
+/** An agent may ask and then never use what it got: the oldest are forgotten, and their use gets a row of its own. */
+const GRANTED_KEPT = 200;
+
 type AccessRow = Omit<Extract<VaultLogEvent, { kind: 'access' }>, 'kind' | 'entry'>;
 
 /**
@@ -115,6 +130,8 @@ export class VaultAccess {
   private readonly unanswered = new Set<string>();
   /** Once and session access, by id, oldest first. */
   private readonly inMemory = new Map<string, VaultAccessInfo>();
+  /** Oldest first. */
+  private granted: Granted[] = [];
   private readonly endListeners: Array<(end: VaultAccessEnd) => number> = [];
   private readonly closedListeners: Array<(request: string, end: VaultRequestEnd, about: VaultRequestClosed) => void> = [];
 
@@ -129,7 +146,8 @@ export class VaultAccess {
     const asked = this.read(ask);
     const { agentId, agent, entry, use, reason, same, access } = asked;
     if (!access) return this.open(asked);
-    const facts = { ...this.agentFacts(agentId, agent), reason, target: logTarget(use), decision: access.how, decidedBy: 'grant' as const };
+    const id = same?.id ?? this.takeGranted(agentId, entry.id, use, reason) ?? randomUUID();
+    const facts = { ask: id, ...this.agentFacts(agentId, agent), reason, target: logTarget(use), decision: access.how, decidedBy: 'grant' as const, access: logAccess(this.named(access)) };
     this.log(entry.id, facts);
     if (access.how === 'once') this.inMemory.delete(access.id);
     if (same) this.close(same, access.how, false);
@@ -143,7 +161,9 @@ export class VaultAccess {
     const { agentId, agent, entry, use, reason, same, access } = asked;
     const about = { name: entry.name, kind: entry.kind, use };
     if (!access) return { ...this.open(asked), ...about };
-    this.log(entry.id, { ...this.agentFacts(agentId, agent), reason, target: logTarget(use), decision: access.how, decidedBy: 'grant' });
+    const id = same?.id ?? this.takeGranted(agentId, entry.id, use, reason) ?? randomUUID();
+    this.log(entry.id, { ask: id, ...this.agentFacts(agentId, agent), reason, target: logTarget(use), decision: access.how, decidedBy: 'grant', access: logAccess(this.named(access)) });
+    this.keepGranted({ ask: id, agent: agentId, entry: entry.id, use, reason });
     if (same) {
       this.close(same, access.how, false);
       this.o.changed(entry.id);
@@ -178,7 +198,7 @@ export class VaultAccess {
     }
     const request: VaultOpenRequest = { id: randomUUID(), at: this.now(), agent: agentId, project: agent.spec.projectId, entry: entry.id, name: entry.name, use, reason };
     this.o.store.change(() => {
-      this.log(entry.id, { ...this.agentFacts(agentId, agent), reason, target: logTarget(use) });
+      this.log(entry.id, { ask: request.id, ...this.agentFacts(agentId, agent), reason, target: logTarget(use) });
       this.o.store.addRequest(request);
     });
     this.requests.set(request.id, request);
@@ -205,7 +225,7 @@ export class VaultAccess {
     const r = this.requests.get(request);
     if (!r || this.unanswered.has(request)) return;
     this.unanswered.add(request);
-    this.tryLog(r.entry, { ...this.agentFactsOf(r.agent), reason: r.reason, target: logTarget(r.use), decision: 'no-answer', stillOpen: true });
+    this.tryLog(r.entry, { ask: r.id, ...this.agentFactsOf(r.agent), reason: r.reason, target: logTarget(r.use), decision: 'no-answer', stillOpen: true });
   }
 
   /** The same for a call made while the Vault was locked. The log does not name the entry: what the agent called it was not looked up. */
@@ -244,7 +264,7 @@ export class VaultAccess {
     this.closeGone((r) => !this.o.agent(r.agent)?.live || this.o.projectName(r.project) === undefined);
     for (const entry of new Set([...this.requests.values()].map((r) => r.entry))) {
       try {
-        this.closeCovered(entry, true);
+        this.closeCovered(entry);
       } catch (e) {
         // An entry that cannot be read: its requests stay, and the person can deny them.
         this.o.log.warn('[vault] could not look at the requests for an entry', codeOf(e));
@@ -283,26 +303,26 @@ export class VaultAccess {
     if (!open) throw new IpcError('This request is not open any more.', 'not_found');
     const request = this.view(open, this.entry(open.entry));
     const agent = this.liveAgent(open.agent);
-    const facts = { ...this.agentFacts(open.agent, agent), reason: open.reason, target: logTarget(open.use), decision, decidedBy: 'person' as const };
+    const facts = { ask: open.id, ...this.agentFacts(open.agent, agent), reason: open.reason, target: logTarget(open.use) };
+    const holder = this.agentHolder(open.agent, agent);
 
-    if (decision === 'denied' || decision === 'once') {
-      this.log(open.entry, facts);
-      if (decision === 'once') this.remember({ entry: open.entry, how: 'once', holder: this.agentHolder(open.agent, agent), use: open.use });
-    } else {
+    if (decision === 'denied') this.log(open.entry, { ...facts, decision, decidedBy: 'person' });
+    else if (decision === 'once') this.remember({ entry: open.entry, how: 'once', holder, use: open.use }, facts);
+    else {
       if (request.outside) throw new IpcError('The entry is not for this host or command. Allow it once, or add the host or command to the entry first.', 'once_only');
       if (input.decision !== 'always') {
-        this.log(open.entry, facts);
-        this.giveSession(open.entry, this.agentHolder(open.agent, agent));
+        this.giveSession(open.entry, holder, facts);
       } else if (input.to.kind === 'agent') {
-        this.giveAlways(open.entry, this.agentHolder(open.agent, agent), facts);
+        this.giveAlways(open.entry, holder, facts);
       } else {
         const { unattended } = input.to;
         if (request.unattended && !unattended) {
           throw new IpcError('This agent works with nobody watching. Allow Autopilot and scheduled agents too, or allow only this agent.', 'unattended');
         }
-        this.giveAlways(open.entry, { kind: 'project', ...request.project, unattended }, { project: request.project, reason: open.reason, target: logTarget(open.use) });
+        this.giveAlways(open.entry, { kind: 'project', ...request.project, unattended }, facts);
       }
     }
+    if (decision !== 'denied') this.keepGranted({ ...open, ask: open.id });
     this.close(open, decision);
     this.closeCovered(open.entry);
     this.o.changed(open.entry);
@@ -325,6 +345,22 @@ export class VaultAccess {
     });
   }
 
+  /** A page of the audit log, with what a screen needs to show and filter it. The rows are as they were written, also their names. */
+  readLog(query: VaultLogQuery, meta: InvokeMeta): VaultLogRead {
+    this.requireLook(meta);
+    const { log } = this.o.store;
+    const { rows, next } = log.list(query);
+    const { agents, projects } = log.seen();
+    const inRows = new Set(rows.flatMap(({ event: e }) => (e.kind === 'access' && e.agent ? [e.agent.id] : [])));
+    const named = (names: ReadonlyMap<string, string>) => [...names].map(([id, name]) => ({ id, name })).reverse();
+    return { rows, ...(next !== undefined ? { next } : {}), existing: [...inRows].filter((id) => this.o.agent(id) !== undefined), agents: named(agents), projects: named(projects) };
+  }
+
+  checkLog(meta: InvokeMeta): VaultLogCheck {
+    this.requireLook(meta);
+    return { problems: this.o.store.log.check() };
+  }
+
   async give(input: VaultGiveAccessInput, meta: InvokeMeta): Promise<VaultAccessInfo> {
     this.o.vault.requireOn();
     if (input.how === 'always') await this.o.person.requirePerson(meta, 'always', input.passphrase);
@@ -341,12 +377,7 @@ export class VaultAccess {
       const agent = this.liveAgent(agentId);
       const holder = this.agentHolder(agentId, agent);
       const facts = this.agentFacts(agentId, agent);
-      if (input.how === 'always') {
-        given = this.giveAlways(id, holder, facts);
-      } else {
-        this.log(id, { ...facts, decision: 'session', decidedBy: 'person' });
-        given = this.giveSession(id, holder);
-      }
+      given = input.how === 'always' ? this.giveAlways(id, holder, facts) : this.giveSession(id, holder, facts);
     }
     this.closeCovered(id);
     this.o.changed(id);
@@ -368,6 +399,7 @@ export class VaultAccess {
   /** What was given to it always stays: it can come back from the archive. */
   agentArchived(id: string): void {
     this.endMemory((a) => a.holder.id === id);
+    this.granted = this.granted.filter((g) => g.agent !== id);
     this.closeGone((r) => r.agent === id);
     for (const u of this.untold.values()) if (u.request.agent === id) this.told(u.request.id);
   }
@@ -436,15 +468,34 @@ export class VaultAccess {
     return this.o.store.state() === 'open' ? this.o.store.listGrants().grants.map((g) => ({ ...g, how: 'always' as const })) : [];
   }
 
-  private remember(access: Omit<VaultAccessInfo, 'id' | 'at'>): VaultAccessInfo {
+  /** Once or session access that the person gives now, logged first. */
+  private remember(access: Omit<VaultAccessInfo, 'id' | 'at'>, facts: AccessRow): VaultAccessInfo {
     const a = { ...access, id: randomUUID(), at: this.now() };
+    this.logGiven(a, facts);
     this.inMemory.set(a.id, a);
     return a;
   }
 
-  private giveSession(entry: string, holder: VaultAccessHolder): VaultAccessInfo {
+  private giveSession(entry: string, holder: VaultAccessHolder, facts: AccessRow): VaultAccessInfo {
     const old = [...this.inMemory.values()].find((a) => a.how === 'session' && a.entry === entry && a.holder.id === holder.id);
-    return old ?? this.remember({ entry, how: 'session', holder });
+    if (!old) return this.remember({ entry, how: 'session', holder }, facts);
+    this.logGiven(old, facts);
+    return old;
+  }
+
+  private logGiven(a: VaultAccessInfo, facts: AccessRow): void {
+    this.log(a.entry, { ...facts, decision: a.how, decidedBy: 'person', access: logAccess(a), ...(a.holder.kind === 'project' ? { unattended: a.holder.unattended } : {}) });
+  }
+
+  private keepGranted(g: Granted): void {
+    this.granted = [...this.granted, { ask: g.ask, agent: g.agent, entry: g.entry, use: g.use, reason: g.reason }].slice(-GRANTED_KEPT);
+  }
+
+  /** The ask that this use follows, so the log shows them as one. Not with another reason: the person read the first. */
+  private takeGranted(agent: string, entry: string, use: VaultUse, reason: string): string | undefined {
+    const found = this.granted.find((g) => g.agent === agent && g.entry === entry && g.reason === reason && covers(g.use, use));
+    this.granted = this.granted.filter((g) => g !== found);
+    return found?.ask;
   }
 
   /** One for each holder: the same again changes nothing, and another mark for unattended agents replaces the old one. */
@@ -452,10 +503,10 @@ export class VaultAccess {
     const old = this.lasting().access.find((a) => a.entry === entry && a.holder.kind === holder.kind && a.holder.id === holder.id);
     const same = old && (holder.kind === 'agent' || (old.holder.kind === 'project' && old.holder.unattended === holder.unattended));
     const given = this.o.store.change(() => {
-      this.log(entry, { ...facts, decision: 'always', decidedBy: 'person', ...(holder.kind === 'project' ? { unattended: holder.unattended } : {}) });
-      if (same) return old;
-      if (old) this.o.store.removeGrant(old.id);
-      return { ...this.o.store.addGrant({ entry, holder }), how: 'always' as const };
+      if (old && !same) this.o.store.removeGrant(old.id);
+      const now = same ? old : { ...this.o.store.addGrant({ entry, holder }), how: 'always' as const };
+      this.logGiven(now, facts);
+      return now;
     });
     if (old && !same) this.tellEnd({ entry, access: old.id });
     return given;
@@ -473,6 +524,7 @@ export class VaultAccess {
         ...(access.use ? { target: logTarget(access.use) } : {}),
         decision: 'revoked',
         decidedBy: by,
+        access: logAccess(access),
       });
     }
     const closed = this.tellEnd({ entry: access.entry, access: access.id });
@@ -521,14 +573,15 @@ export class VaultAccess {
     }
   }
 
-  /** Open requests that access now allows: there is nothing left to answer. `log`: no row says so yet. */
-  private closeCovered(entryId: string, log = false): void {
+  /** Open requests that access now allows: there is nothing left to answer. */
+  private closeCovered(entryId: string): void {
     const entry = this.entry(entryId);
     for (const r of [...this.requests.values()].filter((x) => x.entry === entryId && allowsUse(entry, x.use))) {
       const agent = this.o.agent(r.agent);
       const access = agent && this.standing(r.agent, agent, entryId);
       if (!access) continue;
-      if (log) this.log(entryId, { ...this.agentFacts(r.agent, agent), reason: r.reason, target: logTarget(r.use), decision: access.how, decidedBy: 'grant' });
+      this.log(entryId, { ask: r.id, ...this.agentFacts(r.agent, agent), reason: r.reason, target: logTarget(r.use), decision: access.how, decidedBy: 'grant', access: logAccess(this.named(access)) });
+      this.keepGranted({ ...r, ask: r.id });
       this.close(r, access.how);
     }
   }
@@ -536,7 +589,7 @@ export class VaultAccess {
   /** `tell`: the agent is still there; only what it asked for is not. */
   private closeGone(which: (r: VaultOpenRequest) => boolean, tell = false): void {
     for (const r of [...this.requests.values()].filter(which)) {
-      this.tryLog(r.entry, { ...this.agentFactsOf(r.agent), reason: r.reason, target: logTarget(r.use), decision: 'no-answer' });
+      this.tryLog(r.entry, { ask: r.id, ...this.agentFactsOf(r.agent), reason: r.reason, target: logTarget(r.use), decision: 'no-answer' });
       this.close(r, 'gone', tell);
       this.o.changed(r.entry);
     }
@@ -671,6 +724,7 @@ function sameUse(a: VaultUse, b: VaultUse): boolean {
 }
 /** What was allowed for a host, without a word on the request, is for any one request there. */
 const covers = (allowed: VaultUse, use: VaultUse): boolean => sameUse(allowed, use) || ('host' in allowed && !('url' in allowed) && 'url' in use && allowed.host === use.host);
+const logAccess = ({ id, at, holder }: VaultAccessInfo): VaultLogAccess => ({ id, at, to: { kind: holder.kind, id: holder.id, name: holder.name } });
 const projectOf = (holder: VaultAccessHolder): string => (holder.kind === 'project' ? holder.id : holder.projectId);
 const noAgent = () => new IpcError('There is no such agent at work.', 'not_found');
 const codeOf = (e: unknown): unknown => (e as { code?: unknown } | undefined)?.code ?? 'unknown';
