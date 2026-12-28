@@ -556,7 +556,7 @@ Added 2026-12-27 (design: the 760px layout of the oIDE Design). At 200% zoom a 1
 around the Line's `<main>` has what the rail and the Projects sidebar leave, and at least 360px (`MAIN_MIN_WIDTH`), so a
 small window shrinks the sidebar to its 200px first. Where even that does not fit (1100px at 200%: 494px beside the rail),
 the Line takes what is left, 294px, and is not cut off as Tiles is. When the box is at most 704px wide
-(`@max-[705px]/wall`, a container query; a window of about 1008px with the default sidebar), the page scrolls as a whole
+(`wall-narrow:`, a container query, or a [phone](phone.md#a-turned-phone); a window of about 1008px with the default sidebar), the page scrolls as a whole
 and stacks:
 
 - The bar wraps, its sentence last on a line of its own; notices show in full.

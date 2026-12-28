@@ -3,7 +3,7 @@
  * in five columns by the step its work is in, so it shows where work piles up; at the bottom what waits for an answer. `lib/line.ts` decides steps, marks and order; the Wall screen
  * (`../index.tsx`) draws the bar and the notices above it and owns the keys.
  *
- * Narrow (the design's 760px layout, as `@max-[705px]/wall`: 760px less the rail): the page scrolls, the answers come
+ * Narrow (the design's 760px layout, as `wall-narrow:`: 760px less the rail): the page scrolls, the answers come
  * right under the river and the columns stack. Window zoom makes the room this small long before the window's own width does.
  * Under 480px (a phone) each agent has a row of its own; there and by touch the rows and chips say more and are larger (`useRowText`).
  */

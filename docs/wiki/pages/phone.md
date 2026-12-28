@@ -8,20 +8,46 @@ which did the shared parts (`@oide/ui`); each screen's own layout is its own car
 
 | Question | Class variant | In code | Decides |
 | --- | --- | --- | --- |
-| Is the window narrower than 700px? | `phone:` | `usePhone()` (`renderer/src/lib/phone.ts`), `isPhone()` | size and layout |
+| Is it a phone: a window narrower than 700px, or [a turned phone](#a-turned-phone)? | `phone:` | `usePhone()` (`renderer/src/lib/phone.ts`), `isPhone()` | size and layout |
 | Is the main pointer a finger (`pointer: coarse`)? | `touch:` | `useTouch()` (`renderer/src/lib/phone.ts`), `isTouch()` | hit areas, press handling |
 
 Do not mix them up: a tablet has a finger and a wide window, a narrow desktop window has a mouse. The variants are in
 `packages/ui/src/tokens.css`, the same queries for code in `packages/ui/src/touch.ts` (`test/phone-rules.test.ts` keeps
 them equal). Prefer a variant; use `usePhone()` only where a phone renders something else. Without either, nothing
-may change: with a mouse at 1280px every size stays as it is on the canvas.
+may change: with a mouse at 1280px every size stays as it is on the canvas. Where a page of this wiki says "under 700px" or "on a
+phone", it means `phone:`, so a turned phone too.
+
+### A turned phone
+
+A phone on its side (844 × 390) is wide but low. It gets the phone layout, so turning it changes no layout, and an open sheet, a draft and a picked
+section stay. `phone:` is true for it when the main pointer is a finger, the window is under 500px high **and** a side of the screen
+(`device-width`, `device-height`) is under 500px. The screen is asked because a tablet with its keyboard open has a low window too, and
+must not change its layout while someone types. Either side counts: an iPhone gives the sides of its screen as if held upright, Android as it is held.
+With a mouse a low window changes nothing.
+
+About 250px are left between the bars, so a turned phone also has a variant of its own for height: **`turned:`** (`useTurned()`, `isTurned()`), the same query
+from 560px wide. It is defined last in `tokens.css`, so it wins over `phone:` and `touch:`. What it changes:
+
+- **The bottom bar** is 44px high.
+- **Message boxes** (Focus, an artifact's agent, the orchestrator) have the field and its buttons in one row.
+- **Headers take one row**: Focus's title beside its buttons; an open artifact's switches (Doc or Agent; Preview, Code, …) in its header; a design's canvas
+  has its tools in one row.
+- **A board** has its columns side by side, 280px wide, without the row of column names. New card is in each column and under `···`.
+- **A `half` sheet** is the right half of the area, not the lower.
+- **Files**: the terminal always has the full height, with Hide beside its tabs; the legend scrolls with the tree.
+- **With the keyboard open** (`useWritingLow()`) about 140px are left: the header of an artifact's agent and of the orchestrator goes, so the field stays in view.
+
+Something new needs `turned:` only where its fixed rows leave no room to read or to type. A menu that is open while the phone is turned moves into the window.
+
+**Focus and Agents** also have a narrow form by the width of their own box (under 705px): `focus-narrow:` and `wall-narrow:` are that form, or a phone.
+Use them, not `@max-[705px]/focus`, or a turned phone gets the wide form. Only `River.tsx` keeps `@max-[705px]/wall`: it draws by its width.
 
 ## The frame
 
 On a phone `AppFrame` has no rail and no status bar. From top to bottom: the top bar, the screen, and `PhoneNav`
 (`renderer/src/components/frame/PhoneNav.tsx`).
 
-- **The bottom bar**: Agents, Artifacts (with its count of waiting artifact agents), Source control, Autopilot and **More**, 56px high.
+- **The bottom bar**: Agents, Artifacts (with its count of waiting artifact agents), Source control, Autopilot and **More**, 56px high (44px [turned](#a-turned-phone)).
   More opens a sheet with the [Vault](screen-vault.md#on-a-phone), Files, Marketplace, Settings and every full-screen extension panel by name, then Status. The current
   screen has `aria-current="page"`, on the bar or in More; More itself then has `aria-current="true"`. A new item of the rail
   (`RAIL_TOP`, `RAIL_BOTTOM` in `screens/registry.tsx`) is on the bar unless `IN_MORE` (`PhoneNav.tsx`) lists it, in the order it has in More: there is no room for a sixth.
@@ -106,8 +132,8 @@ const select = (item) => { …; if (isPhone()) setDetailsOpen(true); };
   before Close (a board's card: Delete).
 - **`MAIN_MIN_CLASS`** (`lib/panels.ts`) replaces `min-w-[360px]` on the screen's `<main>` and lifts it on a phone. Use it once
   every panel of the screen is a sheet: beside a panel that stays, main would shrink to nothing.
-- **Never mount a panel twice**, one for the phone and one for the desktop: a draft would be lost when the phone is turned
-  (844px wide is not `phone:`). `ResizableAside` keeps the same elements. So pass `sheet` always, not only on a phone.
+- **Never mount a panel twice**, one for the phone and one for the desktop: a draft would be lost when the window
+  gets wide or narrow. `ResizableAside` keeps the same elements. So pass `sheet` always, not only on a phone.
 - With `sheet` the content sits in one more box. On a phone that box has your `className` and scrolls; elsewhere it is
   `display: contents`. Classes that pick direct children of the `<aside>` (`*:`, `[&>…]`) do not reach them.
 - **A panel that is what people come for is no sheet.** [Source control](screen-source-control.md#on-a-phone) puts its panel above
@@ -116,9 +142,9 @@ const select = (item) => { …; if (isPhone()) setDetailsOpen(true); };
 - Something that scrolls and holds `sr-only` text needs `relative`: that text is absolute, and otherwise makes the app itself scrollable.
 - Focus goes to the sheet, Tab stays in it, and it returns to what opened it, without scrolling there (`lib/useSheet.ts`).
 - **`half: true`** is for a panel about something the person must keep in view (a design's Design and Layers,
-  [screen-artifacts](screen-artifacts.md#a-design-on-a-phone)): the lower half of the area, the rest of the screen still there and usable
-  above it. Focus stays where it is, Back closes it, and the panel keeps its own header, with a 44px Close. The box around panel and
-  main has to be `phone:flex-col`.
+  [screen-artifacts](screen-artifacts.md#a-design-on-a-phone)): the lower half of the area (the right half [turned](#a-turned-phone)), the rest of the screen still there and usable
+  beside it. Focus stays where it is, Back closes it, and the panel keeps its own header, with a 44px Close. The box around panel and
+  main has to be `phone:flex-col turned:flex-row`.
 
 Something that is no panel elsewhere (a doc's outline, an artifact's files) goes in `Sheet` (`components/Sheet.tsx`: `title`, `onClose`).
 Mount it only while it is open, outside positioned boxes: it fills the nearest one.
@@ -215,12 +241,15 @@ mobile viewport. `apps/desktop/e2e/phone.ts` has:
 - `expectFingerSize(control)`: 44px high, or a hit area of that height.
 - `outOfReach(pageOrBox)`, `hardToTap(box)`, `smallFields(box)`: the same three checks as lists of what fails, for a whole screen at
   once. `hardToTap` also finds a control with something else on its middle; links in running text are left out.
-- `goToScreen(page, name)`: opens a screen from the bottom bar or from More, whichever has it (from the rail in a wide window).
+- `goToScreen(page, name)`: opens a screen from the bottom bar or from More, whichever has it (from the rail where there is no bottom bar).
 - `touch(page, at, { path, holdMs })`: a real finger: tap, scroll or long press. `locator.tap()` is enough for a tap. Give a drag
   `holdMs`: Chromium gives the first tap after a drag that ended at speed no `click`.
 
 A design's frame is laid out at half its width in the emulation (its origin is another, and the screen has two pixels per CSS pixel); a
 real phone does not do that. Look at designs with `launchWebApp(env, { phone: true, deviceScaleFactor: 1 })`.
+
+For a turned phone, `page.setViewportSize({ width: 844, height: 390 })`: Playwright changes the screen with it. A tablet with its keyboard open needs
+the screen's own size, through `Emulation.setDeviceMetricsOverride` (`phone-turned.spec.ts`).
 
 For the keyboard, tap a field and make the window 390 × 420 (`page.setViewportSize`): that is Chrome's behaviour. Without a field
 in focus it is only a low window, and the bottom bar stays. Safari's is covered by
@@ -237,6 +266,8 @@ gets a line in its `KNOWN` list with its card.
 `pnpm run build:web`: `pnpm exec playwright test e2e/phone-controls.spec.ts`.
 `phone-frame.spec.ts` covers the frame: the bottom bar, More, Status, the top bar with long names, the command bar, the Spawn chip,
 toasts and the banner.
+`phone-turned.spec.ts` covers [a turned phone](#a-turned-phone): what stays over a turn, the fields and Send in view with the keyboard open, a tablet and a mouse
+in a low window.
 `phone-sheets.spec.ts` covers sheets and Back on the Marketplace's details, and that panel at 1280px.
 `phone-agents.spec.ts` covers [Agents](screen-wall.md#on-a-phone): the Projects sheet, Tiles and Archived; `phone-line.spec.ts`
 [the Line](screen-wall.md#the-line-on-a-phone): rows, their menu, the river's chips and the answer cards.
@@ -279,12 +310,12 @@ answer its permission and its question (`task-answer-1` to `-3`), review and mer
 its driving (`task-orchestrator-turned-on`, `orchestrator`, `task-orchestrator-stopped`, `orchestrator-countdown`, `task-orchestrator-drive`, `task-orchestrator-drive-stopped`), change a setting (`task-setting`).
 Only the orchestrator's own settings (a slow drive, a long countdown, no spoken answers) are set for its task by a command.
 
-How bad: **high** = a task cannot be done, **medium** = it can, but it is hard or easy to get wrong, **low** = ugly or unclear. Nothing upright is high.
+How bad: **high** = a task cannot be done, **medium** = it can, but it is hard or easy to get wrong, **low** = ugly or unclear. Nothing is high.
 A name without a folder is in `test-results/phone/walkthrough/`, another in `test-results/phone/<folder>/` from the phone spec of that name;
 each ends in its size (`-390x844.png`), and `-p2`, `-p3` are the rest of a long screen.
 
-**A turned phone** (844 × 390) is wide, so it gets the desktop layout, and much of it does not fit: the text field and Send of an open artifact and
-of the orchestrator are below the window, and Merge in Review is cut off. This is the one **high** point (c_acw1symb06), and it is not repeated in the rows.
+**[A turned phone](#a-turned-phone)** (844 × 390) got the desktop layout in that walkthrough, and much of it did not fit. It has the phone layout since
+(c_acw1symb06), and the walkthrough finds nothing out of reach there.
 
 ### Screens
 
@@ -395,5 +426,5 @@ On an iPhone (Safari, then from the home screen) and an Android phone (Chrome), 
 9. Open a terminal: type fast, with autocorrect on, use Ctrl+C on the key bar, copy and paste. Swipe back through long output, and in `less`.
 10. Talk to the orchestrator: allow the microphone, speak, hear the answer, stop it. Once with Bluetooth headphones, once with the ringer off.
 11. Lock the phone for two minutes, unlock: oIDE connects again by itself and nothing typed is lost.
-12. Turn the phone in Agents, an open doc and Review (known to be bad: c_acw1symb06).
+12. Turn the phone in Agents, an open doc and Review, once with a sheet open and once while you type: nothing is lost, and the field and Send stay in view.
 13. iPhone only: Add to Home Screen, turn on Notifications, send the test. Android: the back gesture in More, a sheet and Spawn.

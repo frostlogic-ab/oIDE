@@ -83,7 +83,7 @@ a lane is a 5% tint; a card mixes 7% of its column's hue into `card`. Code: `Boa
 - App frame: header 44px (`chrome`, bottom border `line`), left rail 56px (40px square items, radius 10,
   selected = `selected` bg + accent icon), status bar 26px (11.5px `ink-3`).
 - Buttons: 28px (small, 12px text) and 36px (primary, 13px text), radius 6-8, border `line-3`.
-- By touch controls are 44px high and fields have 16px text; under 700px wide the layout is the phone's: [phone](phone.md).
+- By touch controls are 44px high and fields have 16px text; under 700px wide, and on [a turned phone](phone.md#a-turned-phone), the layout is the phone's: [phone](phone.md).
 - Icons: inline stroke SVG, 18px, `stroke-width: 1.7`, round caps and joins. Never emoji.
 - Status dots 6-8px circles in the status colour.
 - Sidebars are resizable: every screen's left and right asides (Wall projects and artifacts, Focus

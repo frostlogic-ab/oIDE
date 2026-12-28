@@ -204,7 +204,7 @@ the design's widths less the 56px rail, so a pinned orchestrator panel counts as
 | Window | Class | Layout |
 | --- | --- | --- |
 | up to 1100px | `@max-[1045px]/focus` | The Inspector is hidden. A button at the end of the header opens it over the right of the session, with its title and × in one 44px row above the tabs |
-| up to 760px | `@max-[705px]/focus` | One column. **Agents**, the back button at the start of the header, opens the agent list over the whole session; its first row goes on to the Agents screen. The header's buttons have a row of their own and the title the full width under them (two lines at most). When the window is too low for all of it, the session scrolls and the transcript keeps 120px |
+| up to 760px | `focus-narrow:` (its box under 705px, or a [phone](phone.md#a-turned-phone)) | One column. **Agents**, the back button at the start of the header, opens the agent list over the whole session; its first row goes on to the Agents screen. The header's buttons have a row of their own and the title the full width under them (two lines at most). When the window is too low for all of it, the session scrolls and the transcript keeps 120px |
 
 - **One panel at a time** (`useSidePanels`, given to the headers through a context). Opening moves the keyboard to the
   open agent's row or the selected tab. Esc, the panel's × and a pick in it (an agent, a subagent, a command) close it and

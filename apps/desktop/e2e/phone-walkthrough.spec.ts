@@ -27,7 +27,6 @@ const WITH_KEYBOARD: Size[] = ['phone', 'keyboard'];
 const AND_TURNED: Size[] = ['phone', 'turned', 'keyboard'];
 
 /** What the checks find and the walkthrough (card c_z8am1pc2hp) did not fix. `card`: the card on the board, or why it is fine as it is. */
-const CUT_OFF = 'cut off by a box that does not scroll to it';
 const OPENS_BY_CARD = 'fine: a tap anywhere on a card opens it, not only on its title';
 /** The board's cards by title (walkthrough-data.ts), up to where a fault cuts the name. */
 const CARD = '(Show the totals on the receipt|Round the search|Speed up why a payment was refused|Explain the emails) \\(\\d+\\)|Export the usage table as a file people can open in a spread|Translate saved cards at checkout, with every state a card c';

@@ -1,7 +1,7 @@
 /**
  * Focus in a narrow or zoomed window: the panels beside the session hide behind a button in its header and open over it.
  * The widths are the design's, less the 56px rail, as container queries on the screen (`@container/focus`, ../index.tsx):
- * up to 1100px (`@max-[1045px]/focus`) the Inspector, up to 760px (`@max-[705px]/focus`) the agent list too.
+ * up to 1100px (`@max-[1045px]/focus`) the Inspector, up to 760px (`focus-narrow:`) the agent list too.
  * Only CSS knows which layout is on screen, so a panel's button being visible is what says that the panel can open.
  */
 import { createContext, use, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
