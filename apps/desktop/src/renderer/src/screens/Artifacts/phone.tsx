@@ -46,18 +46,19 @@ export function AgentSide({ part, ...props }: { part: ArtifactPart } & Omit<Agen
 /**
  * The switch under the header on a phone: the artifact (by its kind) and Agent, with a mark while a conversation waits for the person.
  * `views`: the artifact's own views (Preview, Code, …), in the same row while the artifact shows. They scroll sideways in what room
- * the switch leaves, and the switch stays where it is when they go.
+ * the switch leaves, and the switch stays where it is when they go. `inHeader`: a turned phone has no height for a row more, so they
+ * stand in the header's (its `switches`).
  */
-export function ArtifactPartSwitch({ meta, label, part, views }: { meta: ArtifactMeta; label: string; part: ArtifactPart; views?: ReactNode }) {
+export function ArtifactPartSwitch({ meta, label, part, views, inHeader }: { meta: ArtifactMeta; label: string; part: ArtifactPart; views?: ReactNode; inHeader?: boolean }) {
   const { live, selected } = useArtifactAgent(meta.id);
   const waiting = live.find(artifactAgentWaits);
   const agent = waiting ?? selected;
   const pins = unsentPins(usePins(meta.id)).length;
   return (
-    <div className="shrink-0 flex items-center gap-2 px-2 py-1 border-b border-line bg-panel" data-testid="artifact-switches">
+    <div className={cn('flex items-center gap-2', inHeader ? 'min-w-0' : 'shrink-0 px-2 py-1 border-b border-line bg-panel')} data-testid="artifact-switches">
       <SegmentedControl<ArtifactPart>
         label="Part of the artifact"
-        className={cn('shrink-0', !views && 'flex! w-full *:flex-1')}
+        className={cn('shrink-0', !views && !inHeader && 'flex! w-full *:flex-1')}
         value={part}
         onChange={(p) => useArtifactFeedback.getState().showPart(meta.id, p)}
         options={[

@@ -42,7 +42,8 @@ export function ContextMenu({ at, items, label, onClose }: ContextMenuProps) {
     if (!el) return;
     const r = el.getBoundingClientRect();
     const left = Math.max(MARGIN, Math.min(at.x, window.innerWidth - r.width - MARGIN));
-    const top = at.y + r.height + MARGIN > window.innerHeight ? Math.max(MARGIN, at.y - r.height) : at.y;
+    // A phone turned while it is open: the finger's place may be below the window now.
+    const top = at.y + r.height + MARGIN > window.innerHeight ? Math.max(MARGIN, Math.min(at.y, window.innerHeight - MARGIN) - r.height) : at.y;
     setPos({ left, top });
   };
   const placeRef = useRef(place);

@@ -41,6 +41,7 @@ export interface DialogProps {
 /**
  * Accessible modal: role="dialog" + aria-modal, labelled by its title, focus moves in on open and
  * is trapped (Tab / Shift+Tab cycle), Esc closes, focus returns to the opener on close.
+ * With the keyboard open on a turned phone (`writing-low:`) title and footer scroll with the body, or no field had room.
  * Esc is `preventDefault`ed so the keymap service does not also handle it.
  */
 export function Dialog({
@@ -145,7 +146,7 @@ export function Dialog({
         tabIndex={-1}
         onKeyDown={onKeyDown}
         className={cn(
-          'flex flex-col max-w-full max-h-full phone:w-full! phone:min-w-0 phone:min-h-0 touch:min-h-0 bg-card border border-line-3 shadow-dialog box-border outline-none',
+          'flex flex-col max-w-full max-h-full phone:w-full! phone:min-w-0 phone:min-h-0 touch:min-h-0 writing-low:overflow-y-auto bg-card border border-line-3 shadow-dialog box-border outline-none',
           position === 'center' ? 'gap-3.5 p-5 phone:p-4 rounded-2xl' : 'rounded-3xl overflow-hidden',
           className,
         )}
@@ -172,7 +173,7 @@ export function Dialog({
                 dialog on a short window keeps its footer actions on screen. It bleeds into the dialog's
                 padding (-mx-5 px-5, -my-2 py-2) so focus rings and small overhangs are not clipped. */}
             {Children.toArray(children).length > 0 && (
-              <div className="flex flex-col gap-3.5 min-h-0 min-w-0 -mx-5 px-5 phone:-mx-4 phone:px-4 -my-2 py-2 overflow-y-auto overflow-x-hidden">
+              <div className="flex flex-col gap-3.5 min-h-0 min-w-0 -mx-5 px-5 phone:-mx-4 phone:px-4 -my-2 py-2 overflow-y-auto overflow-x-hidden writing-low:shrink-0 writing-low:overflow-visible">
                 {children}
               </div>
             )}
@@ -193,7 +194,7 @@ export function Dialog({
                 {description}
               </p>
             )}
-            <div className="flex-1 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden">{children}</div>
+            <div className="flex-1 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden writing-low:flex-none writing-low:overflow-visible">{children}</div>
             {footer && <div className="flex flex-wrap justify-end gap-2 px-5 py-4 phone:py-2.5 border-t border-line shrink-0">{footer}</div>}
           </>
         )}

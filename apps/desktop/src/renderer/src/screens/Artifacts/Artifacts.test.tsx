@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { AgentSummary, ArtifactMeta, ArtifactUse, Project, applyBoardOps, defaultBoard, serializeBoard, type ArtifactVersion, type DesignCardLink, type DesignPlanned, type OideBridge } from '@oide/protocol';
 import tokensCss from '@oide/ui/tokens.css?raw';
-import { ACCENT_OPTIONS, Icon, PHONE_QUERY, type IconName } from '@oide/ui';
+import { ACCENT_OPTIONS, Icon, PHONE_QUERY, TOUCH_QUERY, type IconName } from '@oide/ui';
 import { installFallbackBridge } from '../../lib/bridge';
 import { useAgents } from '../../stores/agents';
 import { useProjects } from '../../stores/projects';
@@ -2866,7 +2866,7 @@ describe('Folders (screen-artifacts.md › Folders)', () => {
     beforeEach(() => {
       phone = finger = true;
       placement = {};
-      vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('coarse') ? finger : query.includes('700px') ? phone : false, addEventListener: () => {}, removeEventListener: () => {} }));
+      vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === PHONE_QUERY ? phone : query === TOUCH_QUERY && finger, addEventListener: () => {}, removeEventListener: () => {} }));
     });
     afterEach(() => {
       cleanup();

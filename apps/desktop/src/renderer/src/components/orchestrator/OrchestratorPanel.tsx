@@ -25,7 +25,7 @@ import { Button, Icon, IconButton, SegmentedControl, Spinner, cn, isPhone, isTou
 import { actionVerbText, ESC_TWICE_MS, type OrchestratorPresentation, type OrchestratorState, type UiOpenRequest } from '@oide/protocol';
 import { formatDay, formatResetTime } from '../../lib/format';
 import { enterSends } from '../../lib/enterKey';
-import { usePhone, useTouch } from '../../lib/phone';
+import { usePhone, useTouch, useWritingLow } from '../../lib/phone';
 import { onResize } from '../../lib/roomAbove';
 import { useSheet } from '../../lib/useSheet';
 import { useKeyboardOpen } from '../../lib/viewport';
@@ -92,6 +92,7 @@ export function OrchestratorPanel({ variant }: { variant: 'popover' | 'sidebar' 
   const bypass = useSettings((s) => s.settings?.orchestrator.bypassApprovals ?? false);
   const pausedUntil = useSnoozedUntil();
   const phone = usePhone();
+  const writingLow = useWritingLow();
   const touch = useTouch();
   const keyboard = useKeyboardOpen();
   const sheet = phone && variant === 'popover';
@@ -222,7 +223,7 @@ export function OrchestratorPanel({ variant }: { variant: 'popover' | 'sidebar' 
           : 'w-[380px] shrink-0 border-l border-line',
       )}
     >
-      <header className="h-11 shrink-0 flex items-center gap-2 px-3 border-b border-line phone:pl-4 phone:pr-1">
+      <header className={cn('h-11 shrink-0 flex items-center gap-2 px-3 border-b border-line phone:pl-4 phone:pr-1', writingLow && 'hidden')}>
         <Icon name="orchestrator" className="text-accent phone:hidden" />
         <h2 className="text-[13px] font-semibold">Orchestrator</h2>
         <span className="flex-1 min-w-0 text-[12px] text-ink-3 truncate" title={stateLabel} aria-live="polite">
@@ -263,7 +264,7 @@ export function OrchestratorPanel({ variant }: { variant: 'popover' | 'sidebar' 
         ref={listRef}
         aria-label="Orchestrator transcript"
         onScroll={onScroll}
-        className={cn('relative flex-1 min-h-0 overflow-y-auto [overflow-anchor:none] px-3 py-3 flex flex-col gap-2.5', !asking && 'phone:min-h-[72px]')}
+        className={cn('relative flex-1 min-h-0 overflow-y-auto [overflow-anchor:none] px-3 py-3 flex flex-col gap-2.5', !asking && !writingLow && 'phone:min-h-[72px]')}
       >
         {failed ? (
           <li className="flex items-center justify-center gap-1.5 text-[12px] text-ink-3">
@@ -311,7 +312,7 @@ export function OrchestratorPanel({ variant }: { variant: 'popover' | 'sidebar' 
 
       {agentId && pending && (
         // A container, so the prompt stacks its buttons under the text at this width; a long one scrolls in place.
-        <div className="@container min-h-[120px] phone:min-h-[96px] max-h-[55%] overflow-y-auto border-t border-line p-3">
+        <div className={cn('@container min-h-[120px] phone:min-h-[96px] max-h-[55%] overflow-y-auto border-t border-line p-3', writingLow && 'min-h-0!')}>
           <PermissionPrompt agentId={agentId} request={pending} projectName="" shortcuts={false} always={false} />
         </div>
       )}
@@ -336,8 +337,8 @@ export function OrchestratorPanel({ variant }: { variant: 'popover' | 'sidebar' 
           )}
           {pausedUntil && speaks && <p className="text-[11.5px] text-ink-3 text-balance">Voice paused until {formatResetTime(pausedUntil)}. {phone ? 'Resume in More › Status.' : 'Resume from the bell in the status bar.'}</p>}
         </div>
-        <div ref={footRef} className="contents phone:flex phone:flex-col phone:gap-2 phone:shrink-0 phone:border-t phone:border-line phone:p-3">
-          <div className="flex items-center gap-2">
+        <div ref={footRef} className="contents phone:flex phone:flex-col phone:gap-2 phone:shrink-0 phone:border-t phone:border-line phone:p-3 turned:flex-row turned:items-end turned:p-2">
+          <div className="flex items-center gap-2 turned:shrink-0">
             <SegmentedControl
               label="Next request"
               variant="inset"
@@ -355,7 +356,7 @@ export function OrchestratorPanel({ variant }: { variant: 'popover' | 'sidebar' 
               </Button>
             )}
           </div>
-          <div className="flex items-end gap-2">
+          <div className="flex items-end gap-2 turned:flex-1 turned:min-w-0">
             <textarea
               ref={inputRef}
               value={draft}

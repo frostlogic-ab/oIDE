@@ -18,7 +18,7 @@ import { useSetting, useSettings } from '../../stores/settings';
 import { toast } from '../../stores/ui';
 import { ipcErrorMessage } from '../../lib/bridge';
 import { OnceTip } from '../../components/OnceTip';
-import { usePhone, useTouch } from '../../lib/phone';
+import { usePhone, useTouch, useTurned } from '../../lib/phone';
 
 /** Row pitch: 22px, flush rows as in the VS Code explorer. */
 export const ROW_H = 22;
@@ -83,6 +83,7 @@ export function TreePanel({
   const s = useFiles();
   const phone = usePhone();
   const handheld = useTouch() || phone;
+  const turned = useTurned();
   const rowH = handheld ? FINGER_H : ROW_H;
   /** On a phone an open project has its branch menu in a second row: the name gets the first one. */
   const headerOf = (open: boolean) => (phone && open ? 2 * FINGER_H : handheld ? FINGER_H : HEADER_H);
@@ -170,6 +171,8 @@ export function TreePanel({
 
   const expandMenu: MenuItem[] = DEPTHS.map((d) => ({ id: `depth-${d}`, label: `Expand to depth ${d}`, onSelect: all((r) => void s.expandToDepth(r, d)) }));
 
+  // A phone keeps the room above the keyboard for the name field. Turned, the key is the end of what scrolls: under it no tree would be left.
+  const legend = !(phone && s.edit) && <TreeLegend />;
   return (
     <ResizableAside part={{ shown }} panel={PANELS.filesTree} aria-label="File tree" className="flex flex-col px-2 pt-1.5 pb-3 bg-panel border-r border-line box-border min-h-0">
       <div role="toolbar" aria-label="File tree actions" className="flex items-center gap-0.5 h-8 touch:h-11 pl-1.5 mb-1 shrink-0">
@@ -259,9 +262,9 @@ export function TreePanel({
           );
         })}
         {trees.length === 0 && <p className="m-0 px-4 py-1 text-[12px] text-ink-3">No projects in this scope.</p>}
+        {turned && legend}
       </div>
-      {/* A phone keeps the room above the keyboard for the name field. */}
-      {!(phone && s.edit) && <TreeLegend />}
+      {!turned && legend}
     </ResizableAside>
   );
 }
@@ -283,7 +286,7 @@ function TreeLegend() {
       .catch((err: unknown) => toast(`Could not save that the legend is closed: ${ipcErrorMessage(err)}`, 'error'));
   };
   return (
-    <div role="note" aria-label="File tree legend" className="relative mt-2 flex flex-col gap-1.5 p-2.5 pr-7 rounded-lg border border-line-2 text-[11.5px] text-ink-3 shrink-0">
+    <div role="note" aria-label="File tree legend" className="relative mt-2 turned:mx-2 flex flex-col gap-1.5 p-2.5 pr-7 rounded-lg border border-line-2 text-[11.5px] text-ink-3 shrink-0">
       <button
         type="button"
         aria-label="Close the legend"

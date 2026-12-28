@@ -809,10 +809,10 @@ export function DesignCanvas({ meta, saved, pages, tool, onTool, onPickable, onO
 
   const framesLive = !touch && tool !== null && !space && !panning && !dragged;
   return (
-    <div className="flex-1 min-w-0 min-h-0 flex phone:flex-col">
+    <div className="flex-1 min-w-0 min-h-0 flex phone:flex-col turned:flex-row">
       <div className={cn('flex-1 min-w-0 min-h-0 flex flex-col gap-1.5', selecting && 'mr-3 phone:mr-0')}>
-        {/* On a phone a sheet or the comment form needs this row's room. */}
-        <div className={cn('flex items-center gap-2 flex-wrap phone:px-2', phone && (designOpen || picked) && 'hidden')}>
+        {/* On a phone a sheet or the comment form needs this row's room. Turned, it stands at the right of the row above it (Viewer's tools, 52px). */}
+        <div className={cn('flex items-center gap-2 flex-wrap phone:px-2 turned:-mt-12 turned:self-end', phone && (designOpen || picked) && 'hidden')}>
           <Button size={28} onClick={() => setAdding(true)} disabled={full} title={full ? `A canvas holds at most ${CANVAS_MAX_FRAMES} frames. Remove one first.` : 'Add a page at a size'}>
             <Icon name="plus" size={14} /> Add frame
           </Button>
@@ -1006,7 +1006,7 @@ export function DesignCanvas({ meta, saved, pages, tool, onTool, onPickable, onO
             />
           )}
         </div>
-        <div className={cn('contents phone:flex phone:items-center phone:gap-2 phone:min-h-11 phone:px-2', phone && (designOpen || picked) && 'phone:hidden')}>
+        <div className={cn('contents phone:flex phone:items-center phone:gap-2 phone:min-h-11 phone:px-2', phone && (designOpen || picked) && 'phone:hidden', !selecting && !(tool === 'comment' && pickable) && 'turned:hidden')}>
         <span className="phone:flex-1 phone:min-w-0 text-[11.5px] text-ink-3" aria-live="polite">
           {touch
             ? tool === 'comment' && pickable

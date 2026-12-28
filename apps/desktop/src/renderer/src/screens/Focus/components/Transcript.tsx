@@ -153,7 +153,7 @@ export function Transcript({ ref, rows, ctx, resetKey, hasMore, loading, onLoadO
   return (
     // One column: the session scrolls when it is too low for its parts, and the transcript keeps some room.
     // With Find open on a phone it has all of a low session (the keyboard is open), so that the bar can come to the top.
-    <div className={cn('relative flex-1 min-h-0 flex flex-col', find.open ? '@max-[705px]/focus:min-h-[200px] phone:min-h-[min(100%,380px)]' : '@max-[705px]/focus:min-h-[120px] phone:min-h-[120px]')}>
+    <div className={cn('relative flex-1 min-h-0 flex flex-col', find.open ? 'focus-narrow:min-h-[200px] phone:min-h-[min(100%,380px)]' : 'focus-narrow:min-h-[120px] phone:min-h-[120px]')}>
       <div
         ref={scrollRef}
         onScroll={onScroll}

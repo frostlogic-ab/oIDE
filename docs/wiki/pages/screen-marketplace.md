@@ -54,7 +54,7 @@ In a window narrower than 700px ([phone](phone.md)) the list has the whole width
 - **Consent**: the kit's `Dialog`. The text scrolls, Cancel and Install stay in view, and Cancel has the focus. It asks what it asks on
   the desktop.
 - **Add custom and Edit** (`ModalShell`): the full width, 8px from the edges, inside the visible window, so above the keyboard. Header,
-  tabs (one row that scrolls sideways) and footer always show, the body scrolls; below 500px of height the description goes. The
+  tabs (one row that scrolls sideways) and footer always show, the body scrolls; below 500px of height the description goes, and on a [turned phone](phone.md#a-turned-phone) with the keyboard open the whole dialog scrolls. The
   footer's note has its own line above Cancel and the main button. Fields take the full width: Connect and Fetch go below their
   field, a variable's value below its name, a found server's source below its command. By touch no field takes the focus at the start (it
   would open the keyboard), and the browser's Back closes the dialog as Cancel does.

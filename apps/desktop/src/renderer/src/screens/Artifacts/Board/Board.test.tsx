@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { AgentSummary, applyBoardOps, type AutopilotBoardStatus, ArtifactMeta, cardContentHash, cardImagePath, CliInfo, defaultBoard, parseBoard, serializeBoard, Settings, TIP_IDS, type BoardOp, type CommandOutput, type KanbanBoard, type OideBridge, type TipId } from '@oide/protocol';
-import { PHONE_QUERY, TOUCH_QUERY } from '@oide/ui';
+import { PHONE_QUERY, TOUCH_QUERY, TURNED_QUERY } from '@oide/ui';
 import { installFallbackBridge } from '../../../lib/bridge';
 import { settings as fxSettings } from '../../../lib/mock/fixtures';
 import { useSettings } from '../../../stores/settings';
@@ -2680,6 +2680,23 @@ describe('On a phone (kanban-boards.md › On a phone)', () => {
     await waitFor(() => expect(within(column(/^In progress, 1 card/)).getByRole('button', { name: 'Fix login' })).toBeTruthy());
     expect(calls).toEqual([[{ op: 'move_card', cardId: board.cards.find((c) => c.title === 'Fix login')!.id, column: board.columns[2]!.id }]]);
     expect(document.activeElement?.textContent).toBe('Dark mode');
+  });
+
+  it.each([['upright', [PHONE_QUERY, TOUCH_QUERY]], ['turned', [PHONE_QUERY, TOUCH_QUERY, TURNED_QUERY]]])('%s, the last card of a column leaves the focus on a New card button that shows', async (how, queries) => {
+    media(...queries);
+    render(<Harness />);
+    const moveTo = (name: string) => {
+      openMenu('Fix login');
+      fireEvent.click(screen.getByRole('menuitem', { name: `Move to ${name}` }));
+    };
+    // In progress was empty: there it is the only card.
+    moveTo('In progress');
+    await waitFor(() => expect(within(column(/^In progress, 1 card/)).getByRole('button', { name: 'Fix login' })).toBeTruthy());
+    moveTo('Approved');
+    await waitFor(() => expect(calls).toHaveLength(2));
+    // The one at the foot of the column is not drawn on a turned phone.
+    const attribute = how === 'turned' ? 'data-new-card-header' : 'data-new-card';
+    await waitFor(() => expect(document.activeElement?.getAttribute(attribute)).toBe(board.columns[2]!.id));
   });
 
   it('a tap on a chip explains it and does not open the card', async () => {

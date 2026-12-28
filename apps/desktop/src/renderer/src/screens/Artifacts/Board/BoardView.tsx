@@ -12,7 +12,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type Keyb
 import { BOARD_COLORS, acceptanceCriteria, boardPlanColumn, blockersOf, type AutopilotHoldReason, isBlocked, resolveRoles, type AgentSummary, type BoardCard, type BoardColumn, type BoardOp, type BoardOpResult, type KanbanBoard } from '@oide/protocol';
 import { Button, Dialog, Icon, Menu, Select, StatusDot, Tooltip, cn, useContextMenu, type ContextMenuBinding, type MenuItem } from '@oide/ui';
 import { plural } from '../../../lib/format';
-import { usePhone, useTouch } from '../../../lib/phone';
+import { usePhone, useTouch, useTurned } from '../../../lib/phone';
 import { isImeComposing } from '../../../lib/ime';
 import { cardChips, cardStyle, cardsToApprove, chipStyle, COLOR_LABEL, dropIndex, laneStyle, triageStateOf, type CardApproval } from './boardModel';
 import { OnceTip } from '../../../components/OnceTip';
@@ -109,6 +109,7 @@ export function BoardView({ boardId, board, cards, searching, pendingIds, select
   const root = useRef<HTMLDivElement>(null);
   const phone = usePhone();
   const touch = useTouch();
+  const turned = useTurned();
   /** On a phone: the column at the left edge, marked in the row of names. */
   const [columnInView, setColumnInView] = useState<string | null>(null);
   /** The column a name was tapped for: shown after the render that expands it. */
@@ -162,12 +163,12 @@ export function BoardView({ boardId, board, cards, searching, pendingIds, select
     if (value) trackBoardColumnCollapsed(columnRole(board, col.id), allByColumn.get(col.id)?.length ?? 0);
   };
 
-  /** The card after `card` in its column (or before it, or the column's New card button): what gets the focus when it goes. */
+  /** The card after `card` in its column (or before it, or the column's New card button, on a turned phone the one in its header): what gets the focus when it goes. */
   const neighbourSelector = (card: BoardCard) => {
     const shown = byColumn.get(card.column) ?? [];
     const i = shown.indexOf(card);
     const next = shown[i + 1] ?? shown[i - 1];
-    return next ? cardSelector(next.id) : `[data-new-card="${CSS.escape(card.column)}"]`;
+    return next ? cardSelector(next.id) : `[data-new-card${turned ? '-header' : ''}="${CSS.escape(card.column)}"]`;
   };
 
   const move = async (card: BoardCard, column: string, index: number | undefined, viaKeyboard = false) => {
@@ -279,8 +280,8 @@ export function BoardView({ boardId, board, cards, searching, pendingIds, select
               aria-label={`${col.name}, ${plural(total, 'card')}${isCollapsed ? ', collapsed' : ''}`}
               className={cn(
                 'relative shrink-0 h-full min-h-0 flex flex-col rounded-xl border border-transparent',
-                // On a phone the next column shows by 28px, so it is seen that there is one.
-                isCollapsed ? 'w-10 touch:w-12' : 'w-[280px] phone:w-[calc(100%-40px)]',
+                // On a phone the next column shows by 28px, so it is seen that there is one. Turned it has room for the whole of it.
+                isCollapsed ? 'w-10 touch:w-12' : 'w-[280px] phone:w-[calc(100%-40px)] turned:w-[280px]',
                 'phone:snap-start',
                 dropHere && 'border-accent/60',
                 drag?.kind === 'column' && drag.id === col.id && 'opacity-50',
@@ -383,7 +384,7 @@ export function BoardView({ boardId, board, cards, searching, pendingIds, select
                         type="button"
                         data-new-card={col.id}
                         onClick={() => setAdding(col.id)}
-                        className="w-full h-8 touch:min-h-11 flex items-center gap-1.5 px-2 rounded-md text-[12.5px] text-ink-3 hover:bg-raised hover:text-ink-2"
+                        className="w-full h-8 touch:min-h-11 flex turned:hidden items-center gap-1.5 px-2 rounded-md text-[12.5px] text-ink-3 hover:bg-raised hover:text-ink-2"
                       >
                         <Icon name="plus" size={14} />
                         New card<span className="sr-only"> in {col.name}</span>
@@ -455,7 +456,7 @@ export function BoardView({ boardId, board, cards, searching, pendingIds, select
   );
 }
 
-/** The row above a phone's board: every column by name with its count (its matches while searching). A tap goes to it. */
+/** The row above a phone's board: every column by name with its count (its matches while searching). A tap goes to it. Turned, the cards need its height more. */
 function ColumnNames({ columns, current, onPick }: { columns: Array<{ id: string; name: string; color: BoardColumn['color']; count: number }>; current: string | undefined; onPick: (id: string) => void }) {
   const row = useRef<HTMLElement>(null);
   // Only its own box scrolls: `scrollIntoView` could move the page too.
@@ -468,7 +469,7 @@ function ColumnNames({ columns, current, onPick }: { columns: Array<{ id: string
     box.scrollLeft += p.left + p.width / 2 - (b.left + b.width / 2);
   }, [current]);
   return (
-    <nav ref={row} aria-label="Go to column" className="relative shrink-0 -mx-2 -mt-2 mb-1 px-2 flex overflow-x-auto motion-safe:scroll-smooth [scrollbar-width:none]">
+    <nav ref={row} aria-label="Go to column" className="relative shrink-0 -mx-2 -mt-2 mb-1 px-2 flex turned:hidden overflow-x-auto motion-safe:scroll-smooth [scrollbar-width:none]">
       {columns.map((c) => (
         <button
           key={c.id}
@@ -990,7 +991,7 @@ function ColumnHeader({ board, column, index, count, matches, collapsed, onColla
         </h3>
       )}
       <span className="flex-1" />
-      <button type="button" aria-label={`New card in ${column.name}`} title="New card" onClick={onAdd} className="h-6 w-6 touch:min-h-11 touch:min-w-11 grid place-items-center rounded-md text-ink-3 hover:bg-raised hover:text-ink">
+      <button type="button" data-new-card-header={column.id} aria-label={`New card in ${column.name}`} title="New card" onClick={onAdd} className="h-6 w-6 touch:min-h-11 touch:min-w-11 grid place-items-center rounded-md text-ink-3 hover:bg-raised hover:text-ink">
         <Icon name="plus" size={14} />
       </button>
       <button

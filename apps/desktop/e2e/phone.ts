@@ -1,6 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { expect, type Locator, type Page } from '@playwright/test';
+import { PHONE_QUERY } from '../../../packages/ui/src/touch';
 
 /** Helpers for specs at phone size (wiki phone.md): open the page with `launchWebApp(env, { phone: true })`. */
 
@@ -12,9 +13,9 @@ const ON_BAR = ['Agents', 'Artifacts', 'Source control', 'Autopilot'];
  */
 export async function goToScreen(page: Page, name: string): Promise<void> {
   const item = (label: string) => page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: new RegExp(`^${label}($|:)`, 'i') });
-  // By the window's width, not by what shows now: right after a resize that is still the bar or rail of before.
+  // By the window, not by what shows now: right after a resize that is still the bar or rail of before.
   // The rail calls Marketplace "Extension marketplace".
-  if (page.viewportSize()!.width >= 700) return item(`(Extension )?${name}`).click();
+  if (!(await page.evaluate((q) => matchMedia(q).matches, PHONE_QUERY))) return item(`(Extension )?${name}`).click();
   if (ON_BAR.includes(name)) return item(name).tap();
   await item('More').tap();
   await page.getByRole('dialog', { name: 'More' }).getByRole('button', { name: new RegExp(`^${name}`) }).tap();

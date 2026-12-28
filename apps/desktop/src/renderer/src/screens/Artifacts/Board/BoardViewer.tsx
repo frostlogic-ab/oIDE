@@ -15,7 +15,7 @@ import { useBackStep } from '../../../lib/backStep';
 import { ipcErrorMessage, oide } from '../../../lib/bridge';
 import { boardFlowLine, plural } from '../../../lib/format';
 import { MAIN_MIN_CLASS, PANELS } from '../../../lib/panels';
-import { usePhone } from '../../../lib/phone';
+import { usePhone, useTurned, useWritingLow } from '../../../lib/phone';
 import { useKeymapScope } from '../../../lib/useKeymap';
 import { useAgents } from '../../../stores/agents';
 import { useAutopilot } from '../../../stores/autopilot';
@@ -63,6 +63,8 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
   const agents = useAgents((s) => s.byId);
   const agentTitle = (id: string) => agents[id]?.title;
   const phone = usePhone();
+  const turned = useTurned();
+  const writingLow = useWritingLow();
   const part = useArtifactPart(meta.id);
   /** With Autopilot on: the queue card that starts first (ADR 0039). */
   const nextCardId = useAutopilot((s) => (s.boards[meta.id]?.enabled ? s.boards[meta.id]?.next : undefined));
@@ -369,6 +371,8 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
     { id: 'delete', label: 'Delete', danger: true, icon: 'trash', onSelect: onDelete },
   ];
 
+  const switches = phone && <ArtifactPartSwitch meta={meta} label="Board" part={part} inHeader={turned} />;
+
   return (
     <section aria-label={`${meta.title} (open)`} className="flex-1 min-w-0 flex flex-col">
       <ArtifactHeader
@@ -376,6 +380,8 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
         meta={metaLine}
         metaTitle={metaLine}
         onBack={close}
+        hidden={writingLow && part === 'agent'}
+        switches={turned && switches}
         instead={phoneSearch && <PhoneBoardSearch search={search} />}
         actions={
           <>
@@ -411,9 +417,10 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
         }
         strip={
           showStrip &&
-          !phoneSearch && (
+          !phoneSearch &&
+          !(turned && part === 'agent') && (
             // On a phone its rows scroll before they take the room of the board.
-            <ArtifactHeaderStrip label="Board status" className="phone:relative phone:max-h-[calc(var(--app-height)*0.45)] phone:overflow-y-auto">
+            <ArtifactHeaderStrip label="Board status" className="phone:relative phone:max-h-[calc(var(--app-height)*0.45)] turned:max-h-[calc(var(--app-height)*0.25)] phone:overflow-y-auto">
               {meta.projectId && <AutopilotBar meta={meta} board={'board' in saved ? saved.board : null} onOpenSettings={() => setSettings('columns')} readiness={readiness.stations} onOpenReadiness={openReadiness} toApprove={toApprove.length} onApproveCards={() => setApproving(true)} />}
               {meta.projectId && <LandingHoldBar projectId={meta.projectId} />}
               {phone ? (
@@ -446,7 +453,7 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
       <div role="status" aria-live="polite" className="sr-only">
         {message}
       </div>
-      {phone && <ArtifactPartSwitch meta={meta} label="Board" part={part} />}
+      {!turned && switches}
       {/* The box that a phone's board and agent fill. An open card or the readiness sheet takes the whole screen area instead, over the header too. */}
       <div className={cn('flex-1 min-h-0 flex', !card && !showReadiness && 'phone:relative')}>
         <AgentSide part={part} meta={meta} version={meta.version} versions={detail.versions} board={board} onPlan={() => setPlanning('agent_panel')} onResearch={() => setResearching('board_panel')} />

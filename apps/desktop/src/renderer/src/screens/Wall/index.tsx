@@ -299,7 +299,7 @@ export default function WallScreen() {
       <ProjectSidebar sheet={{ open: projectsOpen, onClose: closeProjects }} />
       <AgentsMain line={line}>
         {/* One row while it fits: the title and the search box give way first, then the search and Spawn go to a second row. */}
-        <div className={cn('flex flex-wrap items-center min-w-0 min-h-8 shrink-0', line ? 'gap-3 px-5 py-3 @max-[705px]/wall:px-4 phone:gap-2' : 'gap-2')}>
+        <div className={cn('flex flex-wrap items-center min-w-0 min-h-8 shrink-0', line ? 'gap-3 px-5 py-3 wall-narrow:px-4 phone:gap-2' : 'gap-2')}>
           {/* On a phone the Projects button says it. */}
           <h1 className={phone && !noProjects ? 'sr-only' : cn('m-0 text-[18px] font-semibold tracking-[-0.01em]', line ? 'shrink-0' : 'min-w-0 basis-0 grow max-w-max truncate')}>{title}</h1>
           {phone && !noProjects && <ProjectsButton open={projectsOpen} onOpen={() => setProjectsOpen(true)} />}
@@ -377,7 +377,7 @@ export default function WallScreen() {
 
         {line ? (
           // The line's page does not scroll while it is wide: many notices scroll in their own box, so the columns keep their room.
-          <div className="shrink-0 max-h-1/2 overflow-y-auto flex flex-col gap-2.5 px-5 pb-3 empty:hidden @max-[705px]/wall:max-h-none @max-[705px]/wall:px-4">
+          <div className="shrink-0 max-h-1/2 overflow-y-auto flex flex-col gap-2.5 px-5 pb-3 empty:hidden wall-narrow:max-h-none wall-narrow:px-4">
             {notices}
             {(counts.all > 0 || hasLanded) && ids.length === 0 && !landedShown && words.length > 0 && noMatch}
           </div>
@@ -464,7 +464,7 @@ function AgentsMain({ line, children }: { line: boolean; children: ReactNode }) 
     <div className={line ? '@container/wall flex-1 min-w-[min(360px,calc(100%-200px))] phone:min-w-0 flex' : 'contents'}>
       <main
         // `relative`: the title a phone does not show is `sr-only`, and would make the page itself scroll.
-        className={cn('flex-1 flex flex-col box-border phone:relative', line ? 'min-w-0 overflow-hidden @max-[705px]/wall:overflow-y-auto' : cn(MAIN_MIN_CLASS, 'overflow-y-auto gap-3.5 px-5 py-[18px] phone:px-3 phone:py-3'))}
+        className={cn('flex-1 flex flex-col box-border phone:relative', line ? 'min-w-0 overflow-hidden wall-narrow:overflow-y-auto' : cn(MAIN_MIN_CLASS, 'overflow-y-auto gap-3.5 px-5 py-[18px] phone:px-3 phone:py-3'))}
         aria-label="Agents"
       >
         {children}

@@ -79,13 +79,13 @@ export function AnswerStrip({ scope, query }: { scope: Scope; query: string }) {
         tabIndex={-1}
         aria-label="What clears the most"
         data-testid="answer-strip"
-        className="grid grid-cols-[128px_minmax(0,1fr)_auto] bg-panel border-t border-line outline-none @max-[705px]/wall:block @max-[705px]/wall:border-b"
+        className="grid grid-cols-[128px_minmax(0,1fr)_auto] bg-panel border-t border-line outline-none wall-narrow:block wall-narrow:border-b"
       >
-        <h2 className="m-0 pt-[17px] pl-5 text-[11px] leading-[1.5] font-semibold tracking-[0.08em] uppercase text-ink-3 @max-[705px]/wall:pt-4 @max-[705px]/wall:pb-2.5 @max-[705px]/wall:pl-4">
+        <h2 className="m-0 pt-[17px] pl-5 text-[11px] leading-[1.5] font-semibold tracking-[0.08em] uppercase text-ink-3 wall-narrow:pt-4 wall-narrow:pb-2.5 wall-narrow:pl-4">
           What clears
-          <br className="@max-[705px]/wall:hidden" /> the most
+          <br className="wall-narrow:hidden" /> the most
         </h2>
-        <ol ref={list} id={listId} className="list-none m-0 p-0 min-w-0 flex overflow-x-auto @max-[705px]/wall:gap-2 @max-[705px]/wall:px-4 @max-[705px]/wall:pb-4 max-[480px]:snap-x max-[480px]:scroll-px-4">
+        <ol ref={list} id={listId} className="list-none m-0 p-0 min-w-0 flex overflow-x-auto wall-narrow:gap-2 wall-narrow:px-4 wall-narrow:pb-4 max-[480px]:snap-x max-[480px]:scroll-px-4">
           {shown.map((group, i) => (
             <Card
               key={group.key}
@@ -96,7 +96,7 @@ export function AnswerStrip({ scope, query }: { scope: Scope; query: string }) {
             />
           ))}
           {empty && others !== undefined && (
-            <li className="flex-1 flex flex-wrap items-center content-center gap-x-3 gap-y-2 min-h-[104px] px-3.5 border-l border-line text-[13px] text-ink-3 @max-[705px]/wall:min-h-0 @max-[705px]/wall:px-0 @max-[705px]/wall:border-l-0">
+            <li className="flex-1 flex flex-wrap items-center content-center gap-x-3 gap-y-2 min-h-[104px] px-3.5 border-l border-line text-[13px] text-ink-3 wall-narrow:min-h-0 wall-narrow:px-0 wall-narrow:border-l-0">
               {ready.checking ? 'Checking what can merge…' : emptyText(others, words.length > 0)}
               {!ready.checking && others.length > 0 && <ShowThem agents={others} />}
             </li>
@@ -104,7 +104,7 @@ export function AnswerStrip({ scope, query }: { scope: Scope; query: string }) {
         </ol>
         {/* Beside the row of cards, not in it: there it could be past the edge itself. */}
         {groups.length > MAX_CARDS && (
-          <div className="flex items-center px-3.5 border-l border-line @max-[705px]/wall:px-4 @max-[705px]/wall:pb-4 @max-[705px]/wall:border-l-0">
+          <div className="flex items-center px-3.5 border-l border-line wall-narrow:px-4 wall-narrow:pb-4 wall-narrow:border-l-0">
             <StripButton
               aria-expanded={all}
               aria-controls={listId}
@@ -123,7 +123,7 @@ export function AnswerStrip({ scope, query }: { scope: Scope; query: string }) {
         {rest.length > 0 && (
           <div
             data-testid="answer-strip-rest"
-            className="col-start-2 col-span-2 flex flex-wrap items-center gap-x-3 gap-y-2 px-3.5 py-2 border-l border-t border-line text-[13px] text-ink-3 @max-[705px]/wall:px-4 @max-[705px]/wall:pt-0 @max-[705px]/wall:pb-4 @max-[705px]/wall:border-0"
+            className="col-start-2 col-span-2 flex flex-wrap items-center gap-x-3 gap-y-2 px-3.5 py-2 border-l border-t border-line text-[13px] text-ink-3 wall-narrow:px-4 wall-narrow:pt-0 wall-narrow:pb-4 wall-narrow:border-0"
           >
             No card can answer the rest: {waitText(rest)}.
             <ShowThem agents={rest} />
@@ -290,13 +290,13 @@ function Card({ group, project, settled, onMerge }: CardProps) {
       className={cn(
         'basis-0 flex flex-col gap-[5px] px-3.5 pt-[15px] pb-3.5 border-l border-line motion-safe:transition-colors motion-safe:duration-[140ms]',
         // Narrow: cards side by side in a row that scrolls sideways.
-        '@max-[705px]/wall:grow-0 @max-[705px]/wall:shrink-0 @max-[705px]/wall:basis-[210px] @max-[705px]/wall:border @max-[705px]/wall:border-line-2 @max-[705px]/wall:rounded-lg',
+        'wall-narrow:grow-0 wall-narrow:shrink-0 wall-narrow:basis-[210px] wall-narrow:border wall-narrow:border-line-2 wall-narrow:rounded-lg',
         // A phone: one card to read, and the edge of the next.
         'max-[480px]:basis-[84%]! max-[480px]:only:basis-full! max-[480px]:min-w-0! max-[480px]:snap-start',
         // More room for a command that needs it; one that is read in full pushes the other cards aside.
         whole ? 'min-w-[min(600px,100%)]' : 'min-w-[168px]',
         (target?.length ?? 0) > 60 ? 'grow-2' : 'grow',
-        lit ? 'bg-selected' : '@max-[705px]/wall:bg-card',
+        lit ? 'bg-selected' : 'wall-narrow:bg-card',
       )}
     >
       <h3 ref={titleRef} id={titleId} className={cn('m-0 overflow-y-auto text-[13px] leading-[17px] font-semibold', whole ? 'max-h-[30vh]' : 'max-h-[85px]')}>

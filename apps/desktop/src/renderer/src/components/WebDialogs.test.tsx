@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { PHONE_QUERY } from '@oide/ui';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { OideBridge, WebBrowseResult, WebDialogRequest } from '@oide/protocol';
 import { installFallbackBridge } from '../lib/bridge';
@@ -127,7 +128,7 @@ describe('a question', () => {
     );
   });
 
-  it.each(['(width < 700px)', '(pointer: coarse)'])('where %s, its button waits until the text was read to the end; Cancel does not', async (query) => {
+  it.each([PHONE_QUERY, '(pointer: coarse)'])('where %s, its button waits until the text was read to the end; Cancel does not', async (query) => {
     smallWindow(query);
     ask(question);
     expect(screen.getByText(question.detail)).toBeTruthy();
@@ -145,7 +146,7 @@ describe('a question', () => {
   });
 
   it('each question is read for itself', () => {
-    smallWindow('(width < 700px)');
+    smallWindow(PHONE_QUERY);
     ask(question);
     act(() => reach!());
     expect(button('Trust project').disabled).toBe(false);

@@ -62,17 +62,17 @@ export function StepColumn({ step, help, children }: { step: LineStep; help?: Re
   const { title } = COLUMNS[step];
   const working = step === 'working';
   return (
-    <section aria-label={title} data-step={step} className={cn('flex flex-col min-w-0 basis-0 border-l border-line-6 first:border-l-0 @max-[705px]/wall:basis-auto @max-[705px]/wall:border-l-0 @max-[705px]/wall:border-b', working ? 'grow-3' : 'grow')}>
-      <header className="shrink-0 px-3.5 pt-3 pb-2.5 @max-[705px]/wall:flex @max-[705px]/wall:items-baseline @max-[705px]/wall:justify-between @max-[705px]/wall:gap-3 @max-[705px]/wall:px-4 @max-[705px]/wall:pb-2">
+    <section aria-label={title} data-step={step} className={cn('flex flex-col min-w-0 basis-0 border-l border-line-6 first:border-l-0 wall-narrow:basis-auto wall-narrow:border-l-0 wall-narrow:border-b', working ? 'grow-3' : 'grow')}>
+      <header className="shrink-0 px-3.5 pt-3 pb-2.5 wall-narrow:flex wall-narrow:items-baseline wall-narrow:justify-between wall-narrow:gap-3 wall-narrow:px-4 wall-narrow:pb-2">
         <h2 className="m-0 text-[13px] font-semibold">{title}</h2>
         {help && (
-          <p className="m-0 mt-[3px] text-[11px] text-ink-3 @max-[705px]/wall:mt-0" data-testid="line-help">
+          <p className="m-0 mt-[3px] text-[11px] text-ink-3 wall-narrow:mt-0" data-testid="line-help">
             {help}
           </p>
         )}
       </header>
-      <div className="flex-1 min-h-0 overflow-x-hidden overflow-y-auto @max-[705px]/wall:flex-none @max-[705px]/wall:overflow-visible">
-        {Children.count(children) > 0 && <ul className={cn('list-none m-0 px-2 pt-0 pb-3 @max-[705px]/wall:px-2.5 @max-[705px]/wall:columns-2 @max-[705px]/wall:gap-x-2 max-[480px]:columns-1!', working && 'columns-3 gap-x-2')}>{children}</ul>}
+      <div className="flex-1 min-h-0 overflow-x-hidden overflow-y-auto wall-narrow:flex-none wall-narrow:overflow-visible">
+        {Children.count(children) > 0 && <ul className={cn('list-none m-0 px-2 pt-0 pb-3 wall-narrow:px-2.5 wall-narrow:columns-2 wall-narrow:gap-x-2 max-[480px]:columns-1!', working && 'columns-3 gap-x-2')}>{children}</ul>}
       </div>
     </section>
   );

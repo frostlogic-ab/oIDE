@@ -1,14 +1,18 @@
 // @vitest-environment jsdom
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { usePhone } from './phone';
+import { PHONE_QUERY, TURNED_QUERY } from '@oide/ui';
+import { usePhone, useTurned } from './phone';
 
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
 });
 
-it('follows the window over the 700px limit', () => {
+it.each([
+  ['a phone', usePhone, PHONE_QUERY],
+  ['a turned phone', useTurned, TURNED_QUERY],
+])('follows whether the window is that of %s', (_, useIt, query) => {
   let matches = true;
   const listeners = new Set<() => void>();
   const matchMedia = vi.fn(() => ({
@@ -19,8 +23,8 @@ it('follows the window over the 700px limit', () => {
     removeEventListener: (_: string, fn: () => void) => listeners.delete(fn),
   }));
   vi.stubGlobal('matchMedia', matchMedia);
-  const { result, unmount } = renderHook(() => usePhone());
-  expect(matchMedia).toHaveBeenCalledWith('(width < 700px)');
+  const { result, unmount } = renderHook(() => useIt());
+  expect(matchMedia).toHaveBeenCalledWith(query);
   expect(result.current).toBe(true);
   matches = false;
   act(() => listeners.forEach((fn) => fn()));
