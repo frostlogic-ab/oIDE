@@ -134,7 +134,7 @@ test('a locked vault offers Unlock, and then shows the request', async () => {
   await press(card(), 'Unlock');
   await dialog('Unlock the vault').getByLabel('Passphrase', { exact: true }).fill(PASSPHRASE);
   await page.keyboard.press('Enter');
-  await expect(card()).toContainText('oIDE sends the request. The agent sees only the answer.');
+  await expect(card()).toContainText('The agent chose its headers and body, which are not shown here, and sees only the answer.');
   await expect(card().getByRole('button', { name: /^Allow once/ })).not.toHaveAttribute('aria-disabled');
   await shot('12-a-web-request');
   await press(card(), /^Deny/);

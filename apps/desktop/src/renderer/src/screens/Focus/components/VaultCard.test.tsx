@@ -151,7 +151,7 @@ describe('what it shows', () => {
     await open();
     expect(card().textContent).toContain('RequestPOST https://api.npmjs.org/v1/packages?dry=1');
     expect(card().textContent).toContain('started by Autopilot');
-    expect(card().textContent).toContain('oIDE sends the request. The agent sees only the answer.');
+    expect(card().textContent).toContain('oIDE sends the request. The agent chose its headers and body, which are not shown here, and sees only the answer.');
     requests = [request({ id: 'v2', entry: { id: 'e-key', name: 'staging key', kind: 'ssh-key' }, use: { host: 'staging.example.com' } })];
     await emit('vault.accessChanged', { entry: 'e-key' });
     expect(card().textContent).toContain('Hoststaging.example.com');

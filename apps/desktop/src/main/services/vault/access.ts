@@ -839,10 +839,10 @@ export class VaultAccess {
   }
 }
 
-/** Hard rule 3 (CLAUDE.md): what an agent asks is kept in the request and the log, so a Claude sign-in in it goes no further. */
-export function refuseSignInFromAgent({ use, reason }: Pick<VaultAsk, 'use' | 'reason'>): void {
-  if ([reason, ...Object.values(use)].some((t) => typeof t === 'string' && holdsClaudeSignIn(t))) {
-    throw new IpcError('This holds a Claude sign-in, which oIDE never stores. Leave it out.', 'claude_sign_in');
+/** Hard rule 3 (CLAUDE.md): what an agent asks is kept in the request and the log, and `sent` leaves oIDE, so a Claude sign-in in either goes no further. */
+export function refuseSignInFromAgent({ use, reason }: Pick<VaultAsk, 'use' | 'reason'>, sent: readonly string[] = []): void {
+  if ([reason, ...Object.values(use), ...sent].some((t) => typeof t === 'string' && holdsClaudeSignIn(t))) {
+    throw new IpcError('This holds a Claude sign-in, which oIDE never stores or sends. Leave it out.', 'claude_sign_in');
   }
 }
 
