@@ -25,7 +25,7 @@ import type { Services } from './index.js';
 import { ConfirmationService } from './orchestrator-approvals.js';
 import { bundledCommandDocs, DIALOG_DECLINED, NOT_ASKED_INVOKE_REFUSAL, NOT_ASKED_PAUSE_REFUSAL, OrchestratorCommandsService } from './orchestrator-commands.js';
 import { ScheduleService } from './schedules.js';
-import { OrchestratorDriveService, PICKER_WINDOW_TAKEN_REFUSAL, WINDOW_TAKEN_UI_OPEN_REASON } from './orchestrator-drive.js';
+import { EXPORT_BACKGROUND_REFUSAL, OrchestratorDriveService, PICKER_WINDOW_TAKEN_REFUSAL, WINDOW_TAKEN_UI_OPEN_REASON } from './orchestrator-drive.js';
 
 const dirs: string[] = [];
 const tempDir = (prefix: string) => {
@@ -860,13 +860,42 @@ describe('drive or background', () => {
     expect(await pick('dialog.pickCli')).toMatchObject({ ok: false, error: { code: 'forbidden' } });
   });
 
+  /** Every export that asks where to save. */
+  const exports = [
+    { command: 'artifacts.export', input: { format: 'pdf' } },
+    { command: 'artifacts.export', input: { format: 'png' } },
+    { command: 'artifacts.export', input: { format: 'files' } },
+    { command: 'artifacts.exportVideo', input: { options: { goal: 'Show the page' } } },
+  ];
+
+  it('an export that asks where to save is refused in the background, as the setting, the request or the call says', async () => {
+    for (const from of ['setting', 'request', 'call'] as const) {
+      for (const { command, input } of exports) {
+        const t = setup({ presentation: from === 'setting' ? 'background' : 'drive' });
+        const design = await t.artifacts.create({ title: 'Landing', kind: 'design' });
+        if (from === 'request') t.drive!.setPresentation('background');
+        const call = { command, input: { id: design.id, ...input } };
+        expect(await t.svc.invoke(ORCH, { ...call, ...(from === 'call' ? { mode: 'background' as const } : {}) }), `${from} ${command}`).toEqual({ ok: false, error: { ...EXPORT_BACKGROUND_REFUSAL } });
+        expect(t.dispatched).toEqual([]);
+        expect([t.routes, t.driveEvents, t.pills]).toEqual([[], [], []]);
+        // What the refusal says to do instead: in drive mode it runs, with no countdown.
+        await t.svc.invoke(ORCH, { ...call, mode: 'drive' });
+        expect(t.dispatched, `${from} ${command}`).toEqual([command]);
+        expect(t.pills).toEqual([]);
+      }
+    }
+  });
+
+  it('an export that opens no dialog runs in the background: to the clipboard, or a PNG or PDF the browser downloads', async () => {
+    for (const [format, saveDialog, runs] of [['clipboard', true, true], ['clipboard', false, true], ['pdf', false, true], ['png', false, true], ['files', false, false]] as const) {
+      const t = setup({ presentation: 'background', saveDialog });
+      const design = await t.artifacts.create({ title: 'Landing', kind: 'design' });
+      await t.svc.invoke(ORCH, { command: 'artifacts.export', input: { id: design.id, format } });
+      expect(t.dispatched, `${format} ${saveDialog}`).toEqual(runs ? ['artifacts.export'] : []);
+    }
+  });
+
   it('an export that asks where to save does not run once the person has the window, before the call or while it rests', async () => {
-    const exports = [
-      { command: 'artifacts.export', input: { format: 'pdf' } },
-      { command: 'artifacts.export', input: { format: 'png' } },
-      { command: 'artifacts.export', input: { format: 'files' } },
-      { command: 'artifacts.exportVideo', input: { options: { goal: 'Show the page' } } },
-    ];
     for (const when of ['before', 'resting'] as const) {
       for (const { command, input } of exports) {
         const t = setup({ presentation: 'drive' });
