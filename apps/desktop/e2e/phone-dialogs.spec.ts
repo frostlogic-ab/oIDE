@@ -246,8 +246,6 @@ for (const phone of PHONES) {
       await phoneShot(page, AREA, 'clone-progress');
       await page.setViewportSize(short);
       await cancel.tap();
-      // Git's own http helper outlives the cancelled git and holds the clone until its connection ends.
-      stalled.closeAllConnections();
       await expect(newProject().getByRole('alert')).toContainText('Clone cancelled');
       await inView(newProject().getByRole('alert'));
 
