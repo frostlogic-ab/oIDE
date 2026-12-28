@@ -65,6 +65,9 @@ interface Instance {
   composing: string;
   /** The start of `composing` that has gone to the program before that. */
   composed: string;
+  /** Typed while a write is on its way to the program. */
+  unsent: string;
+  sending: boolean;
 }
 
 function setCtrl(inst: Instance, on: boolean): void {
@@ -73,8 +76,23 @@ function setCtrl(inst: Instance, on: boolean): void {
   inst.onCtrl?.(on);
 }
 
+/** One write at a time, what comes meanwhile in the next: in web mode each is a request of its own, and requests overtake each other. */
 function write(inst: Instance, data: string): void {
-  if (data && inst.terminalId) void oide.invoke('terminal.write', { terminalId: inst.terminalId, data }).catch(() => {});
+  const { terminalId } = inst;
+  if (!terminalId || !data) return;
+  inst.unsent += data;
+  if (inst.sending) return;
+  inst.sending = true;
+  const next = (): void => {
+    if (!inst.unsent) {
+      inst.sending = false;
+      return;
+    }
+    const batch = inst.unsent;
+    inst.unsent = '';
+    oide.invoke('terminal.write', { terminalId, data: batch }).then(next, next);
+  };
+  next();
 }
 
 /** What xterm wants to send: without what went out while it was being composed, and with the bar's Ctrl. */
@@ -203,7 +221,7 @@ function instanceFor(session: TermSession): Instance {
   term.loadAddon(fit);
   const el = document.createElement('div');
   el.className = 'h-full w-full';
-  const inst: Instance = { term, fit, el, opened: false, started: false, ctrl: false, composing: '', composed: '' };
+  const inst: Instance = { term, fit, el, opened: false, started: false, ctrl: false, composing: '', composed: '', unsent: '', sending: false };
   term.attachCustomKeyEventHandler((e) => {
     const action = terminalKeyAction(e, { hasSelection: term.hasSelection(), isMac: isMac() });
     if (!action) return true;

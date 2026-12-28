@@ -157,6 +157,35 @@ and the other is dropped.
 A button that has nothing else to do passes `showOnTap` (with `portal`), as Settings' info buttons do. Hover styles do not
 apply on touch either (Tailwind's `hover:` needs a pointer that hovers): what `group-hover:` reveals needs a `touch:` way too.
 
+## Terminals
+
+Every terminal (Focus's Inspector, Files, the sign-in dialog) is `TerminalView` (`renderer/src/components/terminal/`), so all of
+this holds for each of them. All of it is by touch only: with a mouse there is no bar and nothing differs.
+
+- **The key bar** (`KeyBar.tsx`) stands under the terminal, so right above the keyboard: Esc, Tab, Ctrl, the arrows, Enter, Ctrl+C,
+  Copy, Paste and, while a link is in view, Copy link. It scrolls sideways. A press moves no focus (`mousedown` is prevented): the
+  keyboard stays open or closed. The bytes are those of a real key (`touchKeys.ts`): arrows follow the program's application cursor
+  mode, Ctrl with an arrow is `ESC [1;5A`.
+- **Ctrl** stays on for one key, of the keyboard or of the bar. Android's keyboards compose words and xterm sends a word only when
+  it ends, so `TerminalView` follows the composition itself: the letter after Ctrl goes out at once, and a bar key lets the word
+  so far go first.
+- **Copy** takes the selection, else the visible text. The browser gives a page the clipboard only over HTTPS or on localhost;
+  without it, or when it is refused, `ClipboardBox.tsx` opens: a box to paste into, or the text selected with a Copy button.
+- **Links** (`terminalLinks.ts`): a tap opens the whole link, also where it goes on over several rows, through `shell.openLink`
+  ([security](security.md#window-hardening)); a long press has Open link and Copy link. A row that xterm wrapped says so. `claude`
+  breaks its sign-in link at the terminal's width itself: there, full rows of unbroken link text are joined.
+- **Size**: the terminal refits when its box changes (the keyboard, turning the phone) and goes to the cursor's line, unless the
+  person reads further up. `.oide-term` clips (`overflow: clip`): xterm's own field stays at the cursor's old row, and bringing
+  it into view would scroll the whole app.
+- **Tabs**: Close shows on every tab, 44px. **The sign-in dialog** is as high as the visible window, and its terminal takes the
+  room that is left.
+- **One write at a time**: in web mode each `terminal.write` is a request of its own, and requests overtake each other. What is typed
+  meanwhile goes out together in the next.
+- The rules for sign-in hold: the CLI's own flow in the terminal; the bar and the boxes keep and log nothing. Telemetry:
+  `terminal_bar_used`, the button only.
+- A swipe does not scroll a terminal back: xterm 6 has no touch scrolling. Not checked on a real phone: Safari's paste question, its
+  popup blocker on a tapped link, and Android keyboards other than through Chromium's composition events.
+
 ## Testing at phone size
 
 `launchWebApp(env, { phone: true })` (`apps/desktop/e2e/web-app.ts`) opens the built web app at 390 × 844 with touch and the
@@ -203,3 +232,5 @@ toasts and the banner.
 Research, What's new, the shortcuts and the [teaching tips](design-system.md#teaching-tips).
 `phone-focus.spec.ts` and `phone-focus-read.spec.ts` cover Focus: [writing and answering](screen-focus.md#writing-and-answering-on-a-phone),
 [reading and steering](screen-focus.md#reading-and-steering-on-a-phone).
+`phone-terminal.spec.ts` covers [terminals](#terminals): the bytes a real program gets, the clipboard and its box (on a plain HTTP host
+name), the size at 420px, the tabs, and a whole sign-in with a fake CLI.

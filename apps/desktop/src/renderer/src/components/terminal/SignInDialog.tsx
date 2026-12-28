@@ -59,7 +59,7 @@ export function SignInDialog() {
         )
       }
     >
-      <div className="touch:h-full touch:flex touch:flex-col">
+      <div className="touch:h-full touch:flex touch:flex-col touch:pt-2 box-border">
         {/* Keys stay in the terminal: Esc and Tab belong to the CLI, not to the dialog. */}
         <div className="flex flex-col h-[440px] touch:h-auto touch:flex-1 touch:min-h-0 px-5 pt-3 pb-2 touch:p-0" onKeyDown={(e) => e.stopPropagation()}>
           <Suspense

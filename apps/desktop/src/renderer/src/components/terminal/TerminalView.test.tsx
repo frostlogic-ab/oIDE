@@ -193,7 +193,12 @@ async function openByTouch(): Promise<void> {
 }
 const bar = () => screen.getByRole('group', { name: 'Terminal keys' });
 const press = (name: string) => fireEvent.click(within(bar()).getByRole('button', { name }));
-const sent = () => invoke.mock.calls.filter(([c]) => c === 'terminal.write').map(([, i]) => (i as { data: string }).data);
+const written = () => invoke.mock.calls.filter(([c]) => c === 'terminal.write').map(([, i]) => (i as { data: string }).data);
+/** All that has reached the program so far. */
+const sent = async () => {
+  await act(async () => {});
+  return written().join('');
+};
 const opened = () => invoke.mock.calls.filter(([c]) => c === 'shell.openLink').map(([, i]) => i);
 const noClipboard = () => Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true });
 
@@ -203,20 +208,31 @@ describe('TerminalView by touch: the key bar', () => {
     await act(async () => {});
     expect(screen.queryByRole('group', { name: 'Terminal keys' })).toBeNull();
     act(() => fake.onData!('c'));
-    expect(sent()).toEqual(['c']);
+    expect(await sent()).toBe('c');
   });
 
   it('sends the bytes of the real keys', async () => {
     await openByTouch();
     for (const name of ['Esc', 'Tab', 'Up arrow', 'Down arrow', 'Right arrow', 'Left arrow', 'Enter', 'Ctrl+C']) press(name);
-    expect(sent()).toEqual(['\x1b', '\t', '\x1b[A', '\x1b[B', '\x1b[C', '\x1b[D', '\r', '\x03']);
+    expect(await sent()).toBe('\x1b\t\x1b[A\x1b[B\x1b[C\x1b[D\r\x03');
+  });
+
+  it('sends one write at a time: in web mode a second request could overtake the first', async () => {
+    await openByTouch();
+    let arrived: (v: unknown) => void = () => {};
+    invoke.mockImplementationOnce(() => new Promise((r) => (arrived = r)));
+    for (const char of 'ls') act(() => fake.onData!(char));
+    press('Enter');
+    expect(written()).toEqual(['l']);
+    await act(async () => arrived({ ok: true }));
+    expect(written()).toEqual(['l', 's\r']);
   });
 
   it("the arrows follow the program's application cursor mode", async () => {
     await openByTouch();
     fake.appCursor = true;
     for (const name of ['Up arrow', 'Down arrow', 'Right arrow', 'Left arrow']) press(name);
-    expect(sent()).toEqual(['\x1bOA', '\x1bOB', '\x1bOC', '\x1bOD']);
+    expect(await sent()).toBe('\x1bOA\x1bOB\x1bOC\x1bOD');
   });
 
   it('moves no focus: the keyboard stays open', async () => {
@@ -238,7 +254,7 @@ describe('TerminalView by touch: the key bar', () => {
     act(() => fake.onData!('r'));
     expect(ctrl()).toBe('false');
     act(() => fake.onData!('r'));
-    expect(sent()).toEqual(['\x1b[I', '\x12', 'r']);
+    expect(await sent()).toBe('\x1b[I\x12r');
 
     press('Ctrl');
     press('Right arrow');
@@ -246,7 +262,7 @@ describe('TerminalView by touch: the key bar', () => {
     press('Ctrl');
     press('Ctrl');
     act(() => fake.onData!('x'));
-    expect(sent().slice(3)).toEqual(['\x1b[1;5C', 'x']);
+    expect(await sent()).toBe('\x1b[I\x12r\x1b[1;5Cx');
   });
 
   it('a word an Android keyboard is still composing: Ctrl takes its next letter at once, a bar key lets it go first', async () => {
@@ -255,14 +271,14 @@ describe('TerminalView by touch: the key bar', () => {
     compose('compositionupdate', 'l');
     compose('compositionupdate', 'ls');
     press('Enter');
-    expect(sent()).toEqual(['ls', '\r']);
+    expect(await sent()).toBe('ls\r');
     press('Ctrl');
     compose('compositionupdate', 'lsc');
     compose('compositionupdate', 'lsca');
     compose('compositionend', 'lsca');
     // xterm sends the whole word when it ends: only what has not gone out yet goes on.
     act(() => fake.onData!('lsca'));
-    expect(sent()).toEqual(['ls', '\r', '\x03', 'a']);
+    expect(await sent()).toBe('ls\r\x03a');
   });
 });
 
