@@ -32,3 +32,7 @@ clicks in the chat:
   address, not the link text.
 - Telemetry `chat_link_opened` (`asked` only, never the URL) shows how often links go off the
   allow-list, in case it should grow.
+
+## Amendment 2026-12-28: links in a terminal, by touch
+A tap on a link in a terminal opens it by the same rule: `shell.openLink` with `from: 'terminal'`. A phone has no other way to open
+a CLI's sign-in link, and programs in a terminal write any URL, as agents do. `chat_link_opened` does not count these.

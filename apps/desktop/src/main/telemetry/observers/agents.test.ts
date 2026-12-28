@@ -230,6 +230,7 @@ describe('agents', () => {
     const { o, events } = make();
     o.command('shell.openLink', { url: 'https://github.com/acme/private' }, { opened: true, asked: false });
     o.command('shell.openLink', { url: 'https://secret.example.com/x' }, { opened: true, asked: true });
+    o.command('shell.openLink', { url: 'https://terminal.example.com/', from: 'terminal' }, { opened: true, asked: true });
     o.command('shell.openLink', { url: 'https://declined.example.com/' }, { opened: false, asked: true });
     expect(events).toEqual([
       { name: 'chat_link_opened', props: { asked: false } },

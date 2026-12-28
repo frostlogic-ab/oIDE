@@ -78,3 +78,20 @@ describe('Closing a terminal tab', () => {
     expect(keys()).toEqual([]);
   });
 });
+
+describe('Terminal tabs by touch', () => {
+  it('every tab has a visible close button of 44px, the ones in the background too', () => {
+    seed([
+      { key: 'a', title: 'Terminal 1', kind: 'shell', status: 'running' },
+      { key: 'b', title: 'Terminal 2', kind: 'shell', status: 'running' },
+    ]);
+    render(<TerminalTabs group={GROUP} label="Terminals" newCwd="/code/app" visible />);
+    // jsdom has no layout: the classes say it here, e2e/phone-terminal.spec.ts measures it.
+    const classes = (name: string) => [...screen.getByRole('button', { name }).classList];
+    expect(classes('Close Terminal 1')).toEqual(expect.arrayContaining(['touch:w-11', 'touch:h-11', 'opacity-100']));
+    // Hidden until hover with a mouse, always there by touch.
+    expect(classes('Close Terminal 2')).toEqual(expect.arrayContaining(['touch:w-11', 'touch:h-11', 'opacity-0', 'touch:opacity-100']));
+    fireEvent.click(screen.getByRole('button', { name: 'Close Terminal 2' }));
+    expect(keys()).toEqual(['a']);
+  });
+});

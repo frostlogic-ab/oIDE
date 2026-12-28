@@ -23,6 +23,7 @@
  * - the design Preview's Select tool: select, measure, Copy CSS, Copy as Tailwind (which only);
  * - a board column collapsed to a strip (its role and a card count bucket);
  * - a past run opened on the Autopilot screen (how it ended, its send-backs as a bucket);
+ * - the terminal key bar on touch: which button (each once per window), and whether copy and paste had direct clipboard access;
  * - a sketch attached or discarded (where, an element count bucket, whether it was edited again);
  * - the Auto-mode block banner answered (Retry and ask me or Dismiss, in Focus or an artifact's Agent panel);
  * - the install help of a missing agent CLI used in Settings (which CLI, command copied or page opened);
@@ -30,6 +31,7 @@
  * - uncaught errors and unhandled rejections (main scrubs them before anything leaves).
  *   Screen error boundaries already report through `app.reportError`.
  */
+import type { BarKey } from '../components/terminal/touchKeys';
 import {
   BUILTIN_COMMAND_IDS,
   countBucket,
@@ -566,6 +568,17 @@ export function trackShortcutsOverlay(via: 'key' | 'command'): void {
 export function trackContextMenuOpened(surface: ContextMenuSurface, via: 'pointer' | 'touch' | 'key'): void {
   if (!usageOn()) return;
   send({ type: 'event', name: 'context_menu_opened', props: { surface, via } });
+}
+
+type TerminalBarAction = BarKey | 'ctrl' | 'copy' | 'paste' | 'copy_link' | 'open_link';
+const terminalBarSent = new Set<string>();
+
+/** The terminal's key bar on touch: each button once per window, never what was typed, copied or pasted. `direct`: copy and paste without the box. */
+export function trackTerminalBar(action: TerminalBarAction, direct?: boolean): void {
+  const key = `${action} ${direct}`;
+  if (!usageOn() || terminalBarSent.has(key)) return;
+  terminalBarSent.add(key);
+  send({ type: 'event', name: 'terminal_bar_used', props: { action, ...(direct === undefined ? {} : { direct }) } });
 }
 
 /** Spawn › Minimize, and the status bar dock tab: restore or discard. Never the goal. */
