@@ -67,6 +67,20 @@ export const useFocusHistory = create<HistoryState>()((set, get) => ({
   setLoading: (loading) => set({ loading }),
 }));
 
+const NOTHING: AgentEvent[] = [];
+
+/**
+ * What is held of `agentId`. Nothing until its own log is loading: the first render still finds the agent before it in the
+ * store, and those rows would stay on screen, because the first rows of any two agents have the same keys.
+ */
+export function useHeldHistory(agentId: string): Pick<HistoryState, 'events' | 'hasMore' | 'loading'> {
+  const own = useFocusHistory((s) => s.agentId === agentId);
+  const events = useFocusHistory((s) => (s.agentId === agentId ? s.events : NOTHING));
+  const hasMore = useFocusHistory((s) => s.hasMore);
+  const loading = useFocusHistory((s) => s.loading);
+  return { events, hasMore: own && hasMore, loading: !own || loading };
+}
+
 /** Load the newest page for `agentId` and keep following its live tail. */
 export function useTranscriptHistory(agentId: string | undefined): void {
   const tail = useAgentEvents(agentId);

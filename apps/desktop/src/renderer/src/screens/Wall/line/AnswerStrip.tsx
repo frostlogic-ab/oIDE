@@ -279,7 +279,7 @@ function Card({ group, project, settled, onMerge }: CardProps) {
               key={part.id}
               type="button"
               title={`Open ${part.title} in Focus`}
-              className="inline-block max-w-full truncate align-bottom p-0 border-0 bg-transparent text-link cursor-pointer hover:text-link-hover hover:underline"
+              className="inline-block max-w-full truncate align-bottom p-0 touch:py-3.5 touch:-my-3.5 border-0 bg-transparent text-link cursor-pointer hover:text-link-hover hover:underline"
               onClick={(e) => {
                 if (e.detail === 0 || settled()) navigate('focus', { agentId: part.id });
               }}

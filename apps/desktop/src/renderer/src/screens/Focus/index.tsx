@@ -48,7 +48,7 @@ import { useArchiveAgent } from '../Wall/components/VideoTakes';
 import { useWall } from '../Wall/wallState';
 import { Transcript, type TranscriptHandle } from './components/Transcript';
 import { DEFAULT_SLASH_COMMANDS, modeChoices, nextMode, type ModeChoice } from './model/focus';
-import { loadOlder, useFocusHistory, useTranscriptHistory } from './model/history';
+import { loadOlder, useHeldHistory, useTranscriptHistory } from './model/history';
 import { buildRows, eventsFor, groupByParent, reportedSlashCommands } from './model/transcript';
 
 const EMPTY_SUBS: Record<string, SubagentInfo> = {};
@@ -348,9 +348,7 @@ interface BodyProps {
 function FocusBody({ agent, subagentId, commandId, stops, projectName, warnAt, dangerAt, labels, needs, onSelectSub, onSelectCommand, inInspector, onBack, onCycleMode, modes, onSetMode }: BodyProps) {
   useTranscriptHistory(agent.id);
   const projectTrusted = useProjects((s) => s.list.find((p) => p.id === agent.projectId)?.trusted);
-  const events = useFocusHistory((s) => s.events);
-  const hasMore = useFocusHistory((s) => s.hasMore);
-  const loading = useFocusHistory((s) => s.loading);
+  const { events, hasMore, loading } = useHeldHistory(agent.id);
   const now = useNow();
   const [tab, setTab] = useState<InspectorTab>(agent.subagents.length || agent.backgroundCommands.some((c) => c.status === 'running') ? 'subs' : 'plan');
   const panels = useSidePanelsContext();

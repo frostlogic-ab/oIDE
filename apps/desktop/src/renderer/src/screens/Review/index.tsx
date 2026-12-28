@@ -285,7 +285,7 @@ export default function ReviewScreen() {
       <nav aria-label="Breadcrumb" className="text-ink-3 text-[12.5px] flex gap-1.5 items-center whitespace-nowrap min-w-0 phone:overflow-hidden">
         <a
           href="#source-control"
-          className="text-link no-underline hover:text-link-hover"
+          className="text-link no-underline hover:text-link-hover touch:relative touch:after:absolute touch:after:-inset-y-3.5 touch:after:-inset-x-1"
           onClick={(e) => {
             e.preventDefault();
             navigate('source-control');

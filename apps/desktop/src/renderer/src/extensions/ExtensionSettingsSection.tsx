@@ -32,7 +32,7 @@ export function ExtensionSettingsSection() {
         that extension, and are never shown again. Turn extensions on or off in the{' '}
         <button
           type="button"
-          className="p-0 border-0 bg-transparent text-link hover:text-link-hover text-[12.5px]"
+          className="p-0 border-0 bg-transparent text-link hover:text-link-hover text-[12.5px] touch:relative touch:after:absolute touch:after:-inset-3.5"
           onClick={() => navigate('marketplace', {})}
         >
           Marketplace
