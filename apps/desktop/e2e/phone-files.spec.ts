@@ -11,7 +11,7 @@ import { launchWebApp, type LaunchedWebApp } from './web-app';
 /**
  * Files on a phone (wiki screen-files.md › On a phone), by tapping only: the tree, a file and back, New file, Rename (closing the
  * keyboard renames nothing), Delete, Discard changes, search and replace, the tabs, and history and problems in the activity
- * sheet. Two projects; the built web server in a real browser.
+ * sheet. Three projects, one with a name of 40 letters; the built web server in a real browser.
  */
 
 const PHONE = { width: 390, height: 844 };
@@ -22,6 +22,8 @@ const AREA = 'files';
 
 const SHOP = 'storefront';
 const DOCS = 'docs-site';
+/** 40 letters. */
+const LONG = 'billing-and-invoices-for-every-region-26';
 /** The match is far from the start of the line, with much after it. */
 const LONG_LINE = `const label = '${'before '.repeat(12)}'; const total = oldPrice * 2; // ${'after '.repeat(25)}`;
 
@@ -55,6 +57,7 @@ function makeRepo(name: string): void {
 
 test.beforeAll(async () => {
   root = realpathSync(mkdtempSync(join(tmpdir(), 'oide-e2e-files-')));
+  makeRepo(LONG);
   makeRepo(DOCS);
   makeRepo(SHOP);
   ctx = await launchWebApp({ OIDE_WEB_BROWSE_ROOT: root, OIDE_WEB_START_PATH: root }, { phone: true });
@@ -62,7 +65,7 @@ test.beforeAll(async () => {
   page.setDefaultTimeout(10_000);
   const invoke = invoker(page);
   // The project opened last comes first.
-  for (const name of [DOCS, SHOP]) {
+  for (const name of [LONG, DOCS, SHOP]) {
     const opened = invoke('projects.open', {});
     await page.getByRole('list', { name: 'Folder contents' }).getByRole('button', { name }).tap();
     await expect(page.getByLabel('Path', { exact: true })).toHaveValue(join(root, name));
@@ -85,6 +88,11 @@ const tree = () => page.getByRole('tree', { name: `${SHOP} (main)` });
 const row = (name: string) => tree().getByRole('treeitem', { name: new RegExp(`^${name.replace(/[.]/g, '\\.')}(?!\\S)`) });
 const actions = (name: string) => tree().getByRole('button', { name: `Actions for ${name}`, exact: true });
 const menu = (name: string) => page.getByRole('menu', { name: `Actions for ${name}` });
+/** New file and New folder of a project are in its folder menu. */
+async function folderAction(project: string, item: string): Promise<void> {
+  await page.getByRole('button', { name: `Folder actions for ${project}` }).tap();
+  await page.getByRole('menu', { name: `Folder actions for ${project}` }).getByRole('menuitem', { name: item }).tap();
+}
 const tab = (name: string) => page.getByRole('tab', { name: new RegExp(`^${name}`) });
 const back = () => page.getByRole('button', { name: /^Back to the/ });
 const search = () => page.getByRole('complementary', { name: 'Search' });
@@ -113,6 +121,34 @@ async function shots(name: string, scope: Page | Locator = page): Promise<void> 
   }
 }
 
+test('a project name of 40 letters shows whole, closed and open', async () => {
+  const header = panel().getByRole('button', { name: LONG }).and(page.locator('[aria-expanded]:not([aria-haspopup])'));
+  const name = header.getByText(LONG, { exact: true });
+  const branch = page.getByLabel(`Branch or worktree shown for ${LONG}`);
+  /** Nothing of it is cut off, by an ellipsis or by its row. */
+  const whole = () =>
+    name.evaluate((el) => {
+      const own = el.getBoundingClientRect();
+      const row = el.closest('button')!.getBoundingClientRect();
+      return el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight && own.top >= row.top && own.bottom <= row.bottom;
+    });
+  for (const open of [false, true]) {
+    if (open) await header.tap();
+    await expect(header).toHaveAttribute('aria-expanded', String(open));
+    // The branch has its own row, in an open project only.
+    await expect(branch).toHaveCount(open ? 1 : 0);
+    for (const size of [SMALL_PHONE, PHONE]) {
+      await resize(size);
+      await expect(name).toBeInViewport({ ratio: 1 });
+      expect(await whole(), `${size.width}px, ${open ? 'open' : 'closed'}`).toBe(true);
+    }
+  }
+  await expectFingerSize(branch);
+  await shots('long-name', panel());
+  await header.tap();
+  await expect(branch).toHaveCount(0);
+});
+
 test('the tree shows first; New file asks for a name, creates the file and opens it', async () => {
   await expect(back()).toHaveCount(0);
   await expectFingerSize(row('README.md'));
@@ -122,11 +158,17 @@ test('the tree shows first; New file asks for a name, creates the file and opens
   await expect(row('checkout')).toBeVisible();
   await shots('tree');
 
-  await page.getByRole('button', { name: `New file in ${SHOP}` }).tap();
+  await folderAction(SHOP, 'New file…');
   const name = tree().getByRole('textbox', { name: 'New file name' });
   await expect(name).toBeFocused();
   await expectFieldText(tree());
   await expect(tree().getByRole('button', { name: 'Save' })).toBeDisabled();
+  // Nothing is wrong before a name was typed or tried.
+  await expect(tree().getByRole('alert')).toHaveCount(0);
+  await expect(name).toHaveAttribute('aria-invalid', 'false');
+  await phoneShot(page, AREA, 'new-file');
+  await name.press('Enter');
+  await expect(tree().getByRole('alert')).toContainText('must be provided');
   await name.fill('README.md');
   await expect(tree().getByRole('alert')).toContainText('already exists');
   await expect(tree().getByRole('alert')).toBeInViewport({ ratio: 1 });
@@ -194,10 +236,9 @@ test('a long press opens the menu of any row; Delete asks, and a new folder can 
   await expect(row('todo.txt')).toHaveCount(0);
   expect(existsSync(file('todo.txt'))).toBe(false);
 
-  // With one project chosen the buttons are there too.
+  // With one project chosen the menu is there too.
   await page.getByRole('combobox', { name: 'Project scope' }).selectOption({ label: SHOP });
-  await expect(page.getByRole('button', { name: `New file in ${SHOP}` })).toBeVisible();
-  await page.getByRole('button', { name: `New folder in ${SHOP}` }).tap();
+  await folderAction(SHOP, 'New folder…');
   await tree().getByRole('textbox', { name: 'New folder name' }).fill('assets');
   await tree().getByRole('button', { name: 'Save' }).tap();
   await expect(tree().getByRole('textbox')).toHaveCount(0);
@@ -255,10 +296,31 @@ test('Discard changes puts a file back', async () => {
 test('search and replace: one match, one file and all, with the changed part of a long line in view', async () => {
   await panel().getByRole('button', { name: 'Search in files' }).tap();
   await expect(search()).toBeVisible();
-  await search().getByRole('radio', { name: SHOP }).tap();
   await search().getByLabel('Search text').fill('oldPrice');
-  await expect(search().getByText('3 results in 2 files')).toBeVisible();
+  await expect(search().getByText('9 results in 6 files')).toBeVisible();
+  // With the keyboard open two results are in view, whole, also with Replace open.
+  const matches = search().getByRole('list', { name: /^Matches in / }).getByRole('button', { name: /^Line \d/ });
+  const twoInView = async () => {
+    for (const i of [0, 1]) await expect(matches.nth(i)).toBeInViewport({ ratio: 1 });
+  };
+  await resize({ ...PHONE, height: KEYBOARD_HEIGHT });
+  await twoInView();
+  await phoneShot(page, AREA, 'search-keyboard');
   await search().getByRole('button', { name: 'Toggle replace' }).tap();
+  await twoInView();
+  await phoneShot(page, AREA, 'search-replace-keyboard');
+  await resize(PHONE);
+
+  // Where to search is folded away; closed again, the button says that it is limited.
+  const options = search().getByRole('button', { name: /^Options/ });
+  await expectFingerSize(options);
+  await options.tap();
+  await search().getByRole('radio', { name: SHOP }).tap();
+  await expectFieldText(search());
+  await shots('search-options', search());
+  await options.tap();
+  await expect(options).toHaveAccessibleName('Options · on');
+  await expect(search().getByText('3 results in 2 files')).toBeVisible();
   await search().getByLabel('Replace with').fill('price');
   await expectFieldText(search());
   for (const name of ['Match case', 'Match whole word', 'Use regular expression', 'Toggle replace', 'Replace all', 'Close search']) await expectFingerSize(search().getByRole('button', { name, exact: true }));

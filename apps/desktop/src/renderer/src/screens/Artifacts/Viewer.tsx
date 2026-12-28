@@ -36,7 +36,8 @@
  * the retrieval status stands in for the editors.
  *
  * On a phone (screen-artifacts.md › An open artifact on a phone) the artifact and its agent show one at a time (phone.tsx), the header has
- * Save only when there is something to save and the rest in More, and Files and the Outline are sheets.
+ * Save only when there is something to save and the rest in More, the view switch shares a row with the part switch, and Files and
+ * the Outline are sheets.
  *
  * A whiteboard's More actions has Turn into a design…: a new design in the same project and location,
  * its agent started with the saved whiteboard as a PNG (whiteboardPng.ts) and its id to read the text
@@ -616,6 +617,8 @@ export function Viewer({
           { value: 'compare', label: 'Compare' },
           ...(variants.length ? [{ value: 'variants' as const, label: 'Variations' }] : []),
         ];
+  // Over the content; on a phone in the row of the part switch.
+  const viewSwitch = <SegmentedControl label="View" options={views} value={view} onChange={setMode} />;
   const canComment = (view === 'preview' || view === 'canvas') && kind !== 'whiteboard' && !extType;
   const canSize = view === 'preview' && kind === 'design' && !extType;
   const commentBlocked = kind === 'design' && !pickable ? 'Comments and Select need the live preview, which the desktop app serves for the saved version.' : undefined;
@@ -1252,7 +1255,7 @@ export function Viewer({
         </div>
       ) : (
       <>
-      {phone && !quiet && <ArtifactPartSwitch meta={meta} label={research ? 'Record' : extType ? extType.label : KIND_LABEL[kind]} part={part} />}
+      {phone && !quiet && <ArtifactPartSwitch meta={meta} label={research ? 'Record' : extType ? extType.label : KIND_LABEL[kind]} part={part} views={fileMode ? undefined : viewSwitch} />}
       <div className="flex-1 min-h-0 flex phone:relative">
         <AgentSide part={part} meta={meta} version={base.version} versions={detail.versions} onCompare={(from, to) => openCompare({ from, to })} />
       <main aria-label={`${meta.title} content`} className={cn('flex-1 min-h-0 flex gap-4 p-4 phone:p-0', MAIN_MIN_CLASS, phone && part === 'agent' && 'invisible')}>
@@ -1279,9 +1282,9 @@ export function Viewer({
           />
         ) : (
       <div className="flex-1 min-w-0 min-h-0 flex flex-col gap-3 phone:gap-0">
-        <div ref={tools} className={cn('flex items-center gap-2 flex-wrap phone:gap-y-1 phone:py-1', quiet && 'hidden')}>
-          <SegmentedControl label="View" options={views} value={view} onChange={setMode} className="phone:mx-2" />
-          <div className={cn('contents phone:flex phone:w-full phone:items-center phone:gap-2 phone:empty:hidden', canSize ? 'phone:gap-1.5 phone:flex-wrap phone:px-2' : PHONE_TOOLS)}>
+        <div ref={tools} className={cn('flex items-center gap-2 flex-wrap', quiet && 'hidden')}>
+          {!phone && viewSwitch}
+          <div className={cn('contents phone:flex phone:w-full phone:items-center phone:gap-2 phone:py-1 phone:empty:hidden', canSize ? 'phone:gap-1.5 phone:flex-wrap phone:px-2' : PHONE_TOOLS)}>
           {filesButton}
           {view === 'preview' && kind === 'doc' && !extType && <DocOutline source={draft} onJump={jumpTo} {...(phone ? { onSheet: () => setSheet('outline') } : {})} />}
           {canSize && (

@@ -570,13 +570,14 @@ test('Review: a merge that conflicts, the evidence and Compare with design', asy
 test('Files: the tree, search, an open file and a terminal', async () => {
   await go('Files');
   const tree = page.getByRole('tree');
-  await expect(button(`New file in ${WAREHOUSE}`)).toBeVisible();
+  await expect(button(`Folder actions for ${WAREHOUSE}`)).toBeVisible();
   await settle(500);
   await look('files', { sizes: ALL });
   await button(`Folder actions for ${WAREHOUSE}`).tap();
   await look('files-menu');
   await tapBeside(menu());
-  await button(`New file in ${WAREHOUSE}`).tap();
+  await button(`Folder actions for ${WAREHOUSE}`).tap();
+  await menuItem(/^New file/).tap();
   await look('files-new-file', { sizes: WITH_KEYBOARD });
   await button('Cancel', tree).tap();
   await button('Search in files').tap();
@@ -631,6 +632,7 @@ test('Files: Discard changes, and Stop a script that runs', async () => {
   // The first README is the warehouse's, whose tree is open from the start.
   const readme = page.getByRole('treeitem', { name: /README/ }).nth(1);
   await expect(readme).toBeVisible();
+  await readme.scrollIntoViewIfNeeded();
   const row = (await readme.boundingBox())!;
   await touch(page, { x: row.x + 80, y: row.y + row.height / 2 }, { holdMs: 700 });
   await ask(menuItem(/^Discard/), 'files-discard');
@@ -675,13 +677,24 @@ test('Artifacts: the grid, its menus and dialogs', async () => {
   await button('Actions for the folder Clients').tap();
   await look('artifacts-folder-menu');
   await tapBeside(menu());
-  await button('New folder').tap();
+  const more = async (item: string) => {
+    await button('More actions', main()).tap();
+    if (item) await menuItem(item).tap();
+    await settle(400);
+  };
+  await more('');
+  await look('artifacts-more');
+  await tapBeside(menu());
+  await button('Filter', main()).tap();
+  await look('artifacts-filter');
+  await button('Filter', main()).tap();
+  await more('New folder');
   await look('artifacts-new-folder', { sizes: WITH_KEYBOARD });
   await tapBeside(page.getByRole('textbox', { name: 'Folder name' }));
-  await button('Research…').tap();
+  await more('Research…');
   await look('artifacts-research', { sizes: WITH_KEYBOARD });
   await button('Cancel', dialog()).tap();
-  await button('Select').tap();
+  await more('Select');
   await page.getByRole('tabpanel', { name: 'Artifacts' }).getByText(DESIGN).first().tap();
   await look('artifacts-select');
   await ask(button(/^Delete/, main()).last(), 'artifacts-delete-selected');
@@ -1305,11 +1318,8 @@ test.describe('by touch, from start to end', () => {
     await ask('Approve it. [fake-scenario:oide-invoke]', `fake-cards-approve: ${JSON.stringify({ boardId, cardIds: [asked.id], version: board.version })}`);
     const countdown = page.getByRole('group', { name: /^Confirm: / });
     await expect(countdown).toBeVisible({ timeout: 60_000 });
-    const offer = dialog('Download the voice model');
-    await expect(offer).toBeVisible();
     // The countdown lies over the chat: only what is on it has to be free.
     await look('orchestrator-countdown', { sizes: WITH_KEYBOARD, scope: countdown });
-    await button('Not now', offer).tap();
     await button('Cancel', countdown).tap();
     await expect(countdown).toBeHidden();
     await ready();

@@ -5,6 +5,7 @@ import { useTouch } from '../../lib/phone';
 import { microphoneNeedsHttps } from '../../lib/voice/microphone';
 import { useVoiceSetup } from '../../lib/voice/voiceSetup';
 import { isWebMode } from '../../lib/web/bridge';
+import { useOrchestrator } from '../../stores/orchestrator';
 import { useSettings } from '../../stores/settings';
 
 /**
@@ -151,6 +152,17 @@ export function VoiceSetupLine({
         </div>
       );
   }
+}
+
+/**
+ * The panel is open and has the setup offer, which covers both models: the voice pill then offers nothing of its own. Also
+ * while the panel holds the offer back to make room (the on-screen keyboard, a prompt): a second one would take that room.
+ */
+export function usePanelOffersVoice(): boolean {
+  const open = useOrchestrator((s) => s.panel !== 'closed');
+  const on = useSettings((s) => s.settings?.orchestrator.enabled ?? false);
+  const offered = useVoiceSetup((s) => !!s.status && voiceSetupLine(s.status, on, true) === 'offer');
+  return open && offered;
 }
 
 /** The line, connected to main's voice setup (`useVoiceSetup`) and the switch in Settings. */

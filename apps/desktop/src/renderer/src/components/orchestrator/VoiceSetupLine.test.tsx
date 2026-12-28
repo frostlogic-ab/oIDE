@@ -11,11 +11,13 @@ import {
   type VoiceSetupStatus,
 } from '@oide/protocol';
 import { installFallbackBridge } from '../../lib/bridge';
+import { useVoiceOut } from '../../lib/voice/voiceOut';
 import { useVoiceSetup } from '../../lib/voice/voiceSetup';
 import { useOrchestrator } from '../../stores/orchestrator';
 import { useRouter } from '../../stores/router';
 import { useSettings } from '../../stores/settings';
 import { OrchestratorPanel } from './OrchestratorPanel';
+import { VoiceOutHost } from './VoiceOutPill';
 import { VoiceSetupLine, voiceSetupLine } from './VoiceSetupLine';
 
 /** Voice setup (wiki voice-in.md › Setting up voice): the one offer in the orchestrator panel, its progress and its end. */
@@ -268,5 +270,39 @@ describe('voice setup on a touch device', () => {
   it('the offer lets its buttons go under the text on a phone', () => {
     render(<VoiceSetupLine status={missing()} on offer touch shortcut="Ctrl Space" onSetUp={() => {}} onNotNow={() => {}} onCancel={() => {}} onDismiss={() => {}} />);
     expect(screen.getByRole('group', { name: 'Set up voice' }).className).toContain('phone:flex-wrap');
+  });
+});
+
+describe('one offer of a voice at a time', () => {
+  const pill = () => screen.queryByRole('dialog', { name: 'Download the voice model' });
+  /** A line could not be spoken for want of the voice. */
+  const unspoken = () => act(() => useVoiceOut.setState({ model: tts(false), needsModel: true }));
+  const show = (panel: 'open' | 'closed', setup: VoiceSetupStatus) => {
+    act(() => {
+      useOrchestrator.setState({ panel });
+      useVoiceSetup.setState({ status: setup });
+    });
+  };
+  beforeEach(() => useVoiceOut.setState({ model: null, needsModel: false, declined: false }));
+
+  it('the pill offers nothing while the open panel has the setup offer, and Not now there does not bring it up', () => {
+    render(<VoiceOutHost />);
+    show('open', missing());
+    unspoken();
+    expect(pill()).toBeNull();
+    show('open', missing({ offer: false }));
+    expect(pill()).toBeNull();
+    // The next line that cannot be spoken.
+    unspoken();
+    expect(pill()).not.toBeNull();
+  });
+
+  it('the pill offers with the panel closed, and gives way when it opens', () => {
+    render(<VoiceOutHost />);
+    show('closed', missing());
+    unspoken();
+    expect(pill()).not.toBeNull();
+    show('open', missing());
+    expect(pill()).toBeNull();
   });
 });

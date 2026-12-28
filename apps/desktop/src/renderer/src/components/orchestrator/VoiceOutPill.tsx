@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useLayoutEffect } from 'react';
 import { Button } from '@oide/ui';
 import { formatModelSize } from '@oide/protocol';
 import { oide } from '../../lib/bridge';
@@ -8,11 +8,12 @@ import { isWebMode, onWebConnectionChange } from '../../lib/web/bridge';
 import { useRealtimeVoice } from '../../lib/voice/realtimeVoice';
 import { orchestratorBusy, useOrchestrator } from '../../stores/orchestrator';
 import { useVoiceSetup } from '../../lib/voice/voiceSetup';
+import { usePanelOffersVoice } from './VoiceSetupLine';
 
 /**
  * Voice out (ADR 0061, wiki voice-out.md): connects the window's player (lib/voice/voiceOut.ts) and shows a line at
  * the bottom of the window while the orchestrator speaks (Stop, and the Esc twice hint), the Kokoro model download the
- * first time a line could not be spoken (its size stated), the download's progress, and a voice error. In web mode also
+ * first time a line could not be spoken (its size stated; not while the panel offers voice setup), the download's progress, and a voice error. In web mode also
  * that the browser blocks sound, and how to turn it on.
  */
 
@@ -138,6 +139,13 @@ export function VoiceOutHost() {
   const view = useVoiceOut();
   const setup = useVoiceSetup((s) => !!s.status?.download);
   const touch = useTouch();
+
+  // One offer at a time. Dropped, not hidden: Not now in the panel must not bring this one up. The next line that cannot be
+  // spoken offers it again. Before the paint, so it never shows for a moment.
+  const panelOffers = usePanelOffersVoice();
+  useLayoutEffect(() => {
+    if (panelOffers && view.needsModel) useVoiceOut.setState({ needsModel: false });
+  }, [panelOffers, view.needsModel]);
 
   useEffect(() => {
     const browser = isWebMode() ? sharedBrowserAudioOut() : undefined;

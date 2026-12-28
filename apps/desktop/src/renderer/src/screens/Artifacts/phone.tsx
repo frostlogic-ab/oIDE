@@ -1,6 +1,6 @@
-import { useLayoutEffect, useState } from 'react';
+import { useLayoutEffect, useState, type ReactNode } from 'react';
 import type { ArtifactMeta } from '@oide/protocol';
-import { Icon, SegmentedControl, StatusDot, agentStatusMeta, isPhone } from '@oide/ui';
+import { Icon, SegmentedControl, StatusDot, agentStatusMeta, cn, isPhone } from '@oide/ui';
 import { plural } from '../../lib/format';
 import { artifactAgentWaits, useAgents } from '../../stores/agents';
 import { usePhone } from '../../lib/phone';
@@ -43,17 +43,21 @@ export function AgentSide({ part, ...props }: { part: ArtifactPart } & Omit<Agen
   return <AgentPanel {...props} shown={part === 'agent'} onCollapse={() => setOpen(false)} />;
 }
 
-/** The switch under the header on a phone: the artifact (by its kind) and Agent, with a mark while a conversation waits for the person. */
-export function ArtifactPartSwitch({ meta, label, part }: { meta: ArtifactMeta; label: string; part: ArtifactPart }) {
+/**
+ * The switch under the header on a phone: the artifact (by its kind) and Agent, with a mark while a conversation waits for the person.
+ * `views`: the artifact's own views (Preview, Code, …), in the same row while the artifact shows. They scroll sideways in what room
+ * the switch leaves, and the switch stays where it is when they go.
+ */
+export function ArtifactPartSwitch({ meta, label, part, views }: { meta: ArtifactMeta; label: string; part: ArtifactPart; views?: ReactNode }) {
   const { live, selected } = useArtifactAgent(meta.id);
   const waiting = live.find(artifactAgentWaits);
   const agent = waiting ?? selected;
   const pins = unsentPins(usePins(meta.id)).length;
   return (
-    <div className="shrink-0 px-2 py-1 border-b border-line bg-panel">
+    <div className="shrink-0 flex items-center gap-2 px-2 py-1 border-b border-line bg-panel" data-testid="artifact-switches">
       <SegmentedControl<ArtifactPart>
         label="Part of the artifact"
-        className="flex! *:flex-1"
+        className={cn('shrink-0', !views && 'flex! w-full *:flex-1')}
         value={part}
         onChange={(p) => useArtifactFeedback.getState().showPart(meta.id, p)}
         options={[
@@ -85,6 +89,7 @@ export function ArtifactPartSwitch({ meta, label, part }: { meta: ArtifactMeta; 
           },
         ]}
       />
+      {views && part === 'artifact' && <div className="flex-1 min-w-0 flex">{views}</div>}
     </div>
   );
 }
