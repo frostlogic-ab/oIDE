@@ -293,7 +293,7 @@ of the orchestrator are below the window, and Merge in Review is cut off. This i
 | Focus (`focus`) | `focus`, `focus-running`, `focus-queued`, `focus-permission`, `focus-question`, `focus-plan`, `focus-failed`, `focus-stopped`, `focus-limited`, `focus-list`, `focus-inspector-*`, `focus-more`, `focus-mode-menu`, `focus-message-menu`, `focus-rename`, `focus-compact`, `focus-checks`, `focus-find`, `focus-subagents`, `focus-subagent`, `focus-background`, `focus-background-command`, `vault-approve/*` (an agent's Vault request) | Works | Nothing | |
 | Spawn an agent (`spawn`) | `spawn`, `spawn-context`, `spawn-advanced-*`, `spawn-draft`, `spawn-discard` | Good | Nothing | |
 | Source control (`source-control`) | `source-control`, `-branch`, `-commit`, `-diverged`, `-revert`, `-remove-worktree`, `-row-menu` | Good | Nothing | |
-| Vault (`vault`) | `vault`, `vault-create`, `vault-code`, `vault-open`, `vault-add-entry`, `vault-entry`, `vault-locked`, `vault-recovery`, `vault/21-edit` to `vault/32-a-damaged-log`, who has access `vault/40-nobody-has-access` to `vault/47-who-has-access` | Works | A message covers the buttons of an entry until it goes (c_q4m60tk3wi) | low |
+| Vault (`vault`) | `vault`, `vault-create`, `vault-code`, `vault-open`, `vault-add-entry`, `vault-entry`, `vault-locked`, `vault-recovery`, `vault/21-edit` to `vault/32-a-damaged-log`, who has access `vault/40-nobody-has-access` to `vault/47-who-has-access`, a message over the panel `vault/48-toast-on-an-entry` to `vault/51-toast-on-add-an-entry` | Works | Nothing | |
 | Autopilot (`autopilot`) | `autopilot`, `-dispatch`, `-checks`, `-changes`, `-runs` | Good | Nothing | |
 | Review (`review`) | `review`, `review-diff`, `review-file-menu`, `review-comment`, `review-summary`, `review-merge` | Works | "0 files changed" over an empty screen does not say why (c_8yzj4u5m9i) | low |
 | Files (`files`) | `files`, `files-editor`, `files-markdown`, `files-menu`, `files-row-menu`, `files-tab-menu`, `files-new-file`, `files-delete`, `files-unsaved`, `files-activity`, `files-search`, `files-terminal`, `files-editor/image`, `files-editor/diff` | Good | Nothing | |
@@ -331,7 +331,7 @@ Everything in `renderer/src/components` that opens, or stands over a screen.
 | `frame/CommandBar` | `command-bar` | Repeats some group names (c_8yzj4u5m9i) | low |
 | `frame/PhoneNav`, More | `more`, `more-extension` | Nothing | |
 | `frame/StatusSheet`, in place of `AccountsUsage`, `AutopilotStatus`, `CliStatus`, `CodexUsage`, `GateBatchStatus`, `NotificationsMenu` and `PlanUsage` | `status`, `frame/status-end`. Their popovers have none: they belong to the status bar, which a phone does not have | Nothing | |
-| `frame/Toasts`, `BottomLines` | `task-merge-4`, `frame/toast`, `frame/banner-and-toast` | Over the buttons of a Vault entry (c_q4m60tk3wi) | low |
+| `frame/Toasts`, `BottomLines` | `task-merge-4`, `frame/toast`, `frame/banner-and-toast` | Nothing | |
 | `frame/SpawnDockTab` | `spawn-draft` | Nothing | |
 | `frame/UpdateButton` | None: only the desktop app updates itself | | |
 | `orchestrator/OrchestratorPanel` | `orchestrator`, `orchestrator-off`, `orchestrator-question`, `orchestrator/permission`, `orchestrator/chat-all` | Can show "[Request interrupted by user]" as your words (c_rtke09zq32) | low |

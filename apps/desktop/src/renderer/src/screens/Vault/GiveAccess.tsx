@@ -9,7 +9,7 @@ import { CardRadioGroup } from '../Spawn/components/CardRadioGroup';
 import { aboutAccess, holderText } from './access';
 import { Choice } from './fields';
 import { noPassphrase, useVaultForm } from './form';
-import { Covers, FormProblem } from './parts';
+import { Covers, FormProblem, PanelActions } from './parts';
 import { PassphraseField } from './PassphraseField';
 
 type Who = 'agent' | 'project';
@@ -175,14 +175,14 @@ export function GiveAccess({ entry, access, onBack, onGiven }: { entry: VaultEnt
         )}
         <FormProblem text={form.errorAt('form')} />
       </div>
-      <div className="shrink-0 flex flex-wrap justify-end gap-2 px-4 py-3 border-t border-line">
+      <PanelActions>
         <Button size={32} disabled={busy} onClick={onBack}>
           Cancel
         </Button>
         <Button ref={submitRef} size={32} variant="primary" type="submit" loading={busy}>
           Give access
         </Button>
-      </div>
+      </PanelActions>
     </form>
   );
 }
