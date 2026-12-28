@@ -206,6 +206,7 @@ toasts and the banner.
 `phone-files.spec.ts` covers the tree, search, tabs and activity of [Files](screen-files.md#on-a-phone), `phone-files-editor.spec.ts`
 [an open file](screen-files.md#an-open-file-on-a-phone).
 `phone-autopilot.spec.ts` covers [Autopilot](screen-autopilot.md#on-a-phone).
+`phone-usage.spec.ts` covers [Usage](screen-usage.md#on-a-phone).
 `phone-dialogs.spec.ts` covers [New project](new-project.md#on-a-phone), [web mode's picker and questions](web-mode.md#dialogs-on-a-phone),
 Research, What's new, the shortcuts and the [teaching tips](design-system.md#teaching-tips).
 `phone-focus.spec.ts` and `phone-focus-read.spec.ts` cover Focus: [writing and answering](screen-focus.md#writing-and-answering-on-a-phone),

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { tokenSum, type SubscriptionUsage, type UsageRange, type UsageStats } from '@oide/protocol';
 import { mockUsageStats } from '../../lib/mock/usage';
-import { WEEKDAYS, burnText, change, changeText, dayBars, facts, indexAxisMax, indexed, lineSegments, niceMax, parseDay, percent, planWindowName, resetPositions, subscriptionChart, subscriptionFootnote, tokensPerHourText, windowKind } from './model';
+import { WEEKDAYS, burnText, change, changeText, dayBars, facts, indexAxisMax, indexed, lineSegments, niceMax, parseDay, percent, planWindowName, resetPositions, subscriptionChart, subscriptionFootnote, tokensPerHourText, windowKind, fitLabels, fitResets } from './model';
 
 const NOW = new Date(2026, 10, 27, 12).getTime();
 
@@ -326,5 +326,34 @@ describe('per subscription', () => {
     expect(subscriptionFootnote(usage({ averages: { tokensPerHour: 15_300_000, cacheReadPerHour: 1, burnPerHour: 0.69 } }))).toBe('index: range average = 100; tokens 15.3M/h, burn 0.69%/h');
     const noBurn = usage({ window: undefined, buckets: [bucket(0, 1_000_000, 0)], averages: { tokensPerHour: 1_000_000, cacheReadPerHour: 0 } });
     expect(subscriptionFootnote(noBurn)).toBe('index: range average = 100; tokens 1M/h');
+  });
+});
+
+describe('labels on a phone', () => {
+  const width = (text: string) => text.length * 6.8;
+
+  it('keeps every label that fits, else every 2nd, 3rd, … counted from the last', () => {
+    const days = Array.from({ length: 7 }, () => 'Mon');
+    expect(fitLabels(days, 260).map((l) => l.index)).toEqual([0, 1, 2, 3, 4, 5, 6]);
+    const month = Array.from({ length: 30 }, (_, i) => `Tue ${i + 1}`);
+    const shown = fitLabels(month, 270);
+    expect(shown.at(-1)!.index).toBe(29);
+    expect(shown.length).toBeGreaterThan(2);
+    expect(new Set(shown.slice(1).map((l, i) => l.index - shown[i]!.index)).size).toBe(1);
+    shown.slice(1).forEach((l, i) => expect(l.center - width(month[l.index]!) / 2).toBeGreaterThan(shown[i]!.center + width(month[shown[i]!.index]!) / 2));
+  });
+
+  it('keeps the first and last label inside the chart, and copes with none', () => {
+    const [first, last] = fitLabels(['12 December', ...Array<undefined>(50).fill(undefined), '20 December'], 300);
+    expect(first!.center - width('12 December') / 2).toBeGreaterThanOrEqual(0);
+    expect(last!.center + width('20 December') / 2).toBeLessThanOrEqual(300);
+    expect(fitLabels([undefined, undefined], 300)).toEqual([]);
+    expect(fitLabels([], 300)).toEqual([]);
+  });
+
+  it('names a reset only where the name fits, on the left of the last one', () => {
+    expect(fitResets([50, 60, 200], 300)).toEqual([54, undefined, 204]);
+    const [at] = fitResets([290], 300);
+    expect(at! + width('Reset')).toBeLessThan(290);
   });
 });

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { PHONE_QUERY, TOUCH_QUERY } from '@oide/ui';
 import { tokenSum, type AccountsSettings, type OideBridge, type SubscriptionUsage, type UsageRange, type UsageStats } from '@oide/protocol';
 import { installFallbackBridge } from '../../lib/bridge';
 import { useRouter } from '../../stores/router';
@@ -52,7 +53,11 @@ beforeEach(() => {
   // The range lives in the route: start every test on the Usage screen with no range (7 days).
   useRouter.setState({ route: { screen: 'usage', params: {} }, back: [], forward: [] });
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 describe('UsageScreen', () => {
   it('asks for the last 7 days first and shows the totals in the tiles', async () => {
@@ -514,7 +519,128 @@ describe('Per subscription', () => {
     const data = subs({ range: '1y' });
     const rows = within(table).getAllByRole('row').slice(1);
     expect(rows.map((r) => within(r).getByRole('rowheader').textContent)).toEqual(data.buckets.map((b) => b.label));
-    expect(table.className).toContain('sr-only');
+    expect(table.parentElement!.className).toBe('sr-only');
     expect(within(await card()).getByTestId('subscription-footnote').textContent).toContain('Per-subscription history covers the last 90 days');
+  });
+});
+
+describe('On a phone', () => {
+  /** A phone's window: `usePhone` says yes. */
+  const onPhone = () => vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === PHONE_QUERY, addEventListener: () => {}, removeEventListener: () => {} }));
+  /** jsdom lays nothing out: every box is 300px wide. */
+  const layOut = (width = 300) =>
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue({ x: 0, y: 0, left: 0, top: 0, width, right: width, height: 200, bottom: 200, toJSON: () => ({}) } as DOMRect);
+  const open = async (range: UsageRange, answer: Parameters<typeof install>[0] = async (_c, input) => stats(input.range)) => {
+    useRouter.setState({ route: { screen: 'usage', params: { range } }, back: [], forward: [] });
+    install(answer);
+    render(<UsageScreen />);
+    await screen.findByRole('heading', { level: 1 });
+  };
+  const days = Array.from({ length: 30 }, (_, i) => ({ key: `d${i}`, label: `Day ${i + 1}`, tick: i % 5 === 4 ? `${i + 1} Nov` : undefined, value: i * 10 }));
+  const line = () => screen.getByTestId('chart-readout');
+
+  beforeEach(onPhone);
+
+  it('a tap near a bar shows its numbers in a line under the chart, and they stay until another tap', () => {
+    layOut();
+    render(<BarChart bars={days} name="Tokens" format={String} height={100} />);
+    expect(line().textContent).toBe('Tap a bar for its numbers');
+    const plot = screen.getAllByTestId('bar')[0]!.parentElement!;
+    // 30 bars on 300px: 10px each.
+    fireEvent.click(plot, { clientX: 124 });
+    expect(line().textContent).toBe('120Day 13 · Tokens');
+    expect(screen.queryByRole('tooltip')).toBeNull();
+    fireEvent.mouseLeave(screen.getByTestId('bar-chart'));
+    fireEvent.blur(screen.getAllByTestId('bar')[12]!);
+    expect(line().textContent).toContain('Day 13');
+    // Beside the chart: the nearest bar. Under it, on the labels, too.
+    fireEvent.click(plot, { clientX: 500 });
+    expect(line().textContent).toContain('Day 30');
+    fireEvent.click(screen.getAllByTestId('bar-tick')[0]!.parentElement!, { clientX: -20 });
+    expect(line().textContent).toContain('Day 1 ');
+  });
+
+  it('the arrows reach every day of a 30-day chart', () => {
+    layOut();
+    render(<BarChart bars={days} name="Tokens" format={String} height={100} />);
+    fireEvent.click(screen.getAllByTestId('bar')[0]!, { clientX: 1 });
+    const seen = [line().textContent];
+    expect((screen.getByRole('button', { name: 'Previous bar' }) as HTMLButtonElement).disabled).toBe(true);
+    const next = screen.getByRole('button', { name: 'Next bar' }) as HTMLButtonElement;
+    while (!next.disabled) {
+      fireEvent.click(next);
+      seen.push(line().textContent);
+    }
+    expect(seen).toEqual(days.map((d) => `${d.value}${d.label} · Tokens`));
+    fireEvent.click(screen.getByRole('button', { name: 'Previous bar' }));
+    expect(line().textContent).toContain('Day 29');
+  });
+
+  it('draws the subscription chart for the width it has, with labels of 11px and fewer of them', async () => {
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(310);
+    layOut(310);
+    await open('30d');
+    const card = await screen.findByRole('region', { name: 'Per subscription' });
+    const chart = await within(card).findByTestId('subscription-chart');
+    expect(chart.getAttribute('viewBox')).toBe('0 0 310 200');
+    const texts = [...chart.querySelectorAll('text')];
+    for (const t of texts) expect(Number(t.getAttribute('font-size'))).toBeGreaterThanOrEqual(11);
+    const names = subs({ range: '30d' }).buckets.map((b) => b.label);
+    const shown = texts.filter((t) => names.includes(t.textContent!));
+    expect(shown.length).toBeGreaterThan(1);
+    expect(shown.length).toBeLessThan(10);
+
+    const bucket = subs({ range: '30d' }).buckets[0]!;
+    fireEvent.click(chart, { clientX: 34 });
+    const numbers = within(card).getByTestId('chart-readout').textContent!;
+    expect(numbers).toContain(`${bucket.label} · ${bucket.activeHours} active`);
+    expect(numbers).toMatch(/tok\/h total.*tok\/h cache read/);
+    expect(within(card).queryByRole('tooltip')).toBeNull();
+  });
+
+  it('By project is one block per project: name, tokens and share first', async () => {
+    await open('7d');
+    const s = stats('7d');
+    const blocks = within(screen.getByRole('list', { name: 'Sessions and tokens per project' })).getAllByRole('listitem');
+    expect(blocks).toHaveLength(s.projects.length);
+    const p = s.projects[0]!;
+    const share = `${Math.round((p.tokens / tokenSum(s.totals)) * 100)}%`;
+    expect(blocks[0]!.textContent).toBe(`${p.name}Tokens: ${formatTokens(p.tokens)} tokensShare: ${share}Sessions: ${p.sessions} sessions`);
+    expect(screen.queryByRole('table', { name: 'Sessions and tokens per project' })).toBeNull();
+  });
+
+  it("Flow's By project keeps every value, and a value without data keeps its name", async () => {
+    await open('30d', async (_c, { range }) => {
+      const s = stats(range);
+      return { ...s, flow: { ...s.flow!, notBranch: 2, projects: s.flow!.projects.map((p, i) => ({ ...p, notBranch: i ? undefined : 2 })) } };
+    });
+    const [first, second] = within(screen.getByRole('list', { name: 'Flow per project' })).getAllByRole('listitem');
+    for (const text of [/merged/, /5 h lead/, /first pass/, /flaky check/, /2 rounds/, /14m to checks done/, /runs each/]) expect(first!.textContent).toMatch(text);
+    expect(second!.textContent).toContain('Not the branch’s: —');
+    expect(within(second!).getByText('Not the branch’s:').className).not.toContain('sr-only');
+  });
+});
+
+describe('Under a finger in a wide window', () => {
+  it('has the line under the charts, and the wide drawing and tables', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === TOUCH_QUERY, addEventListener: () => {}, removeEventListener: () => {} }));
+    install(async (_c, { range }) => stats(range));
+    render(<UsageScreen />);
+    const chart = await screen.findByTestId('subscription-chart');
+    expect(screen.getAllByTestId('chart-readout').length).toBeGreaterThan(1);
+    expect(chart.getAttribute('viewBox')).toBe('0 0 1000 250');
+    expect(screen.getByRole('table', { name: 'Sessions and tokens per project' })).toBeTruthy();
+  });
+});
+
+describe('In a wide window with a mouse', () => {
+  it('keeps the tooltips and tables: no line under a chart, no blocks', async () => {
+    install(async (_c, { range }) => stats(range));
+    render(<UsageScreen />);
+    await screen.findByRole('heading', { level: 1 });
+    await screen.findByTestId('subscription-chart');
+    expect(screen.queryByTestId('chart-readout')).toBeNull();
+    expect(screen.getByTestId('subscription-chart').getAttribute('viewBox')).toBe('0 0 1000 250');
+    expect(screen.getByRole('table', { name: 'Sessions and tokens per project' })).toBeTruthy();
   });
 });

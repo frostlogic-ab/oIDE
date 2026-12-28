@@ -5,7 +5,7 @@ you work with oIDE over the **last 7 days, 30 days or year** (a segmented contro
 the range is a route param, `usage { range? }`, so Back returns to it; 7 days by default). It has no rail item and no design screen in
 [raw/design](../raw/design/); it follows the [design system](design-system.md).
 
-Code: `apps/desktop/src/renderer/src/screens/Usage/` (`index.tsx`, `SubscriptionChart.tsx`, pure helpers in `model.ts`),
+Code: `apps/desktop/src/renderer/src/screens/Usage/` (`index.tsx`, `SubscriptionChart.tsx`, `Readout.tsx`, pure helpers in `model.ts`),
 `apps/desktop/src/main/services/usage-stats.ts` (and `usage-flow.ts` for Flow), IPC `usage.stats { range }` → `UsageStats`
 (`packages/protocol/src/usage.ts`; its optional `flow` part is `UsageFlow`) and `usage.boardFlow { id }` → `BoardFlow`
 (the board header line).
@@ -289,3 +289,28 @@ is `relative` because the screen-reader-only heading and chart/meter tables are 
 positioned: without a positioned ancestor inside it they escaped, stretched the document past the
 window and scrolled the whole app instead of the page. The app frame (`AppFrame`) is `relative` too,
 so an escaped absolute element on any screen is clipped by the frame rather than scrolling the window.
+Such a table is hidden by an `sr-only` box around it, not by the class on the `<table>`: a table ignores the 1px width
+and would make the page scroll sideways on a phone.
+
+## On a phone
+
+In a window narrower than 700px ([phone](phone.md)) everything is one column and nothing scrolls sideways. With a mouse at
+1280px nothing differs.
+
+- **Reading a bar** (`Readout.tsx`, `useTapToRead`; under a finger in any window, `touch:`): there is no tooltip. A tap on or near a
+  bar puts its numbers in a line under the chart, and they stay until another tap. A day of 30 is about 9px wide, so the
+  line has arrows (44px) to the previous and the next bar. The nearest bar counts, also for a tap on the labels or the axis.
+  The same day stays picked when the numbers load again. Keyboard focus, and a mouse in a narrow window, pick a bar too.
+- **Labels are 11px or more and never touch.** `fitLabels` (`model.ts`) shows every x label, or every 2nd, 3rd, … counted from
+  the last, by an estimate of their width, and keeps the first and last inside the chart.
+- **Per subscription** is drawn for the width it has (`useWidth`), so one unit of the drawing is one pixel. The values in and
+  above the bars show only where a column is 60px wide or more, so not on a phone held upright: the line under the chart has
+  them. Every reset keeps its line; `fitResets` leaves out the word "Reset" where it would touch the one before.
+- **Lists are blocks** (`MeterList`): the name on its own line, the meter, then the values, which wrap. **By project** has tokens,
+  share of all tokens, then sessions. Flow's By project has all of its up to seven values; one without data keeps its name
+  ("Flaky checks: —"), as no column head says what it is.
+- **Nothing is only in a `title`**: tile details, project names and file paths wrap instead of ending in an ellipsis (`WRAP`).
+- **Pickers** (subscription, plan window, oIDE version) share the width with their labels and are 44px high under a finger.
+
+`phone-usage.spec.ts` measures every chart label at 390 and 360px for each range, reads all 30 days by touch and takes the
+pictures; its numbers are `e2e/usage-data.ts`'s, the browser mock's with long names.
