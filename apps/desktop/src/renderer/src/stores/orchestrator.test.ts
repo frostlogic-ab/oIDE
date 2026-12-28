@@ -87,3 +87,67 @@ describe("connectOrchestrator after web mode's event stream was down", () => {
     expect(useOrchestrator.getState().confirms).toEqual([]);
   });
 });
+
+describe('the panel on a phone', () => {
+  const store = new Map<string, string>();
+  let width: () => void;
+  const window700 = { matches: false, addEventListener: (_: string, fn: () => void) => (width = fn), removeEventListener: () => undefined };
+  const narrow = (on: boolean) => {
+    window700.matches = on;
+    width();
+  };
+  beforeEach(() => {
+    store.clear();
+    vi.stubGlobal('localStorage', { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => store.set(k, v), removeItem: (k: string) => store.delete(k) });
+    vi.stubGlobal('window', globalThis);
+    vi.stubGlobal('matchMedia', () => window700);
+    off();
+    off = connectOrchestrator();
+    useOrchestrator.setState({ panel: 'closed', drive: 'off', draft: '', sendingDraft: false });
+  });
+  afterEach(() => {
+    window700.matches = false;
+    vi.unstubAllGlobals();
+  });
+  const panel = () => useOrchestrator.getState().panel;
+
+  it('a pinned panel closes in a window as narrow as a phone, and is back once it is wide', () => {
+    useOrchestrator.getState().setPinned(true);
+    narrow(true);
+    expect(panel()).toBe('closed');
+    useOrchestrator.getState().openPanel();
+    useOrchestrator.getState().closePanel();
+    narrow(false);
+    expect(panel()).toBe('pinned');
+    // Closed there, it is no longer pinned.
+    useOrchestrator.getState().closePanel();
+    narrow(true);
+    narrow(false);
+    expect(panel()).toBe('closed');
+  });
+
+  it('a drive that starts closes it there, not elsewhere and not over a message being written', () => {
+    const drive = (state: 'off' | 'driving' | 'paused') => push({ kind: 'drive', state });
+    const opened = () => useOrchestrator.setState({ panel: 'open' });
+    opened();
+    drive('driving');
+    expect(panel()).toBe('open');
+    drive('off');
+    narrow(true);
+    drive('driving');
+    expect(panel()).toBe('closed');
+    // Opened again while it drives, it stays.
+    opened();
+    drive('driving');
+    expect(panel()).toBe('open');
+    drive('paused');
+    useOrchestrator.setState({ draft: 'And then' });
+    drive('driving');
+    expect(panel()).toBe('open');
+    // The draft is the request itself, on its way.
+    drive('off');
+    useOrchestrator.setState({ sendingDraft: true });
+    drive('driving');
+    expect(panel()).toBe('closed');
+  });
+});
