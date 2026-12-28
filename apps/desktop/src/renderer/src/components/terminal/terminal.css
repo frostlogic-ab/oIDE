@@ -4,3 +4,7 @@
 /* xterm's own field stays where the cursor was until the next output. In a terminal that got lower (a phone's keyboard opened) that is
    under its edge, and a browser that brings the focused field into view would scroll the whole app. `hidden` would scroll this box. */
 .oide-term { overflow: clip; }
+/* A vertical swipe scrolls the terminal (touchScroll.ts), not the page. */
+@media (pointer: coarse) {
+  .oide-term { touch-action: pan-x pinch-zoom; }
+}

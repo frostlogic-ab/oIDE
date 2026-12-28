@@ -10,7 +10,8 @@
  * - Attach sketch (Ctrl/Cmd+Enter) exports every element on white (lines read best on light for the
  *   model), at most `SKETCH_MAX_SIDE` px and within `ATTACHMENT_LIMITS.imageBytes` (lib/sketch.ts),
  *   through `exportToBlob` (canvas PNG, no WebAssembly).
- * - Esc while Excalidraw has nothing to cancel (no selection, tool, menu or text being edited), Esc
+ * - By touch a new sketch opens with the pen, so a finger's first stroke draws; else with the selection tool.
+ * - Esc while Excalidraw has nothing to cancel (no selection, picked tool, menu or text being edited), Esc
  *   from the footer, or Cancel: closes at once when nothing was drawn (or, editing, nothing changed),
  *   else asks "Discard this sketch?". A press on the scrim never closes it.
  */
@@ -28,7 +29,7 @@ import { modEnterLabel } from '../lib/bridge';
 import { exportFittingSketch, nextSketchName, SKETCH_PADDING, type SketchScene } from '../lib/sketch';
 import { trackSketchAttached, trackSketchDiscarded } from '../lib/telemetry';
 import { keepKeysInEditor } from '../screens/Artifacts/SourceEditor';
-import { usePhone } from '../lib/phone';
+import { usePhone, useTouch } from '../lib/phone';
 import type { AttachmentsState } from './Attachments';
 
 export interface SketchDialogProps {
@@ -55,8 +56,14 @@ type Elements = readonly ExcalidrawElement[];
 
 const visible = (elements: Elements): Array<NonDeleted<ExcalidrawElement>> => elements.filter((e) => !e.isDeleted) as Array<NonDeleted<ExcalidrawElement>>;
 
-/** Excalidraw has nothing of its own for Esc to cancel: no selection, drawing tool, menu, dialog or text being edited. */
-function idle(a: AppState): boolean {
+/** The tool a sketch opens with. */
+type StartTool = 'selection' | 'freedraw';
+
+/**
+ * Excalidraw has nothing of its own for Esc to cancel: no selection, menu, dialog or text being edited, and no tool but
+ * the selection tool or the one the sketch opened with (the person did not pick that one, so Esc need not drop it first).
+ */
+function idle(a: AppState, startTool: StartTool): boolean {
   return (
     !a.editingTextElement &&
     !a.newElement &&
@@ -66,18 +73,20 @@ function idle(a: AppState): boolean {
     !a.openMenu &&
     !a.openDialog &&
     !a.openPopup &&
-    a.activeTool.type === 'selection' &&
+    (a.activeTool.type === 'selection' || a.activeTool.type === startTool) &&
     Object.keys(a.selectedElementIds).length === 0
   );
 }
 
 export default function SketchDialog({ state, editKey, surface, onClose }: SketchDialogProps) {
   const phone = usePhone();
+  const touch = useTouch();
   const stored = editKey ? state.sketches[editKey] : undefined;
   const editing = Boolean(editKey && stored);
   // Read once: the dialog is mounted for one sketch.
+  const [startTool] = useState<StartTool>(touch && !editing ? 'freedraw' : 'selection');
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const initialData = useMemo<ExcalidrawInitialDataState>(() => sceneData(stored), []);
+  const initialData = useMemo<ExcalidrawInitialDataState>(() => sceneData(stored, startTool), []);
   const api = useRef<ExcalidrawImperativeAPI | null>(null);
   const initialHash = useRef<number | null>(null);
   const [count, setCount] = useState(() => visible((initialData.elements ?? []) as Elements).length);
@@ -160,7 +169,7 @@ export default function SketchDialog({ state, editKey, surface, onClose }: Sketc
     // cancel there, it closes the sketch like Esc anywhere else in the dialog.
     if (e.key !== 'Escape' || e.ctrlKey || e.metaKey || e.altKey) return;
     const a = api.current?.getAppState();
-    if (a && !idle(a)) return;
+    if (a && !idle(a, startTool)) return;
     e.preventDefault();
     e.stopPropagation();
     requestClose();
@@ -254,12 +263,13 @@ export default function SketchDialog({ state, editKey, surface, onClose }: Sketc
 }
 
 /** Excalidraw's initial data: the stored scene when editing, else an empty canvas. */
-function sceneData(scene: SketchScene | undefined): ExcalidrawInitialDataState {
-  if (!scene) return { elements: [], appState: { theme: 'dark' } };
+function sceneData(scene: SketchScene | undefined, startTool: StartTool): ExcalidrawInitialDataState {
+  const appState: ExcalidrawInitialDataState['appState'] = { theme: 'dark', activeTool: { type: startTool, customType: null, locked: false, lastActiveTool: null } };
+  if (!scene) return { elements: [], appState };
   return {
     elements: restoreElements(scene.elements as ExcalidrawInitialDataState['elements'], null, { refreshDimensions: false, repairBindings: true }),
     files: scene.files as BinaryFiles,
-    appState: { theme: 'dark' },
+    appState,
     scrollToContent: true,
   };
 }

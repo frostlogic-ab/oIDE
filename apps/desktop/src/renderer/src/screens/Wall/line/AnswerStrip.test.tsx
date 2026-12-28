@@ -567,6 +567,42 @@ describe('AnswerStrip: nothing to answer', () => {
   });
 });
 
+describe('AnswerStrip: cards, and agents on none of them', () => {
+  const unverified = (title: string) => ready(title, { verification: { ...ready(title).verification!, state: 'failed' } });
+  const rest = () => within(strip()).queryByTestId('answer-strip-rest')?.textContent;
+
+  it('says after the cards what the others wait for, and Show them goes to the first of their rows', async () => {
+    seed(asks('A'), unverified('B'), agent('Busy'));
+    await show();
+    expect(cards()).toEqual([expect.stringContaining('pnpm install')]);
+    expect(rest()).toBe('No card can answer the rest: 1 could not be verified.Show them');
+    await press('Show them');
+    expect(useWall.getState().focusedId).toBe('id-B');
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: /^B: / }));
+    expect(trackLineRestShown).toHaveBeenCalledExactlyOnceWith('rows', 1);
+    expect(answers()).toEqual([]);
+  });
+
+  it('adds nothing when every agent that waits is on a card, also on one behind "and N more"', async () => {
+    seed(...Array.from({ length: 6 }, (_, i) => asks(`A${i}`, `cmd ${i}`)), agent('Stopped', { status: 'error', error: 'boom' }), ready('Done'), agent('Busy'));
+    await show();
+    await waitFor(() => expect(button('and 3 more')).toBeTruthy());
+    expect(rest()).toBeUndefined();
+    expect(within(strip()).queryByRole('button', { name: 'Show them' })).toBeNull();
+    apply(unverified('B'));
+    expect(rest()).toBe('No card can answer the rest: 1 could not be verified.Show them');
+  });
+
+  it('does not count finished work while git is asked whether it can merge', async () => {
+    seed(asks('A'), ready('Done'));
+    render(<WallScreen />);
+    expect(cards()).toHaveLength(1);
+    expect(rest()).toBeUndefined();
+    await waitFor(() => expect(cards()).toHaveLength(2));
+    expect(rest()).toBeUndefined();
+  });
+});
+
 describe('AnswerStrip: more cards than fit', () => {
   const seven = () => seed(...Array.from({ length: 7 }, (_, i) => asks(`A${i}`, `cmd ${i}`)));
   const commands = () => [...strip().querySelectorAll('code')].map((c) => c.textContent);

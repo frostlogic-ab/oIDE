@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import { useShallow } from 'zustand/react/shallow';
 import { waitsOnVault, type AgentSummary, type Scope } from '@oide/protocol';
 import { Button, cn, type ButtonProps, type ButtonVariant } from '@oide/ui';
-import { lineMarkOf, sortStep } from '../../../lib/line';
+import { lineMarkOf, lineStepOf, sortStep } from '../../../lib/line';
 import { mergeFromLine, useLineMerges } from '../../../lib/mergeAgent';
 import { openAgent } from '../../../lib/openAgent';
 import { trackLineAnswered, trackLineRestShown } from '../../../lib/telemetry';
@@ -44,6 +44,10 @@ export function AnswerStrip({ scope, query }: { scope: Scope; query: string }) {
   const now = useNow();
   const vault = useVaultAsked(inView);
   const groups = useMemo(() => askGroups(waiting, ready, now, vault), [waiting, ready, now, vault]);
+  const empty = groups.every(isQuiet);
+  // Also not on a card: finished work git is still asked about. It gets one in a moment.
+  const carded = new Set(groups.flatMap((g) => g.agents.map((a) => a.id)));
+  const rest = empty || !others ? [] : others.filter((a) => !carded.has(a.id) && !(ready.checking && lineStepOf(a) === 'ready'));
   const [all, setAll] = useState(false);
   const shown = all ? groups : groups.slice(0, MAX_CARDS);
   const listId = useId();
@@ -91,19 +95,10 @@ export function AnswerStrip({ scope, query }: { scope: Scope; query: string }) {
               onMerge={setConfirm}
             />
           ))}
-          {groups.every(isQuiet) && others !== undefined && (
+          {empty && others !== undefined && (
             <li className="flex-1 flex flex-wrap items-center content-center gap-x-3 gap-y-2 min-h-[104px] px-3.5 border-l border-line text-[13px] text-ink-3 @max-[705px]/wall:min-h-0 @max-[705px]/wall:px-0 @max-[705px]/wall:border-l-0">
               {ready.checking ? 'Checking what can merge…' : emptyText(others, words.length > 0)}
-              {!ready.checking && others.length > 0 && (
-                <StripButton
-                  onClick={() => {
-                    trackLineRestShown('rows', others.length);
-                    focusTile(others[0]!.id);
-                  }}
-                >
-                  Show them
-                </StripButton>
-              )}
+              {!ready.checking && others.length > 0 && <ShowThem agents={others} />}
             </li>
           )}
         </ol>
@@ -122,6 +117,16 @@ export function AnswerStrip({ scope, query }: { scope: Scope; query: string }) {
             >
               {all ? 'Show fewer' : `and ${groups.length - MAX_CARDS} more`}
             </StripButton>
+          </div>
+        )}
+        {/* Under the cards, so it takes no room from them and is never past the edge. */}
+        {rest.length > 0 && (
+          <div
+            data-testid="answer-strip-rest"
+            className="col-start-2 col-span-2 flex flex-wrap items-center gap-x-3 gap-y-2 px-3.5 py-2 border-l border-t border-line text-[13px] text-ink-3 @max-[705px]/wall:px-4 @max-[705px]/wall:pt-0 @max-[705px]/wall:pb-4 @max-[705px]/wall:border-0"
+          >
+            No card can answer the rest: {waitText(rest)}.
+            <ShowThem agents={rest} />
           </div>
         )}
         {confirm && (
@@ -194,6 +199,20 @@ function StripButton(props: Pick<ButtonProps, 'onClick' | 'children' | 'aria-exp
   const ref = useRef<HTMLButtonElement>(null);
   useFocusStaysInStrip(ref);
   return <Button ref={ref} variant="secondary" {...props} />;
+}
+
+/** Goes to the first of the rows of these agents, which no card can answer. */
+function ShowThem({ agents }: { agents: readonly AgentSummary[] }) {
+  return (
+    <StripButton
+      onClick={() => {
+        trackLineRestShown('rows', agents.length);
+        focusTile(agents[0]!.id);
+      }}
+    >
+      Show them
+    </StripButton>
+  );
 }
 
 interface CardProps {

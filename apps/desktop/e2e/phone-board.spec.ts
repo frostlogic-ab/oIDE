@@ -64,6 +64,7 @@ const menu = () => page.getByRole('menu');
 const item = (name: string) => menu().getByRole('menuitem', { name, exact: true });
 const sheet = () => page.getByRole('dialog', { name: 'Card' });
 const closeSheet = () => sheet().getByRole('button', { name: 'Close', exact: true }).tap();
+const description = () => sheet().getByRole('region', { name: 'Description' });
 const comments = () => sheet().getByRole('region', { name: 'Comments' });
 
 /** Where the board and a column are scrolled to. */
@@ -197,7 +198,13 @@ test('a tap opens the whole card in a sheet; Close and Back return to the same p
     await expectTappable(sheet().getByRole('button', { name: 'Close', exact: true }));
     await expectInReach(sheet());
     await expectFieldText(sheet());
+    // The start of the description is there before anything is scrolled, and what approves the card comes after it.
+    await expect(description().getByText('People copy the numbers by hand')).toBeInViewport({ ratio: 0.99 });
   });
+  const tops = await Promise.all(
+    [sheet().getByRole('combobox', { name: 'Type' }), description(), sheet().getByRole('button', { name: 'Move to Approved' }), sheet().getByRole('region', { name: 'Agents' }), comments()].map(async (l) => (await l.boundingBox())!.y),
+  );
+  expect(tops).toEqual([...tops].sort((a, b) => a - b));
   for (const c of await sheet().locator('button:visible, input:visible, select:visible').all()) await expectFingerSize(c);
   await expect(sheet().getByText('Moving it there approves it for an agent.')).toBeVisible();
   await shots('card-end', async () => {
@@ -338,6 +345,8 @@ test('moving a card to the queue approves it; one that changed or came another w
   await card(CARD).tap();
   await sheet().getByRole('button', { name: 'Move to Approved' }).tap();
   await expect(sheet().getByRole('region', { name: 'Approval' })).toContainText('Approved');
+  // The sheet stays where the button was, under the description.
+  await expect(sheet().getByRole('region', { name: 'Approval' })).toBeInViewport({ ratio: 0.99 });
   await expect.poll(() => approval()).toBe('approved');
   await phoneShot(page, AREA, 'card-approved');
   await closeSheet();
@@ -390,6 +399,16 @@ test('a card is edited with the keyboard open, gets a photo, and a comment that 
   await page.goBack();
   await page.getByRole('dialog', { name: 'Discard what you typed?' }).getByRole('button', { name: 'Keep editing' }).tap();
   await expect(text).toHaveValue(/One more line\.$/);
+  // Turned, the card is a panel beside the board with the description further down: the text and its focus go along.
+  await page.setViewportSize({ width: 844, height: 390 });
+  await expect(page.getByRole('complementary', { name: 'Card' })).toBeVisible();
+  await expect(text).toHaveCount(0);
+  const turned = page.getByRole('textbox', { name: 'Description (Markdown)' });
+  await expect(turned).toHaveValue(/One more line\.$/);
+  await expect(turned).toBeFocused();
+  await page.setViewportSize(KEYBOARD);
+  await expect(text).toHaveValue(/One more line\.$/);
+  await expect(text).toBeFocused();
 
   // A photo as a phone takes it: over the limit for one image, so it is made smaller.
   const photo = Buffer.from(
@@ -472,6 +491,8 @@ test('with a mouse, cards drag, and the card and readiness are panels beside the
     const panel = wide.getByRole('complementary', { name: 'Card' });
     const [p, main] = [(await panel.boundingBox())!, (await wide.getByRole('main', { name: `${BOARD} board` }).boundingBox())!];
     expect(p.width).toBe(420);
+    const y = async (name: string) => (await panel.getByRole('region', { name }).boundingBox())!.y;
+    expect(await y('Agents')).toBeLessThan(await y('Description'));
     expect(p.x).toBeGreaterThanOrEqual(main.x + main.width - 1);
     await expect(wide.getByRole('separator', { name: 'Resize the card details' })).toBeAttached();
     await panel.getByRole('button', { name: 'Close the card' }).click();

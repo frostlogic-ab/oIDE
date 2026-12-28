@@ -52,6 +52,7 @@ holds access that lasts, `vault_requests` the requests nobody has answered yet.
 - **Errors** are `VaultError` with a `code`. Their text names no name, note, host, value, passphrase or code, and they carry
   no `cause`.
 - What needs a passphrase or code runs one at a time, since each try takes 128 MB and a few tenths of a second.
+  The queue keeps no result of a command: a new recovery code would stay in memory after a lock.
 - While the Vault is open, a passphrase or code must unwrap the same key that is in memory. An agent that writes its own
   wrapped key into the header does not pass.
 

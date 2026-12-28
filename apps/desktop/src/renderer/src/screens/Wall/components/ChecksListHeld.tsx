@@ -4,14 +4,17 @@
  * checks nobody accepted yet" when no list of the project ever was), so the
  * gate held its agents' work in `checks-missing` instead of skipping the checks. One banner per project,
  * above the tiles, naming the held agents (each opens its tile) with the list to accept: accepting it runs
- * every held gate again, on its own.
+ * every held gate again, on its own. On a phone it is two lines and a button, so the agents that wait stay on the first
+ * screen; main's question lists the commands there.
  */
+import { useId, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import type { AgentSummary } from '@oide/protocol';
-import { Icon } from '@oide/ui';
+import { PROJECT_CHECK_LIMITS, type AgentSummary } from '@oide/protocol';
+import { Button, Icon } from '@oide/ui';
+import { usePhone } from '../../../lib/phone';
 import { heldForChecksList, useAgents } from '../../../stores/agents';
 import { projectName, useProjects } from '../../../stores/projects';
-import { ChecksAcceptBanner, useProjectChecks } from '../../Review/ProjectChecks';
+import { ChecksAcceptBanner, canAcceptChecks, useAcceptChecks, useProjectChecks, type ProjectChecksInfo } from '../../Review/ProjectChecks';
 import { useWall } from '../wallState';
 import { tileDomId } from './AgentTile';
 
@@ -37,10 +40,50 @@ export function heldByProject(agents: readonly AgentSummary[]): Array<{ projectI
   return [...by].map(([projectId, list]) => ({ projectId, agents: list }));
 }
 
+/**
+ * The phone's button. "Accept" opens main's question, which lists every command; that cuts a very long one, so then the
+ * button first shows them all in full, with their own Accept.
+ */
+function PhoneAccept({ projectId, info, reload, describedBy, onRead }: { projectId: string; info: ProjectChecksInfo; reload(): Promise<void>; describedBy: string; onRead(): void }) {
+  const { busy, accept } = useAcceptChecks(projectId, reload);
+  const cut = info.checks.some((c) => c.command.length > PROJECT_CHECK_LIMITS.maxCommandAsked);
+  return (
+    <Button variant="warn" size={28} className="shrink-0" aria-describedby={describedBy} loading={busy} onClick={() => (cut ? onRead() : void accept(info.hash))}>
+      {cut ? 'Read commands' : 'Accept'}
+    </Button>
+  );
+}
+
 function HeldProject({ projectId, agents }: { projectId: string; agents: AgentSummary[] }) {
   const name = useProjects((s) => projectName(s.list, projectId));
   const { info, reload } = useProjectChecks(projectId);
   const first = agents.some((a) => a.verification?.firstAccept || a.checksRun?.firstAccept);
+  const phone = usePhone();
+  const textId = useId();
+  const [reading, setReading] = useState(false);
+  if (phone) {
+    const toAccept = info && canAcceptChecks(info) ? info : null;
+    return (
+      <section
+        role="alert"
+        aria-label={first ? 'Checks nobody accepted yet' : 'The checks list changed'}
+        data-testid="checks-list-held"
+        className="shrink-0 flex flex-col gap-2 px-3 py-1.5 rounded-lg border border-warn-line bg-warn-bg text-[12.5px] leading-[1.4] text-ink-2"
+      >
+        <div className="flex items-center gap-2.5 min-h-11">
+          <Icon name="warning" size={16} className="text-warn shrink-0" />
+          <div id={textId} className="flex-1 min-w-0">
+            <div className="truncate text-warn font-semibold">{name}</div>
+            <div>
+              {agents.length === 1 ? '1 agent' : `${agents.length} agents`} held: {first ? 'accept checks' : 'checks changed'}
+            </div>
+          </div>
+          {toAccept && !reading && <PhoneAccept projectId={projectId} info={toAccept} reload={reload} describedBy={textId} onRead={() => setReading(true)} />}
+        </div>
+        {toAccept && reading && <ChecksAcceptBanner projectId={projectId} info={toAccept} onAccepted={reload} />}
+      </section>
+    );
+  }
   return (
     <section
       role="alert"
