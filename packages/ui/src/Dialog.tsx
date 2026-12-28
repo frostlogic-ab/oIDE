@@ -1,4 +1,4 @@
-import { Children, useEffect, useId, useRef, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
+import { Children, useEffect, useId, useInsertionEffect, useLayoutEffect, useRef, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { cn } from './cn.js';
 import { IconButton } from './Button.js';
 import { isTouch } from './touch.js';
@@ -65,13 +65,31 @@ export function Dialog({
   const descId = useId();
   const close = showClose ?? position === 'top';
 
+  /** What had the focus before the content was there. */
+  const before = useRef<Element | null>(null);
+  /** The field that took the focus itself (`autoFocus`). */
+  const ownField = useRef<HTMLElement | null>(null);
+
+  // React applies `autoFocus` between these two: insertion effects run before it, layout effects after it.
+  useInsertionEffect(() => {
+    if (!open) return;
+    before.current = document.activeElement;
+    ownField.current = null;
+  }, [open]);
+  useLayoutEffect(() => {
+    const active = document.activeElement;
+    if (open && ref.current?.contains(active)) ownField.current = active as HTMLElement;
+  }, [open]);
+
   useEffect(() => {
     if (!open) return;
-    const opener = document.activeElement as HTMLElement | null;
+    // Outside this dialog, what has the focus now is the opener: a dialog this one replaces has just given it back.
+    const active = document.activeElement;
+    const opener = (ref.current?.contains(active) ? before.current : active) as HTMLElement | null;
     const t = setTimeout(() => {
       // A field that took focus itself (`autoFocus`) keeps it: moving on would land on the header's ×.
       if (ref.current?.contains(document.activeElement) && !initialFocus?.current) return;
-      const target = initialFocus?.current ?? ref.current?.querySelector<HTMLElement>(FOCUSABLE) ?? ref.current;
+      const target = initialFocus?.current ?? ownField.current ?? ref.current?.querySelector<HTMLElement>(FOCUSABLE) ?? ref.current;
       target?.focus();
     }, 0);
     return () => {

@@ -2,7 +2,7 @@ import type { InstalledExtension } from '@oide/protocol';
 import { navigate, useRouter } from '../stores/router';
 import { useAgents, agentsInScope, nextNeedsYou } from '../stores/agents';
 import { useScope } from '../stores/scope';
-import { openVaultDialog, useVault, vaultShown } from '../stores/vault';
+import { openVaultDialog, useVault } from '../stores/vault';
 import { afterCommandBarCloses, useUi, toast } from '../stores/ui';
 import { pickView } from '../screens/Wall/startView';
 import { liveView, useWall } from '../screens/Wall/wallState';
@@ -206,7 +206,7 @@ export function registerCoreCommands(): () => void {
       },
     },
     { id: 'oide.go.sourceControl', title: 'Go to Source control', group: 'Go to', keywords: ['git', 'worktrees', 'commit'], run: () => navigate('source-control') },
-    { id: 'oide.go.vault', title: 'Go to the Vault', group: 'Go to', keywords: ['credentials', 'secrets', 'tokens', 'passwords', 'ssh', 'keys'], when: () => vaultShown(useVault.getState().status), run: () => navigate('vault') },
+    { id: 'oide.go.vault', title: 'Go to the Vault', group: 'Go to', keywords: ['credentials', 'secrets', 'tokens', 'passwords', 'ssh', 'keys'], run: () => navigate('vault') },
     {
       id: 'oide.vault.unlock',
       title: 'Unlock the Vault…',

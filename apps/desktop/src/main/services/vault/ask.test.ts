@@ -36,16 +36,16 @@ async function until<T>(fn: () => T | undefined | false, what: string): Promise<
 }
 
 /** The Vault as core.ts puts it together, with one entry whose value is the marker. */
-async function vaultWith(agent: (id: string) => VaultAgent | undefined, setWait: VaultAsksOptions['setWait'], enabled = true, stopped?: VaultAsksOptions['stopped']) {
+async function vaultWith(agent: (id: string) => VaultAgent | undefined, setWait: VaultAsksOptions['setWait'], stopped?: VaultAsksOptions['stopped']) {
   const db = openDatabase(':memory:');
   cleanups.push(() => db.close());
   const store = new VaultStore(db, { scryptCost: { N: 2 ** 10, r: 8, p: 1 } });
   const log = { warn: () => {} };
   const waited: unknown[] = [];
-  const vault: VaultService = new VaultService({ store, enabled, changed: () => asks.vaultChanged(), log });
+  const vault: VaultService = new VaultService({ store, changed: () => asks.vaultChanged(), log });
   const person = new VaultPerson({ vault, web: false });
-  const access = new VaultAccess({ store, vault, person, agent, projectName: (id) => (id === 'p1' ? 'Project one' : undefined), scheduleName: () => 'Nightly', changed: () => {}, log });
-  const entries = new VaultEntries({ store, vault, person, changed: () => {} });
+  const access = new VaultAccess({ store, person, agent, projectName: (id) => (id === 'p1' ? 'Project one' : undefined), scheduleName: () => 'Nightly', changed: () => {}, log });
+  const entries = new VaultEntries({ store, person, changed: () => {} });
   entries.onRemoved((id) => access.entryRemoved(id));
   const asks: VaultAsks & Pick<VaultBackend, 'fetch'> = Object.assign(new VaultAsks({ store, vault, access, agent, setWait, wake: () => undefined, ...(stopped ? { stopped } : {}), log, waited: (id, w) => void waited.push([id, w.outcome, w.locked]) }), { fetch: () => Promise.reject(new Error('fetch.test.ts is for this')) });
   const make = async () => {
@@ -58,9 +58,9 @@ async function vaultWith(agent: (id: string) => VaultAgent | undefined, setWait:
 }
 
 /** Agents known to oIDE by spec only, calling the tools over HTTP as their CLIs do. */
-async function overHttp(specs: Record<string, Partial<VaultAgent['spec']>>, enabled = true) {
+async function overHttp(specs: Record<string, Partial<VaultAgent['spec']>>) {
   const waits: Record<string, VaultWait | undefined> = {};
-  const t = await vaultWith((id) => specs[id] && { title: `Agent ${id}`, live: true, spec: { projectId: 'p1', ...specs[id] } }, (id, w) => void (waits[id] = w), enabled);
+  const t = await vaultWith((id) => specs[id] && { title: `Agent ${id}`, live: true, spec: { projectId: 'p1', ...specs[id] } }, (id, w) => void (waits[id] = w));
   // No role is told to the server here: main's own check must be enough.
   const mcp = new OideMcpServer({ appDataDir: mkdtempSync(join(tmpdir(), 'oide-vault-')), vault: t.asks });
   await mcp.start();
@@ -108,11 +108,6 @@ describe('who gets the tools', () => {
     for (const { tools } of agents) expect(await tools()).toEqual(['vault_list', 'vault_ask', 'vault_fetch']);
     t.vault.lock();
     for (const { tools } of agents) expect(await tools()).toEqual(['vault_list', 'vault_ask', 'vault_fetch']);
-  });
-
-  it('nobody does while it is off', async () => {
-    const t = await overHttp({ a: {} }, false);
-    expect(await (await t.connect('a')).tools()).toEqual([]);
   });
 });
 
@@ -242,7 +237,6 @@ describe('a fake agent on the real supervisor', () => {
         return s && spec && { title: s.title, spec, live: true };
       },
       (id, w) => late.sup?.setVaultWait(id, w),
-      true,
       (id) => late.sup?.get(id)?.status === 'stopped',
     );
     await t.make();

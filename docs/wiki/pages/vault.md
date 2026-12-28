@@ -1,13 +1,15 @@
 # The Vault
 
-An encrypted place in oIDE for credentials: tokens, logins, SSH keys and small files. Agents will use an entry only with
+An encrypted place in oIDE for credentials: tokens, logins, SSH keys and small files. Agents use an entry only with
 [access](#access) the person gave, and never see its value where oIDE can use it for them. Decisions and the exact format:
 [ADR 0068](../../adr/0068-the-vault.md). Related: [storage](storage.md), [security](security.md).
 
-**Built so far: the storage, the audit log, the commands that make, unlock, lock and recover the Vault, those for its entries,
-the check that a command comes from the person, who may use an entry, the tools with which an agent sees the entries and asks, [web requests](#web-requests-vault_fetch) with a token or login, [commands with a secret](#commands-with-a-secret-vault_run), and SSH logins.** The person makes, unlocks, locks and recovers it on [its screen](screen-vault.md), sees and changes the entries there, gives and revokes access and reads [the log](#the-audit-log-storevaultlog-vaultlogts). Requests are answered [in Focus](screen-focus.md#the-vault-request).
-An agent's own `git` and `ssh` log in with [SSH keys](#ssh-keys). **It is off** until its
-security review has passed: start oIDE with `OIDE_VAULT_PREVIEW=1` to try it, and put no real key in.
+An agent sees the entries and asks with [tools of its own](#asking-vault_list-and-vault_ask), and uses one in [web requests](#web-requests-vault_fetch), in [commands](#commands-with-a-secret-vault_run) and for SSH logins. The person makes, unlocks, locks and recovers it on [its screen](screen-vault.md), sees and changes the entries there, gives and revokes access and reads [the log](#the-audit-log-storevaultlog-vaultlogts). Requests are answered [in Focus](screen-focus.md#the-vault-request).
+An agent's own `git` and `ssh` log in with [SSH keys](#ssh-keys).
+
+**It is on for everybody** since 2026-12-28, when [its security review](vault-security-review.md) passed on Linux. There is no switch for it: until someone makes a
+vault its status is `none`, and agents have the environment and the tools they had before (`test/integration/vault.test.ts`). For the person:
+[the guide](../../site/guide/screens/vault.md), and what it does and does not protect against in [the security model](../../site/guide/security-model.md#the-vault).
 
 ## Why not `SecretStore`
 
@@ -64,7 +66,7 @@ has at least one host or command and what those look like, and refusing Claude s
 
 | Command | Input | Answer |
 | --- | --- | --- |
-| `vault.status` | | `state`: `off`, `none`, `locked` or `unlocked` (with `unlockedSince`); `runningSince`, when oIDE started; `retryAt` while there is a wait; `refused: 'insecure'` when this page came over plain HTTP |
+| `vault.status` | | `state`: `none`, `locked` or `unlocked` (with `unlockedSince`); `runningSince`, when oIDE started; `retryAt` while there is a wait; `refused: 'insecure'` when this page came over plain HTTP |
 | `vault.create` | `passphrase` | `{ recoveryCode, status }`: the only time that code is given. The Vault is left unlocked |
 | `vault.unlock` | `passphrase` | the status, with `agents: { carryOn, needAnswer }`: [what it did for the agents that waited](#after-an-unlock). While it is unlocked already, this only checks the passphrase |
 | `vault.lock` | | the status. At once, for everyone; an unlock under way fails |
@@ -80,7 +82,7 @@ has at least one host or command and what those look like, and refusing Claude s
 - **The wait.** The third wrong passphrase or code in a row starts a wait of 5 seconds, and each further one doubles it, up to
   5 minutes. During it even the right one is refused (`wait`). One count for all callers and commands, in memory; a right one
   or a restart ends it.
-- **Error codes**: `unavailable` (off), `insecure` (plain HTTP), `wait`, `needs_proof` and `needs_passphrase` ([below](#is-it-the-person)), and those of `VaultError`: `wrong_passphrase`, `wrong_code`, `locked`, `none`,
+- **Error codes**: `unavailable` (`vault.confirmTab` on the desktop), `insecure` (plain HTTP), `wait`, `needs_proof` and `needs_passphrase` ([below](#is-it-the-person)), and those of `VaultError`: `wrong_passphrase`, `wrong_code`, `locked`, `none`,
   `exists`, `damaged`, `invalid`.
 - **Logged**: `create`, `unlock`, `lock`, `recovery-code-used`, `recovery-code-replaced`, and `restarted` with the time oIDE
   started, written by the next unlock. Wrong tries are not logged. An unlock that cannot be logged leaves the Vault locked;
@@ -205,7 +207,7 @@ Two tools of [oIDE's MCP server](mcp-server.md); a third, [`vault_fetch`](#web-r
   waits for the person and says whether the agent may use the entry, for how long and how. **No answer holds a value.** With access given
   before, it answers at once. It uses nothing: an allowed `once` is there for the use that follows.
 - **Not offered, and refused when called**: the orchestrator, reviewers, a board's planning and triage agents, and agents with one
-  job (research, video export, retrieval). To nobody while the Vault is `off` or not made. An agent that started
+  job (research, video export, retrieval). To nobody while there is no Vault. An agent that started
   before the Vault was made sees the tools when its CLI asks for the list again.
 - **No permission prompt.** They are pre-allowed in every CLI, and `vault_ask` waits for the person in every mode, Auto and Bypass too.
 - **Who asks**: the agent whose endpoint was called. Project, card or schedule and starter come from its spec. What the agent

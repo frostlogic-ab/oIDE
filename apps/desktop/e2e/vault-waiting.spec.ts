@@ -73,7 +73,7 @@ test.describe('on the desktop', () => {
     userData = mkdtempSync(join(tmpdir(), 'oide-e2e-vault-waiting-'));
     const made = makeRepo();
     dir = made.dir;
-    env = { OIDE_VAULT_PREVIEW: '1', OIDE_CLAUDE_PATH: FAKE_CLAUDE, OIDE_E2E_TRUST: 'trust', OIDE_E2E_CONFIRM: 'accept', OIDE_E2E_OPEN_PATHS: made.repo, ...knownServer(dir) };
+    env = { OIDE_CLAUDE_PATH: FAKE_CLAUDE, OIDE_E2E_TRUST: 'trust', OIDE_E2E_CONFIRM: 'accept', OIDE_E2E_OPEN_PATHS: made.repo, ...knownServer(dir) };
     await start();
     projectId = ((await invoker(page)('projects.open', { path: made.repo })) as { id: string }).id;
   });
@@ -182,7 +182,7 @@ test.describe('on a phone, by tapping only', () => {
   test.beforeAll(async () => {
     const made = makeRepo();
     dir = made.dir;
-    ctx = await launchWebApp({ OIDE_VAULT_PREVIEW: '1', OIDE_WEB_BROWSE_ROOT: made.repo, OIDE_WEB_START_PATH: made.repo, ...knownServer(dir), ...SHORT_WAIT_ENV }, { phone: true });
+    ctx = await launchWebApp({ OIDE_WEB_BROWSE_ROOT: made.repo, OIDE_WEB_START_PATH: made.repo, ...knownServer(dir), ...SHORT_WAIT_ENV }, { phone: true });
     page = ctx.page;
     const opened = invoker(page)('projects.open', {});
     await page.getByRole('button', { name: 'Select this folder' }).tap();

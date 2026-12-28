@@ -18,6 +18,7 @@ const PHONE = { width: 390, height: 844 };
 const SMALL_PHONE = { width: 360, height: 800 };
 /** With the on-screen keyboard open. */
 const KEYBOARD = { width: 390, height: 420 };
+const TURNED = { width: 844, height: 390 };
 const AREA = 'artifact-viewer';
 const QUESTION = 'How do phones show a document and a chat?';
 const ASKED = 'Which phones matter most?';
@@ -209,6 +210,14 @@ test('a doc is edited and saved; an older version is viewed, compared and restor
   await mode('Code').tap();
   const editor = page.getByTestId('artifact-source-editor');
   await expect(editor.locator('.view-line').first()).toBeVisible();
+  // An iPhone zooms the page for a field with text under 16px, and Monaco's field has the size of its text.
+  const field = editor.locator('.native-edit-context, textarea.inputarea');
+  for (const size of [TURNED, PHONE]) {
+    await page.setViewportSize(size);
+    for (const text of [editor.locator('.view-line').first(), field]) await expect(text).toHaveCSS('font-size', '16px');
+    // Its long lines wrap.
+    await expect.poll(() => editor.locator('.view-lines').evaluate((el) => el.scrollWidth - el.closest('.monaco-editor')!.clientWidth)).toBeLessThanOrEqual(0);
+  }
   await expect(save()).toHaveCount(0);
   await editor.locator('.view-line').first().tap();
   await page.setViewportSize(KEYBOARD);
