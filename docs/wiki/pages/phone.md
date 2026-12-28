@@ -336,9 +336,9 @@ Everything in `renderer/src/components` that opens, or stands over a screen.
 | `frame/UpdateButton` | None: only the desktop app updates itself | | |
 | `orchestrator/OrchestratorPanel` | `orchestrator`, `orchestrator-off`, `orchestrator-question`, `orchestrator/permission`, `orchestrator/chat-all` | Can show "[Request interrupted by user]" as your words (c_rtke09zq32) | low |
 | `orchestrator/PlanStepper` and its menu | `orchestrator-plan`, `orchestrator-plan-menu` | Nothing | |
-| `orchestrator/ApprovalPill` (the countdown) | `orchestrator-countdown`, `orchestrator/countdown-panel-closed` | Two offers to download a voice stand over it (c_2vpyzvw8w6) | medium |
+| `orchestrator/ApprovalPill` (the countdown) | `orchestrator-countdown`, `orchestrator/countdown-panel-closed` | Nothing | |
 | `orchestrator/DriveBanner` | `task-orchestrator-drive`, `orchestrator/banner` | Nothing | |
-| `orchestrator/VoicePill`, `VoiceOutPill`, `VoiceSetupLine` | `orchestrator-voice`, `orchestrator-countdown`, `orchestrator/voice-line`, `orchestrator/all-lines-panel-open` | Both offers at once (c_2vpyzvw8w6) | medium |
+| `orchestrator/VoicePill`, `VoiceOutPill`, `VoiceSetupLine` | `orchestrator-voice`, `orchestrator-countdown`, `orchestrator/voice-line`, `orchestrator/all-lines-panel-open` | Nothing | |
 | `orchestrator/OrchestratorStopNotice` | `orchestrator-stopped` | Nothing | |
 | `orchestrator/TurnedOnLine` | `task-orchestrator-turned-on` | Nothing | |
 | `terminal/TerminalView`, `KeyBar`, `TerminalTabs` | `files-terminal`, `focus-inspector-terminal`, `terminal/bar`, `terminal/tabs` | Nothing | |

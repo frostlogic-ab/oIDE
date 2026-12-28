@@ -127,9 +127,10 @@ export class VoiceOutService {
 
   /**
    * The orchestrator's `say { text }`: queue a short line behind the ones before it. Answers whether it will be
-   * spoken, and why not when it will not.
+   * spoken, and why not when it will not. `from: 'oide'`: a line oIDE adds to something on the screen (a countdown, a
+   * dialog's question). With Speak replies off nobody asked for a voice, so for want of the model it offers no download.
    */
-  async say(line: string): Promise<{ spoken: boolean; reason?: NotSpoken }> {
+  async say(line: string, from: 'orchestrator' | 'oide' = 'orchestrator'): Promise<{ spoken: boolean; reason?: NotSpoken }> {
     if (this.paused()) return { spoken: false, reason: 'paused' };
     const text = withoutInternalIds(line);
     if (!text) return { spoken: false, reason: 'only-ids' };
@@ -142,7 +143,7 @@ export class VoiceOutService {
     if (this.paused()) return { spoken: false, reason: 'paused' };
     if (!installed) {
       // While it downloads (voice setup) the progress line is already showing: no second offer.
-      if (!this.d.model.downloading?.()) await this.offerModel('say');
+      if (!this.d.model.downloading?.()) await this.offerModel('say', from === 'orchestrator' || this.d.settings().speakReplies);
       return { spoken: false, reason: 'needs-model' };
     }
     this.enqueue(text, 'say');
@@ -268,9 +269,9 @@ export class VoiceOutService {
     this.enqueue(held.words, 'reply');
   }
 
-  private async offerModel(source: VoiceOutSource): Promise<void> {
+  private async offerModel(source: VoiceOutSource, offer = true): Promise<void> {
     this.trackLine({ id: '', text: '', source, queuedAt: this.now() }, 'needs-model');
-    this.d.emit({ kind: 'needs-model', status: await this.d.model.status() });
+    if (offer) this.d.emit({ kind: 'needs-model', status: await this.d.model.status() });
   }
 
   private enqueue(text: string, source: VoiceOutSource): void {
