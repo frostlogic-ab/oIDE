@@ -2,6 +2,7 @@ import {
   blockersOf,
   cardContentHash,
   cardsConfirmLabel,
+  cardsConfirmSpoken,
   countBucket,
   parseBoard,
   resolveRoles,
@@ -19,6 +20,7 @@ import {
   type IpcResult,
   type KanbanBoard,
 } from '@oide/protocol';
+import { withoutInternalIds } from '../voice/kokoro-text.js';
 import type { ConfirmResult } from './orchestrator-approvals.js';
 import type { OrchestratorDriveService } from './orchestrator-drive.js';
 
@@ -29,7 +31,8 @@ import type { OrchestratorDriveService } from './orchestrator-drive.js';
  * - Only in a turn the person's words started: a turn one of oIDE's notices woke approves nothing, Bypass or not.
  * - Only what the orchestrator read: each card must still hash (`cardContentHash`) as it did at the board `version` it
  *   names, before the countdown and again after it. One card that changed stops the whole call.
- * - One countdown for the call (`ConfirmationService`), with the titles on the pill.
+ * - One countdown for the call (`ConfirmationService`), with the titles on the pill; the voice says the title of one card, or how many.
+ * - `say` and each `reason` hold no id, since the orchestrator may repeat them aloud: `cardId` and `readAgain` do.
  * - In drive mode the window opens the board on the first card to approve before the countdown, and that card pulses
  *   once approved. While the person has the window it goes on as in background, countdown included. Background mode never moves the window.
  * - The approvals are written by the window's own commands (`artifacts.boardApply`, `artifacts.boardApprove`), which
@@ -43,8 +46,8 @@ export interface OrchestratorCardApprovalsDeps {
   readVersion(id: string, version: number): Promise<string>;
   /** The window's router (`ctx.invoke`). */
   dispatch(request: { command: string; input?: unknown }): Promise<IpcResult<unknown>>;
-  /** The approval countdown (`ConfirmationService.confirm` for a command). */
-  confirm(label: string, signal?: AbortSignal): Promise<ConfirmResult>;
+  /** The approval countdown (`ConfirmationService.confirm` for a command): the pill's label, and what the voice says. */
+  confirm(label: string, spoken: string, signal?: AbortSignal): Promise<ConfirmResult>;
   /** Drive or background, as `oide_invoke` (wiki orchestrator.md › Drive or background). Unset: always background. */
   drive?: Pick<OrchestratorDriveService, 'modeFor' | 'before' | 'after'>;
   track?(props: { outcome: CardsApproveTracked; cards: CountBucket }): void;
@@ -118,7 +121,8 @@ export class OrchestratorCardApprovals {
     await this.d.drive?.before(mode, { to: 'artifact', artifactId: boardId, cardId: named[0]! });
 
     const sentBack = named.filter((id) => overrides(before.standing.get(id))).length;
-    const result = await this.d.confirm(cardsConfirmLabel(named.map((id) => cardOf(before.board, id)!.title), sentBack), signal);
+    const titles = named.map((id) => cardOf(before.board, id)!.title);
+    const result = await this.d.confirm(cardsConfirmLabel(titles, sentBack), cardsConfirmSpoken(titles, sentBack), signal);
     const ended: Exclude<ConfirmResult, 'allowed'> | undefined = result !== 'allowed' ? result : signal?.aborted ? 'aborted' : undefined;
     if (ended) {
       const { reason, say } = COUNTDOWN_LINES[ended];
@@ -154,7 +158,7 @@ export class OrchestratorCardApprovals {
       });
       if (!r.ok) {
         // All or nothing: the batch did not apply, and no other card is approved either.
-        for (const { id } of todo) done.set(id, { result: 'not-approved', reason: r.error.message });
+        for (const { id } of todo) done.set(id, { result: 'not-approved', reason: withoutInternalIds(r.error.message) });
         return readAgain;
       }
       for (const { id } of moves) {
@@ -167,7 +171,7 @@ export class OrchestratorCardApprovals {
       if (approve !== 'in-place') continue;
       const r = await this.invoke('artifacts.boardApprove', { id: boardId, cardId: id, seen: seen.get(id)!, ...(ready ? { ready: true as const } : {}) });
       if (r.ok) continue;
-      done.set(id, { result: 'not-approved', reason: r.error.message });
+      done.set(id, { result: 'not-approved', reason: withoutInternalIds(r.error.message) });
       if (r.error.code === 'conflict') readAgain.push(id);
     }
     return readAgain;
@@ -214,7 +218,7 @@ export class OrchestratorCardApprovals {
       const reason = !changed.includes(id) ? NOTHING_ELSE : (why ?? (cardOf(board, id) ? 'It changed since you read it. Read it again.' : 'It is not on the board (deleted, or a wrong id). Read the board again.'));
       return cardAnswer(board, id, { result: 'not-approved', reason });
     });
-    const names = changed.map((id) => nameOf(board, id)).join(', ');
+    const names = listed(changed.map((id) => ({ title: cardOf(board, id)?.title })));
     return { outcome: 'changed', cards, readAgain: [...changed], say: `Nothing was approved. ${why ? `${why} Read again: ${names}.` : `Changed since you read the board: ${names}.`} Tell the person what changed before you try again.` };
   }
 
@@ -296,17 +300,15 @@ function cardOf(board: KanbanBoard, id: string): BoardCard | undefined {
   return board.cards.find((c) => c.id === id);
 }
 
-function nameOf(board: KanbanBoard, id: string): string {
-  const title = cardOf(board, id)?.title;
-  return title ? `"${title}"` : id;
-}
-
 function cardAnswer(board: KanbanBoard, id: string, s: Standing | { result: 'approved' }): CardApproval {
   const title = cardOf(board, id)?.title;
   const result = 'result' in s ? s.result : 'not-approved';
   return { cardId: id, ...(title ? { title } : {}), result, ...('reason' in s ? { reason: s.reason } : {}) };
 }
 
-function listed(cards: readonly CardApproval[]): string {
-  return cards.map((c) => (c.title ? `"${c.title}"` : c.cardId)).join(', ');
+/** The cards by title; those with none to show (deleted, or a wrong id) by their count, never by id. */
+function listed(cards: ReadonlyArray<Pick<CardApproval, 'title'>>): string {
+  const titles = cards.flatMap((c) => (c.title ? [`"${c.title}"`] : []));
+  const gone = cards.length - titles.length;
+  return [...titles, ...(gone ? [gone === 1 ? 'a card that is no longer on the board' : `${gone} cards that are no longer on the board`] : [])].join(', ');
 }

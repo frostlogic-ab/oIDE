@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { edSuffix, ingSuffix, lexiconInflections, numberWords, parseLexicon, speakableText, sSuffix } from './kokoro-text.js';
+import { edSuffix, ingSuffix, lexiconInflections, numberWords, parseLexicon, speakableText, sSuffix, withoutInternalIds } from './kokoro-text.js';
 
 /** Lines in Kokoro's own lexicon notation (misaki), as in `lexicon-us-en.txt`. */
 const LEX = parseLexicon(
@@ -73,5 +73,39 @@ describe('speakableText', () => {
     expect(numberWords(17)).toBe('seventeen');
     expect(numberWords(120)).toBe('one hundred twenty');
     expect(numberWords(2_005_013)).toBe('two million five thousand thirteen');
+  });
+});
+
+describe('withoutInternalIds', () => {
+  const UUID = '45255dff-70ef-474f-a289-24a0266cdf70';
+  const AGENT = `agt-${UUID}`;
+
+  it('drops card, column, property, agent and artifact ids, with what only held them', () => {
+    for (const [text, spoken] of [
+      ['Approved c_mebex13qc1.', 'Approved.'],
+      ['Approved "Fix login" (c_mebex13qc1).', 'Approved "Fix login".'],
+      ['The card `c_mebex13qc1` is in review.', 'The card is in review.'],
+      ['Approved Fix login, c_mebex13qc1 and c_escrdtxzwm.', 'Approved Fix login.'],
+      ['Read again: c_mebex13qc1, c_escrdtxzwm.', 'Read again.'],
+      ['Moved it to col_abcdefgh12 and set p_abcdefgh12 to o_abcdefgh12.', 'Moved it to and set to.'],
+      [`Started ${AGENT} on the login page.`, 'Started on the login page.'],
+      ['agt-dd46ee21 is done.', 'is done.'],
+      [`The board with id ${UUID} is open.`, 'The board is open.'],
+      [`The board (id: ${UUID.toUpperCase()}) is open.`, 'The board is open.'],
+      [`Read [the board](${UUID}) first.`, 'Read the board first.'],
+      [`Merged ${AGENT}'s branch.`, 'Merged its branch.'],
+      ['Done:\n- c_mebex13qc1: Fix login\n- c_escrdtxzwm\n- Fix logout', 'Done:\n- Fix login\n- Fix logout'],
+    ] as const)
+      expect(withoutInternalIds(text), text).toBe(spoken);
+  });
+
+  it('leaves nothing of a text that is only ids', () => {
+    expect(withoutInternalIds('c_mebex13qc1')).toBe('');
+    expect(withoutInternalIds(`"${UUID}", ${AGENT}.`)).toBe('');
+  });
+
+  it('keeps ordinary words, numbers, hyphenated words and layout as they are', () => {
+    for (const text of ['Approve "Fix the sign-in" for work', 'A well-known, up-to-date, line-by-line check of 20 cards on 2026-12-28.', 'Call 555-123-4567 about GPT-5 and v1.2.3.', 'Set max_running to 5,  then\n\n- read p_value and c_str', 'The agent identified an idea; its id is hidden.', '12345678 tokens'])
+      expect(withoutInternalIds(text)).toBe(text);
   });
 });

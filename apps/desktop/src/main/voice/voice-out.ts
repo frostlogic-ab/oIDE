@@ -12,14 +12,15 @@ import {
   type VoiceOutStopReason,
 } from '@oide/protocol';
 import type { BrowserTab } from '../context.js';
-import { speakableText, type LexiconAccent } from './kokoro-text.js';
+import { speakableText, withoutInternalIds, type LexiconAccent } from './kokoro-text.js';
 import type { KokoroPaths, Synthesizer } from './kokoro.js';
 import { latencyBucket, type LatencyBucket } from './voice-in.js';
 
 /**
  * Voice out (ADR 0061, wiki voice-out.md): main's side of the orchestrator speaking. Lines come from its `say` tool
  * and from the final reply of each turn (its first two sentences, when `speakReplies` is on). They are spoken one
- * after another, in the order they came: each is made speakable (`speakableText`), cut into sentences, synthesized
+ * after another, in the order they came: each loses oIDE's internal ids (`withoutInternalIds`, before the cloud voice
+ * gets it too), is made speakable (`speakableText`), cut into sentences, synthesized
  * sentence by sentence in the voice helper (Kokoro, Settings › Orchestrator's voice and speed), and each sentence's
  * audio goes to the window the person used last as soon as it is ready, which plays it in order.
  *
@@ -46,7 +47,7 @@ const CHECK_TEXT = 'Ready.';
 export const TAB_GRACE_MS = 5_000;
 
 /** Why a line is not spoken (the `say` tool tells the orchestrator). */
-export type NotSpoken = 'paused' | 'no-voice' | 'cloud-voice' | 'unavailable' | 'needs-model';
+export type NotSpoken = 'paused' | 'no-voice' | 'cloud-voice' | 'unavailable' | 'needs-model' | 'only-ids';
 
 export interface VoiceOutDeps {
   settings(): OrchestratorSettings;
@@ -128,8 +129,10 @@ export class VoiceOutService {
    * The orchestrator's `say { text }`: queue a short line behind the ones before it. Answers whether it will be
    * spoken, and why not when it will not.
    */
-  async say(text: string): Promise<{ spoken: boolean; reason?: NotSpoken }> {
+  async say(line: string): Promise<{ spoken: boolean; reason?: NotSpoken }> {
     if (this.paused()) return { spoken: false, reason: 'paused' };
+    const text = withoutInternalIds(line);
+    if (!text) return { spoken: false, reason: 'only-ids' };
     const why = this.notSpoken();
     // A cloud realtime voice says it in its own words while it is connected (wiki realtime-voice.md).
     if (why === 'cloud-voice' && this.d.relay?.(text)) return { spoken: true };
@@ -149,7 +152,7 @@ export class VoiceOutService {
   /** The final reply of a turn: its first sentences are spoken when Settings › Orchestrator › Speak replies is on. */
   async reply(text: string): Promise<void> {
     if (!this.d.settings().speakReplies || this.paused() || this.notSpoken()) return;
-    const words = firstSentences(text, REPLY_SENTENCES);
+    const words = firstSentences(withoutInternalIds(text), REPLY_SENTENCES);
     if (!words) return;
     const installed = await this.d.model.isInstalled();
     if (this.paused()) return;
