@@ -8,3 +8,9 @@ declare module '*?raw' {
 interface ImportMeta {
   glob<T = unknown>(pattern: string | readonly string[], options: { query?: string; import?: string; eager: true }): Record<string, T>;
 }
+
+/** Vite's `?inline` imports of images, as `data:` URLs (the web server's icons). */
+declare module '*.png?inline' {
+  const dataUrl: string;
+  export default dataUrl;
+}

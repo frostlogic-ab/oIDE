@@ -171,6 +171,13 @@ so a design cannot reach the server's ports or its network. In Docker it runs wi
 escaped the renderer would run as the container's `node` user, which anyone past the proxy already
 controls.
 
+**Push notifications** ([web-mode](web-mode.md#notifications), ADR 0069): the page names the address the server then calls, so
+`server/push.ts` takes only HTTPS on port 443 of a host name, refuses it when any of its addresses is not public
+(`isPublicAddress`, as the research proxy), checks again at each send and connects to the checked addresses only, without
+redirects. Messages are fixed words (`PUSH_MESSAGES`), encrypted for the device; the push service of the browser's maker sees
+who, when and how large. The service worker handles no request. An agent that reads the server's files can read the key and the
+addresses, so a notification proves nothing.
+
 ## Programs oIDE runs (Windows planting)
 
 - `security/early-env.ts`, the first import of main, sets `NoDefaultCurrentDirectoryInExePath=1`, so

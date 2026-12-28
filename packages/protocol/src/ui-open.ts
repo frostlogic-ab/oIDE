@@ -17,12 +17,12 @@ export const UiScreen = z.enum(UI_SCREENS);
 export type UiScreen = z.infer<typeof UiScreen>;
 
 /** Settings sections, as the Settings screen's nav names them (`screens/Settings/index.tsx` `SECTIONS`; a test keeps them equal). */
-export const UI_SETTINGS_SECTIONS = ['cli', 'models', 'antigravity', 'codex', 'agents', 'orchestrator', 'tech', 'perms', 'projects', 'artifacts', 'ext', 'keys', 'look', 'editor', 'privacy', 'updates', 'diag'] as const;
+export const UI_SETTINGS_SECTIONS = ['cli', 'models', 'antigravity', 'codex', 'agents', 'orchestrator', 'tech', 'perms', 'projects', 'artifacts', 'ext', 'keys', 'look', 'editor', 'notify', 'privacy', 'updates', 'diag'] as const;
 export const UiSettingsSection = z.enum(UI_SETTINGS_SECTIONS);
 export type UiSettingsSection = z.infer<typeof UiSettingsSection>;
 
 /** Blocks of Settings to scroll to (the router's `SettingsAnchor`; a test keeps them equal). */
-export const UI_SETTINGS_ANCHORS = ['project', 'checks', 'setup', 'landing', 'keep-both', 'leftovers', 'verify', 'autopilot', 'human-paths', 'agent-landing', 'max-running', 'orchestrator-approvals'] as const;
+export const UI_SETTINGS_ANCHORS = ['project', 'checks', 'setup', 'landing', 'keep-both', 'leftovers', 'verify', 'autopilot', 'human-paths', 'agent-landing', 'max-running', 'usage-ceiling', 'starts-per-day', 'review-wip', 'gate-reserve', 'orchestrator-approvals'] as const;
 export const UiSettingsAnchor = z.enum(UI_SETTINGS_ANCHORS);
 export type UiSettingsAnchor = z.infer<typeof UiSettingsAnchor>;
 
@@ -38,6 +38,10 @@ export const UI_SETTINGS_ANCHOR_SECTION: Readonly<Record<UiSettingsAnchor, UiSet
   autopilot: 'agents',
   'agent-landing': 'agents',
   'max-running': 'agents',
+  'usage-ceiling': 'agents',
+  'starts-per-day': 'agents',
+  'review-wip': 'agents',
+  'gate-reserve': 'agents',
   'human-paths': 'perms',
   'orchestrator-approvals': 'orchestrator',
 };

@@ -24,6 +24,7 @@ import { useArtifactFeedback } from '../feedbackStore';
 import { APPROVAL_TIPS, BLOCKED_TIP, NEEDS_YOU_CHIP_TIP, NEXT_CHIP_HELD_TIP, NEXT_CHIP_TIP, TRIAGING_CHIP_TIP } from '../../../lib/badgeTips';
 import { autopilotLine, nothingEligibleText } from './AutopilotBar';
 import { useReadinessPanel } from './ReadinessPanel';
+import { formatResetTime } from '../../../lib/format';
 import { keymap } from '../../../lib/keymap';
 import { COLLAPSED_COLUMNS_KEY, readCollapsedColumns, useCollapsedColumns } from './collapsedColumns';
 
@@ -48,6 +49,8 @@ let boardFlow: { shipped: number; medianLeadMs?: number; leadFrom?: 'approval' |
 /** Main's Autopilot state for this board (ADR 0039), as `autopilot.status` returns it. */
 let autopilot: { enabled: boolean; next?: string; holding?: string; eligible: number; waiting: number; unapproved: number; running: number; startsToday: number; title?: string; longWait?: AutopilotBoardStatus['longWait']; untriaged?: number; needsPerson?: number; triageAgentId?: string; triageProblem?: 'busy' | 'error' | 'no_verdict' };
 const autopilotCalls: unknown[] = [];
+/** Main refuses the next Resume. */
+let resumeFails = false;
 const seenCalls: Array<Record<string, string>> = [];
 /** Images sent with `artifacts.boardApply` (kanban-boards.md › Images). */
 const imageCalls: unknown[] = [];
@@ -143,6 +146,12 @@ const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> =
     delete (autopilot as { mainFailing?: string }).mainFailing;
     return { status: { paused: false, boards: [{ boardId: 'art-b', ...autopilot }] }, outcome: { state: 'passing', sha: 'abc1234def' } };
   }
+  if (command === 'autopilot.pause') {
+    autopilotCalls.push({ pause: input });
+    if (resumeFails) throw new Error('[internal] The state could not be saved.');
+    autopilot = { ...autopilot, holding: undefined };
+    return { paused: (input as { paused: boolean }).paused, boards: [{ boardId: 'art-b', ...autopilot }] };
+  }
   if (command === 'autopilot.triageAgain') {
     autopilotCalls.push({ triageAgain: input });
     autopilot = { ...autopilot, holding: 'triaging' };
@@ -213,6 +222,7 @@ beforeEach(() => {
   boardFlow = { shipped: 0 };
   autopilot = { enabled: false, eligible: 0, waiting: 0, unapproved: 0, running: 0, startsToday: 0 };
   autopilotCalls.length = 0;
+  resumeFails = false;
   useAutopilot.setState({ paused: false, boards: {} });
   refuse = null;
   issueStatus = null;
@@ -1278,6 +1288,77 @@ describe('BoardViewer (ADR 0022)', () => {
     await waitFor(() => expect(screen.queryByTestId('check-main-again')).toBeNull());
     expect(autopilotCalls).toContainEqual({ checkMain: { boardId: 'art-b' } });
     expect(line().textContent).toBe('Next: Fix login · starting');
+  });
+
+  describe('the action beside the reason Autopilot holds', () => {
+    /** The board on, with a card to start, holding on `over`. */
+    const hold = async (over: Partial<AutopilotBoardStatus>, paused = false) => {
+      autopilot = { ...autopilot, enabled: true, next: board.cards[0]!.id, eligible: 1 };
+      render(<Harness />);
+      const line = await screen.findByTestId('autopilot-line');
+      act(() => useAutopilot.getState().apply({ paused, boards: [{ boardId: 'art-b', ...autopilot, ...over } as AutopilotBoardStatus] }));
+      return line;
+    };
+
+    it('paused: Resume says it is for every board, and resumes', async () => {
+      const line = await hold({ holding: 'paused' }, true);
+      const resume = screen.getByRole('button', { name: 'Resume all boards' });
+      expect(resume.title).toContain('every board, not only this one');
+      fireEvent.click(resume);
+      expect((screen.getByRole('button', { name: 'Resuming…' }) as HTMLButtonElement).disabled).toBe(true);
+      await waitFor(() => expect(screen.queryByTestId('autopilot-hold-action')).toBeNull());
+      expect(autopilotCalls).toContainEqual({ pause: { paused: false } });
+      expect(line.textContent).toBe('Next: Fix login · starting');
+    });
+
+    it('a Resume that fails says why and can be pressed again', async () => {
+      resumeFails = true;
+      useUi.setState({ toasts: [] });
+      await hold({ holding: 'paused' }, true);
+      fireEvent.click(screen.getByRole('button', { name: 'Resume all boards' }));
+      await waitFor(() => expect(useUi.getState().toasts.map((t) => [t.level, t.message])).toEqual([['error', 'Could not resume Autopilot: The state could not be saved.']]));
+      expect((screen.getByRole('button', { name: 'Resume all boards' }) as HTMLButtonElement).disabled).toBe(false);
+    });
+
+    it.each([
+      ['no_slot', 'max-running'],
+      ['usage_ceiling', 'usage-ceiling'],
+      ['daily_cap', 'starts-per-day'],
+      ['review_wip', 'review-wip'],
+      ['gate_reserve', 'gate-reserve'],
+    ] as const)('%s: Change the limit opens Settings at %s, and Back returns to the board', async (holding, anchor) => {
+      await hold({ holding });
+      fireEvent.click(screen.getByRole('button', { name: 'Change the limit' }));
+      expect(useRouter.getState().route).toEqual({ screen: 'settings', params: { section: 'agents', anchor } });
+      act(() => useRouter.getState().goBack());
+      expect(useRouter.getState().route).toEqual({ screen: 'artifacts', params: { artifactId: 'art-b', open: true } });
+    });
+
+    it('signed out: the line and Sign in name the CLI that is signed out', async () => {
+      const line = await hold({ holding: 'signed_out', signedOut: { provider: 'codex', label: 'Codex' } });
+      expect(line.textContent).toBe('Holding: Codex is not signed in');
+      expect(`${line.textContent} ${tipOf(line)}`).not.toContain('Claude');
+      fireEvent.click(screen.getByRole('button', { name: 'Sign in to Codex' }));
+      const { sessions, groups } = useTerminals.getState();
+      expect(sessions[groups[SIGN_IN_GROUP]!.active!]).toMatchObject({ kind: 'signin', provider: 'codex', title: 'Codex' });
+      // A Claude Code account: its own sign-in.
+      act(() => useAutopilot.getState().apply({ paused: false, boards: [{ boardId: 'art-b', ...autopilot, holding: 'signed_out', signedOut: { provider: 'claude', label: 'Work', account: 'acc-work01' } } as AutopilotBoardStatus] }));
+      fireEvent.click(screen.getByRole('button', { name: 'Sign in to Work (Claude Code)' }));
+      const after = useTerminals.getState();
+      expect(after.sessions[after.groups[SIGN_IN_GROUP]!.active!]).toMatchObject({ kind: 'signin', account: 'acc-work01', title: 'Work' });
+    });
+
+    it('a rate limit says when it ends and has no action', async () => {
+      const holdUntil = Date.now() + 2 * 3_600_000;
+      const line = await hold({ holding: 'rate_limited', holdUntil });
+      expect(line.textContent).toBe(`Holding: the plan is rate-limited until its reset · starts again at ${formatResetTime(holdUntil)}`);
+      expect(screen.queryByTestId('autopilot-hold-action')).toBeNull();
+    });
+
+    it('a full review queue offers no limit on a board with nothing to start', async () => {
+      await hold({ holding: 'review_wip', next: undefined, eligible: 0 });
+      expect(screen.queryByTestId('autopilot-hold-action')).toBeNull();
+    });
   });
 
   it('Autopilot cannot be switched on for a board without a queue column', async () => {

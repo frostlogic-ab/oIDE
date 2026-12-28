@@ -90,6 +90,17 @@ export const useAutopilot = create<AutopilotState>()((set, get) => ({
   },
 }));
 
+/** Pause or Resume every board from a click; a refusal or failure is said in a toast. Answers whether it worked. */
+export async function pauseAutopilot(paused: boolean): Promise<boolean> {
+  try {
+    await useAutopilot.getState().setPaused(paused);
+    return true;
+  } catch (err) {
+    toast(`Could not ${paused ? 'pause' : 'resume'} Autopilot: ${ipcErrorMessage(err)}`, 'error');
+    return false;
+  }
+}
+
 /** Boards with Autopilot on. */
 export function enabledBoards(boards: Record<string, AutopilotBoardStatus>): AutopilotBoardStatus[] {
   return Object.values(boards).filter((b) => b.enabled);
