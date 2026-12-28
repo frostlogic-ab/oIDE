@@ -1,0 +1,87 @@
+import { rm } from 'node:fs/promises';
+import { expect, test, type Page } from '@playwright/test';
+import { invoker } from './autopilot-setup';
+import { askAs, makeEntries, PASSPHRASE, press, saidBy, TOKEN } from './vault-ask';
+import { phoneShot } from './phone';
+import { makeRepo } from './vault-setup';
+import { launchWebApp, type LaunchedWebApp } from './web-app';
+
+/**
+ * A Vault request in a browser, on the built web server: the first Allow in a tab asks who is there (ADR 0068), the next
+ * one does not, and another tab asks again. The answers themselves: vault-approve.spec.ts.
+ */
+
+let ctx: LaunchedWebApp;
+let dir: string;
+let projectId: string;
+let asked = 0;
+
+test.describe.configure({ mode: 'serial', timeout: 90_000 });
+const invoke = (command: string, input?: unknown) => invoker(ctx.page)(command, input);
+const card = (page: Page) => page.getByRole('main').getByRole('group', { name: 'Vault request' });
+const confirm = (page: Page) => page.getByRole('dialog', { name: 'Confirm that it is you' });
+
+/** An agent that asks, open in Focus in this tab. */
+async function ask(page: Page): Promise<string> {
+  const title = `Publish ${++asked}`;
+  const id = await askAs(invoke, projectId, title, { command: `npm publish --tag v${asked}` });
+  await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Agents', exact: true }).click();
+  await page.getByRole('main').getByRole('button', { name: new RegExp(`^${title}`) }).first().click();
+  await expect(card(page)).toContainText(`--tag v${asked}`, { timeout: 30_000 });
+  return id;
+}
+
+test.beforeAll(async () => {
+  const made = makeRepo();
+  dir = made.dir;
+  ctx = await launchWebApp({ OIDE_VAULT_PREVIEW: '1', OIDE_WEB_BROWSE_ROOT: made.repo, OIDE_WEB_START_PATH: made.repo });
+  const opened = invoke('projects.open', {});
+  await ctx.page.getByRole('button', { name: 'Select this folder' }).click();
+  await ctx.page.getByRole('button', { name: 'Trust project' }).click();
+  projectId = ((await opened) as { id: string }).id;
+  await makeEntries(invoke);
+});
+test.afterAll(async () => {
+  await ctx?.close();
+  if (dir) await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
+});
+
+test('the first Allow in a tab asks for the passphrase, and says what it allows', async () => {
+  const { page } = ctx;
+  const id = await ask(page);
+  await press(card(page), /^Allow once/);
+  await expect(confirm(page)).toContainText(`Allow once: ${TOKEN}`);
+  await expect(confirm(page)).toContainText('Publish 1');
+  await expect(confirm(page)).toContainText('npm publish --tag v1');
+  await expect(confirm(page).getByLabel('Passphrase')).toBeFocused();
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await phoneShot(page, 'vault-approve', '7-confirm');
+  await page.keyboard.type('not the passphrase');
+  await page.keyboard.press('Enter');
+  await expect(confirm(page)).toContainText('That is not the passphrase. Try again.');
+  await page.keyboard.type(PASSPHRASE);
+  await page.keyboard.press('Enter');
+  await expect(confirm(page)).toBeHidden();
+  expect(await saidBy(invoke, id)).toContain('You can use');
+});
+
+test('the second does not', async () => {
+  const { page } = ctx;
+  const id = await ask(page);
+  await press(card(page), 'This session');
+  expect(await saidBy(invoke, id)).toContain('for the rest of this session');
+  await expect(confirm(page)).toBeHidden();
+});
+
+test('a second tab asks again, and Deny needs no passphrase there', async () => {
+  const tab = await ctx.openTab();
+  const id = await ask(tab);
+  await press(card(tab), /^Allow once/);
+  await expect(confirm(tab)).toBeVisible();
+  await confirm(tab).getByRole('button', { name: 'Cancel' }).click();
+  await press(card(tab), /^Deny/);
+  expect(await saidBy(invoke, id)).toContain('was denied');
+  await tab.close();
+  // An answer without the proof is an error of the command, which the browser may log; nothing else is.
+  expect(ctx.consoleErrors.filter((e) => !e.includes('/_oide/invoke'))).toEqual([]);
+});
