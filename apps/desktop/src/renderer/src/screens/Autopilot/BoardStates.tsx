@@ -12,12 +12,11 @@ import { autopilotGroups, holds } from '../../components/frame/AutopilotStatus';
 import { TIP_TRIGGER, TipLines } from '../../components/TipLines';
 import { invokeOr, ipcErrorMessage, oide } from '../../lib/bridge';
 import { trackLineSetting } from '../../lib/telemetry';
-import { enabledBoards, useAutopilot } from '../../stores/autopilot';
+import { enabledBoards, pauseAutopilot, useAutopilot } from '../../stores/autopilot';
 import { usePhone } from '../../lib/phone';
 import { useProjects } from '../../stores/projects';
 import { navigate } from '../../stores/router';
 import { useSettings } from '../../stores/settings';
-import { toast } from '../../stores/ui';
 import { autopilotLineFromStatus, autopilotLineTip } from '../Artifacts/Board/AutopilotBar';
 import { CreateBoard } from './CreateBoard';
 
@@ -105,14 +104,7 @@ export function BoardStates({ projectId, on }: { projectId: string | undefined; 
 function OnBoards({ on, withProject }: { on: OnBoard[]; withProject: boolean }) {
   const opts = useLineOpts();
   const phone = usePhone();
-  const resume = () =>
-    void useAutopilot
-      .getState()
-      .setPaused(false)
-      .then(
-        () => trackLineSetting('dispatch', 'pause'),
-        (err: unknown) => toast(`Could not resume Autopilot: ${ipcErrorMessage(err)}`, 'error'),
-      );
+  const resume = () => void pauseAutopilot(false).then((ok) => ok && trackLineSetting('dispatch', 'pause'));
   return (
     <section aria-label="Autopilot by board" className="flex flex-col gap-1">
       <div className="flex items-center gap-3 min-h-7">

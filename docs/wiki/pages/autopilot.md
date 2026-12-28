@@ -587,8 +587,13 @@ start, that it runs only while oIDE is open. Declined: `forbidden`, still off.
 
 - `autopilot.status { boardId? }` → `{ paused, boards: AutopilotBoardStatus[] }`: every board with it
   on, plus `boardId` when given. Per board `{ boardId, enabled, next?, holding?, usage?, eligible, waiting,
-  unapproved, running, startsToday }`. `usage` (0..1) is the account's tightest plan window, set only
+  unapproved, running, startsToday, holdUntil?, signedOut? }`. `usage` (0..1) is the account's tightest plan window, set only
   with `holding: 'usage_ceiling'`, so the board can say "Plan usage 84%, ceiling 80%".
+  `holdUntil` (with `rate_limited` and `usage_ceiling`) is when the hold is known to end by itself, rounded up to the
+  minute: the end of the rate limit's margin, or the reset of every plan window at the ceiling (unset while one of them gives
+  no reset); with a pool, for the first member. `signedOut { provider, label, account? }` (with `signed_out`) is the CLI and
+  Claude Code account to sign in to; with a pool, its first signed-out member. A signed-out Codex the person chose counts,
+  though the effective pool leaves it out and falls back to Claude Code. Unset (an older main): no text names a CLI.
 - `autopilot.setEnabled { boardId, enabled }`, `autopilot.pause { paused }` → the same status.
 - `autopilot.checkMain { boardId }` → `{ status, outcome }`: Check main again for the board's project (trusted
   only); `outcome.state` is `passing`, `failing`, `unknown` (with `why`) or `none` (nothing held).
@@ -618,6 +623,23 @@ No MCP tool, extension API or file reaches these ([security](security.md#autopil
   Autopilot is on but holds on `untrusted`), "Set a Queue column in Columns and properties." + **Set
   a Queue column…** (opens the board's Columns and properties), or "Open this board's project…" /
   "Autopilot needs a board of a project…" / "This board can't be read…" (no action).
+- **The action beside the line** (`autopilotHoldAction` in `lib/autopilotHold.ts`, one function from the hold to what a
+  person can do; `autopilotLineAction` picks the hold the board shows), a link after the line:
+
+  | Hold | Link | Does |
+  |---|---|---|
+  | `paused` | **Resume all boards** | resumes Autopilot on every board, as its label and `title` say ("Resuming…" while it goes) |
+  | `no_slot` | **Change the limit** | Settings › Agents at Max agents running at once (anchor `max-running`) |
+  | `usage_ceiling`, `daily_cap`, `review_wip`, `gate_reserve` | **Change the limit** | the same, at that limit's own row (`usage-ceiling`, `starts-per-day`, `review-wip`, `gate-reserve`); Back returns to the board |
+  | `signed_out` | **Sign in to Codex** (the CLI of `signedOut`) | the CLI's own sign-in, in the sign-in terminal; no link without `signedOut` |
+  | `untrusted` | **Trust this project…** | the project's trust switch in Settings › Projects |
+  | `main_failing` | **Check main again** | [as above](#the-governor-hard-rule-6) |
+  | `rate_limited`, `nothing_eligible`, `triaging` | none | they end by themselves, and the tooltip says so |
+
+  A failed Resume or Check main again says why in an error toast (`pauseAutopilot` in `stores/autopilot.ts`, also behind the
+  status bar's Pause / Resume). With a known end (`holdUntil`) the line adds "· starts again at 4:02 PM". No link while the
+  line says triage stopped (it has Triage again), nor for a full review queue on a board with nothing to start. A test goes
+  through every hold reason and asks for an action or a text that says it ends by itself (`lib/badgeTips.test.ts`).
 - **State line tooltip**: the line is a tab stop; while Autopilot holds, its `Tooltip`
   (`autopilotLineTip`, also its accessible description) says why, with its number ("Plan usage 84%,
   ceiling 80%.", "20 of 20 starts used today.", "Max running 3") from `AUTOPILOT_HOLD_TIPS` in
@@ -892,6 +914,7 @@ jobs that produced no result are simply not reported as failures.
 per change of reason per board; `reordered` on a start: it passed over cards of the same priority that name
 files running work touches, [above](#cards-that-touch-different-files-first); `main_failing` among the reasons), `autopilot_main_hold { kind: started | ended | check_again, outcome? }` (a hold on main starting, ending and why, and each Check main again with its answer), `autopilot_budget_hit { kind: tokens | time }` (once per hit), `autopilot_triage { outcome: started | round | ready | needs_person | failed, cards, pick?, pool? }` ([How Autopilot drives triage](#how-autopilot-drives-triage); `cards` a count bucket), `autopilot_long_wait { reason, cards, when: running | start }` (with each warning that [cards wait too long](#cards-that-wait-too-long)), `main_fix { outcome: started | landed | failed | waiting_person, source: checks | ci | both }` ([Fix main on its own](#fix-main-on-its-own), once per step per fixer; `source`: what was red, a declared check, main's CI or both), `main_ci_watch { outcome: red | green }` (once per change, per
 workflow), setting keys `agents.autopilot.*`; from the renderer
+`autopilot_hold_action { reason }` (the link beside the board's line was used, by hold),
 `autopilot_readiness_opened { from, ready }` and `autopilot_readiness_action { station }` (`accounts` for the
 Accounts station's Choose…); from main `pool_saved { pick, size }` when the account pool or its strategy is
 saved (a count bucket, never which accounts or CLIs) ([telemetry](telemetry.md)).

@@ -7,6 +7,9 @@
  * account the next start would use ("Next: <card> · starting on Work (Claude Code)"), and an account hold says
  * it is the whole pool ("Holding: every account Autopilot may use is at the usage ceiling (80%)").
  *
+ * What a person can do about a hold is a link beside the line (`autopilotHoldAction`): Resume all boards, Change the limit,
+ * Sign in to <CLI>, Trust this project…, Check main again.
+ *
  * When the switch can't go on, it stays focusable (aria-disabled) and says why on hover and focus,
  * and the one action that fixes it sits next to it: Trust this project…, or Columns and properties….
  *
@@ -14,17 +17,21 @@
  * station is missing opens that panel too, once main's first-time dialog has closed (whatever the answer).
  */
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
-import { autopilotAccountText, autopilotHoldText, boardLongWaitText, resolveRoles, type AutopilotBoardStatus, type AutopilotTriageProblem, type ArtifactMeta, type KanbanBoard } from '@oide/protocol';
+import { autopilotAccountText, autopilotHoldText, boardLongWaitText, resolveRoles, type AutopilotBoardStatus, type AutopilotHoldReason, type AutopilotTriageProblem, type ArtifactMeta, type KanbanBoard } from '@oide/protocol';
 import { Toggle, Tooltip } from '@oide/ui';
 import { TIP_TRIGGER, TipLines } from '../../../components/TipLines';
 import { AUTOPILOT_HOLDING_TIP, AUTOPILOT_HOLD_TIPS, TRIAGE_PROBLEM_TEXT, triageProblemTip } from '../../../lib/badgeTips';
+import { autopilotHoldAction, type AutopilotHoldAction } from '../../../lib/autopilotHold';
 import { useArtifactFeedback } from '../feedbackStore';
 import { ipcErrorMessage } from '../../../lib/bridge';
-import { plural } from '../../../lib/format';
-import { openProjectSettings } from '../../../lib/projectSettings';
-import { useAutopilot } from '../../../stores/autopilot';
+import { formatResetTime, plural } from '../../../lib/format';
+import { openProjectSettings, returnToBoard } from '../../../lib/projectSettings';
+import { trackHoldAction } from '../../../lib/telemetry';
+import { pauseAutopilot, useAutopilot } from '../../../stores/autopilot';
 import { useProjects } from '../../../stores/projects';
+import { navigate } from '../../../stores/router';
 import { useSettings } from '../../../stores/settings';
+import { useTerminals } from '../../../stores/terminals';
 import { toast } from '../../../stores/ui';
 import { OnceTip } from '../../../components/OnceTip';
 import { readyCount, type Station } from './readiness';
@@ -115,7 +122,8 @@ function autopilotLineFrom(status: AutopilotBoardStatus, { nextTitle, queueName 
   if (!reason) return `Next: ${nextTitle} · starting${status.nextAccount ? ` on ${autopilotAccountText(status.nextAccount)}` : ''}`;
   if (reason === 'no_slot') return `Next: ${nextTitle} · ${autopilotHoldText('no_slot', pool)}`;
   if (reason === 'gate_reserve') return `Next: ${nextTitle} · ${autopilotHoldText('gate_reserve')}`;
-  return `Holding: ${autopilotHoldText(reason, { ...opts, ...pool, ...(status.mainFailing ? { mainFailing: status.mainFailing } : {}) })}`;
+  const until = status.holdUntil !== undefined && status.holdUntil > Date.now() ? ` · starts again at ${formatResetTime(status.holdUntil)}` : '';
+  return `Holding: ${autopilotHoldText(reason, { ...opts, ...pool, ...(status.mainFailing ? { mainFailing: status.mainFailing } : {}), ...(status.signedOut ? { signedOut: status.signedOut } : {}) })}${until}`;
 }
 
 /** What keeps the switch from going on, and the action that fixes it. Undefined when it can go on. */
@@ -155,7 +163,7 @@ function holdTipOf(status: AutopilotBoardStatus, opts: LineTipOpts): string[] {
   const { usageCeiling, startsPerDay, reviewWip, maxRunning } = opts;
   // A hold of the whole account pool: say so first (the reason is the first one any member has).
   const pool = (status.poolSize ?? 0) > 1 && POOL_HOLDS.has(reason) ? [`None of the ${status.poolSize} CLIs and accounts Autopilot may use can start now (Settings › Agents › Autopilot).`] : [];
-  return [...pool, ...AUTOPILOT_HOLD_TIPS[reason]({ usageCeiling, startsPerDay, reviewWip, maxRunning, usage: status.usage, startsToday: status.startsToday, mainFailing: status.mainFailing, mainUnknown: status.mainUnknown })];
+  return [...pool, ...AUTOPILOT_HOLD_TIPS[reason]({ usageCeiling, startsPerDay, reviewWip, maxRunning, usage: status.usage, startsToday: status.startsToday, mainFailing: status.mainFailing, mainUnknown: status.mainUnknown, until: status.holdUntil, signedOut: status.signedOut })];
 }
 
 /** The holds that come from the account lines, which apply to each pool member. */
@@ -171,6 +179,17 @@ export function autopilotHolding(status: AutopilotBoardStatus, board: KanbanBoar
   if (!status.enabled || paused || !status.holding || status.holding === 'paused' || status.holding === 'nothing_eligible') return false;
   if (status.holding === 'untrusted') return true;
   return !!status.next && board.cards.some((c) => c.id === status.next);
+}
+
+/**
+ * The action beside the state line of a board with Autopilot on. None while the line is about something else: triage
+ * that stopped (it has Triage again), or a full review queue on a board with nothing to start.
+ */
+export function autopilotLineAction(status: AutopilotBoardStatus, opts: { paused?: boolean; triage?: boolean } = {}): AutopilotHoldAction | undefined {
+  const reason = opts.paused ? 'paused' : status.holding;
+  if (!status.enabled || !reason) return undefined;
+  if (!status.next && (reason === 'review_wip' || triageStopped(status, opts))) return undefined;
+  return autopilotHoldAction(reason, status);
 }
 
 /**
@@ -196,6 +215,44 @@ function useCutShort(ref: RefObject<HTMLElement | null>, text: string | undefine
   return cut;
 }
 
+/** The link beside the line that answers the hold; the actions that call main say so while they run, and toast a failure. */
+function HoldActionLink({ boardId, reason, action }: { boardId: string; reason: AutopilotHoldReason; action: Exclude<AutopilotHoldAction, { kind: 'trust' }> }) {
+  const checkingMain = useAutopilot((s) => !!s.checkingMain[boardId]);
+  const [resuming, setResuming] = useState(false);
+  const busy = action.kind === 'check-main' ? checkingMain : action.kind === 'resume' && resuming;
+  const run = async () => {
+    trackHoldAction(reason);
+    switch (action.kind) {
+      case 'resume':
+        setResuming(true);
+        await pauseAutopilot(false);
+        return setResuming(false);
+      case 'limit':
+        returnToBoard(boardId);
+        return navigate('settings', { section: 'agents', anchor: action.anchor });
+      case 'sign-in': {
+        const { account, label, provider } = action.signedOut;
+        return void useTerminals.getState().openSignIn(account, label, provider === 'claude' ? undefined : provider);
+      }
+      case 'check-main':
+        return useAutopilot.getState().checkMain(boardId);
+    }
+  };
+  return (
+    <button
+      type="button"
+      className={`${LINK} disabled:opacity-70 disabled:no-underline disabled:cursor-default`}
+      onClick={() => void run()}
+      disabled={busy}
+      aria-busy={busy}
+      title={action.title}
+      data-testid={action.kind === 'check-main' ? 'check-main-again' : 'autopilot-hold-action'}
+    >
+      {busy ? (action.kind === 'check-main' ? 'Checking main…' : 'Resuming…') : action.label}
+    </button>
+  );
+}
+
 export function AutopilotBar({
   meta,
   board,
@@ -217,7 +274,6 @@ export function AutopilotBar({
 }) {
   const status = useAutopilot((s) => s.boards[meta.id]);
   const paused = useAutopilot((s) => s.paused);
-  const checkingMain = useAutopilot((s) => !!s.checkingMain[meta.id]);
   const triagingAgain = useAutopilot((s) => !!s.triagingAgain[meta.id]);
   const limits = useSettings((s) => s.settings?.agents.autopilot);
   const maxRunning = useSettings((s) => s.settings?.agents.maxRunning);
@@ -255,8 +311,9 @@ export function AutopilotBar({
     useArtifactFeedback.getState().setPanelOpen(meta.id, true);
   };
   const cut = useCutShort(lineRef, line);
+  const action = status ? autopilotLineAction(status, { paused, triage }) : undefined;
   // The fix shows while the switch can't go on, and while Autopilot is on but holds on that same reason.
-  const fix = off ? blocker?.fix : enabled && status?.holding === 'untrusted' ? 'trust' : undefined;
+  const fix = off ? blocker?.fix : action?.kind === 'trust' ? 'trust' : undefined;
   const tip = off
     ? blocker!.reason
     : enabled
@@ -279,7 +336,10 @@ export function AutopilotBar({
         />
       </Tooltip>
       {fix === 'trust' && project && (
-        <button type="button" className={LINK} onClick={() => openProjectSettings(project.id, 'project')}>
+        <button type="button" className={LINK} onClick={() => {
+            if (!off) trackHoldAction('untrusted');
+            openProjectSettings(project.id, 'project');
+          }}>
           Trust this project…
         </button>
       )}
@@ -307,6 +367,7 @@ export function AutopilotBar({
           </span>
         </Tooltip>
       )}
+      {line && action && action.kind !== 'trust' && <HoldActionLink boardId={meta.id} reason={paused ? 'paused' : status!.holding!} action={action} />}
       {line && toApprove > 0 && onApproveCards && (
         <button type="button" className={LINK} onClick={onApproveCards} title="Read the cards in the queue that are not approved, and approve the ones you tick" data-testid="approve-cards">
           Approve {plural(toApprove, 'card')}…
@@ -330,12 +391,6 @@ export function AutopilotBar({
           data-testid="triage-again"
         >
           {triagingAgain ? 'Starting triage…' : 'Triage again'}
-        </button>
-      )}
-      {enabled && !paused && status?.holding === 'main_failing' && (
-        // The hold on main: fetch it, run the failing check on its tip now, end the hold when it passes.
-        <button type="button" className={`${LINK} disabled:opacity-70 disabled:no-underline disabled:cursor-default`} onClick={() => void useAutopilot.getState().checkMain(meta.id)} disabled={checkingMain} aria-busy={checkingMain} data-testid="check-main-again">
-          {checkingMain ? 'Checking main…' : 'Check main again'}
         </button>
       )}
       {counts && onOpenReadiness && (
