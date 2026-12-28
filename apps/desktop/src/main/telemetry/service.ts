@@ -108,6 +108,7 @@ const SCREEN_TITLES: Record<TelemetryScreen, string> = {
   focus: 'Focus',
   spawn: 'Spawn agent',
   'source-control': 'Source control',
+  vault: 'Vault',
   autopilot: 'Autopilot',
   review: 'Review changes',
   files: 'Files',

@@ -9,6 +9,7 @@ import { useAgents } from '../../stores/agents';
 import { useRouter } from '../../stores/router';
 import { useArtifactFeedback } from '../../screens/Artifacts/feedbackStore';
 import { useCli } from '../../stores/cli';
+import { useVault } from '../../stores/vault';
 import { PhoneNav } from './PhoneNav';
 import { Rail } from './Rail';
 
@@ -17,10 +18,13 @@ const agent = (id: string, status: AgentSummary['status'], extra: Partial<AgentS
   AgentSummary.parse({ id, projectId: 'oide', title: `Agent ${id}`, status, mode: 'default', model: 'sonnet', createdAt: now, updatedAt: now, ...extra });
 const set = (list: AgentSummary[]) => useAgents.setState({ byId: Object.fromEntries(list.map((a) => [a.id, a])), order: list.map((a) => a.id), loaded: true });
 
+const vault = (state: 'off' | 'locked') => useVault.setState({ status: { state, runningSince: now } });
+
 beforeEach(() => {
   installFallbackBridge({ invoke: (async () => ({})) as unknown as OideBridge['invoke'], on: () => () => {}, platform: 'win32' });
   useRouter.setState({ route: { screen: 'wall', params: {} }, back: [], forward: [] });
   useArtifactFeedback.setState({ panelOpen: true });
+  vault('locked');
 });
 afterEach(() => {
   cleanup();
@@ -62,13 +66,37 @@ describe('Rail: the Artifacts item while an artifact agent needs you (ADR 0017, 
   });
 });
 
+describe('Rail: the Vault', () => {
+  const names = () => within(nav()).getAllByRole('button').map((b) => b.getAttribute('aria-label'));
+
+  it('sits between Source control and Autopilot; a click opens it', () => {
+    const { rerender } = render(<Rail active="agents" />);
+    const at = names().indexOf('Source control');
+    expect(names().slice(at, at + 3)).toEqual(['Source control', 'Vault', 'Autopilot']);
+    fireEvent.click(within(nav()).getByRole('button', { name: 'Vault' }));
+    expect(useRouter.getState().route).toEqual({ screen: 'vault', params: {} });
+    rerender(<Rail active="vault" />);
+    expect(within(nav()).getByRole('button', { name: 'Vault' }).getAttribute('aria-current')).toBe('page');
+  });
+
+  it('is not there while it is off, nor before main has answered', () => {
+    vault('off');
+    render(<Rail active="agents" />);
+    expect(names()).not.toContain('Vault');
+    act(() => useVault.setState({ status: null }));
+    expect(names()).not.toContain('Vault');
+    act(() => vault('locked'));
+    expect(names()).toContain('Vault');
+  });
+});
+
 describe('Rail: Autopilot', () => {
-  it('sits right after Source control; a click opens it and Back returns to the screen before', () => {
+  it('sits after Source control and the Vault; a click opens it and Back returns to the screen before', () => {
     const { rerender } = render(<Rail active="agents" />);
     const names = within(nav())
       .getAllByRole('button')
       .map((b) => b.getAttribute('aria-label') ?? b.textContent);
-    expect(names.indexOf('Autopilot')).toBe(names.indexOf('Source control') + 1);
+    expect(names.indexOf('Autopilot')).toBe(names.indexOf('Source control') + 2);
     fireEvent.click(within(nav()).getByRole('button', { name: 'Autopilot' }));
     expect(useRouter.getState().route).toEqual({ screen: 'autopilot', params: {} });
     rerender(<Rail active="autopilot" />);
@@ -125,10 +153,22 @@ describe('PhoneNav: the rail of a phone', () => {
   it('More lists the other screens by name, extension screens included; a tap opens one and closes the sheet', () => {
     render(<PhoneNav active="agents" />);
     const names = within(openMore()).getAllByRole('button').map((b) => b.textContent);
-    expect(names.filter(Boolean)).toEqual(['Files', 'Marketplace', 'Settings', 'RReleasesRelease planner', 'StatusAgent CLIs, plan usage, Autopilot, notifications']);
+    expect(names.filter(Boolean)).toEqual(['Vault', 'Files', 'Marketplace', 'Settings', 'RReleasesRelease planner', 'StatusAgent CLIs, plan usage, Autopilot, notifications']);
     fireEvent.click(screen.getByRole('button', { name: /Releases/ }));
     expect(useRouter.getState().route).toEqual({ screen: 'extension', params: { extension: 'planner', panelId: 'board' } });
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('the Vault is the first row in More and not on the bar; while it is off it is in neither', () => {
+    render(<PhoneNav active="agents" />);
+    const rows = () => within(openMore()).getAllByRole('button').map((b) => b.textContent).filter(Boolean);
+    expect(tabs()).not.toContain('Vault');
+    expect(rows()[0]).toBe('Vault');
+    fireEvent.click(screen.getByRole('button', { name: 'Vault' }));
+    expect(useRouter.getState().route).toEqual({ screen: 'vault', params: {} });
+    act(() => vault('off'));
+    expect(tabs()).toEqual(['Agents', 'Artifacts', 'Source control', 'Autopilot', 'More']);
+    expect(rows()[0]).toBe('Files');
   });
 
   it('a screen that is in More marks More on the bar and its own row in the sheet', () => {

@@ -16,6 +16,7 @@ export interface ScreenParams {
    */
   spawn: { projectId?: string; goal?: string; context?: ContextChip[]; card?: { boardId: string; cardId: string } };
   'source-control': Record<string, never>;
+  vault: Record<string, never>;
   /**
    * The Autopilot line as a graph: `node` the selected stage (the inspector shows it), `edge` a selected send-back
    * edge (`checks-build`) instead of a stage, `tab` the inspector's tab, `range` past runs' range (7 days when
@@ -68,7 +69,7 @@ export const extensionSettingsId = (extension: string): string => `settings-ext-
 
 export type Route = { [K in ScreenId]: { screen: K; params: ScreenParams[K] } }[ScreenId];
 
-export const SCREEN_IDS: ScreenId[] = ['wall', 'focus', 'spawn', 'source-control', 'autopilot', 'review', 'files', 'artifacts', 'marketplace', 'settings', 'usage', 'extension'];
+export const SCREEN_IDS: ScreenId[] = ['wall', 'focus', 'spawn', 'source-control', 'vault', 'autopilot', 'review', 'files', 'artifacts', 'marketplace', 'settings', 'usage', 'extension'];
 
 interface RouterState {
   route: Route;
