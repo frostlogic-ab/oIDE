@@ -36,11 +36,15 @@ auto-update: [packaging](packaging.md).
    electron-builder ships and the updater compares), updates `.release-please-manifest.json` and adds
    a section to `CHANGELOG.md`. Later runs update the same PR, so it shows what the next
    release would contain, at most about an hour behind `main`. It does not run on every push: it asks the
-   GitHub API for the files of each commit since the last release, one request per commit (up to 500 a
-   run), and many merges an hour used up the hourly quota all workflows of the repository share
+   GitHub API for the files of each commit since the last release, one request per commit (up to 1500 a
+   run, below), and many merges an hour used up the hourly quota all workflows of the repository share
    (2026-12-28; CodeQL failed with it). **Run the workflow by hand before merging the release PR**
    when `main` moved since its last update: commits merged after it still ship, but get no changelog line, in this
    release or the next.
+   It looks at most `commit-search-depth` commits back (1500 in `release-please-config.json`; the default is 500).
+   Past that the oldest changes silently leave the release PR: 1.15.0 lost 16 lines at 586 commits (2026-12-28). The
+   sign in the run's log is "Expected 1 commits, only found 0". Release before then, or raise the number and the job's
+   `timeout-minutes` with it (500 commits take under 3 minutes).
 3. **Merge the release PR to ship.** That push changes `.release-please-manifest.json`, which starts
    the workflow at once; release-please then creates a **draft** GitHub Release `vX.Y.Z`
    with the changelog section as its notes, and the tag `vX.Y.Z` on the merge commit
@@ -145,7 +149,7 @@ GitHub pull request.
 
 | File | Role |
 | --- | --- |
-| `release-please-config.json` | Root package `.`, `release-type: node`, `draft` + `force-tag-creation`, `bump-minor-pre-major`, changelog sections, `extra-files` → `apps/desktop/package.json` `$.version` |
+| `release-please-config.json` | Root package `.`, `release-type: node`, `draft` + `force-tag-creation`, `bump-minor-pre-major`, `commit-search-depth`, changelog sections, `extra-files` → `apps/desktop/package.json` `$.version` |
 | `.release-please-manifest.json` | Last released version (release-please updates it in the release PR) |
 | `.github/workflows/release-please.yml` | Hourly, by hand, and on a push to `main` that changes the manifest, the config or this workflow: release PR or draft release; calls `release.yml` when a release was created |
 | `.github/workflows/release.yml` | Reusable (`workflow_call` with `tag`) and manual (`workflow_dispatch`): verify, build per OS, finalize and publish |
