@@ -100,6 +100,36 @@ test('a second tab asks again, and Deny needs no passphrase there', async () => 
   expect(ctx.consoleErrors.filter((e) => !e.includes('/_oide/invoke'))).toEqual([]);
 });
 
+test('agents whose call still waits when the server stops wait on after the restart, but not one the person stopped', async () => {
+  type Listed = { id: string; vaultWait?: { requestId?: string; locked: boolean; noAnswer?: boolean } };
+  const wait = async (id: string) => ((await invoke('agents.list')) as Listed[]).find((a) => a.id === id)?.vaultWait;
+  const waits = (id: string) => expect.poll(() => wait(id), { timeout: 30_000 });
+  const open = await askAs(invoke, projectId, 'Quit open', { command: 'npm publish --tag open' });
+  const stopped = await askAs(invoke, projectId, 'Quit stopped', { command: 'npm publish --tag stopped' });
+  for (const id of [open, stopped]) await waits(id).toMatchObject({ requestId: expect.any(String) as string });
+  const { requestId } = (await wait(open))!;
+  await invoke('agents.stop', { agentId: stopped });
+  await waits(stopped).toBeUndefined();
+  await invoke('vault.lock');
+  const locked = await askAs(invoke, projectId, 'Quit locked', { command: 'npm publish --tag locked' });
+  await waits(locked).toMatchObject({ locked: true });
+
+  await ctx.restart();
+  expect(await wait(open)).toMatchObject({ requestId, locked: true, noAnswer: true });
+  expect(await wait(locked)).toMatchObject({ locked: true, noAnswer: true });
+  expect(await wait(stopped)).toBeUndefined();
+
+  await ctx.page.getByRole('contentinfo').getByRole('button', { name: /vault/i }).click();
+  const dialog = ctx.page.getByRole('dialog', { name: 'Unlock the vault' });
+  await expect(dialog).toContainText('2 agents wait for the vault.');
+  await dialog.getByLabel('Passphrase', { exact: true }).fill(PASSPHRASE);
+  await dialog.getByRole('button', { name: 'Unlock' }).click();
+  await expect(dialog).toBeHidden();
+  expect(await wait(open)).toMatchObject({ requestId, locked: false });
+  await invoke('vault.answerRequest', { id: requestId, decision: 'denied' });
+  await waits(open).toBeUndefined();
+});
+
 test('a vault nobody can open is removed on its locked screen, with no passphrase, and a new one can be made', async () => {
   const { page } = ctx;
   await invoke('vault.lock');
