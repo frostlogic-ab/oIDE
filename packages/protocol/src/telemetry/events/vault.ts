@@ -32,4 +32,10 @@ export const VAULT_EVENTS = {
       'How long does an agent that asks for an entry wait, is a locked Vault the reason, and do the agent CLIs hold the call until the answer or drop it? One per call that had to wait; none when access given before allows it.',
     props: z.object({ provider: AgentProvider, outcome: z.enum(['allowed', 'denied', 'gone', 'dropped']), locked: z.boolean(), waited: DurationBucket }),
   }),
+  vault_ssh_login: def({
+    from: 'main',
+    question:
+      "Do agents push and log in with SSH keys from the Vault, and what stops them: a server whose host key the entry does not have, access that ended, or an ssh program oIDE cannot find? One per login that ssh asked the agent's own SSH agent to sign.",
+    props: z.object({ provider: AgentProvider, outcome: z.enum(['signed', 'failed', 'host_key', 'no_access', 'no_process']) }),
+  }),
 } as const;

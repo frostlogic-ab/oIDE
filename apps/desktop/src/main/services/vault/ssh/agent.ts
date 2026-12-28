@@ -45,6 +45,9 @@ export const MAX_CONNECTIONS = 32;
 /** OpenSSH's limit; real ones are 20 to 64 bytes. */
 const MAX_SESSION_ID = 128;
 
+/** Whether a login may be signed. A function is a yes that hears whether it was. */
+export type SshVerdict = boolean | ((signed: boolean) => void);
+
 export interface SshAgentOptions {
   /** The keys to list and to sign with, asked at every request. */
   keys(): readonly SshKey[];
@@ -52,7 +55,7 @@ export interface SshAgentOptions {
    * Whether `key` may log in to the server with this host key. Asked after every other check; it may take its time, and
    * throwing means no. The server has proved that it holds the host key.
    */
-  maySign(key: SshKey, hostKey: SshPublicKey): boolean | Promise<boolean>;
+  maySign(key: SshKey, hostKey: SshPublicKey): SshVerdict | Promise<SshVerdict>;
   /** Why something was refused, in fixed words: no key, user name or message content. */
   log?(message: string): void;
   /** Unix: the folder for the socket's own private folder (default: the temp folder). Keep it short: a socket path has at most about 100 characters. */
@@ -210,12 +213,18 @@ class Connection {
     const key = this.options.keys().find((k) => k.blob.equals(blob));
     if (!key) return this.refuse('the key is not in this agent');
     if (!isLogin(data, key, sessionId, hostKey)) return this.refuse('the data is not a login for this session');
+    let signature: Buffer | undefined;
+    let verdict: SshVerdict = false;
     try {
       // What the caller's callback throws is not logged: it may name anything.
-      if ((await this.options.maySign(key, hostKey)) !== true) return this.refuse('not allowed');
-      return (await signSsh(key, data, flags)) ?? this.refuse('the signature type is not supported');
+      verdict = await this.options.maySign(key, hostKey);
+      if (verdict !== true && typeof verdict !== 'function') return this.refuse('not allowed');
+      signature = await signSsh(key, data, flags);
+      return signature ?? this.refuse('the signature type is not supported');
     } catch {
       return this.refuse('signing failed');
+    } finally {
+      if (typeof verdict === 'function') verdict(signature !== undefined);
     }
   }
 }

@@ -60,6 +60,8 @@ export interface LaunchContext {
   claudeConfigDir?: string;
   /** Extra env (custom MCP server secrets for `${VAR}` placeholders). Cannot override OIDE_AGENT_ID or CLAUDE_CONFIG_DIR. */
   extraEnv?: Record<string, string>;
+  /** This agent's own SSH agent for keys in the Vault. Unlike `extraEnv` it reaches every CLI (`sshAgentEnv`). */
+  sshAgent?: SshAgentRef;
   /** Source for the env allow-list. Defaults to process.env. Never copied wholesale. */
   baseEnv?: Record<string, string | undefined>;
   platform?: NodeJS.Platform;
@@ -114,6 +116,14 @@ export interface LaunchContext {
    * (`SettingsProvider.prDraft`): oIDE opens no pull request there, so nobody reads the draft.
    */
   prDraft?: boolean;
+}
+
+/** An agent's own SSH agent, run by main (wiki vault-ssh.md): `git` and `ssh` log in with keys the agent never sees. */
+export interface SshAgentRef {
+  /** For `SSH_AUTH_SOCK`: a socket, or a named pipe on Windows. */
+  socket: string;
+  /** For `GIT_SSH_COMMAND`. Unset when git has an SSH command of its own (`core.sshCommand`), which this would replace. */
+  gitSshCommand?: string;
 }
 
 /** One check the verification gate runs after a submit (from `.oide/checks.json`, as accepted). */
@@ -213,6 +223,17 @@ export function allowListEnv(base: Record<string, string | undefined>): Record<s
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(base)) if (v !== undefined && isAllowedEnvKey(k)) env[k] = v;
   return env;
+}
+
+/** The orchestrator, reviewers, a board's planning agent and its triage agent never use the Vault. */
+export const mayUseVault = (spec: Pick<AgentSpec, 'kind' | 'reviewOf' | 'boardPlan' | 'boardTriage'>): boolean =>
+  spec.kind !== 'orchestrator' && spec.reviewOf === undefined && !spec.boardPlan && !spec.boardTriage;
+
+/** Points `git` and `ssh` at the agent's own SSH agent. The same for every CLI; empty without one. */
+export function sshAgentEnv(spec: AgentSpec, ctx: Pick<LaunchContext, 'sshAgent'>): Record<string, string> {
+  if (!ctx.sshAgent || !mayUseVault(spec)) return {};
+  const { socket, gitSshCommand } = ctx.sshAgent;
+  return { SSH_AUTH_SOCK: socket, ...(gitSshCommand ? { GIT_SSH_COMMAND: gitSshCommand } : {}) };
 }
 
 const ENV_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -1563,6 +1584,7 @@ export function buildLaunch(spec: AgentSpec, ctx: LaunchContext): LaunchPlan {
   const env = allowListEnv(ctx.baseEnv ?? process.env);
   const ownConfigDir = env.CLAUDE_CONFIG_DIR;
   for (const [k, v] of Object.entries(ctx.extraEnv ?? {})) if (ENV_KEY.test(k)) env[k] = v;
+  Object.assign(env, sshAgentEnv(spec, ctx));
   env.OIDE_AGENT_ID = ctx.agentId;
   // The account is oIDE's choice (ADR 0021): extension env never picks another sign-in.
   const configDir = ctx.claudeConfigDir ?? ownConfigDir;

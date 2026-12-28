@@ -93,6 +93,7 @@ import { bundledChangelog, WhatsNewService } from './whats-new.js';
 import { VaultAccess, type VaultAgent } from './vault/access.js';
 import { VaultAsks } from './vault/ask.js';
 import { VaultEntries } from './vault/entries.js';
+import { AgentSockets } from './vault/ssh/agent-sockets.js';
 import { VaultPerson } from './vault/person.js';
 import { VaultService } from './vault/vault.js';
 import { WorktreePool } from './worktree-pool.js';
@@ -701,12 +702,27 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     log: ctx.log,
   });
   vaultEntries.onRemoved((id) => vaultAccess.entryRemoved(id));
+  // Each agent's own SSH agent, for the Vault's SSH keys.
+  const vaultSockets = new AgentSockets({
+    store: store.vault,
+    access: vaultAccess,
+    available: () => ['locked', 'unlocked'].includes(vault.status().state),
+    agent: vaultAgent,
+    pid: (id) => late.agents?.supervisor.pid(id),
+    changed: (id) => void ctx.emit('vault.entryChanged', { id }),
+    login: (id, outcome) => void ctx.telemetry?.service.track('vault_ssh_login', { provider: providerOf(vaultAgent(id)?.spec ?? {}), outcome }),
+    log: ctx.log,
+  });
+  vaultAccess.onEnd((end) => vaultSockets.accessEnded(end));
+  vault.onLock(() => vaultSockets.locked());
+  vaultEntries.onSaved((entry) => void vaultSockets.learn(entry));
   // `vault_list` and `vault_ask`.
   const vaultAsks = new VaultAsks({
     store: store.vault,
     vault,
     access: vaultAccess,
     agent: vaultAgent,
+    prepareSsh: (id, entry, use) => vaultSockets.prepare(id, entry, use),
     setWait: (id, wait) => late.agents?.supervisor.setVaultWait(id, wait),
     waited: (id, { outcome, locked, ms }) => void ctx.telemetry?.service.track('vault_ask_waited', { provider: providerOf(vaultAgent(id)?.spec ?? {}), outcome, locked, waited: durationBucket(ms) }),
   });
@@ -1755,6 +1771,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   late.starter = agentStarter;
   agents.canStartAgents = (id) => agentStarter.canStart(id);
   agents.capturePages = () => capture.available;
+  agents.sshAgent = async (spec, id, cwd) => (late.retrieval?.isRetrievalAgent(id) ? undefined : vaultSockets.open(spec, id, cwd));
   // The builder's contract names the designs on its card (ADR 0041 amendment "Review compares with the design").
   agents.linkedDesigns = (spec, agentId) => designCompare.forBuilder(agentId, spec);
   // At most EVIDENCE_LIMITS.perTurn captures per agent turn: the count starts again when a turn ends
@@ -1789,6 +1806,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   agents.supervisor.on('archived', (s) => agentMessages.forget(s.id));
   agents.supervisor.on('removed', (id) => vaultAccess.agentRemoved(id));
   agents.supervisor.on('archived', (s) => vaultAccess.agentArchived(s.id));
+  agents.supervisor.on('removed', (id) => void vaultSockets.close(id));
+  agents.supervisor.on('archived', (s) => void vaultSockets.close(s.id));
   // The cloud realtime voice (set once voice in is made, below): while it is connected it says the orchestrator's
   // replies and `say` lines in its own words, so local voice stays quiet.
   const realtimeVoice: { current?: VoiceInSetup['realtime'] } = {};
@@ -3169,6 +3188,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       // First: nothing starts while oIDE shuts down.
       autopilot.dispose();
       const prewarmStopped = prewarmer.dispose();
+      await vaultSockets.dispose();
       mainFix.dispose();
       schedules.dispose();
       await localLanding.dispose();

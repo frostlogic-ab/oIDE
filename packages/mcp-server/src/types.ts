@@ -653,7 +653,7 @@ export type VaultListing = { locked: true } | { locked: false; entries: VaultLis
 
 /** How a `vault_ask` ended. `gone`: the entry was removed meanwhile. `dropped`: the CLI gave the call up; its request stays open. */
 export type VaultAskOutcome =
-  | { outcome: 'allowed'; how: 'once' | 'session' | 'always'; name: string; kind: VaultEntryKind; use: VaultLogTarget }
+  | { outcome: 'allowed'; how: 'once' | 'session' | 'always'; name: string; kind: VaultEntryKind; use: VaultLogTarget; /** An SSH server that is not in the person's `known_hosts`: `ssh` may not know it either. */ newHost?: { fingerprints: string[] } }
   | { outcome: 'denied' | 'gone'; name: string }
   | { outcome: 'dropped' };
 

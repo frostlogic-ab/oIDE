@@ -37,8 +37,14 @@ export interface VaultEntriesOptions {
  */
 export class VaultEntries {
   private readonly removedListeners: Array<(id: string) => void> = [];
+  private readonly savedListeners: Array<(entry: VaultEntrySummary) => void> = [];
 
   constructor(private readonly o: VaultEntriesOptions) {}
+
+  /** Runs `fn` after the person added or changed an entry. */
+  onSaved(fn: (entry: VaultEntrySummary) => void): void {
+    this.savedListeners.push(fn);
+  }
 
   /** Runs `fn` after an entry was removed. */
   onRemoved(fn: (id: string) => void): void {
@@ -126,6 +132,7 @@ export class VaultEntries {
       return entry;
     });
     this.o.changed(saved.id);
+    for (const fn of this.savedListeners) fn(saved);
     return saved;
   }
 

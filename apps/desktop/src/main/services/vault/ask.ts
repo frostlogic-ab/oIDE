@@ -1,5 +1,6 @@
-import type { AgentSpec, VaultLogTarget, VaultWait } from '@oide/protocol';
+import type { VaultHostKey, VaultLogTarget, VaultWait } from '@oide/protocol';
 import { VAULT_ACCESS_LIMITS } from '@oide/protocol';
+import { mayUseVault } from '@oide/agent-core';
 import type { VaultAskOutcome, VaultBackend, VaultListing } from '@oide/mcp-server';
 import type { VaultStore } from '@oide/store';
 import { IpcError } from '../../ipc/router.js';
@@ -11,6 +12,8 @@ export interface VaultAsksOptions {
   vault: Pick<VaultService, 'status'>;
   access: Pick<VaultAccess, 'ask' | 'onClosed'>;
   agent: (id: string) => VaultAgent | undefined;
+  /** For an SSH key (`AgentSockets.prepare`): the server's keys when the entry has none. Throws when git and ssh could not use it. */
+  prepareSsh?: (agent: string, entry: string, use: VaultLogTarget) => Promise<VaultHostKey[] | undefined>;
   /** The agent's oldest call that waits; undefined: none waits any more. */
   setWait: (agent: string, wait: VaultWait | undefined) => void;
   /** Each call that had to wait, once it is over (telemetry). */
@@ -24,10 +27,6 @@ interface Wait {
   requestId?: string;
   settle?: (end: VaultRequestEnd | 'unlocked') => void;
 }
-
-/** The orchestrator, reviewers, a board's planning agent and its triage agent never use the Vault. */
-export const mayUseVault = (spec: Pick<AgentSpec, 'kind' | 'reviewOf' | 'boardPlan' | 'boardTriage'>): boolean =>
-  spec.kind !== 'orchestrator' && spec.reviewOf === undefined && !spec.boardPlan && !spec.boardTriage;
 
 /**
  * Main's side of `vault_list` and `vault_ask` (wiki vault.md › Asking). A call waits here until the person answers its
@@ -66,13 +65,19 @@ export class VaultAsks implements VaultBackend {
     let answer: VaultAskOutcome = { outcome: 'dropped' };
     try {
       while (this.locked()) if ((await this.next(agentId, wait, signal)) === 'dropped') return answer;
-      const asked = this.o.access.ask({ agent: agentId, entry: this.entryId(input.entry), use: input.use, reason: input.reason });
+      const entry = this.entryId(input.entry);
+      const hostKeys = await this.o.prepareSsh?.(agentId, entry, input.use);
+      // It may take seconds: the Vault may be locked again, or the call dropped.
+      while (this.locked()) if ((await this.next(agentId, wait, signal)) === 'dropped') return answer;
+      if (signal?.aborted) return answer;
+      const asked = this.o.access.ask({ agent: agentId, entry, use: input.use, reason: input.reason }, hostKeys);
       const { name, kind, use } = asked;
-      if (asked.state === 'allowed') return (answer = { outcome: 'allowed', how: asked.how, name, kind, use });
+      const newHost = hostKeys?.some((k) => !k.known) ? { newHost: { fingerprints: hostKeys.map((k) => k.fingerprint) } } : {};
+      if (asked.state === 'allowed') return (answer = { outcome: 'allowed', how: asked.how, name, kind, use, ...newHost });
       wait.requestId = asked.request;
       const end = await this.next(agentId, wait, signal);
       if (end === 'dropped' || end === 'unlocked') return answer;
-      return (answer = end === 'denied' || end === 'gone' ? { outcome: end, name } : { outcome: 'allowed', how: end, name, kind, use });
+      return (answer = end === 'denied' || end === 'gone' ? { outcome: end, name } : { outcome: 'allowed', how: end, name, kind, use, ...newHost });
     } finally {
       if (this.waits.get(agentId)?.delete(wait)) {
         this.show(agentId);

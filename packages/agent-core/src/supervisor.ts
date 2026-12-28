@@ -33,7 +33,7 @@ import {
   type UserMessage,
   type VideoExportState,
 } from '@oide/protocol';
-import { askRuleCovers, buildLaunch, cliPermissionMode, editStaysInside, requestTargetsProtectedPath, REVIEWER_CODEX_READ, subagentTiers, LaunchError, type GateCheck } from './args.js';
+import { askRuleCovers, buildLaunch, cliPermissionMode, editStaysInside, requestTargetsProtectedPath, REVIEWER_CODEX_READ, subagentTiers, LaunchError, mayUseVault, type GateCheck } from './args.js';
 import { ClaudeCliDriver, rawJsonOf, type AgentDriver, type AgentHandle } from './driver.js';
 import { AcpDriver } from './acp/driver.js';
 import { agyAskRuleCovers, agyRuleMatches } from './acp/rules.js';
@@ -397,6 +397,12 @@ export class Supervisor {
   get(agentId: string): AgentSummary | undefined {
     return this.agents.get(agentId)?.reducer.summary;
   }
+  /** The process of the agent's CLI while it runs. */
+  pid(agentId: string): number | undefined {
+    const handle = this.agents.get(agentId)?.handle;
+    return handle?.alive ? handle.pid : undefined;
+  }
+
   spec(agentId: string): AgentSpec | undefined {
     return this.agents.get(agentId)?.spec;
   }
@@ -747,6 +753,10 @@ export class Supervisor {
       if (rec.spec.accountId && !claudeConfigDir) {
         throw new LaunchError('Its Claude Code account was removed in Settings > Claude Code. Spawn a new agent on another account.');
       }
+      // An agent starts without it rather than not at all: `vault_ask` then says that git and ssh cannot use the Vault.
+      const sshAgent = mayUseVault(rec.spec)
+        ? await this.deps.settings.sshAgent?.(rec.spec, rec.id, rec.worktree.path).catch((e: unknown) => void this.deps.log?.('no SSH agent for this agent', (e as { code?: unknown }).code))
+        : undefined;
       const customModelSecret = customModel?.hasKey ? await this.deps.secrets?.customModelKey(customModel.id) : undefined;
       // Asked at every launch (a resume too): the contract says what the gate runs now. A failure says nothing.
       const agentCwd = rec.worktree.path;
@@ -795,6 +805,7 @@ export class Supervisor {
         extensionTools: reviewer || planner || orchestrator ? [] : ((await this.deps.settings.extensionTools?.(rec.spec, rec.id)) ?? []),
         extensionInstructions: reviewer || planner || orchestrator ? [] : ((await this.deps.settings.extensionInstructions?.(rec.spec, rec.id)) ?? []),
         extraEnv: agentEnv,
+        ...(sshAgent ? { sshAgent } : {}),
         mcpConfigPath: rec.mcpConfigPath,
         ...(customModel ? { customModel } : {}),
         ...(customModelSecret ? { customModelSecret } : {}),

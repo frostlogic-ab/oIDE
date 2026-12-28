@@ -367,6 +367,8 @@ export class AgentsService {
   canStartAgents: ((agentId: string) => boolean) | undefined;
   /** `capture_page` is offered (desktop, ADR 0041): set by core.ts. */
   capturePages: (() => boolean) | undefined;
+  /** The Vault's SSH agent for an agent (`AgentSockets.open`); set by core. */
+  sshAgent: SettingsProvider['sshAgent'];
   /** `research_handoff` is offered to research agents (ADR 0056): set by core.ts. */
   researchHandoff: (() => boolean) | undefined;
   /** Designs linked on the card an agent builds (ADR 0041 amendment): set by core.ts. */
@@ -879,6 +881,7 @@ export class AgentsService {
       extensionInstructions: async (spec, agentId) => (this.extensions ? (await this.extensions.agentConfig(spec, agentId)).instructions : []),
       extraMcpServers: async (spec, agentId) => (this.extensions ? (await this.extensions.agentConfig(spec, agentId)).servers : {}),
       extraEnv: async (spec, agentId) => (this.extensions ? (await this.extensions.agentConfig(spec, agentId)).env : {}),
+      sshAgent: async (spec, agentId, cwd) => this.sshAgent?.(spec, agentId, cwd),
       customModel: (id) => o.settings.get().models.custom.find((m) => m.id === id),
       accountConfigDir: (id) => o.accounts?.configDir(id),
       addAllowRule: async (projectId, rule) => {
