@@ -865,6 +865,9 @@ wraps and nothing moves when a status comes or goes:
   card shows the verdict under its approval, **Approve as it is** for a card sent back, and **What triage changed**
   since the person approved it ([autopilot › UI](autopilot.md#ui)).
 
+**The open card's title** (`TitleField` in `CardPanel.tsx`) is saved on Enter or when it loses focus; Esc puts the old
+title back and saves nothing.
+
 Code: `apps/desktop/src/renderer/src/screens/Artifacts/Board/`.
 Search cards (`boardModel.ts` `filterCards`) matches every word of the query in any order across a card's
 title, description and property values ("gate flaky" finds "Flaky checks: … the gate"), through the shared
