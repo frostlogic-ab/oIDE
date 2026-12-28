@@ -39,7 +39,7 @@ describe('buildCodexLaunch', () => {
     expect(plan.codex.model).toBeUndefined();
     expect(plan.codex.autoAllow).toContain('mcp__oide__submit_for_review');
     // oIDE asks the person itself: Codex's own prompt would be a second one.
-    expect(plan.codex.autoAllow).toEqual(expect.arrayContaining(['mcp__oide__vault_list', 'mcp__oide__vault_ask', 'mcp__oide__vault_run']));
+    expect(plan.codex.autoAllow).toEqual(expect.arrayContaining(['mcp__oide__vault_list', 'mcp__oide__vault_ask', 'mcp__oide__vault_fetch', 'mcp__oide__vault_run']));
     expect(codexMcpConfig(plan.codex.mcpServers)).toEqual({ 'mcp_servers.oide.url': 'http://127.0.0.1:1/mcp/agt-1', 'mcp_servers.oide.http_headers': { 'X-Oide-Secret': 'sek' } });
     expect(plan.firstMessage).not.toBeNull();
   });
@@ -51,6 +51,15 @@ describe('buildCodexLaunch', () => {
     expect(plan.env.ANTHROPIC_API_KEY).toBeUndefined();
     expect(plan.env.CLAUDE_CONFIG_DIR).toBeUndefined();
     expect(plan.env.SECRET).toBeUndefined();
+  });
+
+  it('points git and ssh at its own SSH agent for keys in the Vault, but a reviewer never', () => {
+    const sshAgent = { socket: '/run/oide/a.sock', gitSshCommand: 'ssh -o ControlMaster=no' };
+    expect(buildCodexLaunch(spec(), ctx({ sshAgent })).env).toMatchObject({ SSH_AUTH_SOCK: sshAgent.socket, GIT_SSH_COMMAND: sshAgent.gitSshCommand });
+    for (const env of [buildCodexLaunch(spec(), ctx()).env, buildCodexLaunch(spec({ reviewOf: 'agt-b' }), ctx({ sshAgent })).env]) {
+      expect(env).not.toHaveProperty('SSH_AUTH_SOCK');
+      expect(env).not.toHaveProperty('GIT_SSH_COMMAND');
+    }
   });
 
   it('refuses the project folder, custom models, accounts, strategies and Bypass unless allowed', () => {

@@ -124,6 +124,12 @@ export type VaultReplaceValueInput = z.infer<typeof VaultReplaceValueInput>;
 export const VaultRevealInput = z.object({ id: Id, how: z.enum(['show', 'copy']), passphrase: VaultPassphrase });
 export type VaultRevealInput = z.infer<typeof VaultRevealInput>;
 
+/** What was copied, so that nothing else is cleared. Main keeps only a hash of it. */
+export const VaultClearCopiedInput = z.object({ text: Value });
+/** `clears`: false on a server, where the clipboard is the browser's. */
+export const VaultClipboardCleared = z.strictObject({ clears: z.boolean() });
+export type VaultClipboardCleared = z.infer<typeof VaultClipboardCleared>;
+
 /** The tokens of a Claude sign-in (access, refresh, web session). An API key has `api` or `admin` in that place. */
 const CLAUDE_TOKEN = /sk-ant-(?:oat|ort|sid)\d/i;
 /** The sign-in as JSON, by its fields, also when its tokens look different one day: a token, and what only Claude's has. */
@@ -136,7 +142,20 @@ export function holdsClaudeSignIn(text: string): boolean {
   return CLAUDE_TOKEN.test(bare) || (TOKEN_FIELD.test(bare) && CLAUDE_FIELD.test(bare));
 }
 
-/** An entry without its value; an SSH key's public half is not secret. */
+/**
+ * A server's SSH host key that a person's yes covers. `host` as the entry or the request names it, `key` its base64.
+ * `known`: it was in the person's `known_hosts`; otherwise oIDE fetched it from the server.
+ */
+export const VaultHostKey = z.strictObject({
+  host: z.string().min(1).max(VAULT_ENTRY_LIMITS.place),
+  type: z.string().min(1).max(100),
+  key: z.string().min(1).max(8192),
+  fingerprint: z.string().min(1).max(100),
+  known: z.boolean(),
+});
+export type VaultHostKey = z.infer<typeof VaultHostKey>;
+
+/** An entry without its value; an SSH key's public half is not secret. `hostKeys`: an SSH key signs for these servers only. */
 export const VaultEntrySummary = z.strictObject({
   id: Id,
   kind: VaultEntryKind,
@@ -147,6 +166,7 @@ export const VaultEntrySummary = z.strictObject({
   createdAt: z.number(),
   updatedAt: z.number(),
   publicKey: z.string().optional(),
+  hostKeys: z.array(VaultHostKey).optional(),
 });
 export type VaultEntrySummary = z.infer<typeof VaultEntrySummary>;
 /** `damaged`: the ids of entries that cannot be read, which can only be removed. */
@@ -163,7 +183,7 @@ export const VaultEntryChanged = z.strictObject({ id: Id });
  * never output, which could contain the value.
  */
 
-export const VAULT_LOG_LIMITS = { reason: 4000, host: 500, command: 64 * 1024, page: 200 } as const;
+export const VAULT_LOG_LIMITS = { reason: 4000, host: 500, url: 4000, command: 64 * 1024, page: 200 } as const;
 
 const Name = z.string().min(1);
 /** An id and the name it had when the row was written. The row keeps both after the thing itself is gone. */
@@ -187,6 +207,11 @@ export const VaultLogStarter = z.discriminatedUnion('kind', [
 ]);
 export type VaultLogStarter = z.infer<typeof VaultLogStarter>;
 
+const Host = z.string().min(1).max(VAULT_LOG_LIMITS.host);
+/** The methods `vault_fetch` can send. Not TRACE, which sends the credential back, nor CONNECT. */
+export const VaultFetchMethod = z.enum(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']);
+export type VaultFetchMethod = z.infer<typeof VaultFetchMethod>;
+
 const VariableName = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,199}$/, 'A variable name has letters, digits and _ only.');
 /**
  * How a command gets the secret (wiki vault.md › Commands with a secret). `login`: the user name and the password of a login
@@ -201,11 +226,12 @@ export const VaultSecretIn = z.discriminatedUnion('way', [
 ]);
 export type VaultSecretIn = z.infer<typeof VaultSecretIn>;
 
-/** `secretIn`: set when oIDE runs the command itself, which is then written exactly as it runs. Show it with the command. */
-export const VaultLogTarget = z.union([
-  z.strictObject({ host: z.string().min(1).max(VAULT_LOG_LIMITS.host) }),
-  z.strictObject({ command: z.string().min(1).max(VAULT_LOG_LIMITS.command), secretIn: VaultSecretIn.optional() }),
-]);
+/**
+ * `method` and `path`: of a web request that oIDE sent. The path is without its query, which may hold private things.
+ * `secretIn`: set when oIDE runs the command itself, which is then written exactly as it runs. Show it with the command.
+ */
+const Command = z.strictObject({ command: z.string().min(1).max(VAULT_LOG_LIMITS.command), secretIn: VaultSecretIn.optional() });
+export const VaultLogTarget = z.union([z.strictObject({ host: Host, method: VaultFetchMethod.optional(), path: z.string().max(VAULT_LOG_LIMITS.url).optional() }), Command]);
 export type VaultLogTarget = z.infer<typeof VaultLogTarget>;
 
 export const VaultLogDecision = z.enum(['once', 'session', 'always', 'denied', 'no-answer', 'revoked']);
@@ -214,9 +240,12 @@ export type VaultLogDecision = z.infer<typeof VaultLogDecision>;
 /** Why oIDE ended a use before it was done. */
 export const VaultUseStopped = z.enum(['revoked', 'removed', 'archived', 'locked', 'cancelled', 'timed-out', 'quit']);
 export type VaultUseStopped = z.infer<typeof VaultUseStopped>;
+/** Why a web request has no answer by itself. `not-sent`: the value does not fit where it should go. */
+export const VaultFetchFailed = z.enum(['not-sent', 'connection', 'certificate']);
+export type VaultFetchFailed = z.infer<typeof VaultFetchFailed>;
 
-/** `code`: an HTTP status or an exit code. */
-export const VaultLogResult = z.strictObject({ ok: z.boolean(), code: z.number().int().optional(), stopped: VaultUseStopped.optional() });
+/** `code`: an HTTP status or an exit code. `signed`: an SSH login was signed; how it went on is not known. */
+export const VaultLogResult = z.strictObject({ ok: z.boolean(), code: z.number().int().optional(), signed: z.literal(true).optional(), stopped: z.enum([...VaultUseStopped.options, ...VaultFetchFailed.options]).optional() });
 export type VaultLogResult = z.infer<typeof VaultLogResult>;
 
 /** What the person does with the Vault itself, and with one of its entries. */
@@ -258,6 +287,8 @@ export const VaultLogEvent = z.union([
   z.strictObject({ kind: z.literal('person'), action: VaultLogEntryAction.extract(['edit']), entry: VaultLogEntryRef, changed: z.array(VaultLogEditPart).min(1) }),
   /** oIDE started again, which leaves the Vault locked. */
   z.strictObject({ kind: z.literal('oide'), action: z.literal('restarted') }),
+  /** An SSH key's entry now trusts these host keys of this host: read when it was saved, or after a yes to a request that showed them. */
+  z.strictObject({ kind: z.literal('oide'), action: z.literal('host-keys-saved'), entry: VaultLogEntryRef, host: z.string().min(1).max(VAULT_LOG_LIMITS.host), fingerprints: z.array(z.string().max(100)).min(1) }),
 ]);
 export type VaultLogEvent = z.infer<typeof VaultLogEvent>;
 
@@ -301,11 +332,15 @@ export type VaultLogProblem = z.infer<typeof VaultLogProblem>;
 /** `openRequests`: for each agent. */
 export const VAULT_ACCESS_LIMITS = { reason: 1000, openRequests: 5 } as const;
 
-/** What an agent asks: to use this entry at one host or in one command, and why. */
+/** One use of an entry: at a host, in one web request (the full address, as the person sees it), or in a command. */
+export const VaultUse = z.union([z.strictObject({ host: Host }), z.strictObject({ host: Host, method: VaultFetchMethod, url: z.string().min(1).max(VAULT_LOG_LIMITS.url) }), Command]);
+export type VaultUse = z.infer<typeof VaultUse>;
+
+/** What an agent asks: to use this entry at one host, in one web request or in one command, and why. */
 export const VaultAsk = z.strictObject({
   agent: Id,
   entry: Id,
-  use: VaultLogTarget,
+  use: VaultUse,
   reason: z.string().trim().min(1).max(VAULT_ACCESS_LIMITS.reason),
 });
 export type VaultAsk = z.infer<typeof VaultAsk>;
@@ -320,9 +355,9 @@ export const VAULT_ANSWER_WAIT_MS = 10 * 60_000;
 export const VaultNotWoken = z.enum(['budget', 'stopped', 'limit', 'blocked']);
 export type VaultNotWoken = z.infer<typeof VaultNotWoken>;
 
-/** What oIDE says to an agent that asked: the same words in the answer of `vault_ask` and in a later message. */
+/** What oIDE says to an agent that asked: the same words in the answer of its call and in a later message. */
 export const VAULT_WORDS = {
-  use: (use: VaultLogTarget): string => ('command' in use ? `for ${use.command}` : `at ${use.host}`),
+  use: (use: VaultUse): string => ('command' in use ? `for ${use.command}` : 'url' in use ? `for ${use.method} ${use.url}` : `at ${use.host}`),
   howLong: { once: 'once', session: 'for the rest of this session', always: 'until the user takes it back' },
   denied: (name: string): string => `${name} was denied. Do not ask for the same thing again. Carry on without it, or say what is blocked.`,
   gone: (name: string): string => `Nobody can answer this request any more: ${name} was removed from the Vault. Carry on without it, or say what is blocked.`,
@@ -343,11 +378,13 @@ export const VaultRequest = z.strictObject({
   /** Autopilot or a schedule started the agent, or the agent that started it. */
   unattended: z.boolean(),
   entry: z.strictObject({ id: Id, name: Name, kind: VaultEntryKind }),
-  use: VaultLogTarget,
+  use: VaultUse,
   /** Not one of the entry's hosts or commands: it can only be allowed once, or denied. */
   outside: z.boolean(),
   /** The agent's own words. */
   reason: z.string(),
+  /** For an SSH key: the keys of the server at `use.host`. A yes is for these only. */
+  hostKeys: z.array(VaultHostKey).optional(),
   /** Answered already, and nothing is left to answer: it is listed only until oIDE can tell the agent. */
   untold: z.strictObject({ decision: z.enum(['once', 'session', 'always', 'denied']), why: VaultNotWoken }).optional(),
 });
@@ -397,7 +434,9 @@ export const VaultAccessInfo = z.strictObject({
   entry: Id,
   how: z.enum(['once', 'session', 'always']),
   holder: VaultAccessHolder,
-  use: VaultLogTarget.optional(),
+  use: VaultUse.optional(),
+  /** With `once` for an SSH key at a host that is not one of the entry's: the server's keys. */
+  hostKeys: z.array(VaultHostKey).optional(),
 });
 export type VaultAccessInfo = z.infer<typeof VaultAccessInfo>;
 /** `damaged`: the ids of access that cannot be read. It lets nobody in and can only be revoked. */

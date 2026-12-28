@@ -6,6 +6,7 @@ export * from './driver.js';
 export * from './subagents.js';
 export * from './tool-use-origins.js';
 export * from './background.js';
+export * from './process-tree.js';
 export * from './reducer.js';
 export * from './context-window.js';
 export * from './context-report.js';

@@ -24,7 +24,7 @@ describe('buildAntigravityLaunch', () => {
     expect(plan.acp.autoAllow).toEqual(expect.arrayContaining(['mcp_oide_submit_for_review', 'mcp_oide_set_title', 'mcp_oide_artifacts_read']));
     expect(plan.acp.autoAllow).not.toContain('mcp_oide_artifacts_write');
     // oIDE asks the person itself: agy's own prompt would be a second one.
-    expect(plan.acp.autoAllow).toEqual(expect.arrayContaining(['mcp_oide_vault_list', 'mcp_oide_vault_ask', 'mcp_oide_vault_run']));
+    expect(plan.acp.autoAllow).toEqual(expect.arrayContaining(['mcp_oide_vault_list', 'mcp_oide_vault_ask', 'mcp_oide_vault_fetch', 'mcp_oide_vault_run']));
     expect(plan.firstMessage?.message.content).toEqual([{ type: 'text', text: 'Do it' }]);
     expect(plan.acp.resumeSessionId).toBeUndefined();
   });
@@ -36,6 +36,15 @@ describe('buildAntigravityLaunch', () => {
     expect(asked).toContain('In submit_for_review also pass `pr`');
     expect(merged).not.toContain('pull request');
     expect(merged).toMatch(/mcp_oide_submit_for_review/);
+  });
+
+  it('points git and ssh at its own SSH agent for keys in the Vault, but a reviewer never', () => {
+    const sshAgent = { socket: '/run/oide/a.sock', gitSshCommand: 'ssh -o ControlMaster=no' };
+    expect(buildAntigravityLaunch(spec(), { ...base(), sshAgent }).env).toMatchObject({ SSH_AUTH_SOCK: sshAgent.socket, GIT_SSH_COMMAND: sshAgent.gitSshCommand });
+    for (const env of [buildAntigravityLaunch(spec(), base()).env, buildAntigravityLaunch(spec({ reviewOf: 'agt-b' }), { ...base(), sshAgent }).env]) {
+      expect(env).not.toHaveProperty('SSH_AUTH_SOCK');
+      expect(env).not.toHaveProperty('GIT_SSH_COMMAND');
+    }
   });
 
   it('keeps Claude Code and unknown variables out of the env, and passes Google’s sign-in variables', () => {

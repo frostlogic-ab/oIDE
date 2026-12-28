@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { CODEX_DEFAULT_MODEL, type AgentSpec } from '@oide/protocol';
-import { allowListEnv, artifactContract, artifactRefOpts, cliCommand, gateAwareTechniques, LaunchError, oideContract, ORCHESTRATOR_EVERYDAY_TOOLS, orchestratorPrompt, reviewerContract, shellSplit, type ExtensionToolRef, type LaunchContext, type LaunchPlan } from '../args.js';
+import { allowListEnv, artifactContract, artifactRefOpts, cliCommand, gateAwareTechniques, LaunchError, oideContract, ORCHESTRATOR_EVERYDAY_TOOLS, orchestratorPrompt, reviewerContract, shellSplit, sshAgentEnv, type ExtensionToolRef, type LaunchContext, type LaunchPlan } from '../args.js';
 import { claudeOideTool, describeContext, textMessage, type OideToolName } from '../messages.js';
 import type { AcpMcpServer } from '../ports.js';
 import { askRuleCovers } from '../args.js';
@@ -74,7 +74,7 @@ export const CODEX_REVIEWER_DISABLED_FEATURES = ['apps', 'plugins', 'hooks', 'mu
 export const CODEX_REVIEWER_CONFIG: Readonly<Record<string, unknown>> = { web_search: 'disabled', project_doc_max_bytes: 0 };
 
 /** oIDE's own tools that never need a prompt (the same set the Claude Code CLI gets in --allowedTools). */
-const OIDE_AUTO_ALLOW = ['submit_for_review', 'set_title', 'artifacts_list', 'artifacts_read', 'board_read', 'agents_list', 'agents_start', 'propose_card', 'artifact_capture', 'peers', 'message_agent', 'prompts_list', 'prompt_answer', 'cards_approve', 'oide_commands', 'oide_invoke', 'oide_guide', 'project_status', 'plan_update', 'plans_list', 'say', 'vault_list', 'vault_ask', 'vault_run'].map((t) => codexMcpToolName('oide', t));
+const OIDE_AUTO_ALLOW = ['submit_for_review', 'set_title', 'artifacts_list', 'artifacts_read', 'board_read', 'agents_list', 'agents_start', 'propose_card', 'artifact_capture', 'peers', 'message_agent', 'prompts_list', 'prompt_answer', 'cards_approve', 'oide_commands', 'oide_invoke', 'oide_guide', 'project_status', 'plan_update', 'plans_list', 'say', 'vault_list', 'vault_ask', 'vault_fetch', 'vault_run'].map((t) => codexMcpToolName('oide', t));
 
 /** The oIDE contract for a Codex agent: Claude Code's tool names (Codex names MCP tools the same way), no ToolSearch hint. */
 export function codexContract(text: string): string {
@@ -272,6 +272,7 @@ export function buildCodexLaunch(spec: AgentSpec, ctx: LaunchContext & { acpServ
   delete env.CLAUDE_CONFIG_DIR;
   const source = ctx.baseEnv ?? process.env;
   for (const k of CODEX_ENV_ALLOW_LIST) if (source[k] !== undefined) env[k] = source[k]!;
+  Object.assign(env, sshAgentEnv(spec, ctx));
   env.OIDE_AGENT_ID = ctx.agentId;
   // SEC-01: Codex's own spawns never pick a program from the worktree.
   if ((ctx.platform ?? process.platform) === 'win32') env.NoDefaultCurrentDirectoryInExePath = '1';

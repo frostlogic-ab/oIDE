@@ -1,0 +1,254 @@
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { mayUseVault, type SshAgentRef } from '@oide/agent-core';
+import type { AgentSpec, VaultEntrySummary, VaultHostKey, VaultUse } from '@oide/protocol';
+import type { VaultStore } from '@oide/store';
+import { IpcError, type Logger } from '../../../ipc/router.js';
+import type { VaultAccess, VaultAccessEnd } from '../access.js';
+import { readHost } from '../places.js';
+import { startSshAgent, type SshAgent, type SshVerdict } from './agent.js';
+import { findHostKeys } from './host-keys.js';
+import { readSshPrivateKey, type SshKey } from './keys.js';
+import { gitSshCommand, requireOpenSsh } from './openssh.js';
+import { sameSsh, sshProcesses, type SshProcess, type SshProcesses } from './processes.js';
+import type { SshPublicKey } from './public-key.js';
+
+/** How a login that `ssh` asked for ended (telemetry). `no_process`: no `ssh` of this agent asked, so none could be ended later. */
+export type SshLoginOutcome = 'signed' | 'failed' | 'host_key' | 'no_access' | 'no_process';
+
+export interface AgentSocketsOptions {
+  store: Pick<VaultStore, 'state' | 'readEntry'>;
+  access: Pick<VaultAccess, 'sshKeys' | 'useSshKey' | 'saveHostKeys'>;
+  /** There is a Vault, locked or not. */
+  available: () => boolean;
+  agent: (id: string) => { live: boolean } | undefined;
+  /** The process of the agent's CLI. */
+  pid: (agent: string) => number | undefined;
+  /** An entry has new host keys: tells the windows. */
+  changed: (entry: string) => void;
+  login?: (agent: string, outcome: SshLoginOutcome) => void;
+  log: Pick<Logger, 'warn'>;
+  /** For tests. */
+  hostKeys?: (host: string) => Promise<VaultHostKey[]>;
+  processes?: SshProcesses;
+  requireOpenSsh?: () => Promise<void>;
+}
+
+interface Login {
+  entry: string;
+  access: string;
+  /** The `ssh` it was for: more than one when several were logging in at that moment. */
+  ssh: SshProcess[];
+}
+
+interface AgentSocket {
+  started: Promise<SshAgent>;
+  /** Set once it listens. */
+  agent?: SshAgent;
+  /** Entries whose key it has listed. */
+  offered: Set<string>;
+  logins: Login[];
+}
+
+/** A Unix socket's path has at most 103 bytes on macOS and 107 on Linux. */
+const MAX_PATH = 103;
+
+/**
+ * One SSH agent for each oIDE agent (wiki vault-ssh.md › One for each agent), so `git` and `ssh` in it log in with the
+ * keys it may use and with no others. The keys stay here. Who may use one, and at which server, is `VaultAccess`'s to say,
+ * at every signature.
+ */
+export class AgentSockets {
+  private readonly sockets = new Map<string, AgentSocket>();
+  /** Keys as they were read, by entry; emptied at a lock. `publicKey` shows when one was replaced. */
+  private readonly keys = new Map<string, { publicKey: string | undefined; key: SshKey }>();
+  private readonly processes: SshProcesses;
+  private readonly findHostKeys: (host: string) => Promise<VaultHostKey[]>;
+
+  constructor(private readonly o: AgentSocketsOptions) {
+    this.processes = o.processes ?? sshProcesses();
+    this.findHostKeys = o.hostKeys ?? findHostKeys;
+  }
+
+  // ---------------------------------------------------------------- an agent's life
+
+  /** At each start of the agent; it keeps its socket until `close`. Undefined for an agent that never uses the Vault, and without one. */
+  async open(spec: AgentSpec, agentId: string, cwd: string): Promise<SshAgentRef | undefined> {
+    // Research and video export agents have no `vault_ask` either.
+    if (!this.o.available() || !mayUseVault(spec) || spec.purpose !== undefined || !this.o.agent(agentId)?.live) return undefined;
+    let socket = this.sockets.get(agentId);
+    if (!socket) this.sockets.set(agentId, (socket = this.start(agentId)));
+    let path: string;
+    try {
+      ({ path } = await socket.started);
+    } catch (e) {
+      if (this.sockets.get(agentId) === socket) this.sockets.delete(agentId);
+      throw e;
+    }
+    const git = await gitSshCommand(cwd).catch(() => undefined);
+    return { socket: path, ...(git ? { gitSshCommand: git } : {}) };
+  }
+
+  /** Archived or removed. */
+  async close(agentId: string): Promise<void> {
+    const socket = this.sockets.get(agentId);
+    if (!socket) return;
+    this.sockets.delete(agentId);
+    this.endLogins([socket], () => true);
+    await socket.started.then((a) => a.close()).catch(() => undefined);
+  }
+
+  async dispose(): Promise<void> {
+    await Promise.all([...this.sockets.keys()].map((id) => this.close(id)));
+  }
+
+  /** The Vault was locked: nothing is signed any more, and what is logged in ends. */
+  locked(): void {
+    this.keys.clear();
+    const all = [...this.sockets.values()];
+    this.endLogins(all, () => true);
+    this.drop(all);
+  }
+
+  /** For `VaultAccess.onEnd`: how many `ssh` were ended. */
+  accessEnded({ entry, access }: VaultAccessEnd): number {
+    if (access === undefined) this.keys.delete(entry);
+    const with_ = [...this.sockets.values()].filter((s) => s.offered.has(entry));
+    this.drop(with_);
+    return this.endLogins(with_, (l) => l.entry === entry && (access === undefined || l.access === access));
+  }
+
+  /** Its connections: one that is about to get a signature gets none. */
+  private drop(sockets: AgentSocket[]): void {
+    for (const s of sockets) s.agent?.closeConnections();
+  }
+
+  private endLogins(sockets: AgentSocket[], which: (l: Login) => boolean): number {
+    const ended = sockets.flatMap((s) => s.logins.filter(which)).flatMap((l) => l.ssh);
+    for (const s of sockets) s.logins = s.logins.filter((l) => !which(l));
+    if (!ended.length) return 0;
+    try {
+      const running = this.processes.listNow().filter((p) => ended.some((e) => sameSsh(e, p)));
+      return running.filter((p) => this.processes.kill(p.pid)).length;
+    } catch (e) {
+      this.o.log.warn('[vault] could not end the ssh of ended access', (e as { code?: unknown }).code ?? 'unknown');
+      return 0;
+    }
+  }
+
+  // ---------------------------------------------------------------- the agent's `ssh`
+
+  private start(agentId: string): AgentSocket {
+    // `<app-data>/agents/<id>/` can be too long, and so can a temp folder.
+    const dir = process.platform !== 'win32' && Buffer.byteLength(join(tmpdir(), 'oide-ssh-XXXXXX', 'agent')) > MAX_PATH ? '/tmp' : tmpdir();
+    const socket: AgentSocket = {
+      offered: new Set(),
+      logins: [],
+      started: startSshAgent({
+        dir,
+        keys: () => this.keysFor(agentId, socket).map((k) => k.key),
+        maySign: (key, hostKey) => this.maySign(agentId, socket, key, hostKey),
+        log: (message) => this.o.log.warn('[vault]', message),
+      }),
+    };
+    void socket.started.then(
+      (a) => (socket.agent = a),
+      () => undefined,
+    );
+    return socket;
+  }
+
+  private keysFor(agentId: string, socket: AgentSocket): Array<{ entry: VaultEntrySummary; key: SshKey }> {
+    if (this.sockets.get(agentId) !== socket) return [];
+    return this.o.access.sshKeys(agentId).flatMap((entry) => {
+      const key = this.keyOf(entry);
+      if (!key) return [];
+      socket.offered.add(entry.id);
+      return [{ entry, key }];
+    });
+  }
+
+  private keyOf({ id, publicKey }: VaultEntrySummary): SshKey | undefined {
+    const read = this.keys.get(id);
+    if (read && read.publicKey === publicKey) return read.key;
+    try {
+      const entry = this.o.store.readEntry(id);
+      if (entry.kind !== 'ssh-key') return undefined;
+      const key = readSshPrivateKey(entry.secret.privateKey);
+      this.keys.set(id, { publicKey, key });
+      return key;
+    } catch (e) {
+      this.o.log.warn('[vault] could not read an SSH key', (e as { code?: unknown }).code ?? 'unknown');
+      return undefined;
+    }
+  }
+
+  private async maySign(agentId: string, socket: AgentSocket, key: SshKey, hostKey: SshPublicKey): Promise<SshVerdict> {
+    const refuse = (outcome: SshLoginOutcome): false => {
+      this.o.login?.(agentId, outcome);
+      return false;
+    };
+    const running = await this.processes.list();
+    const root = this.o.pid(agentId);
+    const path = socket.agent?.path;
+    const mine = running.filter((p) => p.socket === path || (root !== undefined && p.parents.includes(root)));
+    const ssh = path === undefined ? [] : await this.processes.askingAt(path, mine);
+    if (!ssh.length) return refuse('no_process');
+
+    // No wait from here on: a revoke, a lock or the end of the agent comes before all of this or after it.
+    let refused: 'host_key' | 'no_access' = 'no_access';
+    // The same key can be in several entries, each for its own hosts.
+    for (const { entry } of this.keysFor(agentId, socket).filter((k) => k.key.blob.equals(key.blob))) {
+      const use = this.o.access.useSshKey({ agent: agentId, entry: entry.id, hostKey: hostKey.blob.toString('base64') });
+      if ('refused' in use) {
+        if (use.refused === 'host_key') refused = 'host_key';
+        continue;
+      }
+      const open = socket.logins.filter((l) => l.ssh.some((s) => running.some((p) => sameSsh(s, p))));
+      socket.logins = [...open, { entry: entry.id, access: use.access.id, ssh }];
+      return (signed) => {
+        use.done(signed ? { ok: true, signed } : { ok: false });
+        this.o.login?.(agentId, signed ? 'signed' : 'failed');
+      };
+    }
+    return refuse(refused);
+  }
+
+  // ---------------------------------------------------------------- host keys
+
+  /**
+   * For `vault_ask`, before the person is asked: the keys of a server the entry has none of, to show with the request.
+   * Throws, with what to do, when `git` and `ssh` of this agent could not use the key whatever the person says.
+   */
+  async prepare(agentId: string, entryId: string, use: VaultUse): Promise<VaultHostKey[] | undefined> {
+    const entry = this.o.store.readEntry(entryId);
+    const host = entry.kind === 'ssh-key' && 'host' in use ? readHost(use.host, entry.kind) : undefined;
+    if (entry.kind !== 'ssh-key' || host === undefined) return undefined; // `VaultAccess.ask` says what is wrong
+    await (this.o.requireOpenSsh ?? requireOpenSsh)();
+    if (!this.sockets.has(agentId)) {
+      throw new IpcError("git and ssh cannot reach the Vault's keys from here: you were started before there was a Vault. Ask the user to stop and resume you, and say what is blocked.", 'no_ssh_agent');
+    }
+    if (entry.hostKeys.some((k) => k.host === host)) return undefined;
+    const keys = await this.findHostKeys(host);
+    if (!keys.length) {
+      throw new IpcError(`oIDE could not read the SSH host key of ${host}, so it cannot check that a login goes there. Check the name. If only the user can reach it, ask them to add its key to their known_hosts file.`, 'no_host_key');
+    }
+    return keys;
+  }
+
+  /** After an entry was saved: the keys of its hosts that have none yet. One that cannot be read now is read when an agent asks. */
+  async learn({ id, kind, hosts, hostKeys = [] }: VaultEntrySummary): Promise<void> {
+    if (kind !== 'ssh-key') return;
+    for (const host of hosts.filter((h) => !hostKeys.some((k) => k.host === h))) {
+      try {
+        const found = await this.findHostKeys(host);
+        // Locked, or removed, in the meantime.
+        if (!found.length || this.o.store.state() !== 'open') continue;
+        this.o.access.saveHostKeys(id, found);
+        this.o.changed(id);
+      } catch (e) {
+        this.o.log.warn('[vault] could not save a host key', (e as { code?: unknown }).code ?? 'unknown');
+      }
+    }
+  }
+}

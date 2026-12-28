@@ -1,4 +1,4 @@
-import { VAULT_ENTRY_LIMITS, type VaultEntrySummary } from '@oide/protocol';
+import { VAULT_ENTRY_LIMITS, VaultHostKey, type VaultEntrySummary } from '@oide/protocol';
 import { z } from 'zod';
 
 /** A file entry's most, and the most of any other value. */
@@ -24,7 +24,13 @@ export const VaultEntryContent = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('token'), ...about, secret: z.object({ value: Value }) }),
   z.object({ kind: z.literal('login'), ...about, secret: z.object({ username: Value, password: Value }) }),
   /** The public half sits beside the private one, so replacing the key cannot leave an old public half. */
-  z.object({ kind: z.literal('ssh-key'), ...about, secret: z.object({ privateKey: Value, publicKey: Value.optional() }) }),
+  z.object({
+    kind: z.literal('ssh-key'),
+    ...about,
+    secret: z.object({ privateKey: Value, publicKey: Value.optional() }),
+    /** Of the servers at `hosts`; one without any is not trusted yet. */
+    hostKeys: z.array(VaultHostKey).default([]),
+  }),
   z.object({ kind: z.literal('file'), ...about, secret: z.object({ content: Value }) }),
 ]);
 export type VaultEntryContent = z.infer<typeof VaultEntryContent>;
@@ -51,6 +57,8 @@ export interface VaultEntryPatch {
   hosts?: string[];
   commands?: string[];
   secret?: VaultEntryContent['secret'];
+  /** Only an SSH key has them. Those of a host that is not in `hosts` any more go. */
+  hostKeys?: VaultHostKey[];
 }
 
 /** The entry without its secret. */
@@ -65,5 +73,6 @@ export function summaryOf(e: VaultEntry): VaultEntrySummary {
     createdAt: e.createdAt,
     updatedAt: e.updatedAt,
     ...(e.kind === 'ssh-key' && e.secret.publicKey !== undefined ? { publicKey: e.secret.publicKey } : {}),
+    ...(e.kind === 'ssh-key' && e.hostKeys.length ? { hostKeys: e.hostKeys } : {}),
   };
 }

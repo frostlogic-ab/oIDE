@@ -833,7 +833,7 @@ on, text from agents, cards and files that steers the orchestrator meets no coun
 ## The Vault
 
 [The Vault](vault.md) keeps credentials from agents that can read oIDE's files. Its commands (`handlers/vault.ts`,
-`services/vault/vault.ts`, `services/vault/entries.ts`, `services/vault/access.ts`, `services/vault/ask.ts`):
+`services/vault/vault.ts`, `services/vault/entries.ts`, `services/vault/access.ts`, `services/vault/ask.ts`, `services/vault/fetch.ts`):
 
 - **Off until its security review has passed**: without `OIDE_VAULT_PREVIEW=1` in oIDE's own environment, `vault.status` says
   `off` and every other command is refused.
@@ -850,9 +850,16 @@ on, text from agents, cards and files that steers the orchestrator meets no coun
 - **Agents ask** with [`vault_list` and `vault_ask`](vault.md#asking-vault_list-and-vault_ask), which are pre-allowed because main asks the person itself. No answer
   holds a value. Who asks comes from the endpoint and oIDE's records. The orchestrator, reviewers, planning and triage agents have
   neither. The reason is the agent's own text: show it as such.
+- **Web requests** ([`vault_fetch`](vault.md#web-requests-vault_fetch)) are the one place where main itself sends a value over the network: over HTTPS, to the entry's hosts or one
+  the person allowed for that one request, with no redirect and no proxy. The agent gets the answer with the value removed. This keeps it from accidents and echoing services;
+  a service at an allowed host that hides it on purpose can still pass it on, and an agent can misuse what a request may do.
 - **Commands with a secret** ([`vault_run`](vault.md#commands-with-a-secret-vault_run)): main runs the command the person allowed, without a shell, and removes the value
   from the output. This keeps a value out of the conversation by accident only; a hostile command, or another program of the same OS
   user, can still get it ([limits](vault.md#what-vault_run-does-not-protect-against)).
+- **SSH keys** ([vault-ssh](vault-ssh.md)): `git` and `ssh` ask the agent's own socket to sign; the key stays in main. The socket is in a folder only this user can open, and
+  offers only keys that agent may use. Signed is only a login at a server that has proved a host key saved in the entry, so changing `known_hosts` or DNS does not
+  lead a login elsewhere. Revoke, archive and lock end the `ssh` sessions too. The orchestrator, reviewers, planning and triage agents get no `SSH_AUTH_SOCK`, and no agent
+  gets the person's own. Another program of the same OS user can use the socket if it finds the path.
 - **Guessing**: after 3 wrong passphrases or codes there is a wait of 5 seconds, doubled by each further one up to 5 minutes,
   counted for all windows, tabs and commands together. A restart starts the count over. It does not slow down guessing on a
   copy of the files; only a strong passphrase does (at least 12 characters are asked for). Whoever can send commands can also

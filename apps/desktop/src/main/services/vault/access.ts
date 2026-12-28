@@ -11,21 +11,22 @@ import {
   type VaultEntryKind,
   type VaultEntrySummary,
   type VaultGiveAccessInput,
+  type VaultHostKey,
   type VaultLastUse,
   type VaultLogEntryRef,
   type VaultLogEvent,
   type VaultLogResult,
   type VaultLogStarter,
-  type VaultLogTarget,
   type VaultLogWork,
   type VaultNotWoken,
   type VaultRequest,
   type VaultRequestAnswered,
+  type VaultUse,
 } from '@oide/protocol';
 import { VaultError, vaultEntrySummary, type VaultOpenRequest, type VaultStore } from '@oide/store';
 import { IpcError, type InvokeMeta, type Logger } from '../../ipc/router.js';
 import type { VaultPerson } from './person.js';
-import { allowsUse, readUse } from './places.js';
+import { allowsUse, logTarget, readUse } from './places.js';
 import type { VaultService } from './vault.js';
 
 /** What oIDE knows of an agent, from the agent's own spec: never from what the agent says. */
@@ -55,8 +56,8 @@ export type VaultAskResult =
   | { state: 'allowed'; access: VaultAccessInfo; done: (result: VaultLogResult) => void }
   | { state: 'waiting'; request: string };
 
-/** What `ask` answers, with the entry's name and kind and the use in the form it was read. */
-export type VaultAheadResult = { name: string; kind: VaultEntryKind; use: VaultLogTarget } & ({ state: 'allowed'; how: VaultAccessInfo['how'] } | { state: 'waiting'; request: string });
+/** What `ask` answers, with the entry's name and kind and the use in the form it was read. `hostKeys`: for an SSH key, those of the server. */
+export type VaultAheadResult = { name: string; kind: VaultEntryKind; use: VaultUse; hostKeys?: VaultHostKey[] } & ({ state: 'allowed'; how: VaultAccessInfo['how'] } | { state: 'waiting'; request: string });
 
 /** `gone`: nobody answered, and nobody can: the agent, the entry or the project went away. */
 export type VaultRequestEnd = VaultRequestAnswered['decision'] | 'gone';
@@ -66,6 +67,9 @@ export interface VaultAccessEnd {
   entry: string;
   access?: string;
 }
+
+/** `host_key`: the server is none of those the agent may use the key at. */
+export type VaultSshUse = { refused: 'host_key' | 'no_access' } | { access: VaultAccessInfo; host: string; done: (result: VaultLogResult) => void };
 
 /** `tell`: the agent does not know yet, and is still there to be told. `request.name` is the entry's name of now. */
 export interface VaultRequestClosed {
@@ -85,7 +89,7 @@ interface Asked {
   agentId: string;
   agent: VaultAgent;
   entry: VaultEntrySummary;
-  use: VaultLogTarget;
+  use: VaultUse;
   reason: string;
   same: VaultOpenRequest | undefined;
   access: VaultAccessInfo | undefined;
@@ -115,6 +119,8 @@ export class VaultAccess {
   private readonly unanswered = new Set<string>();
   /** Once and session access, by id, oldest first. */
   private readonly inMemory = new Map<string, VaultAccessInfo>();
+  /** Why an agent said it needs an SSH key at a host, for the log of the login that follows. By agent, then entry and host. */
+  private readonly sshReasons = new Map<string, Map<string, string>>();
   private readonly endListeners: Array<(end: VaultAccessEnd) => number> = [];
   private readonly closedListeners: Array<(request: string, end: VaultRequestEnd, about: VaultRequestClosed) => void> = [];
 
@@ -129,7 +135,7 @@ export class VaultAccess {
     const asked = this.read(ask);
     const { agentId, agent, entry, use, reason, same, access } = asked;
     if (!access) return this.open(asked);
-    const facts = { ...this.agentFacts(agentId, agent), reason, target: use, decision: access.how, decidedBy: 'grant' as const };
+    const facts = { ...this.agentFacts(agentId, agent), reason, target: logTarget(use), decision: access.how, decidedBy: 'grant' as const };
     this.log(entry.id, facts);
     if (access.how === 'once') this.inMemory.delete(access.id);
     if (same) this.close(same, access.how, false);
@@ -137,13 +143,21 @@ export class VaultAccess {
     return { state: 'allowed', access, done: (result) => this.used(entry.id, { ...facts, result }) };
   }
 
-  /** For `vault_ask`, before a use: as `request`, but it uses nothing, so a "once" stays for the use that follows. */
-  ask(ask: VaultAsk): VaultAheadResult {
+  /**
+   * For `vault_ask`, before a use: as `request`, but it uses nothing, so a "once" stays for the use that follows.
+   * `hostKeys`: those of the server, for an SSH key whose entry does not have them.
+   */
+  ask(ask: VaultAsk, hostKeys?: VaultHostKey[]): VaultAheadResult {
     const asked = this.read(ask);
     const { agentId, agent, entry, use, reason, same, access } = asked;
-    const about = { name: entry.name, kind: entry.kind, use };
-    if (!access) return { ...this.open(asked), ...about };
-    this.log(entry.id, { ...this.agentFacts(agentId, agent), reason, target: use, decision: access.how, decidedBy: 'grant' });
+    const keys = same?.hostKeys ?? hostKeys ?? savedKeys(entry, use);
+    const about = { name: entry.name, kind: entry.kind, use, ...(keys.length ? { hostKeys: keys } : {}) };
+    if (entry.kind === 'ssh-key' && 'host' in use) {
+      const said = this.sshReasons.get(agentId) ?? new Map<string, string>();
+      this.sshReasons.set(agentId, said.set(reasonKey(entry.id, use.host), reason));
+    }
+    if (!access) return { ...this.open(asked, hostKeys), ...about };
+    this.log(entry.id, { ...this.agentFacts(agentId, agent), reason, target: logTarget(use), decision: access.how, decidedBy: 'grant' });
     if (same) {
       this.close(same, access.how, false);
       this.o.changed(entry.id);
@@ -155,6 +169,11 @@ export class VaultAccess {
   askIfAllowed(ask: VaultAsk): Extract<VaultAheadResult, { state: 'allowed' }> | undefined {
     const answer = this.read(ask).access && this.ask(ask);
     return answer?.state === 'allowed' ? answer : undefined;
+  }
+
+  /** Whether `ask` would answer at once. Changes nothing. */
+  isAllowed(ask: VaultAsk): boolean {
+    return this.read(ask).access !== undefined;
   }
 
   /** What is asked, checked, with the access and the open request there are for exactly that. */
@@ -171,19 +190,60 @@ export class VaultAccess {
     return { agentId, agent, entry, use, reason, same, access: this.accessFor(agentId, agent, entry, use) };
   }
 
-  private open({ agentId, agent, entry, use, reason, same }: Asked): { state: 'waiting'; request: string } {
+  private open({ agentId, agent, entry, use, reason, same }: Asked, hostKeys?: VaultHostKey[]): { state: 'waiting'; request: string } {
     if (same) return { state: 'waiting', request: same.id };
     if ([...this.requests.values()].filter((r) => r.agent === agentId).length >= VAULT_ACCESS_LIMITS.openRequests) {
       throw new IpcError(`${VAULT_ACCESS_LIMITS.openRequests} of your requests wait for the person already. Wait for an answer to one of them.`, 'too_many');
     }
-    const request: VaultOpenRequest = { id: randomUUID(), at: this.now(), agent: agentId, project: agent.spec.projectId, entry: entry.id, name: entry.name, use, reason };
+    const request: VaultOpenRequest = { id: randomUUID(), at: this.now(), agent: agentId, project: agent.spec.projectId, entry: entry.id, name: entry.name, use, reason, ...(hostKeys?.length ? { hostKeys } : {}) };
     this.o.store.change(() => {
-      this.log(entry.id, { ...this.agentFacts(agentId, agent), reason, target: use });
+      this.log(entry.id, { ...this.agentFacts(agentId, agent), reason, target: logTarget(use) });
       this.o.store.addRequest(request);
     });
     this.requests.set(request.id, request);
     this.o.changed(entry.id);
     return { state: 'waiting', request: request.id };
+  }
+
+  /** The SSH keys this agent may log in with now, by name. None while the Vault is locked. */
+  sshKeys(agentId: string): VaultEntrySummary[] {
+    const agent = this.o.agent(agentId);
+    if (!agent?.live || this.o.store.state() !== 'open') return [];
+    return this.o.store.listEntries().entries.filter((e) => e.kind === 'ssh-key' && (this.standing(agentId, agent, e.id) || this.sshOnce(agentId, e.id).length));
+  }
+
+  /**
+   * One login of this agent with an SSH key, at the server that proved it holds `hostKey` (base64). Uses the access there
+   * is, and never opens a request: the agent asks with `vault_ask`. `done` logs whether it was signed.
+   */
+  useSshKey({ agent: agentId, entry: id, hostKey }: { agent: string; entry: string; hostKey: string }): VaultSshUse {
+    this.o.vault.requireOn();
+    const agent = this.liveAgent(agentId);
+    const entry = this.entry(id);
+    const hostOf = (keys: VaultHostKey[] = []) => keys.find((k) => k.key === hostKey)?.host;
+    const standing = this.standing(agentId, agent, id);
+    const once = this.sshOnce(agentId, id);
+    let access = standing;
+    let host = standing && hostOf(entry.hostKeys);
+    if (host === undefined) {
+      access = once.find(({ use, hostKeys }) => (host = hostOf(hostKeys ?? entry.hostKeys?.filter((k) => use && 'host' in use && k.host === use.host))) !== undefined);
+    }
+    if (!access || host === undefined) return { refused: standing || once.length ? 'host_key' : 'no_access' };
+
+    const said = this.sshReasons.get(agentId);
+    const reason = said?.get(reasonKey(id, host));
+    const facts = { ...this.agentFacts(agentId, agent), ...(reason !== undefined ? { reason } : {}), target: { host }, decision: access.how, decidedBy: 'grant' as const };
+    this.log(id, facts);
+    said?.delete(reasonKey(id, host));
+    if (access.how === 'once') {
+      this.inMemory.delete(access.id);
+      this.o.changed(id);
+    }
+    return { access, host, done: (result) => this.used(id, { ...facts, result }) };
+  }
+
+  private sshOnce(agentId: string, entry: string): VaultAccessInfo[] {
+    return [...this.inMemory.values()].filter((a) => a.how === 'once' && a.entry === entry && a.holder.id === agentId);
   }
 
   /** Runs `fn` when a request is not open any more. After a yes the agent's side asks again, which uses the access. */
@@ -205,13 +265,13 @@ export class VaultAccess {
     const r = this.requests.get(request);
     if (!r || this.unanswered.has(request)) return;
     this.unanswered.add(request);
-    this.tryLog(r.entry, { ...this.agentFactsOf(r.agent), reason: r.reason, target: r.use, decision: 'no-answer', stillOpen: true });
+    this.tryLog(r.entry, { ...this.agentFactsOf(r.agent), reason: r.reason, target: logTarget(r.use), decision: 'no-answer', stillOpen: true });
   }
 
   /** The same for a call made while the Vault was locked. The log does not name the entry: what the agent called it was not looked up. */
   noAnswerLocked({ agent, use, reason }: Omit<VaultAsk, 'entry'>): void {
     try {
-      this.o.store.log.append({ kind: 'access', ...this.agentFactsOf(agent), reason, target: use, decision: 'no-answer', stillOpen: true });
+      this.o.store.log.append({ kind: 'access', ...this.agentFactsOf(agent), reason, target: logTarget(use), decision: 'no-answer', stillOpen: true });
     } catch (e) {
       this.o.log.warn('[vault] could not log a call without an answer', codeOf(e));
     }
@@ -283,11 +343,11 @@ export class VaultAccess {
     if (!open) throw new IpcError('This request is not open any more.', 'not_found');
     const request = this.view(open, this.entry(open.entry));
     const agent = this.liveAgent(open.agent);
-    const facts = { ...this.agentFacts(open.agent, agent), reason: open.reason, target: open.use, decision, decidedBy: 'person' as const };
+    const facts = { ...this.agentFacts(open.agent, agent), reason: open.reason, target: logTarget(open.use), decision, decidedBy: 'person' as const };
 
     if (decision === 'denied' || decision === 'once') {
       this.log(open.entry, facts);
-      if (decision === 'once') this.remember({ entry: open.entry, how: 'once', holder: this.agentHolder(open.agent, agent), use: open.use });
+      if (decision === 'once') this.remember({ entry: open.entry, how: 'once', holder: this.agentHolder(open.agent, agent), use: open.use, ...(request.outside && open.hostKeys ? { hostKeys: open.hostKeys } : {}) });
     } else {
       if (request.outside) throw new IpcError('The entry is not for this host or command. Allow it once, or add the host or command to the entry first.', 'once_only');
       if (input.decision !== 'always') {
@@ -300,9 +360,10 @@ export class VaultAccess {
         if (request.unattended && !unattended) {
           throw new IpcError('This agent works with nobody watching. Allow Autopilot and scheduled agents too, or allow only this agent.', 'unattended');
         }
-        this.giveAlways(open.entry, { kind: 'project', ...request.project, unattended }, { project: request.project, reason: open.reason, target: open.use });
+        this.giveAlways(open.entry, { kind: 'project', ...request.project, unattended }, { project: request.project, reason: open.reason, target: logTarget(open.use) });
       }
     }
+    if (decision !== 'denied' && open.hostKeys && !request.outside) this.saveHostKeys(open.entry, open.hostKeys);
     this.close(open, decision);
     this.closeCovered(open.entry);
     this.o.changed(open.entry);
@@ -363,10 +424,25 @@ export class VaultAccess {
     return { closed: 0 };
   }
 
+  /** From now on the entry's SSH key may be used at the servers with these keys. Not for a host that has keys, or is none of the entry's. */
+  saveHostKeys(id: string, found: VaultHostKey[]): void {
+    const { name, hosts, hostKeys: old = [] } = this.entry(id);
+    const added = found.filter((k) => hosts.includes(k.host) && !old.some((o) => o.host === k.host));
+    if (!added.length) return;
+    this.o.store.change(() => {
+      this.o.store.updateEntry(id, { hostKeys: [...old, ...added] });
+      for (const host of new Set(added.map((k) => k.host))) {
+        const fingerprints = added.filter((k) => k.host === host).map((k) => k.fingerprint);
+        this.o.store.log.append({ kind: 'oide', action: 'host-keys-saved', entry: { id, name }, host, fingerprints });
+      }
+    });
+  }
+
   // ---------------------------------------------------------------- what goes away
 
   /** What was given to it always stays: it can come back from the archive. */
   agentArchived(id: string): void {
+    this.sshReasons.delete(id);
     this.endMemory((a) => a.holder.id === id);
     this.closeGone((r) => r.agent === id);
     for (const u of this.untold.values()) if (u.request.agent === id) this.told(u.request.id);
@@ -395,17 +471,17 @@ export class VaultAccess {
   // ---------------------------------------------------------------- access
 
   /** Access for exactly this use. A "once" is used only when nothing else allows it. */
-  private accessFor(agentId: string, agent: VaultAgent, entry: VaultEntrySummary, use: VaultLogTarget): VaultAccessInfo | undefined {
+  private accessFor(agentId: string, agent: VaultAgent, entry: VaultEntrySummary, use: VaultUse): VaultAccessInfo | undefined {
     const inMemory = [...this.inMemory.values()].filter((a) => a.entry === entry.id && a.holder.id === agentId);
-    const lasting = allowsUse(entry, use) ? this.standing(agentId, agent, entry.id) : undefined;
-    return lasting ?? inMemory.find((a) => a.use && sameUse(a.use, use));
+    const lasting = allowsUse(entry, use) && hostKnown(entry, use) ? this.standing(agentId, agent, entry.id) : undefined;
+    return lasting ?? inMemory.find((a) => a.use && covers(a.use, use));
   }
 
   /** Session or always access of this agent to the entry, for the hosts and commands the entry names. */
   private standing(agentId: string, agent: VaultAgent, entry: string): VaultAccessInfo | undefined {
-    const covers = ({ holder }: VaultAccessInfo) =>
+    const letsIn = ({ holder }: VaultAccessInfo) =>
       holder.kind === 'agent' ? holder.id === agentId : holder.id === agent.spec.projectId && (holder.unattended || !this.isUnattended(agent));
-    return [...this.inMemory.values(), ...this.lasting().access].find((a) => a.how !== 'once' && a.entry === entry && covers(a));
+    return [...this.inMemory.values(), ...this.lasting().access].find((a) => a.how !== 'once' && a.entry === entry && letsIn(a));
   }
 
   /**
@@ -470,7 +546,7 @@ export class VaultAccess {
       this.tryLog(access.entry, {
         ...(holder.kind === 'agent' ? { agent: { id: holder.id, name: holder.name } } : {}),
         project: { id: project, name: holder.kind === 'project' ? holder.name : this.projectNamed(project) },
-        ...(access.use ? { target: access.use } : {}),
+        ...(access.use ? { target: logTarget(access.use) } : {}),
         decision: 'revoked',
         decidedBy: by,
       });
@@ -524,11 +600,11 @@ export class VaultAccess {
   /** Open requests that access now allows: there is nothing left to answer. `log`: no row says so yet. */
   private closeCovered(entryId: string, log = false): void {
     const entry = this.entry(entryId);
-    for (const r of [...this.requests.values()].filter((x) => x.entry === entryId && allowsUse(entry, x.use))) {
+    for (const r of [...this.requests.values()].filter((x) => x.entry === entryId && allowsUse(entry, x.use) && hostKnown(entry, x.use))) {
       const agent = this.o.agent(r.agent);
       const access = agent && this.standing(r.agent, agent, entryId);
       if (!access) continue;
-      if (log) this.log(entryId, { ...this.agentFacts(r.agent, agent), reason: r.reason, target: r.use, decision: access.how, decidedBy: 'grant' });
+      if (log) this.log(entryId, { ...this.agentFacts(r.agent, agent), reason: r.reason, target: logTarget(r.use), decision: access.how, decidedBy: 'grant' });
       this.close(r, access.how);
     }
   }
@@ -536,7 +612,7 @@ export class VaultAccess {
   /** `tell`: the agent is still there; only what it asked for is not. */
   private closeGone(which: (r: VaultOpenRequest) => boolean, tell = false): void {
     for (const r of [...this.requests.values()].filter(which)) {
-      this.tryLog(r.entry, { ...this.agentFactsOf(r.agent), reason: r.reason, target: r.use, decision: 'no-answer' });
+      this.tryLog(r.entry, { ...this.agentFactsOf(r.agent), reason: r.reason, target: logTarget(r.use), decision: 'no-answer' });
       this.close(r, 'gone', tell);
       this.o.changed(r.entry);
     }
@@ -545,6 +621,7 @@ export class VaultAccess {
   private view(r: VaultOpenRequest, entry: VaultEntrySummary): VaultRequest {
     const agent = this.o.agent(r.agent);
     if (!agent) throw noAgent();
+    const hostKeys = r.hostKeys ?? savedKeys(entry, r.use);
     return {
       id: r.id,
       at: r.at,
@@ -554,6 +631,7 @@ export class VaultAccess {
       use: r.use,
       outside: !allowsUse(entry, r.use),
       reason: r.reason,
+      ...(hostKeys.length ? { hostKeys } : {}),
       ...this.untoldOf(r.id),
     };
   }
@@ -575,7 +653,7 @@ export class VaultAccess {
     return vaultEntrySummary(this.o.store.readEntry(id));
   }
 
-  private readUse(entry: VaultEntrySummary, asked: VaultLogTarget): VaultLogTarget {
+  private readUse(entry: VaultEntrySummary, asked: VaultUse): VaultUse {
     if (entry.kind === 'ssh-key' && 'command' in asked) throw new IpcError('An SSH key is used at a host, not in a command.', 'wrong_kind');
     if (entry.kind === 'file' && 'host' in asked) throw new IpcError('A file is used in a command, not at a host.', 'wrong_kind');
     const use = readUse(asked, entry.kind);
@@ -664,7 +742,18 @@ export class VaultAccess {
 }
 
 /** Also the same way for the secret to go in: that is part of what the person allowed. */
-const sameUse = (a: VaultLogTarget, b: VaultLogTarget): boolean => ('host' in a ? 'host' in b && a.host === b.host : 'command' in b && a.command === b.command && JSON.stringify(a.secretIn) === JSON.stringify(b.secretIn));
+function sameUse(a: VaultUse, b: VaultUse): boolean {
+  if ('command' in a || 'command' in b) return 'command' in a && 'command' in b && a.command === b.command && JSON.stringify(a.secretIn) === JSON.stringify(b.secretIn);
+  if ('url' in a || 'url' in b) return 'url' in a && 'url' in b && a.method === b.method && a.url === b.url;
+  return a.host === b.host;
+}
+/** What was allowed for a host, without a word on the request, is for any one request there. */
+const covers = (allowed: VaultUse, use: VaultUse): boolean => sameUse(allowed, use) || ('host' in allowed && !('url' in allowed) && 'url' in use && allowed.host === use.host);
+/** The keys that the entry has of the server at `use.host`. */
+const savedKeys = ({ hostKeys = [] }: VaultEntrySummary, use: VaultUse): VaultHostKey[] => hostKeys.filter((k) => 'host' in use && k.host === use.host);
+/** An SSH key is for servers whose key the person's yes covers. Without one, also an agent with access asks, and the request shows it. */
+const hostKnown = (entry: VaultEntrySummary, use: VaultUse): boolean => entry.kind !== 'ssh-key' || !('host' in use) || savedKeys(entry, use).length > 0;
+const reasonKey = (entry: string, host: string): string => `${entry} ${host}`;
 const projectOf = (holder: VaultAccessHolder): string => (holder.kind === 'project' ? holder.id : holder.projectId);
 const noAgent = () => new IpcError('There is no such agent at work.', 'not_found');
 const codeOf = (e: unknown): unknown => (e as { code?: unknown } | undefined)?.code ?? 'unknown';

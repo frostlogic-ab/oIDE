@@ -92,7 +92,10 @@ import type { UpdaterService } from './updater.js';
 import { bundledChangelog, WhatsNewService } from './whats-new.js';
 import { VaultAccess, type VaultAgent } from './vault/access.js';
 import { VaultAsks } from './vault/ask.js';
+import { VaultClipboard } from './vault/clipboard.js';
 import { VaultEntries } from './vault/entries.js';
+import { VaultFetches } from './vault/fetch.js';
+import { AgentSockets } from './vault/ssh/agent-sockets.js';
 import { VaultPerson } from './vault/person.js';
 import { VaultRuns } from './vault/run.js';
 import { VaultService } from './vault/vault.js';
@@ -120,6 +123,8 @@ export interface Services {
   vaultPerson: VaultPerson;
   /** The Vault's entries: the rules for them, and their audit log. */
   vaultEntries: VaultEntries;
+  /** Clears a value the person copied from the clipboard again. */
+  vaultClipboard: VaultClipboard;
   /** Who may use an entry: agents' requests, the person's answers and the access they gave. Not part of the permission prompts. */
   vaultAccess: VaultAccess;
   /** The agents' calls to it, and the agents that wait for it. */
@@ -686,6 +691,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   const vault = new VaultService({ store: store.vault, enabled: process.env.OIDE_VAULT_PREVIEW === '1', changed: vaultChanged, log: ctx.log });
   const vaultPerson = new VaultPerson({ vault, web: !!ctx.activeTab });
   const vaultEntries = new VaultEntries({ store: store.vault, vault, person: vaultPerson, changed: (id) => void ctx.emit('vault.entryChanged', { id }) });
+  const vaultClipboard = new VaultClipboard({ clipboard: platform.clipboard, log: ctx.log });
   const vaultAgent = (id: string): VaultAgent | undefined => {
     const live = late.agents?.supervisor;
     const [summary, spec] = [live?.get(id), live?.spec(id)];
@@ -704,12 +710,27 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     log: ctx.log,
   });
   vaultEntries.onRemoved((id) => vaultAccess.entryRemoved(id));
+  // Each agent's own SSH agent, for the Vault's SSH keys.
+  const vaultSockets = new AgentSockets({
+    store: store.vault,
+    access: vaultAccess,
+    available: () => ['locked', 'unlocked'].includes(vault.status().state),
+    agent: vaultAgent,
+    pid: (id) => late.agents?.supervisor.pid(id),
+    changed: (id) => void ctx.emit('vault.entryChanged', { id }),
+    login: (id, outcome) => void ctx.telemetry?.service.track('vault_ssh_login', { provider: providerOf(vaultAgent(id)?.spec ?? {}), outcome }),
+    log: ctx.log,
+  });
+  vaultAccess.onEnd((end) => vaultSockets.accessEnded(end));
+  vault.onLock(() => vaultSockets.locked());
+  vaultEntries.onSaved((entry) => void vaultSockets.learn(entry));
   // `vault_list` and `vault_ask`.
   const vaultAsks: VaultAsks = new VaultAsks({
     store: store.vault,
     vault,
     access: vaultAccess,
     agent: vaultAgent,
+    prepareSsh: (id, entry, use) => vaultSockets.prepare(id, entry, use),
     setWait: (id, wait) => late.agents?.supervisor.setVaultWait(id, wait),
     wake: (id, msg) => late.agents?.sendVaultNotice(id, msg),
     stopped: (id) => late.agents?.supervisor.get(id)?.status === 'stopped',
@@ -720,6 +741,14 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     log: ctx.log,
     waited: (id, { outcome, locked, ms }) => void ctx.telemetry?.service.track('vault_ask_waited', { provider: providerOf(vaultAgent(id)?.spec ?? {}), outcome, locked, waited: durationBucket(ms) }),
     told: (id, { what, why, ms }) => void ctx.telemetry?.service.track('vault_agent_told', { provider: providerOf(vaultAgent(id)?.spec ?? {}), what, woken: why ?? 'yes', waited: durationBucket(ms) }),
+  });
+  // `vault_fetch`.
+  const vaultFetches = new VaultFetches({
+    store: store.vault,
+    vault,
+    access: vaultAccess,
+    asks: vaultAsks,
+    sent: (id, { kind, as, result, ms }) => void ctx.telemetry?.service.track('vault_fetch_ended', { provider: providerOf(vaultAgent(id)?.spec ?? {}), kind, as, result, took: durationBucket(ms) }),
   });
   // `vault_run`.
   const vaultRuns = new VaultRuns({
@@ -1036,7 +1065,12 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       available: (c) => agentMessages.available(c.agentId),
       send: (c, input) => agentMessages.send(c.agentId, input),
     },
-    vault: vaultAsks,
+    vault: {
+      available: (c) => vaultAsks.available(c),
+      list: () => vaultAsks.list(),
+      ask: (c, input, signal) => vaultAsks.ask(c, input, signal),
+      fetch: (c, input, signal) => vaultFetches.fetch(c, input, signal),
+    },
     vaultRun: vaultRuns,
     // Video export sessions (ADR 0052): the design of a video-export agent on the Wall (archived ones are not in
     // the supervisor), and its takes saved by the video export service.
@@ -1778,6 +1812,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   late.starter = agentStarter;
   agents.canStartAgents = (id) => agentStarter.canStart(id);
   agents.capturePages = () => capture.available;
+  agents.sshAgent = async (spec, id, cwd) => (late.retrieval?.isRetrievalAgent(id) ? undefined : vaultSockets.open(spec, id, cwd));
   // The builder's contract names the designs on its card (ADR 0041 amendment "Review compares with the design").
   agents.linkedDesigns = (spec, agentId) => designCompare.forBuilder(agentId, spec);
   // At most EVIDENCE_LIMITS.perTurn captures per agent turn: the count starts again when a turn ends
@@ -1810,12 +1845,16 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   agents.supervisor.on('archived', (s) => overlapNotices.forget(s.id));
   agents.supervisor.on('removed', (id) => agentMessages.forget(id));
   agents.supervisor.on('archived', (s) => agentMessages.forget(s.id));
-  // Before its access ends: always access does not end with the agent, but its commands do.
+  // Before its access ends: always access does not end with the agent, but its commands and web requests do.
   agents.supervisor.on('removed', (id) => vaultRuns.agentGone(id));
   agents.supervisor.on('archived', (s) => vaultRuns.agentGone(s.id));
+  agents.supervisor.on('removed', (id) => vaultFetches.agentGone(id));
+  agents.supervisor.on('archived', (s) => vaultFetches.agentGone(s.id));
   agents.supervisor.on('removed', (id) => (vaultAccess.agentRemoved(id), vaultAsks.agentGone(id)));
   agents.supervisor.on('archived', (s) => (vaultAccess.agentArchived(s.id), vaultAsks.agentGone(s.id)));
   agents.supervisor.on('summary', (s) => vaultAsks.agentChanged(s.id));
+  agents.supervisor.on('removed', (id) => void vaultSockets.close(id));
+  agents.supervisor.on('archived', (s) => void vaultSockets.close(s.id));
   // The cloud realtime voice (set once voice in is made, below): while it is connected it says the orchestrator's
   // replies and `say` lines in its own words, so local voice stays quiet.
   const realtimeVoice: { current?: VoiceInSetup['realtime'] } = {};
@@ -3102,6 +3141,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     vault,
     vaultPerson,
     vaultEntries,
+    vaultClipboard,
     vaultAccess,
     vaultAsks,
     worktrees,
@@ -3192,7 +3232,9 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       if (disposed) return;
       disposed = true;
       vaultRuns.dispose();
+      vaultFetches.dispose();
       vault.dispose();
+      await vaultClipboard.dispose();
       cleanupScheduler.stop();
       orphans.stop();
       // Trash folders not deleted yet are swept at the next start.
@@ -3200,6 +3242,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       // First: nothing starts while oIDE shuts down.
       autopilot.dispose();
       const prewarmStopped = prewarmer.dispose();
+      await vaultSockets.dispose();
       mainFix.dispose();
       schedules.dispose();
       await localLanding.dispose();

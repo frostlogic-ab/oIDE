@@ -4,8 +4,9 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { FAKE_CLAUDE, launchApp, openTiles, type LaunchedApp } from './app';
-import { invoker, makeLineRepo } from './autopilot-setup';
-import { askAs, KEY, makeEntries, PASSPHRASE, press, saidBy, SHORT_WAIT, TOKEN, type Asked } from './vault-setup';
+import { invoker } from './autopilot-setup';
+import { askAs, KEY, makeEntries, PASSPHRASE, press, saidBy, SHORT_WAIT, TOKEN, type Asked } from './vault-ask';
+import { makeRepo } from './vault-setup';
 
 /**
  * An agent asks for an entry of the Vault, and the person answers in Focus (wiki screen-focus.md › The Vault request), on
@@ -18,6 +19,7 @@ const LONG = `npm publish ${Array.from({ length: 80 }, (_, i) => `--tag-${i + 1}
 let ctx: LaunchedApp;
 let page: Page;
 let userData: string;
+let dir: string;
 let repo: string;
 let projectId: string;
 
@@ -48,7 +50,7 @@ const startAndOpen = async (title: string, asked: Asked, more?: Record<string, u
 
 test.beforeAll(async () => {
   userData = mkdtempSync(join(tmpdir(), 'oide-e2e-vault-approve-'));
-  repo = makeLineRepo('oide-e2e-vault-repo-');
+  ({ dir, repo } = makeRepo());
   ctx = await launchApp({ OIDE_VAULT_PREVIEW: '1', OIDE_CLAUDE_PATH: FAKE_CLAUDE, OIDE_E2E_TRUST: 'trust', OIDE_E2E_CONFIRM: 'accept', OIDE_E2E_OPEN_PATHS: repo }, { userData });
   page = ctx.page;
   await ctx.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setContentSize(1280, 800));
@@ -58,7 +60,7 @@ test.beforeAll(async () => {
 });
 test.afterAll(async () => {
   await ctx?.close();
-  for (const dir of [userData, repo]) if (dir) await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
+  for (const path of [userData, dir]) if (path) await rm(path, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
 });
 
 test('the Wall shows the request and answers nothing; Allow once in Focus lets it through', async () => {
