@@ -11,6 +11,7 @@ import { PlanUsageRepo } from './repos/plan-usage.js';
 import { ProjectsRepo } from './repos/projects.js';
 import { SchedulesRepo } from './repos/schedules.js';
 import { SettingsService } from './settings.js';
+import { VaultStore } from './vault/index.js';
 
 /** Every repository over one database. Main creates one at startup: `openStore(join(userData, 'oide.db'))`. */
 export interface Store {
@@ -39,12 +40,16 @@ export interface Store {
   settings: SettingsService;
   /** What oIDE wrote to projects' `.oide` settings files (local landing lets those be uncommitted), in `ui_state`. */
   oideWrites: OideFilesWritten;
+  /** The Vault (ADR 0068), locked until someone enters its passphrase. Apart from `SecretStore`: no key of it is on disk. */
+  vault: VaultStore;
+  /** Also locks the Vault. */
   close(): void;
 }
 
 export function createStore(database: Database): Store {
   const ui = new UiStateRepo(database);
   const oideWrites = new OideFilesWritten(ui.kv);
+  const vault = new VaultStore(database);
   return {
     database,
     projects: new ProjectsRepo(database),
@@ -64,7 +69,11 @@ export function createStore(database: Database): Store {
     schedules: new SchedulesRepo(database),
     settings: new SettingsService({ db: database, written: oideWrites }),
     oideWrites,
-    close: () => database.close(),
+    vault,
+    close: () => {
+      vault.lock();
+      database.close();
+    },
   };
 }
 

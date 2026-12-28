@@ -1,0 +1,104 @@
+# The Vault
+
+An encrypted place in oIDE for credentials: tokens, logins, SSH keys and small files. Agents will use an entry only with a
+grant, and never see its value where oIDE can use it for them. Decisions and the exact format:
+[ADR 0068](../../adr/0068-the-vault.md). Related: [storage](storage.md), [security](security.md).
+
+**Built so far: the storage and the audit log.** There is no command, screen, grant or use by agents yet, and nothing in the
+app calls them. Telemetry comes with the commands: nobody can use the Vault before those.
+
+## Why not `SecretStore`
+
+Agents run as the same OS user as oIDE. On a server they can read `oide.db` and the key file next to it, so anything
+[`SecretStore`](storage.md#secrets-secretsts) encrypts is open to them. The Vault's key is made from a passphrase and is
+never on disk unwrapped. The two share no code and no key.
+
+## How it is encrypted
+
+- A random 32-byte **vault key** encrypts every row with AES-256-GCM, a fresh nonce for each write.
+- The header row holds that key twice, wrapped: with a key from the **passphrase** (`scrypt`, cost stored beside it) and with
+  a key from the **recovery code** (HKDF; the code is 160 random bits).
+- Each blob is bound to its table and row id. A changed blob, or one moved to another row, is refused as `damaged`.
+- Besides the header, a row is an id or a number and one blob. Not even an entry's kind or time is readable.
+
+Tables (migration 20): `vault_header`, `vault_entries`, `vault_grants`, `vault_log`. `vault_grants` is still
+unused.
+
+## `VaultStore` (`packages/store/src/vault/`, `store.vault`)
+
+| Call | What it does |
+| --- | --- |
+| `state()` | `none`, `locked` or `open`. Every new process starts `locked` (or `none`) |
+| `create(passphrase)` | makes the Vault, leaves it open, returns `{ recoveryCode }`: the only time that code is given |
+| `unlock(passphrase)`, `unlockWithCode(code)` | open it |
+| `lock()` | overwrites the key buffer; an unlock still under way then fails. `store.close()` locks too |
+| `setPassphrase(next)` | once after `unlockWithCode`; otherwise `needs_code`. The code stays valid |
+| `replaceRecoveryCode(passphrase)` | needs it open; returns the new code, the old one stops working |
+| `checkPassphrase(passphrase)` | true or false; needs it open |
+| `listEntries()` | `{ entries, damaged }`: entries without their secret, and the ids of rows that cannot be read |
+| `readEntry(id)` | one entry with its secret |
+| `addEntry(input)`, `updateEntry(id, patch)`, `removeEntry(id)` | the kind cannot change; a new `secret` replaces the old one whole |
+
+- **Kinds**: `token` (`value`), `login` (`username`, `password`), `ssh-key` (`privateKey`, optional `publicKey`), `file`
+  (`content`). Each has `name`, `note`, `hosts` and `commands`. A value is at most 64 KB as UTF-8.
+- **While locked**, every read and write of entries throws `locked`.
+- **Errors** are `VaultError` with a `code`. Their text names no name, note, host, value, passphrase or code, and they carry
+  no `cause`.
+- What needs a passphrase or code runs one at a time, since each try takes 128 MB and a few tenths of a second.
+- While the Vault is open, a passphrase or code must unwrap the same key that is in memory. An agent that writes its own
+  wrapped key into the header does not pass.
+
+**Left to the callers** (the commands that come next): how strong a passphrase must be, the wait after wrong tries, that an
+entry has at least one host or command and what those look like, and refusing Claude sign-in credentials (hard rule 3).
+
+## The audit log (`store.vault.log`, `vault/log.ts`)
+
+Schemas: `packages/protocol/src/vault.ts`. A row is `{ seq, at, event }`, and the event one of:
+
+| `kind` | Holds |
+| --- | --- |
+| `access` | an agent's request, a decision or a use: agent, project, `work` (card or schedule), `startedBy`, entry, `reason` (the agent's own words), `target` (host or command), `decision` (`once`, `session`, `always`, `denied`, `no-answer`, `revoked`), `decidedBy` (`person` or an earlier `grant`), `result` (`ok` and an HTTP status or exit code) |
+| `person` | `create`, `unlock`, `lock`, `recovery-code-used`, `recovery-code-replaced`; with an entry `add`, `edit`, `replace`, `remove`, `show`, `copy` |
+| `oide` | `restarted`, which leaves the Vault locked |
+
+| Call | What it does |
+| --- | --- |
+| `append(event)` | adds a row with the time of now. In the caller's `transaction`, the row and its change are written together or not at all |
+| `list({ entryId, agentId, projectId, before, limit })` | newest first, 50 a page (at most 200); `next` is the `before` of the next page. `unreadable` counts rows passed that cannot be read |
+| `check()` | the places where something is wrong, each `{ from, to }`: the good rows before and after it, or the time of a cut-off newest row. Empty when nothing is |
+
+- **The callers write to it.** `VaultStore` logs nothing itself: it does not know who asked, or why.
+- **No value.** No field is for one, and a field the row does not have is refused. Hosts and commands go in as the agent gave
+  them, before any secret is filled in; the caller must keep to that, since a text cannot be checked for it.
+- **Names are copies.** Removing an entry keeps its rows, with the name it had at the time.
+- **No call deletes or changes a row**, so the log only grows.
+- **The chain.** Each encrypted row holds a keyed hash over the row before it. Number 0 in the table is not a row: it keeps
+  the number, hash and time of the newest one, encrypted, so a cut-off end shows. Logging goes on after damage, and the
+  break stays visible.
+- **While locked**, `append` keeps rows in memory, and the next unlock writes them with their own time. **They are lost if
+  oIDE stops before that unlock.** An unlock that cannot write them fails, and the Vault stays locked.
+
+What the log cannot show:
+
+- **What a deleted log held.** Emptying the table is reported, but not what was in it. Deleting the whole Vault or the
+  database leaves nothing to check.
+- **An older copy put back**: of the whole log, or of the whole database. It is a valid log that ends earlier.
+- Rows that waited in memory when oIDE stopped.
+- Changes by someone who has the vault key, for example from oIDE's memory: they can write a new, valid log.
+
+## SSH keys
+
+`git` and `ssh` can log in with a key that stays in oIDE's memory: [vault-ssh](vault-ssh.md) (built, not connected to the
+Vault or to agents yet). It needs OpenSSH 8.9 or later as the client; on Windows, only Windows' own OpenSSH.
+
+## What it does not protect against
+
+- A weak passphrase, guessed on a copy of the files; a recovery code kept on the same computer.
+- Someone who controls the OS account while the Vault is open: the key is in oIDE's memory. Strings that held a passphrase
+  or a value cannot be overwritten in JavaScript.
+- An older copy of an entry or of the database put back, or entries deleted. For the log, see above.
+- Old database backups: they open with the passphrase and code of their time, and may hold entries removed since. Revoke a
+  removed credential at its provider too.
+
+Tests: `packages/store/test/vault-log.test.ts` for the log, and `packages/store/test/vault.test.ts`, which also searches the raw bytes of the database, its WAL file and a
+`VACUUM INTO` copy for texts, passphrases, codes and the key.

@@ -124,6 +124,7 @@ When every panel is what people come for, and all of them do not fit in one colu
 and its agent). `ResizableAside` takes `part={{ shown }}` for that: on a phone it
 fills the nearest positioned box while shown and is `hidden` otherwise, always mounted, without a handle; elsewhere it is the panel
 it always was. Hide `<main>` with `visibility: hidden`, not `hidden`: it keeps its scroll place.
+With Monaco in it, also `opacity: 0` and `inert`: its minimap sets its own visibility ([Files](screen-files.md#on-a-phone)).
 
 **Back closes what is open.** The router keeps its routes in memory, so the browser's Back leaves oIDE. `useBackStep(open, close)`
 (`lib/backStep.ts`) gives whatever is open an entry of its own in the browser's history: Back, or Android's back gesture, calls
@@ -191,6 +192,7 @@ toasts and the banner.
 [an open artifact and its agent](screen-artifacts.md#an-open-artifact-on-a-phone).
 `phone-board.spec.ts` covers [a kanban board](kanban-boards.md#on-a-phone).
 `phone-settings.spec.ts` covers [Settings](screen-settings.md#on-a-phone).
+`phone-files.spec.ts` covers the tree, search, tabs and activity of [Files](screen-files.md#on-a-phone).
 `phone-autopilot.spec.ts` covers [Autopilot](screen-autopilot.md#on-a-phone).
 `phone-focus.spec.ts` and `phone-focus-read.spec.ts` cover Focus: [writing and answering](screen-focus.md#writing-and-answering-on-a-phone),
 [reading and steering](screen-focus.md#reading-and-steering-on-a-phone).

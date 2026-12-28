@@ -27,6 +27,24 @@ export function matchSegments(m: ContentMatch, o?: SearchOptions, replacement?: 
   return segs.filter((s) => s.text !== '' || s.hit);
 }
 
+/**
+ * The same line with its unchanged text cut to `keep` characters on each side of what changes, so the change shows in a
+ * narrow window however long the line is.
+ */
+export function aroundChanges(segs: readonly Seg[], keep: number): Seg[] {
+  const first = segs.findIndex((s) => s.hit || s.added);
+  const last = segs.findLastIndex((s) => s.hit || s.added);
+  if (first < 0) return [...segs];
+  return segs.map((s, i) => {
+    if (s.hit || s.added) return s;
+    const head = i > first ? keep : 0;
+    const tail = i < last ? keep : 0;
+    // One character more would only make room for the "…".
+    if (s.text.length <= head + tail + 1) return s;
+    return { text: `${s.text.slice(0, head)}…${tail ? s.text.slice(-tail) : ''}` };
+  });
+}
+
 export interface LineDiff {
   line: number;
   old: Seg[];
