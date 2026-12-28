@@ -3,6 +3,7 @@ import type { AgentLeftover, AgentLeftovers, CommandInput, Project } from '@oide
 import { Button, Dialog, cn } from '@oide/ui';
 import { ipcErrorMessage, oide } from '../../lib/bridge';
 import { openPrPage } from '../../components/PrLink';
+import { usePhone } from '../../lib/phone';
 import { useRouter } from '../../stores/router';
 import { toast } from '../../stores/ui';
 import { timeAgo } from '../SourceControl/model';
@@ -35,7 +36,7 @@ interface Pending {
 }
 
 const LIST_MAX = 12;
-const btnBase = 'inline-flex items-center justify-center h-[26px] px-2.5 rounded-[6px] border bg-transparent text-[12px] hover:bg-raised disabled:opacity-50 whitespace-nowrap';
+const btnBase = 'inline-flex items-center justify-center h-[26px] touch:min-h-11 px-2.5 rounded-[6px] border bg-transparent text-[12px] hover:bg-raised disabled:opacity-50 whitespace-nowrap';
 const smallBtn = cn(btnBase, 'border-line-3 text-ink');
 /** Unmerged branch: deleting it loses commits. Not `cn(smallBtn, …)`: `cn` does not merge, `text-ink` would win. */
 const dangerBtn = cn(btnBase, 'border-bad-line text-bad');
@@ -208,6 +209,7 @@ export function ProjectLeftovers({ project }: { project: Project }) {
     });
   };
 
+  const phone = usePhone();
   const merged = data ? mergedBulk(data.rows).rows.length : 0;
   const orphans = data ? orphanBulk(data.rows).rows.length : 0;
 
@@ -242,7 +244,7 @@ export function ProjectLeftovers({ project }: { project: Project }) {
           ) : (
             <>
               <div className="flex items-center gap-2 flex-wrap">
-                <Rd className="flex-1 min-w-[200px]">{summary(data)}</Rd>
+                <Rd className="flex-1 min-w-[200px] phone:basis-full">{summary(data)}</Rd>
                 <button type="button" className={outlineBtn} disabled={busy || merged === 0} onClick={() => askBulk('merged')}>
                   Delete merged branches{merged ? ` (${merged})` : ''}
                 </button>
@@ -263,6 +265,12 @@ export function ProjectLeftovers({ project }: { project: Project }) {
               )}
               {data.rows.length === 0 ? (
                 <Rd>No agent branches or worktree folders. Nothing to clean up.</Rd>
+              ) : phone ? (
+                <ul aria-label={`Agent branches and worktrees of ${project.name}`} className="m-0 p-0 list-none flex flex-col gap-2">
+                  {data.rows.map((row) => (
+                    <LeftoverCard key={row.key} row={row} base={data.base} size={sizes[row.key]} busy={busy} onDelete={askRow} />
+                  ))}
+                </ul>
               ) : (
                 <div className="overflow-x-auto">
                   <table className="w-full border-collapse text-[12.5px]">
@@ -314,30 +322,20 @@ export function ProjectLeftovers({ project }: { project: Project }) {
   );
 }
 
-function LeftoverRow({
-  row,
-  base,
-  size,
-  busy,
-  onDelete,
-}: {
+interface LeftoverProps {
   row: AgentLeftover;
   base: string;
   size: { bytes: number; capped: boolean } | 'failed' | undefined;
   busy: boolean;
   onDelete(row: AgentLeftover, what: 'branch' | 'folder'): void;
-}) {
+}
+
+function LeftoverRow({ row, base, size, busy, onDelete }: LeftoverProps) {
   const m = mergedLabel(row, base);
-  const blocked = blockLabel(row);
-  const name = rowName(row);
   return (
     <tr className="border-t border-line-6 align-top">
       <td className="py-2 pr-3 min-w-[160px]">
-        <div className="font-mono text-[12px] text-ink [overflow-wrap:anywhere]" title={row.path}>
-          {/* Break after "/" and "-" rather than mid-word. */}
-          {name.split(/(?<=[-/])/).flatMap((part, i) => (i > 0 ? [<wbr key={i} />, part] : [part]))}
-        </div>
-        <div className={cn('text-[11.5px]', row.folderExists && row.uncommitted ? 'text-warn' : 'text-ink-3')}>{folderLabel(row)}</div>
+        <LeftoverName row={row} />
       </td>
       <td className="py-2 pr-3">
         {row.agent ? (
@@ -345,7 +343,7 @@ function LeftoverRow({
             <div className="text-ink-2 truncate max-w-[160px]" title={row.agent.title}>
               {row.agent.title}
             </div>
-            <div className="text-[11.5px] text-ink-3">{row.agent.state === 'live' ? 'On the Wall' : 'Archived'}</div>
+            <div className="text-[11.5px] text-ink-3">{agentState(row.agent)}</div>
           </>
         ) : (
           <span className="text-ink-3">No agent</span>
@@ -354,50 +352,116 @@ function LeftoverRow({
       <td className="py-2 pr-3 whitespace-nowrap text-ink-2" title={row.lastCommitAt ? new Date(row.lastCommitAt).toLocaleString() : undefined}>
         {row.lastCommitAt ? timeAgo(row.lastCommitAt) : '—'}
       </td>
-      <td className={cn('py-2 pr-3 whitespace-nowrap', m.tone === 'ok' ? 'text-ok' : m.tone === 'warn' ? 'text-warn' : 'text-ink-3')}>{m.text}</td>
+      <td className={cn('py-2 pr-3 whitespace-nowrap', TONE[m.tone])}>{m.text}</td>
       <td className="py-2 pr-3 whitespace-nowrap text-right text-ink-2 tabular-nums">
-        {!row.path || !row.folderExists ? <span className="text-ink-3">—</span> : size === undefined ? <span className="text-ink-3">…</span> : size === 'failed' ? <span className="text-ink-3">?</span> : formatSize(size.bytes, size.capped)}
+        <LeftoverSize row={row} size={size} />
       </td>
       <td className="py-2">
-        {blocked ? (
+        {blockLabel(row) ? (
           <span className="text-[12px] text-ink-3 whitespace-nowrap" title={blockReason(row)}>
-            {row.blocked === 'open-pr' && row.pr?.url ? (
-              <a
-                href={row.pr.url}
-                className="text-link no-underline hover:underline"
-                onClick={(e) => {
-                  e.preventDefault();
-                  openPrPage(row.pr!.url!);
-                }}
-              >
-                {blocked}
-              </a>
-            ) : (
-              blocked
-            )}
+            <BlockedBy row={row} />
             <span className="sr-only">: {blockReason(row)}</span>
           </span>
         ) : (
           <div className="flex flex-col items-stretch gap-1.5 w-[112px] ml-auto">
-            {row.branch && hasFolder(row) && (
-              <button type="button" className={smallBtn} disabled={busy} aria-label={`Remove the folder of ${name}, keep the branch`} onClick={() => onDelete(row, 'folder')}>
-                Remove folder
-              </button>
-            )}
-            {row.branch ? (
-              <button type="button" className={row.merged ? smallBtn : dangerBtn} disabled={busy} aria-label={`Delete branch ${name}`} onClick={() => onDelete(row, 'branch')}>
-                Delete branch
-              </button>
-            ) : (
-              hasFolder(row) && (
-                <button type="button" className={smallBtn} disabled={busy} aria-label={`Remove folder ${name}`} onClick={() => onDelete(row, 'folder')}>
-                  Remove folder
-                </button>
-              )
-            )}
+            <DeleteButtons row={row} busy={busy} onDelete={onDelete} />
           </div>
         )}
       </td>
     </tr>
+  );
+}
+
+/** The same row on a phone, where six columns do not fit: its size beside its name, its delete below, and nothing kept in a tooltip. */
+function LeftoverCard({ row, base, size, busy, onDelete }: LeftoverProps) {
+  const m = mergedLabel(row, base);
+  return (
+    <li className="flex flex-col gap-2 p-2.5 rounded-md border border-line-3 bg-panel text-[12.5px]">
+      <div className="flex items-start gap-3">
+        <div className="flex-1 min-w-0">
+          <LeftoverName row={row} />
+        </div>
+        <span className="shrink-0 text-ink-2 tabular-nums">
+          <span className="sr-only">Size: </span>
+          <LeftoverSize row={row} size={size} />
+        </span>
+      </div>
+      <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-ink-3">
+        <span className="min-w-0 wrap-anywhere">{row.agent ? `${row.agent.title} · ${agentState(row.agent)}` : 'No agent'}</span>
+        {row.lastCommitAt && <span>Last commit {timeAgo(row.lastCommitAt)}</span>}
+        {row.branch && <span className={TONE[m.tone]}>{m.text}</span>}
+      </div>
+      {blockLabel(row) ? (
+        <span className="text-[12px] text-ink-3 leading-[1.45]">
+          <BlockedBy row={row} />: {blockReason(row)}
+        </span>
+      ) : (
+        <div className="flex flex-wrap gap-2 *:flex-1">
+          <DeleteButtons row={row} busy={busy} onDelete={onDelete} />
+        </div>
+      )}
+    </li>
+  );
+}
+
+const TONE = { ok: 'text-ok', warn: 'text-warn', muted: 'text-ink-3' } as const;
+const agentState = (agent: NonNullable<AgentLeftover['agent']>) => (agent.state === 'live' ? 'On the Wall' : 'Archived');
+
+function LeftoverName({ row }: Pick<LeftoverProps, 'row'>) {
+  return (
+    <>
+      <div className="font-mono text-[12px] text-ink [overflow-wrap:anywhere]" title={row.path}>
+        {/* Break after "/" and "-" rather than mid-word. */}
+        {rowName(row).split(/(?<=[-/])/).flatMap((part, i) => (i > 0 ? [<wbr key={i} />, part] : [part]))}
+      </div>
+      <div className={cn('text-[11.5px]', row.folderExists && row.uncommitted ? 'text-warn' : 'text-ink-3')}>{folderLabel(row)}</div>
+    </>
+  );
+}
+
+function LeftoverSize({ row, size }: Pick<LeftoverProps, 'row' | 'size'>) {
+  if (row.path && row.folderExists && size !== undefined && size !== 'failed') return <>{formatSize(size.bytes, size.capped)}</>;
+  return <span className="text-ink-3">{!row.path || !row.folderExists ? '—' : size === undefined ? '…' : '?'}</span>;
+}
+
+/** Why it cannot be deleted here; an open pull request is a link to it. */
+function BlockedBy({ row }: Pick<LeftoverProps, 'row'>) {
+  const url = row.blocked === 'open-pr' ? row.pr?.url : undefined;
+  if (!url) return <>{blockLabel(row)}</>;
+  return (
+    <a
+      href={url}
+      className="text-link no-underline hover:underline"
+      onClick={(e) => {
+        e.preventDefault();
+        openPrPage(url);
+      }}
+    >
+      {blockLabel(row)}
+    </a>
+  );
+}
+
+function DeleteButtons({ row, busy, onDelete }: Pick<LeftoverProps, 'row' | 'busy' | 'onDelete'>) {
+  const name = rowName(row);
+  return (
+    <>
+      {row.branch && hasFolder(row) && (
+        <button type="button" className={smallBtn} disabled={busy} aria-label={`Remove the folder of ${name}, keep the branch`} onClick={() => onDelete(row, 'folder')}>
+          Remove folder
+        </button>
+      )}
+      {row.branch ? (
+        <button type="button" className={row.merged ? smallBtn : dangerBtn} disabled={busy} aria-label={`Delete branch ${name}`} onClick={() => onDelete(row, 'branch')}>
+          Delete branch
+        </button>
+      ) : (
+        hasFolder(row) && (
+          <button type="button" className={smallBtn} disabled={busy} aria-label={`Remove folder ${name}`} onClick={() => onDelete(row, 'folder')}>
+            Remove folder
+          </button>
+        )
+      )}
+    </>
   );
 }
