@@ -1,0 +1,181 @@
+import { randomBytes, createECDH } from 'node:crypto';
+import { expect, test, type BrowserContext, type Page } from '@playwright/test';
+import { expectFieldText, expectFingerSize, expectInReach, goToScreen, phoneShot } from './phone';
+import { launchWebApp, PHONE, type LaunchedWebApp } from './web-app';
+
+/**
+ * Settings › Notifications on a phone (wiki web-mode.md › Notifications): turned on, tested, removed, and what it says when
+ * something is missing. The service worker is the real one. The browser's own subscription is a stand-in, as a real one
+ * needs the push service of the browser's maker; its address (`.invalid`) exists nowhere, so the server reaches nothing.
+ */
+
+const AREA = 'push';
+/** A name for this computer that is not localhost, so its plain HTTP page gets no notifications. */
+const PLAIN_HOST = 'oide-server.test';
+const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1';
+
+let ctx: LaunchedWebApp;
+
+test.describe.configure({ mode: 'serial', timeout: 120_000 });
+test.beforeAll(async () => {
+  ctx = await launchWebApp({}, { phone: true, hosts: [PLAIN_HOST], browserArgs: [`--host-resolver-rules=MAP ${PLAIN_HOST} 127.0.0.1`] });
+});
+test.afterAll(() => ctx?.close());
+
+const main = (page: Page) => page.getByRole('main');
+const devices = (page: Page) => main(page).getByRole('list', { name: 'Devices' }).getByRole('listitem');
+const note = (page: Page) => main(page).getByRole('note');
+
+/** The browser's subscription, kept over a reload as the browser does. */
+async function standIn(context: BrowserContext): Promise<void> {
+  const ecdh = createECDH('prime256v1');
+  ecdh.generateKeys();
+  await context.addInitScript(
+    (made) => {
+      const KEY = 'e2e-push';
+      const subscription = (applicationServerKey: ArrayBuffer) => ({
+        endpoint: made.endpoint,
+        options: { userVisibleOnly: true, applicationServerKey },
+        toJSON: () => made,
+        unsubscribe: async () => (localStorage.removeItem(KEY), true),
+      });
+      const stored = () => {
+        const key = localStorage.getItem(KEY);
+        return key ? subscription(new Uint8Array(JSON.parse(key) as number[]).buffer) : null;
+      };
+      PushManager.prototype.getSubscription = async () => stored() as unknown as PushSubscription;
+      PushManager.prototype.subscribe = async (o) => {
+        localStorage.setItem(KEY, JSON.stringify([...(o!.applicationServerKey as Uint8Array)]));
+        return stored() as unknown as PushSubscription;
+      };
+    },
+    { endpoint: `https://push.invalid/${randomBytes(8).toString('hex')}`, keys: { p256dh: ecdh.getPublicKey('base64url'), auth: randomBytes(16).toString('base64url') } },
+  );
+}
+
+/** A page in a browser of its own (nothing granted, nothing stored). */
+async function visit(url: string, o: { permission?: 'granted' | 'denied'; userAgent?: string; init?: (c: BrowserContext) => Promise<unknown> } = {}): Promise<Page> {
+  const browser = ctx.page.context().browser()!;
+  const context = await browser.newContext({ ...PHONE, ...(o.userAgent ? { userAgent: o.userAgent } : {}) });
+  await o.init?.(context);
+  const page = await context.newPage();
+  if (o.permission) {
+    const cdp = await context.newCDPSession(page);
+    const { targetInfo } = await cdp.send('Target.getTargetInfo');
+    await cdp.send('Browser.setPermission', { permission: { name: 'notifications' }, setting: o.permission, origin: new URL(url).origin, browserContextId: targetInfo.browserContextId });
+  }
+  await page.goto(url);
+  return page;
+}
+
+async function openNotifications(page: Page): Promise<void> {
+  await goToScreen(page, 'Settings');
+  await page.getByRole('navigation', { name: 'Settings' }).getByRole('button', { name: 'Notifications', exact: true }).tap();
+  await expect(page.getByRole('heading', { level: 1, name: 'Notifications', exact: true })).toBeInViewport({ ratio: 1 });
+}
+
+test('turned on, the device is in the list; a test, a reload, a tap on a notification, and removed', async () => {
+  const page = await visit(ctx.url, { permission: 'granted', init: standIn });
+  const workers = () => page.evaluate(async () => (await navigator.serviceWorker.getRegistrations()).map((r) => new URL((r.active ?? r.waiting ?? r.installing)!.scriptURL).pathname));
+  await openNotifications(page);
+  await expect(main(page)).toContainText('No device gets notifications yet.');
+  expect(await workers(), 'no worker before a person turns it on').toEqual([]);
+  await expectFieldText(main(page));
+  await expectInReach(page);
+  await phoneShot(page, AREA, 'off');
+
+  const name = main(page).getByRole('textbox', { name: 'Name of this device' });
+  await expect(name).toHaveValue(/ on /);
+  await name.fill('My phone');
+  const turnOn = main(page).getByRole('button', { name: 'Turn on', exact: true });
+  await expectFingerSize(turnOn);
+  await turnOn.tap();
+  await expect(main(page).getByText('Notifications are on', { exact: true })).toBeVisible();
+  await expect(devices(page)).toHaveCount(1);
+  await expect(devices(page)).toContainText('My phone (this device)');
+  await expect(devices(page)).toContainText('Nothing sent yet.');
+  expect(await workers()).toEqual(['/push-worker.js']);
+  await expectInReach(page);
+  await phoneShot(page, AREA, 'on');
+
+  // The address exists nowhere: the server says that it could not send.
+  const testButton = main(page).getByRole('button', { name: 'Send a test to My phone' });
+  await expectFingerSize(testButton);
+  await testButton.tap();
+  await expect(main(page).getByRole('status')).toContainText('Not sent: the push service could not be reached', { timeout: 20_000 });
+  await phoneShot(page, AREA, 'test-failed');
+
+  // A push the browser hands to the real worker shows a notification.
+  const cdp = await page.context().newCDPSession(page);
+  const registration = new Promise<string>((found) => cdp.on('ServiceWorker.workerRegistrationUpdated', (e) => e.registrations[0] && found(e.registrations[0].registrationId)));
+  await cdp.send('ServiceWorker.enable');
+  await cdp.send('ServiceWorker.deliverPushMessage', { origin: new URL(ctx.url).origin, registrationId: await registration, data: JSON.stringify({ kind: 'test', title: 'oIDE', body: 'Hello phone', open: 'notifications' }) });
+  await expect.poll(() => page.evaluate(async () => (await (await navigator.serviceWorker.ready).getNotifications()).map((n) => [n.title, n.body, n.data as unknown]))).toEqual([['oIDE', 'Hello phone', { open: 'notifications' }]]);
+
+  // A tap with no page open leads here, and leaves nothing in the address.
+  await page.goto('about:blank');
+  await page.goto(`${ctx.url}#open=notifications`);
+  await expect(page.getByRole('heading', { level: 1, name: 'Notifications', exact: true })).toBeVisible();
+  expect(new URL(page.url()).hash).toBe('');
+  await expect(devices(page)).toContainText('My phone (this device)');
+
+  const remove = main(page).getByRole('button', { name: 'Remove My phone' });
+  await expectFingerSize(remove);
+  await remove.tap();
+  await expect(main(page)).toContainText('No device gets notifications yet.');
+  await expect(turnOn).toBeVisible();
+  await expect.poll(workers).toEqual([]);
+  await page.context().close();
+});
+
+test('while notifications are paused a test is not sent, and it says until when', async () => {
+  const page = await visit(ctx.url, { permission: 'granted', init: standIn });
+  await openNotifications(page);
+  await main(page).getByRole('button', { name: 'Turn on', exact: true }).tap();
+  await expect(devices(page)).toHaveCount(1);
+  const pause = (command: string, input?: unknown) => page.evaluate(([c, i]) => (window as unknown as { oide: { invoke(c: string, i: unknown): Promise<unknown> } }).oide.invoke(c as string, i), [command, input] as const);
+  await pause('notifications.pause', { minutes: 30 });
+  await main(page).getByRole('button', { name: /^Send a test to / }).tap();
+  await expect(main(page).getByRole('status')).toContainText('Not sent: notifications are paused until');
+  await pause('notifications.resume');
+  await main(page).getByRole('button', { name: 'Turn off', exact: true }).tap();
+  await expect(devices(page)).toHaveCount(0);
+  await page.context().close();
+});
+
+test('over plain HTTP it says that notifications need HTTPS', async () => {
+  const page = await visit(ctx.url.replace('127.0.0.1', PLAIN_HOST));
+  await openNotifications(page);
+  await expect(note(page)).toContainText('Notifications need HTTPS');
+  await expect(main(page).getByRole('button', { name: 'Turn on', exact: true })).toHaveCount(0);
+  await expectInReach(page);
+  await phoneShot(page, AREA, 'https');
+  await page.context().close();
+});
+
+test('refused for this site, it says where to allow them', async () => {
+  const page = await visit(ctx.url, { permission: 'denied', init: standIn });
+  await openNotifications(page);
+  await expect(note(page)).toContainText('Notifications are blocked for this site');
+  await expectInReach(page);
+  await phoneShot(page, AREA, 'blocked');
+  await page.context().close();
+});
+
+test('in Safari on an iPhone it says to add oIDE to the home screen first', async () => {
+  // Safari has none of this in a tab, only in an app on the home screen.
+  const page = await visit(ctx.url, { userAgent: IPHONE, init: (c) => c.addInitScript(() => void Reflect.deleteProperty(window, 'PushManager')) });
+  await openNotifications(page);
+  await expect(note(page)).toContainText('Add oIDE to the home screen first');
+  await expect(note(page).getByRole('listitem')).toHaveCount(3);
+  await expectInReach(page);
+  await phoneShot(page, AREA, 'home-screen');
+  await page.context().close();
+});
+
+test('another browser without push says so', async () => {
+  const page = await visit(ctx.url, { init: (c) => c.addInitScript(() => void Reflect.deleteProperty(window, 'PushManager')) });
+  await openNotifications(page);
+  await expect(note(page)).toContainText('This browser has no push notifications');
+  await page.context().close();
+});

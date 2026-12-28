@@ -219,7 +219,8 @@ export class PushService {
       topic: kind,
     };
     return new Promise((resolve, reject) => {
-      const req = request(url, { method: 'POST', headers, signal: AbortSignal.timeout(TIMEOUT_MS), createConnection: () => (this.o.connect ?? tlsTo)(url.hostname, addresses) }, (res) => {
+      // `defaultPort`: with a connection of our own Node would write `:80` into the Host header.
+      const req = request(url, { method: 'POST', headers, defaultPort: 443, signal: AbortSignal.timeout(TIMEOUT_MS), createConnection: () => (this.o.connect ?? tlsTo)(url.hostname, addresses) }, (res) => {
         resolve(res.statusCode ?? 0);
         // Its words are of no use here, and there is no saying how many there are.
         res.destroy();

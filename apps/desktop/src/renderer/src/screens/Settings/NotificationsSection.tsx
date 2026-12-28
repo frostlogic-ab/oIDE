@@ -3,7 +3,7 @@ import { PUSH_NAME_MAX, type PushDevice, type PushStatus, type PushTestResult } 
 import { Spinner, cn } from '@oide/ui';
 import { ipcErrorMessage, oide } from '../../lib/bridge';
 import { currentSubscription, deviceName, pushSupport, turnOffPush, turnOnPush, type PushSupport } from '../../lib/web/push';
-import { H1, LoadFailed, Rd, Row, Sec, inp, outlineBtn } from './ui';
+import { H1, LoadFailed, Rd, Row, Sec, inp, outlineBtn, primaryBtn } from './ui';
 
 /** Settings › Notifications (web mode only, ADR 0069): this device on or off, every device, and a test. */
 
@@ -17,7 +17,7 @@ const MISSING: Record<Exclude<PushSupport, 'ready'>, { title: string; text: Reac
     text: (
       <>
         An iPhone or iPad allows notifications only to an app on its home screen:
-        <ol className="m-0 mt-1.5 pl-5 flex flex-col gap-1">
+        <ol className="list-decimal m-0 mt-1.5 pl-5 flex flex-col gap-1">
           <li>In Safari, tap Share, then Add to Home Screen.</li>
           <li>Open oIDE from its new icon and sign in.</li>
           <li>Come back to Settings › Notifications there.</li>
@@ -135,7 +135,7 @@ export function NotificationsSection() {
                 }}
               >
                 <input aria-label="Name of this device" value={name} maxLength={PUSH_NAME_MAX} disabled={busy} onChange={(e) => setName(e.target.value)} className={cn(inp, 'flex-1')} />
-                <button type="submit" className={cn(outlineBtn, 'h-[34px]! shrink-0')} disabled={busy}>
+                <button type="submit" className={cn(primaryBtn, 'h-[34px]! shrink-0')} disabled={busy}>
                   Turn on
                 </button>
               </form>

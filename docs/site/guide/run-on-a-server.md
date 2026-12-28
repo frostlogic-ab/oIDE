@@ -159,6 +159,31 @@ What to know:
   the address › Permissions.
 - The shortcut works while the page has the focus: not from another app, and not with the focus inside a preview.
 
+## Get notifications on your phone
+
+The server can send notifications to a phone or computer, also while oIDE is closed there. For now the only one is a test you send
+yourself.
+
+1. **Open oIDE at an https:// address** on the phone. Browsers allow notifications only there or on localhost: see
+   [HTTPS](#use-the-microphone-https).
+2. **On an iPhone or iPad, add oIDE to the home screen first.** In Safari, tap **Share**, then **Add to Home Screen**. Open oIDE from
+   its new icon and sign in there.
+3. Go to **Settings > Notifications**, give the device a name, press **Turn on** and allow notifications.
+4. Press **Send a test**.
+
+What to know:
+
+- **They travel through the push service of your browser's maker**, such as Google or Apple. Messages are encrypted, so it cannot read
+  them; it sees when one is sent and to which device. They never name an agent or a project.
+- **The server needs outgoing internet access** to that service.
+- **The list of devices belongs to the server.** Everyone who signs in sees it and can remove a device, and a notification goes to every
+  device in it.
+- **While notifications are paused** (the bell in the status bar; on a phone, **More > Status**) nothing is sent, and nothing is made up
+  for later. At most 10 of one kind go out in an hour.
+- **If you refused them**, allow them again: on an iPhone in the Settings app under **Notifications > oIDE**, in Chrome on Android with
+  the icon left of the address > **Permissions**.
+- A device that no longer takes notifications disappears from the list. Turn it on again there.
+
 ## Use a cloud voice
 
 The orchestrator can also talk through OpenAI Realtime or Gemini Live, on your own API key. In **Settings > Orchestrator >
@@ -177,7 +202,7 @@ Voice mode**, pick one, paste the key and press **Save key**. Usage is billed to
 
 ## Not available in web mode
 
-- Desktop notifications.
+- Desktop notifications. A phone or computer can get [notifications from the server](#get-notifications-on-your-phone) instead.
 - Reveal in file manager and Open logs folder.
 - Dropping files other than images from your computer onto a prompt. Attach file picks a file on the server. For an image
   on your phone or computer, use **Photo from this device** beside it.
