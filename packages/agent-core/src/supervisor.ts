@@ -527,11 +527,18 @@ export class Supervisor {
     return out;
   }
 
+  /** From now on it is resumed, also when it waits in the queue over a restart. */
+  private markStarted(rec: AgentRecord): void {
+    rec.started = true;
+    rec.reducer.summary.started = true;
+  }
+
   private newId(): string {
     return this.deps.newId ? this.deps.newId() : `agt-${randomUUID()}`;
   }
 
   private newRecord(spec: AgentSpec, summary: AgentSummary, seq: number, started: boolean): AgentRecord {
+    if (started) summary.started = true;
     return {
       id: summary.id,
       spec,
@@ -889,7 +896,7 @@ export class Supervisor {
       delete rec.reducer.summary.interrupted;
       const wasStarted = rec.started;
       // Antigravity and Codex agents count as started once their CLI reported the session (init, in ingest).
-      if (!rpc) rec.started = true;
+      if (!rpc) this.markStarted(rec);
       rec.consuming = this.consume(rec, handle);
       if (rec.renewal) {
         // `renewSession` waits until the session is up, then hands over what is held.
@@ -981,7 +988,7 @@ export class Supervisor {
     const res = rec.reducer.apply(e);
     if (e.type === 'init' && e.sessionId) {
       rec.sessionId = e.sessionId;
-      rec.started = true;
+      this.markStarted(rec);
       delete rec.firstAttachments;
       rec.renewal?.settle(true);
     }
@@ -2254,14 +2261,15 @@ export class Supervisor {
 
   /**
    * Register agents persisted before an app restart. Live statuses become `stopped` (their process is
-   * gone; Resume respawns with `--resume <sessionId>`); queued agents go back into the queue.
+   * gone; Resume respawns with `--resume <sessionId>`); queued agents go back into the queue, and one that had worked
+   * before goes on with its session.
    */
   restore(entries: RestoreEntry[]): AgentSummary[] {
     const now = Date.now();
     for (const { spec, summary, lastSeq, interruption } of entries) {
       if (this.agents.has(summary.id) || summary.archived) continue;
       const wasQueued = summary.status === 'queued';
-      const started = !wasQueued && Boolean(summary.sessionId);
+      const started = Boolean(summary.sessionId) && (!wasQueued || summary.started === true);
       const s: AgentSummary = { ...summary };
       delete s.pendingPermission;
       // Its call ended with the last run, and every start finds the Vault locked. Main says when it need not wait any more.
@@ -2284,7 +2292,7 @@ export class Supervisor {
       if (askWait) rec.askWait = askWait;
       if (keyWaitSince !== undefined) rec.keyWaitSince = keyWaitSince;
       this.agents.set(rec.id, rec);
-      if (wasQueued) this.queue.push({ id: rec.id, resume: false });
+      if (wasQueued) this.queue.push({ id: rec.id, resume: started });
     }
     void this.pump();
     return this.list();

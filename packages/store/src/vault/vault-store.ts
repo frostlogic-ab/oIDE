@@ -10,7 +10,7 @@ import { StoredVaultGrant, type VaultGrant } from './grants.js';
 import { passphraseSlot, recoverySlot, VaultHeader } from './header.js';
 import { VaultLog } from './log.js';
 import { StoredVaultRequest, type VaultOpenRequest } from './requests.js';
-import { isMovedRow, movedRow, StoredVaultSystem, type VaultSystemRow, type VaultSystemUser } from './system.js';
+import { isNote, movedRow, REMOVED, removedRow, StoredVaultSystem, type VaultSystemRow, type VaultSystemUser } from './system.js';
 
 export type VaultState = 'none' | 'locked' | 'open';
 
@@ -279,7 +279,7 @@ export class VaultStore {
 
   /** Whether there is such a row. Also while locked, when it may turn out to be damaged. */
   hasSystem(id: string): boolean {
-    return !isMovedRow(id) && this.d.db.prepare('SELECT 1 FROM vault_system WHERE id = ?').get(id) !== undefined;
+    return !isNote(id) && this.d.db.prepare('SELECT 1 FROM vault_system WHERE id = ?').get(id) !== undefined;
   }
 
   /** Whether the person moved this kind into the Vault. While it is locked, any program could have removed the row that says so. */
@@ -303,7 +303,7 @@ export class VaultStore {
   /** Every one without its values, by name, and the ids of those that cannot be read or are missing. */
   listSystem(): { entries: Array<Omit<VaultSystemRow, 'values'>>; damaged: string[] } {
     this.requireKey();
-    const ids = (this.d.db.prepare('SELECT id FROM vault_system').all() as Row[]).map((r) => String(r.id)).filter((id) => !isMovedRow(id));
+    const ids = (this.d.db.prepare('SELECT id FROM vault_system').all() as Row[]).map((r) => String(r.id)).filter((id) => !isNote(id));
     const lost = [...this.log.seen().system].flatMap(([id, rev]) => (rev !== undefined && !ids.includes(id) ? [id] : []));
     const entries: Array<Omit<VaultSystemRow, 'values'>> = [];
     const damaged: string[] = lost;
@@ -323,7 +323,7 @@ export class VaultStore {
   readSystem(id: string): VaultSystemRow {
     const key = this.requireKey();
     const r = this.d.db.prepare('SELECT data FROM vault_system WHERE id = ?').get(id) as Row | undefined;
-    if (!r || isMovedRow(id)) throw notFound();
+    if (!r || isNote(id)) throw notFound();
     const { rev, ...stored } = unsealJson(key, { table: 'vault_system', id }, r.data, StoredVaultSystem);
     if (this.log.seen().system.get(id) !== rev) throw new VaultError('damaged', 'This part of the Vault was put back after it was changed or removed. It does not count.');
     return { ...stored, id };
@@ -339,7 +339,7 @@ export class VaultStore {
   /** Adds it, or replaces what it held. */
   putSystem(id: string, { name, values }: Pick<VaultSystemRow, 'name' | 'values'>): void {
     const key = this.requireKey();
-    if (isMovedRow(id)) throw new VaultError('invalid', 'That is not an entry.');
+    if (isNote(id)) throw new VaultError('invalid', 'That is not an entry.');
     this.change(() => {
       const rev = newId();
       const action = this.hasSystem(id) ? 'replaced' : 'added';
@@ -349,9 +349,9 @@ export class VaultStore {
     });
   }
 
-  /** Also while locked: the log then gets its row at the next unlock, without the name. False when there is none. */
+  /** Also while locked: the log then gets its row at the next unlock, also after a restart, without the name. False when there is none. */
   removeSystem(id: string): boolean {
-    if (this.state() === 'none' || isMovedRow(id)) return false;
+    if (this.state() === 'none' || isNote(id)) return false;
     let name: string | undefined;
     try {
       name = this.readSystem(id).name;
@@ -362,6 +362,7 @@ export class VaultStore {
       const removed = this.d.db.prepare('DELETE FROM vault_system WHERE id = ?').run(id).changes > 0;
       // The log may know it still when its row was taken away outside oIDE.
       if (!removed && !(this.key && this.log.seen().system.get(id) !== undefined)) return false;
+      if (!this.key) this.d.db.prepare('INSERT OR REPLACE INTO vault_system (id, data) VALUES (?, ?)').run(removedRow(id), Buffer.from(String(this.now())));
       this.log.append({ kind: 'system', action: 'removed', entry: { id, ...(name ? { name } : {}) } });
       return true;
     });
@@ -465,6 +466,28 @@ export class VaultStore {
       throw e;
     }
     this.open(key, how);
+    try {
+      this.settleRemoved();
+    } catch (e) {
+      this.lock();
+      throw e;
+    }
+  }
+
+  /** What was removed while the Vault was locked goes into the log, unless this run of oIDE has just written it there. */
+  private settleRemoved(): void {
+    const notes = this.d.db.prepare('SELECT id, data FROM vault_system WHERE id GLOB ?').all(`${REMOVED}*`) as Row[];
+    if (!notes.length) return;
+    this.change(() => {
+      for (const { id: note, data } of notes) {
+        const id = String(note).slice(REMOVED.length);
+        const at = Number(Buffer.from(data as Uint8Array).toString('utf8'));
+        const now = this.now();
+        // Any program can write such a row, so the time may be nonsense.
+        if (this.log.seen().system.get(id) !== undefined) this.log.appendAt(Number.isSafeInteger(at) && at > 0 && at < now ? at : now, { kind: 'system', action: 'removed', entry: { id } });
+        this.d.db.prepare('DELETE FROM vault_system WHERE id = ?').run(String(note));
+      }
+    });
   }
 
   /** No header, and no rows of a Vault whose header is gone: a new key could never read those. */

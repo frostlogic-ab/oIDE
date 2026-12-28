@@ -15,6 +15,15 @@ export interface VaultSystemRow {
 
 /** The row that says, also while the Vault is locked, that the person moved this kind into it. */
 export const movedRow = (kind: VaultSystemKind): string => `moved:${kind}`;
-export const isMovedRow = (id: string): boolean => id.startsWith('moved:');
+
+/**
+ * The row that says that this entry was removed while the Vault was locked, until the next unlock writes that into the log.
+ * It is not encrypted, as there is no key then: only the time. It outlives a restart, which the log's own waiting rows do not.
+ */
+export const REMOVED = 'removed:';
+export const removedRow = (id: string): string => `${REMOVED}${id}`;
+
+/** A note of the store itself, and no entry. */
+export const isNote = (id: string): boolean => id.startsWith('moved:') || id.startsWith(REMOVED);
 
 export type VaultSystemUser = Extract<VaultLogEvent, { kind: 'system'; action: 'used' }>['agent'];

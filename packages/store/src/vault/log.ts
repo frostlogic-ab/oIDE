@@ -99,6 +99,11 @@ export class VaultLog {
     }
   }
 
+  /** Of something that happened earlier, while the Vault was locked. Needs it open. */
+  appendAt(at: number, input: VaultLogEvent): void {
+    this.write(this.key.require(), [{ at, event: parseEvent(input) }]);
+  }
+
   /** Newest first. Every row is encrypted, so a filter reads rows until the page is full. */
   list(query: VaultLogQueryInput = {}): VaultLogPage {
     const vault = this.key.require();

@@ -1752,6 +1752,11 @@ export const AgentSummary = z.object({
    * nothing of it, so it is started with `--session-id` again, never `--resume`. Cleared by its first turn's init.
    */
   freshSession: z.literal(true).optional(),
+  /**
+   * Its CLI has run with this session. `queued` alone does not say so, and a Claude Code agent has its `sessionId` from the
+   * start: without this, one that waits in the queue over a restart would begin again with its goal.
+   */
+  started: z.literal(true).optional(),
   branch: z.string().optional(),
   worktreePath: z.string().optional(),
   baseRef: z.string().optional(),

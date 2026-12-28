@@ -107,10 +107,36 @@ describe('after the move', () => {
     t.keys.delete('a');
     expect([t.keys.has(A), t.keys.has(B)]).toEqual([false, true]);
     await t.vault.unlock(PASS);
-    expect(t.log().at(-1)).toEqual({ kind: 'system', action: 'removed', entry: { id: 'model:a' } });
+    expect(t.log().filter((e) => e.action === 'removed')).toEqual([{ kind: 'system', action: 'removed', entry: { id: 'model:a' } }]);
     t.d.db.prepare("INSERT INTO vault_system (id, data) VALUES ('model:a', ?)").run(row.data);
     expect([t.keys.has(A), t.keys.state(A)]).toEqual([false, 'damaged']);
     expect(codeOf(() => t.keys.use(A, agent))).toBe('damaged');
+  });
+
+  it('a key deleted while the vault is locked stays deleted when oIDE restarts before the unlock', async () => {
+    const t = await moved();
+    const row = t.d.db.prepare("SELECT data FROM vault_system WHERE id = 'model:a'").get() as { data: Uint8Array };
+    t.vault.lock();
+    const before = Date.now();
+    t.keys.delete('a');
+    // What the first store has in memory is gone.
+    const vault = new VaultStore(t.d, { scryptCost: { N: 2 ** 10, r: 8, p: 1 } });
+    const keys = new ModelKeys({ secrets: t.secrets, vault, models: () => t.models });
+    expect([keys.has(A), keys.has(B)]).toEqual([false, true]);
+    await vault.unlock(PASS);
+    expect(vault.listSystem()).toMatchObject({ entries: [{ id: 'model:b' }], damaged: [] });
+    const [newest] = vault.log.list().rows;
+    expect(newest!.event).toEqual({ kind: 'system', action: 'removed', entry: { id: 'model:a' } });
+    expect(newest!.at).toBeGreaterThanOrEqual(before);
+    expect(vault.log.check()).toEqual([]);
+    // An old copy that is put back does not count, and the note is used up.
+    t.d.db.prepare("INSERT INTO vault_system (id, data) VALUES ('model:a', ?)").run(row.data);
+    expect(keys.state(A)).toBe('damaged');
+    expect(t.d.db.prepare("SELECT id FROM vault_system WHERE id LIKE 'removed:%'").all()).toEqual([]);
+    keys.save(A, 'key-a2');
+    vault.lock();
+    await vault.unlock(PASS);
+    expect(keys.use(A)).toBe('key-a2');
   });
 
   it('is only for the endpoint, provider and env it was entered for', async () => {

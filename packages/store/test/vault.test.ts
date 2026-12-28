@@ -478,6 +478,7 @@ describe('what is on disk', () => {
     expect(columns('vault_entries')).toEqual(['id TEXT', 'data BLOB']);
     expect(columns('vault_grants')).toEqual(['id TEXT', 'data BLOB']);
     expect(columns('vault_requests')).toEqual(['id TEXT', 'data BLOB']);
+    expect(columns('vault_system')).toEqual(['id TEXT', 'data BLOB']);
     expect(columns('vault_log')).toEqual(['seq INTEGER', 'data BLOB']);
   });
 

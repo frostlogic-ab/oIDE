@@ -87,6 +87,34 @@ describe('an agent whose model key is in the locked vault', { timeout: 60_000 },
     await until(again, custom, 'turn-ended');
   });
 
+  it('one that worked goes on with its session, also after a second restart before the unlock', async () => {
+    const { h, projectId, record } = await withMovedKey();
+    await h.call('vault.unlock', { passphrase });
+    const custom = await spawn(h, projectId, 'On the gateway', true);
+    await until(h, custom, 'turn-ended');
+    await h.call('vault.lock', undefined);
+    await h.call('agents.stop', { agentId: custom });
+    await h.call('agents.resume', { agentId: custom });
+    await waits(h, custom);
+    const { sessionId } = get(h, custom);
+    await open.pop()!.close();
+    const again = await start(h.userData);
+    await waits(again, custom);
+    await open.pop()!.close();
+
+    const third = await start(h.userData);
+    await waits(third, custom);
+    const before = readFileSync(record, 'utf8').length;
+    await third.call('vault.unlock', { passphrase });
+    await until(third, custom, 'turn-ended');
+    const started = await waitFor(() => readFileSync(record, 'utf8').slice(before), 'the CLI started');
+    expect(started).toContain('--resume');
+    expect(started).toContain(sessionId);
+    expect(started).not.toContain('--session-id');
+    const goals = third.services.store.events.list(custom, { limit: 5000 }).filter((e) => e.type === 'user-text');
+    expect(goals).toHaveLength(1);
+  });
+
   it('works on when the vault is locked while its process lives, and waits when it has to start again', async () => {
     const { h, projectId } = await withMovedKey();
     await h.call('vault.unlock', { passphrase });
