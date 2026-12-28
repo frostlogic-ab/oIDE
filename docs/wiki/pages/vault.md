@@ -5,7 +5,7 @@ An encrypted place in oIDE for credentials: tokens, logins, SSH keys and small f
 [ADR 0068](../../adr/0068-the-vault.md). Related: [storage](storage.md), [security](security.md).
 
 **Built so far: the storage, the audit log, the commands that make, unlock, lock and recover the Vault, those for its entries,
-the check that a command comes from the person, who may use an entry, the tools with which an agent sees the entries and asks, [web requests](#web-requests-vault_fetch) with a token or login, [commands with a secret](#commands-with-a-secret-vault_run), and SSH logins.** The person makes, unlocks, locks and recovers it on [its screen](screen-vault.md), sees and changes the entries there, and gives and revokes access. It does not show requests yet.
+the check that a command comes from the person, who may use an entry, the tools with which an agent sees the entries and asks, [web requests](#web-requests-vault_fetch) with a token or login, [commands with a secret](#commands-with-a-secret-vault_run), and SSH logins.** The person makes, unlocks, locks and recovers it on [its screen](screen-vault.md), sees and changes the entries there, and gives and revokes access. Requests are answered [in Focus](screen-focus.md#the-vault-request).
 An agent's own `git` and `ssh` log in with [SSH keys](#ssh-keys). **It is off** until its
 security review has passed: start oIDE with `OIDE_VAULT_PREVIEW=1` to try it, and put no real key in.
 

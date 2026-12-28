@@ -444,9 +444,9 @@ test('a project gets access in advance: its agent uses the entry without asking;
   await page().keyboard.press('Enter');
   await expect(entry.getByText('Nobody has access')).toBeFocused();
   await expect(page().getByText(`All agents in oide can no longer use ${NPM}. 1 use under way was stopped.`)).toBeVisible();
-  await expectSaid(page(), watcher, 'the user took the access back');
-  await settleToasts(page(), 'can no longer use');
+  await settleToasts(page(), false);
   await shot('33-revoked');
+  await expectSaid(page(), watcher, 'the user took the access back');
   await expect(row(NPM)).toContainText('No access given');
 
   await expectAsksAndDeny(page(), await runWithToken(page(), projectId, 'Publish version 1.14.3', 'publish'));

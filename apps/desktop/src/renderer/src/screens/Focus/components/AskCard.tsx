@@ -1,6 +1,7 @@
 /**
  * The card above Focus's message field: what the agent waits for, with the answer on it. One ask at a time: a permission,
- * plan or question first, then an error, then finished work. Nothing while the agent works on its own.
+ * plan or question first, then what it wants from the Vault, then an error, then finished work. Nothing while the agent
+ * works on its own. A Vault request can outlive the agent's turn, so an error or finished work then shows under it.
  */
 import { useEffect, useId, useMemo, useState } from 'react';
 import { budgetHeld, type AgentSummary, type MergePrediction } from '@oide/protocol';
@@ -12,6 +13,7 @@ import { trackFocusAskAnswered } from '../../../lib/telemetry';
 import { useAgentsInScope } from '../../../stores/agents';
 import { freshnessText, targetName, useMergePredictions } from '../../../stores/mergePrediction';
 import { useScope } from '../../../stores/scope';
+import { waitsForVault } from '../../../stores/vaultRequests';
 import { toast } from '../../../stores/ui';
 import { LandingNote } from '../../Review/SummaryPanel';
 import { allowAll, resumeAgent } from '../../Wall/actions';
@@ -23,6 +25,7 @@ import { tileBodyKind } from '../../Wall/logic';
 import { ASK_ACTIONS, ASK_FRAME, ASK_TEXT, ASK_TITLE } from './askFrame';
 import { PermissionPrompt, type PermissionPromptProps } from './PermissionPrompt';
 import { SuggestedActions } from './SuggestedActions';
+import { VaultCard } from './VaultCard';
 
 export interface AskCardProps extends Pick<PermissionPromptProps, 'projectName' | 'subagentName' | 'onViewSubagent' | 'onCommentPlan'> {
   agent: AgentSummary;
@@ -34,7 +37,17 @@ export interface AskCardProps extends Pick<PermissionPromptProps, 'projectName' 
 
 export function AskCard({ agent, inSubagent, onAnswered, ...prompt }: AskCardProps) {
   if (agent.pendingPermission) return <Permission agent={agent} onAnswered={onAnswered} {...prompt} />;
-  if (inSubagent) return null;
+  const state = inSubagent ? null : <OwnState agent={agent} onAnswered={onAnswered} />;
+  if (!waitsForVault(agent)) return state;
+  return (
+    <div className="flex flex-col gap-2.5">
+      <VaultCard agent={agent} onAnswered={onAnswered} />
+      {state}
+    </div>
+  );
+}
+
+function OwnState({ agent, onAnswered }: Pick<AskCardProps, 'agent' | 'onAnswered'>) {
   if (agent.status === 'error') return <Stopped agent={agent} onAnswered={onAnswered} />;
   if (tileBodyKind(agent) === 'review') return <Ready agent={agent} onAnswered={onAnswered} />;
   // A video export's takes, or an artifact agent's Open and Commit.

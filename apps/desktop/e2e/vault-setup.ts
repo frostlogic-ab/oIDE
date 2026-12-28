@@ -82,14 +82,15 @@ export async function expectAsksAndDeny(page: Page, agentId: string): Promise<vo
   await expect.poll(() => asking(page)).toEqual([]);
 }
 
-/** For a picture: closes the messages that do not have this text, and waits until the one that does has come in. */
-export async function settleToasts(page: Page, keep?: string): Promise<void> {
+/** For a picture: closes the messages, or with `clear` false waits only until those there have come in. */
+export async function settleToasts(page: Page, clear = true): Promise<void> {
   const all = page.getByRole('button', { name: /^Dismiss: / });
-  const others = keep === undefined ? all : all.and(page.locator(`:not([aria-label*=${JSON.stringify(keep)}])`));
   // Another can still come in, such as that an agent's turn ended.
-  await expect(async () => {
-    if (await others.count()) await others.first().click({ timeout: 1000 });
-    await expect(others).toHaveCount(0, { timeout: 500 });
-  }).toPass({ timeout: 15_000 });
+  if (clear) {
+    await expect(async () => {
+      if (await all.count()) await all.first().click({ timeout: 1000 });
+      await expect(all).toHaveCount(0, { timeout: 500 });
+    }).toPass({ timeout: 15_000 });
+  }
   await page.getByTestId('toasts').evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)));
 }
