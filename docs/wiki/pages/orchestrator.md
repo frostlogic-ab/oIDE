@@ -676,7 +676,7 @@ results arrive as transcript lines and spoken one-liners.
 - **The window** (`lib/drive.ts`): `pulseHighlight` finds `[data-card-id]`, `[data-pin-id]`, a Settings block id,
   `[data-settings-section]` or `[data-setting]` and gives it `data-drive-pulse` (an accent ring, pulsing only with motion allowed;
   `styles/app.css`), following the element if the screen draws it again (a moved card in its new column).
-- **The banner** (`components/orchestrator/DriveBanner.tsx`, in `AppFrame`'s content area): on `drive { state }`
+- **The banner** (`components/orchestrator/DriveBanner.tsx`, in `AppFrame`'s content area, [on a phone](#on-a-phone) in the column at the bottom): on `drive { state }`
   events, "The orchestrator is driving · Stop" (`driving`) or "You have the window. It goes on in the background. · Show
   me again · Stop" (`paused`). The button's look is **driving**, then **thinking**, as in the background.
 - **The person's input wins.** While the banner shows, `watchPersonInput` listens on the document (capture) for the
@@ -1605,6 +1605,30 @@ Running counts (`onWall` in `stores/agents.ts`). It is reached only here and in 
   default, the request ends with "(show me)" or "(in the background)", the phrases its contract honours.
 - **The countdown pill** is the voice approvals card's `ApprovalPill`: under the button on the right, over the current
   screen, and left of the panel while that is open or pinned (`PILL_RIGHT`).
+
+#### On a phone
+
+In a window narrower than 700px ([phone](phone.md)). With a mouse at 1280px nothing differs.
+
+- **The panel is a sheet** between the top bar and the bottom bar, the same mounted element as the popover (`phone:fixed`),
+  with `useSheet`: Close, Back, Esc, its button and any press on the top bar or the bottom bar close it; a press on a toast or a dialog
+  over it does not. There is no pin. A panel pinned in a wide window opens closed, and closes when the window gets that
+  narrow; the pin stays saved, so it is back once the window is wide (`followWidth` in `stores/orchestrator.ts`).
+- **It gives way to what it opens**: a link in the chat or a plan step closes it, and so does a drive that starts, or nobody
+  would see what it shows. Not while a next message is half written; opened again during the drive, it stays.
+- **By touch** (a tablet too) opening it focuses the panel, not the text box, so no keyboard covers the chat. Enter adds a line and
+  Send sends (`enterSends`). No line, tooltip or button names a key.
+- **With the keyboard open** the message row is always in view. The chat stays at its end when the window gets lower, for someone
+  who reads there. The lines above the message row (voice setup, why it stopped, …) scroll in the room that is left, and the
+  voice setup offer waits until the keyboard is closed.
+- **The countdown, the voice lines and the driving banner** stand in the column at the bottom of the window
+  ([Lines at the bottom](phone.md#the-frame)), so none covers another. The countdown is the lowest, so nothing that comes or
+  goes moves Cancel and Now away from a finger: the full width, its whole label, both buttons 44px high. Over the panel the column stands above
+  what is under the chat (`--panel-lift`, set by the panel).
+
+Tests: `e2e/phone-orchestrator.spec.ts` (by touch at 390 and 360px and 420px high: the sheet, a request, a question, a permission
+prompt, a countdown cancelled, a drive stopped, all lines at once, and the panel at 1280px), and "on a phone" cases in
+`OrchestratorPanel`, `ApprovalPill`, `DriveBanner`, `VoicePill`, `VoiceSetupLine` and `stores/orchestrator` tests.
 
 #### One continuous thread
 
