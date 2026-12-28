@@ -13,7 +13,7 @@ import { applyBoardOps, cardContentHash, parseBoard, resolveRoles, serializeBoar
 import { Button, Dialog, Icon, IconButton, Menu, Tooltip, cn } from '@oide/ui';
 import { ipcErrorMessage, oide } from '../../../lib/bridge';
 import { boardFlowLine, plural } from '../../../lib/format';
-import { MAIN_MIN_CLASS } from '../../../lib/panels';
+import { MAIN_MIN_CLASS, PANELS } from '../../../lib/panels';
 import { usePhone } from '../../../lib/phone';
 import { useKeymapScope } from '../../../lib/useKeymap';
 import { useAgents } from '../../../stores/agents';
@@ -99,7 +99,14 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
   }, []);
   /** What to do once the user agreed to drop that text: open another card, close it, leave the board, start an agent. */
   const [leaving, setLeaving] = useState<{ run: () => void } | null>(null);
-  const guard = (run: () => void) => (cardDirty.current ? setLeaving({ run }) : run());
+  const guard = (run: () => void) => {
+    if (cardDirty.current) return setLeaving({ run });
+    // The title and the properties save when they lose the focus, which the browser's Back does not take from them
+    // (nor does a tap on an iPhone), and a field that is removed gets no blur. The question above takes it by itself.
+    const field = document.activeElement;
+    if (field instanceof HTMLElement && field.closest(`[data-panel="${PANELS.boardCard.id}"]`)) field.blur();
+    run();
+  };
   const goTo = (to: string | null) => {
     if (to !== openCard) guard(() => setOpenCard(to));
   };

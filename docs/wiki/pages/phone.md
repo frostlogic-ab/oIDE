@@ -146,6 +146,8 @@ and the other is dropped.
 - Fields, Monaco (`.monaco-editor`) and Excalidraw (`.excalidraw`) keep their own long press.
 - A long press is invisible: whatever only a right-click menu offers also needs a visible way in (`···`):
   `useContextMenu().openFrom(button, target)` opens the same menu under a button (the Artifacts grid, a message in Focus).
+- A long press moves no focus. By touch the menu, and a `Dialog`, give the focus back without scrolling: what had it may be far
+  from the finger.
 - By touch a menu stays open when the page scrolls or resizes (opening it closes the keyboard, which does both); a finger
   that goes down outside closes it. `Menu` and `ContextMenu` stay inside the window and scroll when they are taller.
 - Telemetry: `context_menu_opened` has `via: touch`.

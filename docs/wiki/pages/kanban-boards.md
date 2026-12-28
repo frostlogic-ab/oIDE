@@ -878,8 +878,8 @@ layout below follows the first, what is pressed the second. With a mouse in a wi
   (`ColumnNames`, "Go to column") has every column by name with its count (its matches while searching) and marks the one in
   view. A tap goes to it; a collapsed one expands first. Add column comes after the last one.
 - **An open card is a sheet** over the whole screen area, the board's header too: Delete and Close at the top, then all the card
-  panel has. Close and the browser's Back return to the board, scrolled where it was; with text typed and not saved both ask
-  first. The readiness panel is a sheet too, and a card opened from it closes back to it. Both are the same `ResizableAside`
+  panel has. Close and the browser's Back return to the board, scrolled where it was. A title or a property being typed is
+  saved (`guard` in `BoardViewer.tsx` takes the focus from it first); for a description or a comment not saved both ask. The readiness panel is a sheet too, and a card opened from it closes back to it. Both are the same `ResizableAside`
   with its `sheet` prop, so a draft survives turning the phone. While one is open, the box around the board gives up its
   `phone:relative` (`BoardViewer.tsx`), or the sheet would fill only that box.
 - **Nothing drags by touch** (`draggable` is off), so scrolling never moves a card. The `···` of every card and column always

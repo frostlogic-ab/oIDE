@@ -2351,6 +2351,24 @@ describe('On a phone (kanban-boards.md › On a phone)', () => {
     expect((within(sheet()).getByRole('textbox', { name: 'Add a comment' }) as HTMLTextAreaElement).value).toBe('Half a thought');
   });
 
+  it('saves a title and a property still being typed when the card closes without a blur (Back)', async () => {
+    media(PHONE_QUERY, TOUCH_QUERY);
+    board = applyBoardOps(board, [{ op: 'add_property', name: 'Owner', type: 'text' }], { author: 'user' }).board;
+    render(<Harness />);
+    for (const [name, value] of [['Title', 'Fix the login'], ['Owner', 'Kim']] as const) {
+      fireEvent.click(screen.getByRole('button', { name: /^Fix (the )?login$/ }));
+      const field = within(sheet()).getByRole('textbox', { name });
+      act(() => field.focus());
+      fireEvent.change(field, { target: { value } });
+      fireEvent.click(within(sheet()).getByRole('button', { name: 'Close' }));
+      expect(screen.queryByRole('dialog')).toBeNull();
+      await screen.findByRole('button', { name: 'Fix the login' });
+    }
+    const card = board.cards.find((c) => c.title === 'Fix the login')!;
+    await waitFor(() => expect(board.cards.find((c) => c.id === card.id)!.props[board.properties.find((p) => p.name === 'Owner')!.id]).toBe('Kim'));
+    expect(calls).toHaveLength(2);
+  });
+
   it('shows readiness in a sheet', () => {
     media(PHONE_QUERY, TOUCH_QUERY);
     render(<Harness />);

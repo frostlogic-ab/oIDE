@@ -260,6 +260,79 @@ test('a long press opens the same menu and drags nothing', async () => {
   expect(await saved()).toEqual(before);
 });
 
+test('a pick in the long-press menu keeps the place, wherever the focus was', async () => {
+  // The focus goes to the next card in Proposed, and a swipe or a long press does not take it along.
+  const other = 'Idea number 2 for the usage screen';
+  await goTo('Proposed');
+  await more(other).tap();
+  await item('Move to Shipped').tap();
+  await expect.poll(() => columnNow(other)).toBe('Shipped');
+  const focused = () => page.evaluate(() => document.activeElement?.closest('[data-column-id]')?.querySelector('h3')?.textContent);
+  await expect.poll(focused).toMatch(/^Proposed/);
+  const press = async (title: string) => {
+    await touch(page, await middleOf(card(title)), { holdMs: 700 });
+    await expect(menu()).toHaveAccessibleName(`Actions for ${title}`);
+  };
+  /** Swiped there, not by its name: a tap would take the focus. */
+  const swipeTo = async (column: string) => {
+    for (let i = 0; i < 6 && (await nameOf(column).getAttribute('aria-current')) !== 'true'; i++) {
+      await touch(page, { x: 330, y: 640 }, { path: Array.from({ length: 12 }, (_, n) => ({ x: 330 - n * 20, y: 640 })), holdMs: 150 });
+      await page.waitForTimeout(500);
+    }
+    await expect.poll(() => lane(column).evaluate((el) => Math.round(el.getBoundingClientRect().left))).toBe(8);
+  };
+  await swipeTo('Shipped');
+  expect(await focused()).toMatch(/^Proposed/);
+  const { left } = await place('Shipped');
+  /** Smooth scrolling would take a moment to show. */
+  const stayed = async () => {
+    await page.waitForTimeout(600);
+    expect((await place('Shipped')).left).toBe(left);
+  };
+
+  await press(other);
+  await item('Delete card').tap();
+  await page.getByRole('dialog', { name: `Delete ${other}?` }).getByRole('button', { name: 'Cancel' }).tap();
+  await stayed();
+  await press(other);
+  await item('Open').tap();
+  await closeSheet();
+  await stayed();
+  await press(other);
+  await item('Move to In review').tap();
+  await expect.poll(() => columnNow(other)).toBe('In review');
+  await stayed();
+
+  // The same inside one long column: the focus on its first card, a pick on its last.
+  await goTo('Proposed');
+  await cards('Proposed').evaluate((el) => (el.scrollTop = 0));
+  const first = (await titlesIn('Proposed'))[0]!;
+  await card(first).tap();
+  await closeSheet();
+  await cards('Proposed').evaluate((el) => (el.scrollTop = el.scrollHeight));
+  const { top } = await place('Proposed');
+  expect(top).toBeGreaterThan(100);
+  await press(NEXT);
+  await item('Open').tap();
+  await closeSheet();
+  await page.waitForTimeout(600);
+  expect((await place('Proposed')).top).toBe(top);
+});
+
+test('Back saves a title still being typed', async () => {
+  await goTo('Proposed');
+  await card(NEXT).tap();
+  const title = sheet().getByRole('textbox', { name: 'Title' });
+  await title.tap();
+  await title.fill(`${NEXT} again`);
+  await expect(title).toBeFocused();
+  await page.goBack();
+  await expect(sheet()).toHaveCount(0);
+  await expect.poll(async () => (await saved()).cards.some((c) => c.title === `${NEXT} again`)).toBe(true);
+  await apply([{ op: 'update_card', cardId: (await cardNow(`${NEXT} again`)).id, title: NEXT }]);
+  await expect(card(NEXT)).toBeVisible();
+});
+
 test('moving a card to the queue approves it; one that changed or came another way waits for a tap on Approve', async () => {
   await goTo('Proposed');
   await card(CARD).tap();
