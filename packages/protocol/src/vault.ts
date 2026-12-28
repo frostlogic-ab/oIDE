@@ -109,6 +109,12 @@ export type VaultReplaceValueInput = z.infer<typeof VaultReplaceValueInput>;
 export const VaultRevealInput = z.object({ id: Id, how: z.enum(['show', 'copy']), passphrase: VaultPassphrase });
 export type VaultRevealInput = z.infer<typeof VaultRevealInput>;
 
+/** What was copied, so that nothing else is cleared. Main keeps only a hash of it. */
+export const VaultClearCopiedInput = z.object({ text: Value });
+/** `clears`: false on a server, where the clipboard is the browser's. */
+export const VaultClipboardCleared = z.strictObject({ clears: z.boolean() });
+export type VaultClipboardCleared = z.infer<typeof VaultClipboardCleared>;
+
 /** The tokens of a Claude sign-in (access, refresh, web session). An API key has `api` or `admin` in that place. */
 const CLAUDE_TOKEN = /sk-ant-(?:oat|ort|sid)\d/i;
 /** The sign-in as JSON, by its fields, also when its tokens look different one day: a token, and what only Claude's has. */

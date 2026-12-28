@@ -92,6 +92,7 @@ import type { UpdaterService } from './updater.js';
 import { bundledChangelog, WhatsNewService } from './whats-new.js';
 import { VaultAccess, type VaultAgent } from './vault/access.js';
 import { VaultAsks } from './vault/ask.js';
+import { VaultClipboard } from './vault/clipboard.js';
 import { VaultEntries } from './vault/entries.js';
 import { VaultPerson } from './vault/person.js';
 import { VaultRuns } from './vault/run.js';
@@ -120,6 +121,8 @@ export interface Services {
   vaultPerson: VaultPerson;
   /** The Vault's entries: the rules for them, and their audit log. */
   vaultEntries: VaultEntries;
+  /** Clears a value the person copied from the clipboard again. */
+  vaultClipboard: VaultClipboard;
   /** Who may use an entry: agents' requests, the person's answers and the access they gave. Not part of the permission prompts. */
   vaultAccess: VaultAccess;
   worktrees: WorktreeManager;
@@ -684,6 +687,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   const vault = new VaultService({ store: store.vault, enabled: process.env.OIDE_VAULT_PREVIEW === '1', changed: vaultChanged, log: ctx.log });
   const vaultPerson = new VaultPerson({ vault, web: !!ctx.activeTab });
   const vaultEntries = new VaultEntries({ store: store.vault, vault, person: vaultPerson, changed: (id) => void ctx.emit('vault.entryChanged', { id }) });
+  const vaultClipboard = new VaultClipboard({ clipboard: platform.clipboard, log: ctx.log });
   const vaultAgent = (id: string): VaultAgent | undefined => {
     const live = late.agents?.supervisor;
     const [summary, spec] = [live?.get(id), live?.spec(id)];
@@ -3089,6 +3093,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     vault,
     vaultPerson,
     vaultEntries,
+    vaultClipboard,
     vaultAccess,
     worktrees,
     pool,
@@ -3179,6 +3184,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       disposed = true;
       vaultRuns.dispose();
       vault.dispose();
+      await vaultClipboard.dispose();
       cleanupScheduler.stop();
       orphans.stop();
       // Trash folders not deleted yet are swept at the next start.

@@ -259,6 +259,7 @@ export function electronPlatform(ctx: MainContext, terminals: TerminalService): 
       return r.canceled || !r.filePath ? null : r.filePath;
     },
     copyImage: (png) => clipboard.write([new ClipboardItem({ 'image/png': new Blob([new Uint8Array(png)], { type: 'image/png' }) })]),
+    clipboard: { readText: () => clipboard.readText(), clear: () => clipboard.clear() },
     confirmTrust: async ({ name, path }) => {
       if (autoTrust) return autoTrust === 'trust';
       const options: Electron.MessageBoxOptions = {
