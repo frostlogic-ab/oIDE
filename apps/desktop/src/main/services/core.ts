@@ -90,6 +90,7 @@ import { CardBudgetService } from './card-budget.js';
 import type { TerminalService } from './terminals.js';
 import type { UpdaterService } from './updater.js';
 import { bundledChangelog, WhatsNewService } from './whats-new.js';
+import { VaultEntries } from './vault/entries.js';
 import { VaultPerson } from './vault/person.js';
 import { VaultService } from './vault/vault.js';
 import { WorktreePool } from './worktree-pool.js';
@@ -114,6 +115,8 @@ export interface Services {
   vault: VaultService;
   /** Whether a command comes from the person, for what the Vault lets only them do. */
   vaultPerson: VaultPerson;
+  /** The Vault's entries: the rules for them, and their audit log. */
+  vaultEntries: VaultEntries;
   worktrees: WorktreeManager;
   /** Warm worktrees: finished builders' worktrees kept ready for the next ones. */
   pool: WorktreePool;
@@ -671,6 +674,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   // Off until its security review has passed, so that nobody puts a real key in.
   const vault = new VaultService({ store: store.vault, enabled: process.env.OIDE_VAULT_PREVIEW === '1', changed: (status) => void ctx.emit('vault.changed', status), log: ctx.log });
   const vaultPerson = new VaultPerson({ vault, web: !!ctx.activeTab });
+  const vaultEntries = new VaultEntries({ store: store.vault, vault, person: vaultPerson, changed: (id) => void ctx.emit('vault.entryChanged', { id }) });
   // Do not disturb: while notifications are paused the orchestrator says nothing aloud (read at each line).
   const paused = () => notificationsPausedUntil(settings.get().agents.notifications) !== undefined;
 
@@ -3029,6 +3033,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     secrets,
     vault,
     vaultPerson,
+    vaultEntries,
     worktrees,
     pool,
     artifacts,
