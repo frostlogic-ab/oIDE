@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AgentLeftover } from '@oide/protocol';
-import { setupMockApp } from '../SourceControl/testing';
+import { setupMockApp, stubPhone } from '../SourceControl/testing';
 import { useProjects } from '../../stores/projects';
 import { AUTO_SWEEP_LINE, ProjectLeftovers } from './ProjectLeftovers';
 import { branchItem, mergedBulk, needsConfirm, orphanBulk } from './leftoversModel';
@@ -108,6 +108,56 @@ describe('Settings › Projects › Agent branches and worktrees', () => {
     await new Promise((r) => setTimeout(r, 20));
     // The first size was in flight at unmount; the loop must not go on to the next folder.
     expect(invoke.mock.calls.filter(([c]) => c === 'git.leftoverSize')).toHaveLength(1);
+  });
+});
+
+describe('Settings › Projects › Agent branches and worktrees on a phone', () => {
+  beforeEach(stubPhone);
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  async function openCards() {
+    const { invoke } = await setupMockApp();
+    const p = useProjects.getState().list.find((x) => x.id === 'oide')!;
+    render(<ProjectLeftovers project={p} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Show' }));
+    await screen.findByRole('list', { name: `Agent branches and worktrees of ${p.name}` });
+    return invoke;
+  }
+  const cardOf = (name: string) => screen.getByText(name).closest('li')!;
+
+  it('is one card for each row, with its size and its deletes, and no table', async () => {
+    await openCards();
+    expect(screen.queryByRole('table')).toBeNull();
+    const card = within(cardOf('oide/fix-flaky-test'));
+    await waitFor(() => expect(card.getByText(/MB$/)).toBeTruthy());
+    expect(card.getByText('Merged into main')).toBeTruthy();
+    expect(card.getByText('Last commit 6 days ago')).toBeTruthy();
+    expect(card.getByText('No agent')).toBeTruthy();
+    expect(card.getByRole('button', { name: 'Delete branch oide/fix-flaky-test' })).toBeTruthy();
+    expect(within(cardOf('stray-notes')).getByRole('button', { name: 'Remove folder stray-notes' })).toBeTruthy();
+  });
+
+  it('says in words why a row cannot be deleted: a phone shows no tooltip', async () => {
+    await openCards();
+    const live = cardOf('oide/shell-layout');
+    expect(live.textContent).toContain('Agent on the Wall: An agent on the Wall works here. Remove the agent from the Wall instead.');
+    expect(within(live).queryByRole('button')).toBeNull();
+    const pr = cardOf('oide/pr-preview');
+    expect(within(pr).getByRole('link', { name: 'PR #150 open' })).toBeTruthy();
+    expect(pr.textContent).toContain('The branch has an open pull request. Close or merge it first.');
+  });
+
+  it('still asks before it deletes an unmerged branch', async () => {
+    const invoke = await openCards();
+    fireEvent.click(screen.getByRole('button', { name: 'Delete branch oide/telemetry-buckets' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Delete oide/telemetry-buckets?' });
+    expect(invoke).not.toHaveBeenCalledWith('git.leftoverRemove', expect.anything());
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(screen.getByText('oide/telemetry-buckets')).toBeTruthy();
+    expect(invoke).not.toHaveBeenCalledWith('git.leftoverRemove', expect.anything());
   });
 });
 

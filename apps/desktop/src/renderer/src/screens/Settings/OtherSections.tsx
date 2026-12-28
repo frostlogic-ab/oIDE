@@ -236,7 +236,7 @@ export function AppearanceSection({ settings }: { settings: Settings }) {
                   aria-label={o.label}
                   tabIndex={on ? 0 : -1}
                   onClick={() => pick(i)}
-                  className={cn('w-8 h-8 rounded-full border-2 p-0 flex items-center justify-center', on ? 'border-ink' : 'border-transparent hover:border-line-hover')}
+                  className={cn('w-8 h-8 touch:w-11 touch:h-11 rounded-full border-2 p-0 flex items-center justify-center', on ? 'border-ink' : 'border-transparent hover:border-line-hover')}
                 >
                   <span className="w-6 h-6 rounded-full block" style={{ background: o.value }} />
                 </button>
@@ -466,7 +466,7 @@ export function PrivacySection({ settings }: { settings: Settings }) {
         desc="Off by default. When on, oIDE keeps crash summaries on this computer only, with paths, prompts and code removed, for you to copy into a bug report. Nothing is uploaded by this switch. Turning it off deletes them."
       >
         {({ titleId, descId }) => (
-          <label className="flex items-center gap-2 cursor-pointer">
+          <label className="flex items-center gap-2 touch:min-h-11 cursor-pointer">
             <input
               type="checkbox"
               className="accent-accent"

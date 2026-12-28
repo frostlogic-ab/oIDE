@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { KOKORO_MODEL, STT_MODELS, Settings, formatModelSize, type OideBridge, type OrchestratorStatus, type UiSettingsSection, type VoiceSetupStatus } from '@oide/protocol';
+import { PHONE_QUERY, TOUCH_QUERY } from '@oide/ui';
 import { useShortcutStatus } from '../../lib/voice/shortcutStatus';
 import { useVoiceOut } from '../../lib/voice/voiceOut';
 import { useVoiceSetup } from '../../lib/voice/voiceSetup';
@@ -297,6 +298,28 @@ describe('Settings › Orchestrator', () => {
     expect(patches()).toHaveLength(1);
   });
 
+  it('push to talk by touch names the microphone button, and its recorder is left by a tap', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === TOUCH_QUERY || query === PHONE_QUERY, addEventListener: () => undefined, removeEventListener: () => undefined }));
+    try {
+      await open();
+      expect(screen.getByText(/Without a keyboard, tap the microphone button at the top right: once to talk, again to send\./)).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: 'Change shortcut for Push to talk' }));
+      expect(screen.getByTestId('record-push-to-talk').textContent).toBe('Needs a hardware keyboard');
+      fireEvent.click(screen.getByText('Push to talk'));
+      expect(screen.queryByTestId('record-push-to-talk')).toBeNull();
+      expect(screen.getByText('Ctrl Space')).toBeTruthy();
+      expect(patches()).toEqual([]);
+    } finally {
+      cleanup();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('push to talk with a mouse says nothing of the microphone button', async () => {
+    await open();
+    expect(screen.queryByText(/microphone button/)).toBeNull();
+  });
+
   it('push to talk says when the shortcut is taken or cannot be used from other apps, until that is fixed', async () => {
     seed({ enabled: true });
     await open();
@@ -570,6 +593,17 @@ describe('Settings › Orchestrator', () => {
     // Back to local: saved at once.
     fireEvent.click(screen.getByRole('radio', { name: /On this computer/ }));
     await waitFor(() => expect(patches().at(-1)).toEqual({ voiceMode: 'local' }));
+  });
+
+  it('on a phone the key, model and voice of a cloud mode have the whole row', async () => {
+    seed({ voiceMode: 'local' });
+    await open();
+    fireEvent.click(screen.getByRole('radio', { name: /OpenAI Realtime/ }));
+    const key = screen.getByPlaceholderText('API key');
+    const wide = [key, key.closest('form')!, ...screen.getAllByPlaceholderText('Provider default')];
+    expect(wide).toHaveLength(4);
+    for (const el of wide) expect(el.classList.contains('phone:w-full')).toBe(true);
+    expect(key.closest('form')!.classList.contains('phone:flex-wrap')).toBe(true);
   });
 
   describe('the key of a cloud mode', () => {

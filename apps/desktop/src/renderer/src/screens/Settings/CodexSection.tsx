@@ -110,7 +110,7 @@ export function CodexSection({ settings }: { settings: Settings }) {
           <button
             type="button"
             onClick={signIn}
-            className={cn('h-[30px] px-3 rounded-[7px] font-semibold text-[12.5px]', health === 'sign-in' ? 'border-0 bg-accent text-on-accent' : tone === 'idle' ? 'border border-line-3 bg-transparent text-ink-2' : 'border border-ok-line bg-transparent text-[#C9E9DA]')}
+            className={cn('h-[30px] touch:min-h-11 px-3 rounded-[7px] font-semibold text-[12.5px]', health === 'sign-in' ? 'border-0 bg-accent text-on-accent' : tone === 'idle' ? 'border border-line-3 bg-transparent text-ink-2' : 'border border-ok-line bg-transparent text-[#C9E9DA]')}
           >
             Sign in
           </button>
@@ -120,7 +120,7 @@ export function CodexSection({ settings }: { settings: Settings }) {
           onClick={() => void check()}
           disabled={checking}
           className={cn(
-            'h-[30px] px-3 rounded-[7px] border bg-transparent text-[12.5px] disabled:opacity-50',
+            'h-[30px] touch:min-h-11 px-3 rounded-[7px] border bg-transparent text-[12.5px] disabled:opacity-50',
             tone === 'ok' ? 'border-ok-line text-[#C9E9DA]' : tone === 'warn' ? 'border-warn-line text-warn' : tone === 'idle' ? 'border-line-3 text-ink-2' : 'border-bad-line text-bad-bright',
           )}
         >
@@ -178,7 +178,7 @@ export function CodexSection({ settings }: { settings: Settings }) {
         }
       >
         {({ titleId, descId }) => (
-          <label className="flex items-center gap-2 cursor-pointer">
+          <label className="flex items-center gap-2 touch:min-h-11 cursor-pointer">
             <input
               type="checkbox"
               className="accent-accent"

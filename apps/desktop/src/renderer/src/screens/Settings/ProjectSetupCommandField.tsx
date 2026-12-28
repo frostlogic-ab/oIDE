@@ -5,7 +5,7 @@ import { ipcErrorMessage, oide } from '../../lib/bridge';
 import { settingsAnchorId } from '../../stores/router';
 import { toast } from '../../stores/ui';
 import type { ProjectChecksState } from './ProjectChecksEditor';
-import { GroupHeading, Rd, SavedToProject, inpSm, outlineBtn } from './ui';
+import { GroupHeading, Rd, SavedToProject, inpSm, outlineBtn, primaryBtn } from './ui';
 
 const MAX = PROJECT_CHECK_LIMITS.maxCommand;
 
@@ -78,7 +78,7 @@ export function ProjectSetupCommandField({ project, checks, onDirtyChange }: { p
         )}
         {setup.kind === 'lockfile' && (
           <div className="flex items-center gap-2 flex-wrap">
-            <Rd className="flex-1 min-w-[200px]">
+            <Rd className="flex-1 min-w-[200px] phone:basis-full">
               Without one, oIDE runs <code className="font-mono text-[11.5px] text-ink-2 break-all">{setup.command}</code> (from {setup.lockfile}).
             </Rd>
             <button type="button" className={outlineBtn} disabled={busy || value === setup.command} onClick={() => setDraft(setup.command)}>
@@ -94,7 +94,7 @@ export function ProjectSetupCommandField({ project, checks, onDirtyChange }: { p
           </Rd>
         )}
         <div className="flex items-center gap-2 flex-wrap">
-          <SavedToProject file="config.json" className="flex-1 min-w-[200px]" />
+          <SavedToProject file="config.json" className="flex-1 min-w-[200px] phone:basis-full" />
           {setup.kind === 'declared' && (
             <button type="button" className={outlineBtn} aria-label="Clear the setup command" disabled={busy} onClick={() => void save(null)}>
               Clear
@@ -107,7 +107,7 @@ export function ProjectSetupCommandField({ project, checks, onDirtyChange }: { p
               </button>
               <button
                 type="button"
-                className="inline-flex items-center justify-center h-[30px] px-3 rounded-[7px] border border-transparent bg-accent text-on-accent font-semibold text-[12.5px] hover:brightness-110 disabled:opacity-50"
+                className={primaryBtn}
                 disabled={!dirty || busy}
                 onClick={() => void save(value.trim() || null)}
               >

@@ -90,7 +90,7 @@ export function CustomModelForm({ editing, onClose }: { editing?: CustomModel; o
   return (
     <form
       aria-label={editing ? `Edit ${editing.name}` : 'Add a model'}
-      className="flex flex-col gap-3 mt-2.5 p-4 rounded-xl border border-accent bg-panel"
+      className="flex flex-col gap-3 mt-2.5 p-4 phone:p-3 rounded-xl border border-accent bg-panel"
       onSubmit={(e) => {
         e.preventDefault();
         void save();
@@ -113,7 +113,7 @@ export function CustomModelForm({ editing, onClose }: { editing?: CustomModel; o
         options={PROVIDERS.map((p) => ({ value: p.value, label: PROVIDER_LABEL[p.value] }))}
       />
       <span className="text-[12.5px] text-ink-3 leading-[1.45]">{PROVIDERS.find((p) => p.value === provider)!.hint}</span>
-      <div className="grid grid-cols-2 gap-3">
+      <div className="grid grid-cols-2 phone:grid-cols-1 gap-3">
         <div className={field}>
           <label htmlFor="cm-name">Display name</label>
           <input
@@ -187,11 +187,11 @@ export function CustomModelForm({ editing, onClose }: { editing?: CustomModel; o
           </span>
         </div>
       </div>
-      <div className="flex justify-end gap-2">
-        <button type="button" onClick={onClose} className="h-8 px-3 rounded-md border border-line-3 bg-transparent text-ink text-[12.5px] hover:bg-raised">
+      <div className="flex justify-end gap-2 phone:*:flex-1">
+        <button type="button" onClick={onClose} className="h-8 touch:min-h-11 px-3 rounded-md border border-line-3 bg-transparent text-ink text-[12.5px] hover:bg-raised">
           Cancel
         </button>
-        <button type="submit" disabled={saving} className="h-8 px-3.5 rounded-md border-0 bg-accent text-on-accent font-semibold text-[12.5px] disabled:opacity-50">
+        <button type="submit" disabled={saving} className="h-8 touch:min-h-11 px-3.5 rounded-md border-0 bg-accent text-on-accent font-semibold text-[12.5px] disabled:opacity-50">
           {editing ? 'Save model' : 'Add model'}
         </button>
       </div>
