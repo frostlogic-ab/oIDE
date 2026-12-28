@@ -3,12 +3,12 @@ import { isDeepStrictEqual } from 'node:util';
 import { isAllowedModelEnvKey, isAllowedModelEnvEntry, MODEL_ENV_ALLOW_LIST } from '@oide/agent-core';
 import { pathKey, samePath } from '@oide/git';
 import { BUILTIN_HUMAN_PATHS, CustomModel, humanPathPatternProblem, LandingMode, landingModeOf, marketplaceIndexUrlProblem, notificationsPausedUntil, type NotificationsPauseState, providerOf, settingsPatchLeaves, snoozeEnd, type Settings, type Technique } from '@oide/protocol';
-import { BUILTIN_PRESETS, BUILTIN_TECHNIQUES, readOideFile } from '@oide/store';
+import { BUILTIN_PRESETS, BUILTIN_TECHNIQUES, readOideFile, VaultError } from '@oide/store';
 import { ZodError } from 'zod';
 import type { MainContext } from '../context.js';
 import { IpcError, type IpcRouter } from '../ipc/router.js';
 import { confirmNative, confirmOwed, dialogOrigin, safeDialogText, type ConfirmOptions } from '../security/confirm.js';
-import { boundModelKey, deleteModelKey, hasBoundKey, modelBinding, storeModelKey } from '../security/model-keys.js';
+import { modelBinding } from '../security/model-keys.js';
 import type { Services } from '../services/index.js';
 import { usageStats } from '../services/usage-stats.js';
 import { usageSubscriptions } from '../services/usage-subscriptions.js';
@@ -88,7 +88,7 @@ export async function setupAsks(s: Services, { projectId, setup }: { projectId: 
 /** settings.*, notifications.* and usage.summary */
 export function registerSettingsHandlers(router: IpcRouter, s: Services, ctx: MainContext): void {
   const svc = s.store.settings;
-  const withKeys = (st: Settings): Settings => ({ ...st, models: { ...st.models, custom: st.models.custom.map((m) => ({ ...m, hasKey: hasBoundKey(s.secrets, m) })) } });
+  const withKeys = (st: Settings): Settings => ({ ...st, models: { ...st.models, custom: st.models.custom.map((m) => ({ ...m, hasKey: s.modelKeys.has(m) })) } });
   const project = (id: string) => s.projects.require(id);
 
   router.register('settings.get', () => withKeys(svc.get()));
@@ -155,37 +155,48 @@ export function registerSettingsHandlers(router: IpcRouter, s: Services, ctx: Ma
     }
     return OK;
   });
-  // The key goes to the keychain store only and never comes back over IPC (hasKey says it exists).
+  // The key goes to the keychain store, or to the Vault once the person moved the model keys there, and never comes back
+  // over IPC (hasKey says it exists). In the Vault only the person puts one: on a server that takes the tab's proof.
   // SEC-09 / SEC-30: a key is bound to the endpoint origin, provider and extraEnv it was entered
   // for; changing any of them without a new key in the same call deletes the old one.
   // SEC-28: denied extraEnv names are refused, and a changed endpoint, provider or env needs a
   // native confirmation in main (confirmExecSettings).
-  router.register('settings.saveCustomModel', async ({ model, apiKey }) => {
+  router.register('settings.saveCustomModel', async ({ model, apiKey }, meta) => {
+    if (apiKey && s.modelKeys.savesToVault(model.id)) {
+      s.vaultPerson.requireSecure(meta);
+      if (s.vault.status().state !== 'unlocked') throw new IpcError('Model keys are kept in the Vault. Unlock the Vault to save this one.', 'locked');
+      await s.vaultPerson.requirePerson(meta, 'approve');
+    }
     await confirmExecSettings(s, ctx, { models: { custom: [model] } }, (plan) => plan.questions.length > 0);
     const prev = svc.get().models.custom.find((m) => m.id === model.id);
     if (apiKey !== undefined && apiKey !== '') {
       try {
-        storeModelKey(s.secrets, model, apiKey);
+        s.modelKeys.save(model, apiKey);
       } catch (err) {
-        throw new IpcError((err as Error).message, /valid base URL/.test((err as Error).message) ? 'invalid_input' : 'secure_storage_unavailable');
+        if (err instanceof IpcError || err instanceof VaultError) throw err;
+        throw new IpcError((err as Error).message, 'secure_storage_unavailable');
       }
     } else if (prev && modelBinding(prev) !== modelBinding(model)) {
-      deleteModelKey(s.secrets, model.id);
+      s.modelKeys.delete(model.id);
     }
     const list = svc.get().models.custom.filter((m) => m.id !== model.id);
-    const saved: CustomModel = { ...model, hasKey: hasBoundKey(s.secrets, model) };
+    const saved: CustomModel = { ...model, hasKey: s.modelKeys.has(model) };
     svc.update({ models: { custom: [...list, saved] } });
     return saved;
   });
   router.register('settings.deleteCustomModel', ({ id }) => {
-    deleteModelKey(s.secrets, id);
+    s.modelKeys.delete(id);
     svc.update({ models: { custom: svc.get().models.custom.filter((m) => m.id !== id) } });
     return OK;
   });
+  router.register('settings.modelKeys', () => ({
+    place: s.modelKeys.savesTo() === 'vault' ? ('vault' as const) : ('keychain' as const),
+    inVault: svc.get().models.custom.filter((m) => s.modelKeys.savesToVault(m.id) && s.modelKeys.has(m)).map((m) => m.id),
+  }));
   router.register('settings.testCustomModel', ({ id }) => {
     const m = svc.get().models.custom.find((x) => x.id === id);
     if (!m) throw new IpcError(`Unknown custom model ${id}`, 'not_found');
-    return testCustomModel(m, boundModelKey(s.secrets, m), s.platform.fetch);
+    return testCustomModel(m, s.modelKeys.use(m), s.platform.fetch);
   });
   router.register('settings.projectPermissions', async ({ projectId }) => {
     const f = await readOideFile(project(projectId).path, 'permissions');

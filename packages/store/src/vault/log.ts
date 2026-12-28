@@ -1,5 +1,5 @@
 import { createHmac, hkdfSync } from 'node:crypto';
-import { VaultLogEvent, VaultLogQuery, type VaultLogPage, type VaultLogProblem, type VaultLogQueryInput, type VaultLogRow } from '@oide/protocol';
+import { VaultLogEvent, VaultLogQuery, type VaultSystemKind, type VaultLogPage, type VaultLogProblem, type VaultLogQueryInput, type VaultLogRow } from '@oide/protocol';
 import { z } from 'zod';
 import type { Database } from '../db.js';
 import type { Row } from '../util.js';
@@ -37,6 +37,12 @@ export interface VaultLogSeen {
   ended: Set<string>;
   /** Entries that were removed. Their ids are never used again. */
   removed: Set<string>;
+  /** What each system entry holds now (its `rev`), by its id; undefined once it was removed. */
+  system: Map<string, string | undefined>;
+  /** The newest use of each system entry, by its id. */
+  systemUses: Map<string, VaultUse>;
+  /** The kinds of system entries the person moved into the Vault. */
+  moved: Set<VaultSystemKind>;
 }
 
 interface Keys {
@@ -128,13 +134,18 @@ export class VaultLog {
   /** Reads the whole log once after an unlock, then only the rows added since. */
   seen(): Readonly<VaultLogSeen> {
     const vault = this.key.require();
-    const known = (this.known ??= { seq: HEAD_SEQ, uses: new Map(), agents: new Map(), projects: new Map(), byAccess: new Map(), ended: new Set(), removed: new Set(), newest: new Map() });
+    const known = (this.known ??= { seq: HEAD_SEQ, uses: new Map(), agents: new Map(), projects: new Map(), byAccess: new Map(), ended: new Set(), removed: new Set(), system: new Map(), systemUses: new Map(), moved: new Set(), newest: new Map() });
     const added = this.d.db.prepare('SELECT seq, data FROM vault_log WHERE seq > ? AND seq < ? ORDER BY seq').iterate(known.seq, MAX_SEQ);
     for (const r of added as Iterable<Row>) {
       known.seq = Number(r.seq);
       const stored = openRow(vault, known.seq, r.data);
       const event = stored && VaultLogEvent.safeParse(stored.event).data;
       if (event?.kind === 'person' && event.action === 'remove') known.removed.add(event.entry.id);
+      if (event?.kind === 'system') {
+        if (event.action === 'moved') known.moved.add(event.what);
+        else if (event.action === 'used') known.systemUses.set(event.entry.id, { at: stored!.at, ...(event.agent ? { agent: event.agent } : {}) });
+        else known.system.set(event.entry.id, event.action === 'removed' ? undefined : event.rev);
+      }
       if (event?.kind !== 'access') continue;
       if (event.access && event.decision === 'revoked') known.ended.add(event.access.id);
       if (event.access && event.entry && event.decision === 'always' && event.decidedBy === 'person') {

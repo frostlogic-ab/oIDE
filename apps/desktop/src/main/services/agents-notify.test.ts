@@ -24,7 +24,7 @@ function setup() {
     } as never,
     store: db,
     settings: { get: () => settings, onChange: () => () => {}, forProject: async () => settings } as never,
-    secrets: {} as never,
+    modelKeys: {} as never,
     worktrees: {} as never,
     mcp: {} as never,
     projects: { get: () => project, require: () => project } as never,

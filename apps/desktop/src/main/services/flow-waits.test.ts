@@ -130,7 +130,7 @@ describe('AgentsService writes the waits as flow events (branch work only)', () 
       } as never,
       store: db,
       settings: { get: () => settings, onChange: () => () => {}, forProject: async () => settings } as never,
-      secrets: {} as never,
+      modelKeys: {} as never,
       worktrees: {} as never,
       mcp: {} as never,
       projects: {

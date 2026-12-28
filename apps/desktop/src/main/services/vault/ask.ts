@@ -18,6 +18,8 @@ export interface VaultAsksOptions {
   setWait: (agent: string, wait: VaultWait | undefined) => void;
   /** Messages the agent, which wakes it. Answers why not when it may not be woken now; the agent then got nothing. */
   wake: (agent: string, msg: VaultNotice) => VaultNotWoken | undefined;
+  /** The agents that cannot start because their model's key is in the locked Vault: an unlock moves them on too. */
+  waitingForKey?: () => string[];
   /** The person stopped it: a call that this ended is not one that waits on. */
   stopped?: (agent: string) => boolean;
   /** For its transcript only: what its call just told it (`name` is missing when the Vault was locked). */
@@ -185,7 +187,8 @@ export class VaultAsks implements Omit<VaultBackend, 'fetch'> {
   restore(agents: ReadonlyArray<Pick<AgentSummary, 'id' | 'vaultWait'>>): void {
     const { state } = this.o.vault.status();
     for (const { id, vaultWait: wait } of agents) {
-      if (!wait) continue;
+      // Not one that waits for its model's key alone: it did not ask for anything.
+      if (!wait || (wait.modelKey && !wait.noAnswer)) continue;
       if (state === 'locked' || state === 'unlocked') this.keepLeft(id, { since: wait.since, ...(wait.requestId ? { request: wait.requestId } : {}) });
       this.show(id);
     }
@@ -323,7 +326,7 @@ export class VaultAsks implements Omit<VaultBackend, 'fetch'> {
    * whose request is still open waits on, and any other is told to ask again. Each gets one message at most.
    */
   private carryOn(): VaultUnlocked['agents'] {
-    const goOn = new Set<string>();
+    const goOn = new Set<string>(this.o.waitingForKey?.());
     const needAnswer = new Set<string>();
     const before = new Set([...this.calls].filter((c) => c.request));
     this.lateYes = [];

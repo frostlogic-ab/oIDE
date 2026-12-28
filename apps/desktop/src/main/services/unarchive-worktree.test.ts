@@ -59,7 +59,7 @@ function setup(opts: { trusted?: boolean } = {}) {
     } as never,
     store: db,
     settings: { get: () => settings, onChange: () => () => {}, forProject: async () => settings } as never,
-    secrets: {} as never,
+    modelKeys: {} as never,
     worktrees,
     mcp: {} as never,
     projects: { get: (id: string) => (id === project.id ? project : undefined), require: () => project } as never,

@@ -1714,8 +1714,9 @@ export function waitsAfterAutoBlock(a: Pick<AgentSummary, 'status' | 'autoBlocke
  * answer. Missing while nothing can be asked yet, because the Vault was locked when the agent called.
  * `noAnswer`: its `vault_ask` call is over without an answer. The agent goes on or has ended its turn, so this says nothing
  * about its status, and oIDE messages it later. `notWoken`: there is an answer, and why oIDE could not tell it yet.
+ * `modelKey`: it is queued and cannot start before the unlock, because the key of its custom model is in the Vault.
  */
-export const VaultWait = z.object({ since: z.number(), locked: z.boolean(), requestId: Id.optional(), noAnswer: z.literal(true).optional(), notWoken: VaultNotWoken.optional() });
+export const VaultWait = z.object({ since: z.number(), locked: z.boolean(), requestId: Id.optional(), noAnswer: z.literal(true).optional(), notWoken: VaultNotWoken.optional(), modelKey: z.literal(true).optional() });
 export type VaultWait = z.infer<typeof VaultWait>;
 
 /**

@@ -16,7 +16,7 @@ const HEAD_BYTES = 1 + NONCE_BYTES + TAG_BYTES;
 
 /** The row a blob belongs to. A blob opens only in the place it was sealed for. */
 export interface BlobPlace {
-  table: 'vault_header' | 'vault_entries' | 'vault_grants' | 'vault_requests' | 'vault_log';
+  table: 'vault_header' | 'vault_entries' | 'vault_grants' | 'vault_requests' | 'vault_system' | 'vault_log';
   id: string;
 }
 

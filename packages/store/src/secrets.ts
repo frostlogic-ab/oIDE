@@ -110,7 +110,6 @@ export class MemorySecretStore implements SecretStore {
 
 /** Key helpers. */
 export const secretKeys = {
-  model: (id: string) => `model:${id}`,
   extension: (name: string, key: string) => `ext:${name}:${key}`,
   mcpToken: (server: string) => `mcp:${server}:token`,
   mcpEnv: (server: string, envVar: string) => `mcp:${server}:env:${envVar}`,

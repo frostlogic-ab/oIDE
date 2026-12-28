@@ -178,8 +178,7 @@ describe('SEC-30: model keys are bound to origin, provider and env', () => {
     // A raw settings.update that changes only the env: the key stays stored but is not released.
     await h.call('settings.update', { patch: { models: { custom: [{ ...model, extraEnv: { AWS_REGION: 'eu-west-1', AWS_PROFILE: 'other' }, hasKey: true }] } } });
     expect((await h.call('settings.get', undefined)).models.custom[0]!.hasKey).toBe(false);
-    const { boundModelKey } = await import('../../apps/desktop/src/main/security/model-keys.js');
-    expect(boundModelKey(h.services.secrets, (await h.call('settings.get', undefined)).models.custom[0]!)).toBeUndefined();
+    expect(h.services.modelKeys.use((await h.call('settings.get', undefined)).models.custom[0]!)).toBeUndefined();
     // Back to the env it was entered for: released again.
     await h.call('settings.update', { patch: { models: { custom: [model] } } });
     expect((await h.call('settings.get', undefined)).models.custom[0]!.hasKey).toBe(true);

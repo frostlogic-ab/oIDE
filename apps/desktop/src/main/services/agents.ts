@@ -4,11 +4,11 @@ import { isAbsolute, join, relative, resolve } from 'node:path';
 import { LaunchError, Supervisor, WORKTREE_GONE, type AgentDriver, type DesignRulesRef, type EventSink, type PermissionBroker, type SecretProvider, type SettingsProvider, type WorktreeProvider, type WorktreeResult } from '@oide/agent-core';
 import { BranchGoneError, Git, WorktreePathTakenError, isInside, pathKey, samePath, type CreatedWorktree, type CreateWorktreeOptions, type WorktreeManager } from '@oide/git';
 import type { OideMcpServer } from '@oide/mcp-server';
-import { ENTRY_FILES, entryFileOf, readOideFile, type PlanUsageRepo, type SecretStore, type SettingsService, type Store } from '@oide/store';
+import { ENTRY_FILES, entryFileOf, readOideFile, type PlanUsageRepo, type SettingsService, type Store } from '@oide/store';
 import { askedQuestions, bareModelFamily, budgetHeld, landingModeOf, notificationsPausedUntil, cleanAgentTitle, DEFAULT_ACCOUNT, isArtifactConversation, isEmptyOideBoard, isOverBudget, overBudgetText, providerOf, waitsAfterAutoBlock, isImportStubContent, modelFamilyOf, needsPerson, restsOnVault, isSafeArtifactPath, LEGACY_IMPORT_STUB_MAX_BYTES, repairAgentSummary, type AgentEvent, type AgentSpec, type AgentSpecInput, type AgentStatus, type AgentSummary, type ArchiveReason, type ArtifactKind, type AutoBlocked, type Effort, type ModelFamily, type FlowDispatch, type FlowEventKind, type FlowGateBatch, type PermissionAnswer, type PermissionMode, type Project, type Settings, type UserMessage, type VaultNotice, type VaultNotWoken } from '@oide/protocol';
 import type { MainContext } from '../context.js';
 import { IpcError } from '../ipc/router.js';
-import { boundModelKey } from '../security/model-keys.js';
+import type { ModelKeys } from '../security/model-keys.js';
 import { isLockedFileError, isRetryableDeleteError, lockedFolderMessage, type CleanupQueue } from '../reliability/cleanup-queue.js';
 import { describeHolders, primaryCategory, type FindHoldersOptions, type HolderResult } from '../reliability/folder-holders.js';
 import type { Redactor } from '../reliability/redact.js';
@@ -119,7 +119,7 @@ export interface AgentsServiceOptions {
   ctx: MainContext;
   store: Store;
   settings: SettingsService;
-  secrets: SecretStore;
+  modelKeys: Pick<ModelKeys, 'state' | 'use'>;
   worktrees: WorktreeManager;
   /** Warm worktrees: finished builders' worktrees kept for the next ones (worktree-pool.ts). Absent: none are kept. */
   pool?: WorktreePool;
@@ -950,10 +950,15 @@ export class AgentsService {
 
   private secretProvider(): SecretProvider {
     // SEC-09: only while the model still points at the origin the key was entered for.
+    const model = (id: string) => this.o.settings.get().models.custom.find((x) => x.id === id);
     return {
-      customModelKey: async (id) => {
-        const m = this.o.settings.get().models.custom.find((x) => x.id === id);
-        return m ? boundModelKey(this.o.secrets, m) : undefined;
+      customModelKey: async (id, agent) => {
+        const m = model(id);
+        return m ? this.o.modelKeys.use(m, agent) : undefined;
+      },
+      keyIsLocked: (id) => {
+        const m = model(id);
+        return !!m?.hasKey && this.o.modelKeys.state(m) === 'locked';
       },
     };
   }

@@ -14,6 +14,7 @@ import { TreeDeleter } from '../reliability/tree-deleter.js';
 import { findFolderHolders, type FindHoldersOptions, type HolderResult } from '../reliability/folder-holders.js';
 import { redactSecretReads } from '../reliability/redact.js';
 import { confirmNative, safeDialogText } from '../security/confirm.js';
+import { ModelKeys } from '../security/model-keys.js';
 import { AgentsService } from './agents.js';
 import { OrchestratorService } from './orchestrator.js';
 import { createVoiceIn, createVoiceOut, PushToTalkOutcomes, voiceAvailability, VoiceSetupService, type VoiceAvailability, type VoiceInSetup, type VoiceOutSetup } from '../voice/index.js';
@@ -95,6 +96,7 @@ import { VaultAsks } from './vault/ask.js';
 import { VaultClipboard } from './vault/clipboard.js';
 import { VaultEntries } from './vault/entries.js';
 import { VaultFetches } from './vault/fetch.js';
+import { VaultSystem } from './vault/move.js';
 import { AgentSockets } from './vault/ssh/agent-sockets.js';
 import { VaultPerson } from './vault/person.js';
 import { VaultRuns } from './vault/run.js';
@@ -119,6 +121,10 @@ export interface Services {
   secrets: SqliteSecretStore;
   /** The Vault (ADR 0068): opened and locked by the person only. */
   vault: VaultService;
+  /** The only way to the keys of custom models, wherever they are. */
+  modelKeys: ModelKeys;
+  /** What oIDE keeps in the Vault for itself, and the move there. */
+  vaultSystem: VaultSystem;
   /** Whether a command comes from the person, for what the Vault lets only them do. */
   vaultPerson: VaultPerson;
   /** The Vault's entries: the rules for them, and their audit log. */
@@ -687,10 +693,24 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     ctx.emit('vault.changed', status);
     late.agents?.vaultChanged(status.state === 'locked');
     vaultAsks.vaultChanged();
+    // Last: the unlock counts those that wait for their model's key before they start.
+    late.agents?.supervisor.modelKeysChanged();
   };
   const vault = new VaultService({ store: store.vault, changed: vaultChanged, log: ctx.log });
   const vaultPerson = new VaultPerson({ vault, web: !!ctx.activeTab });
   const vaultEntries = new VaultEntries({ store: store.vault, person: vaultPerson, changed: (id) => void ctx.emit('vault.entryChanged', { id }) });
+  // The keys of custom models, in the secrets store or, once the person moved them, in the Vault.
+  const systemChanged = () => {
+    ctx.emit('vault.systemChanged', {});
+    late.agents?.supervisor.modelKeysChanged();
+  };
+  const modelKeys = new ModelKeys({ secrets, vault: store.vault, models: () => settings.get().models.custom, onRead: (key) => ctx.reliability?.logs.redactor.addStoredSecret(key), changed: systemChanged });
+  const vaultSystem = new VaultSystem({ store: store.vault, secrets, sources: [modelKeys], changed: () => {
+    // The settings say which models have a key, and every window shows that.
+    const custom = settings.get().models.custom.map((m) => ({ ...m, hasKey: modelKeys.has(m) }));
+    if (custom.some((m, i) => m.hasKey !== settings.get().models.custom[i]!.hasKey)) settings.update({ models: { custom } });
+    systemChanged();
+  } });
   const vaultClipboard = new VaultClipboard({ clipboard: platform.clipboard, log: ctx.log });
   const vaultAgent = (id: string): VaultAgent | undefined => {
     const live = late.agents?.supervisor;
@@ -734,6 +754,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     prepareSsh: (id, entry, use) => vaultSockets.prepare(id, entry, use),
     setWait: (id, wait) => late.agents?.supervisor.setVaultWait(id, wait),
     wake: (id, msg) => late.agents?.sendVaultNotice(id, msg),
+    waitingForKey: () => (late.agents?.supervisor.list() ?? []).flatMap((a) => (a.vaultWait?.modelKey ? [a.id] : [])),
     stopped: (id) => late.agents?.supervisor.get(id)?.status === 'stopped',
     noAnswer: (id, name) => {
       const msg = { kind: 'oide-notice' as const, notice: 'vault-no-answer' as const, ...(name === undefined ? {} : { name }) };
@@ -1335,7 +1356,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     },
     log: ctx.log,
   });
-  const agents = new AgentsService({ ctx, store, settings, secrets, worktrees, pool, mcp, projects, cli, agy, codex, accounts, platform, cleanup, ...(findHolders ? { findHolders } : {}), picked, mcpReady: () => mcpPort !== undefined, designRules: (id) => designRulesRef({ metaOf: (x) => artifacts.metaOf(x), project: (p) => projects.get(p) }, id), ...(opts.driver ? { driver: opts.driver } : {}), ...(opts.agyDriver ? { agyDriver: opts.agyDriver } : {}), ...(opts.codexDriver ? { codexDriver: opts.codexDriver } : {}) });
+  const agents = new AgentsService({ ctx, store, settings, modelKeys, worktrees, pool, mcp, projects, cli, agy, codex, accounts, platform, cleanup, ...(findHolders ? { findHolders } : {}), picked, mcpReady: () => mcpPort !== undefined, designRules: (id) => designRulesRef({ metaOf: (x) => artifacts.metaOf(x), project: (p) => projects.get(p) }, id), ...(opts.driver ? { driver: opts.driver } : {}), ...(opts.agyDriver ? { agyDriver: opts.agyDriver } : {}), ...(opts.codexDriver ? { codexDriver: opts.codexDriver } : {}) });
   const cleanupScheduler = new CleanupScheduler({
     queue: cleanup,
     afterRemove: async (e) => {
@@ -3143,6 +3164,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     secrets,
     vault,
     vaultPerson,
+    modelKeys,
+    vaultSystem,
     vaultEntries,
     vaultClipboard,
     vaultAccess,
