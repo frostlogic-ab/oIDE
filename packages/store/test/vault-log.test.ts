@@ -71,6 +71,7 @@ describe('writing and reading the log', () => {
     const events: VaultLogEvent[] = [
       { kind: 'person', action: 'create' },
       { kind: 'person', action: 'add', entry: { id: 'ent-1', name: 'Stripe test key' } },
+      { kind: 'person', action: 'edit', entry: { id: 'ent-1', name: 'Stripe test key' }, changed: ['note', 'hosts-added'] },
       access({ work: { kind: 'card', boardId: 'brd-1', id: 'c-1', name: 'Test the webhooks' }, startedBy: { kind: 'autopilot' } }),
       access({ work: { kind: 'schedule', id: 'sch-1', name: 'Nightly' }, startedBy: { kind: 'schedule' }, target: { command: 'npm publish' }, decision: 'always', decidedBy: 'grant', result: { ok: false } }),
       access({ startedBy: { kind: 'agent', id: 'agt-0', name: 'Lead' }, decision: 'no-answer', decidedBy: undefined, result: undefined }),
@@ -149,6 +150,8 @@ describe('writing and reading the log', () => {
       { ...access(), target: { host: 'a.example', MARKq7: 1 } },
       { ...access(), decidedBy: undefined },
       { kind: 'person', action: 'show' },
+      { kind: 'person', action: 'edit', entry: { id: 'ent-1' } },
+      { kind: 'person', action: 'edit', entry: { id: 'ent-1' }, changed: ['MARKq7'] },
       { kind: 'person', action: 'unlock', passphrase: 'MARKq7' },
     ];
     for (const event of bad) {

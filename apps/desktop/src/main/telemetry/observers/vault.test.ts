@@ -6,6 +6,18 @@ useObserverClock();
 const unlocked = (unlockedSince: number) => ({ state: 'unlocked', unlockedSince, runningSince: 1 });
 
 describe('vault observers', () => {
+  it('reports the kind of a new entry and whether oIDE made it, and nothing else of it', () => {
+    const { o, events } = make();
+    const entry = (kind: string) => ({ id: 'MARKER', kind, name: 'MARKER', note: 'MARKER', hosts: ['MARKER'], commands: [], createdAt: 1, updatedAt: 1 });
+    o.command('vault.addEntry', { value: { kind: 'token', token: 'MARKER' } }, entry('token'));
+    o.command('vault.makeSshKey', { name: 'MARKER' }, entry('ssh-key'));
+    o.command('vault.reveal', { id: 'MARKER', how: 'show', passphrase: 'MARKER' }, { kind: 'token', token: 'MARKER' });
+    expect(events).toEqual([
+      { name: 'vault_entry_added', props: { kind: 'token', made: false } },
+      { name: 'vault_entry_added', props: { kind: 'ssh-key', made: true } },
+    ]);
+  });
+
   it('reports a new Vault and each opening with how, and nothing else', () => {
     const { o, events } = make();
     o.command('vault.create', { passphrase: 'MARKER-PASS' }, { recoveryCode: 'MARKER-CODE', status: unlocked(10) });

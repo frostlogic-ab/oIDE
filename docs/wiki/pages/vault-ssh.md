@@ -3,7 +3,8 @@
 `git` and `ssh` log in with a key that stays in oIDE's memory: oIDE speaks the SSH agent protocol, and `ssh` asks it to
 sign. Code: `apps/desktop/src/main/services/vault/ssh/`. Related: [vault](vault.md), [security](security.md).
 
-**Built, not connected yet.** No agent gets the socket, and nothing reads keys from the Vault. The module holds no grants:
+**The keys are used, the agent is not connected yet.** The [Vault's entries](vault.md#entries) make and read keys with `keys.ts`. No
+agent gets the socket, and nothing reads keys from the Vault for it. The module holds no grants:
 its caller decides which keys to list and whether to sign. Telemetry comes with the caller, since nobody can use this before.
 
 ## What it needs
