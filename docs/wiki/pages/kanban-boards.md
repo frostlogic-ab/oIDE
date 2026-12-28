@@ -882,6 +882,10 @@ layout below follows the first, what is pressed the second. With a mouse in a wi
   saved (`guard` in `BoardViewer.tsx` takes the focus from it first); for a description or a comment not saved both ask. The readiness panel is a sheet too, and a card opened from it closes back to it. Both are the same `ResizableAside`
   with its `sheet` prop, so a draft survives turning the phone. While one is open, the box around the board gives up its
   `phone:relative` (`BoardViewer.tsx`), or the sheet would fill only that box.
+- **The description comes right after the properties** on a phone, before Move to Approved or Approve, Blocked by, Designs and
+  Agents, so a card is read before it is approved; elsewhere it stands after Agents. It is one keyed element that `CardPanel.tsx`
+  puts in one of two places, so the order for the keyboard and a screen reader is the one on the screen, and turning the phone
+  keeps the text being typed and its focus. After **Move to Approved** the sheet stays where the button was.
 - **Nothing drags by touch** (`draggable` is off), so scrolling never moves a card. The `···` of every card and column always
   shows, 44px; a long press opens the same menu. **Move up**, **Move down** and **Move to …** move a card. After a move to
   another column the board stays where it is and the focus goes to the next card, so several cards can go one after another.
