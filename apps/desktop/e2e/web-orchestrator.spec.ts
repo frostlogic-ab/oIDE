@@ -6,7 +6,7 @@ import { launchWebApp, type LaunchedWebApp } from './web-app';
 /**
  * The orchestrator in web mode (wiki web-mode.md, orchestrator.md › Web mode), in a real browser on the built web
  * server: switched on in Settings, asked by typing in its panel (the fake CLI's `oide-invoke` scenario), switched on again
- * by a typed message, a countdown cancelled and one that runs out, a change that asks in its own dialog instead,
+ * by a typed message, a waiting message given back by Stop, a countdown cancelled and one that runs out, a change that asks in its own dialog instead,
  * a drive that moves the tab and one the person's click pauses, and its conversation after the server restarts.
  * `window.oide.invoke` only sets up the board and the settings, and reads what a request changed.
  */
@@ -121,6 +121,35 @@ test('switched off it stops, and a typed message turns its switch on again and s
   await expect(panel()).toBeHidden();
   await transcript();
   await expect(line).toBeHidden();
+});
+
+test('Stop gives a waiting message back to the tab it was typed in, also when pressed in another tab', async () => {
+  const { page } = ctx;
+  const box = panel().getByRole('textbox', { name: 'Message the orchestrator' });
+  await transcript();
+  // It asks a question, so its turn runs until it is answered or stopped.
+  await box.fill('Run the tests. [fake-scenario:research-question]');
+  await box.press('Enter');
+  await expect(page.getByRole('button', { name: 'Orchestrator, waiting for your confirmation' })).toBeVisible({ timeout: 60_000 });
+  await box.fill('Only the unit tests.');
+  await box.press('Enter');
+  await expect(panel().getByText('waiting: read when the current step ends')).toBeVisible();
+  await box.fill('And the lint.');
+
+  const other = await page.context().newPage();
+  await other.goto(page.url());
+  await other.getByRole('button', { name: /^Orchestrator, / }).click();
+  const otherPanel = other.getByRole('dialog', { name: 'Orchestrator' });
+  await otherPanel.getByRole('button', { name: 'Stop', exact: true }).click();
+
+  await expect(box).toHaveValue('Only the unit tests.\n\nAnd the lint.');
+  await expect(panel().getByText('waiting: read when the current step ends')).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Orchestrator, ready' })).toBeVisible({ timeout: 30_000 });
+  await expect(otherPanel.getByRole('textbox', { name: 'Message the orchestrator' })).toHaveValue('');
+  // Nothing was sent by itself.
+  await expect((await transcript()).getByText('Only the unit tests.')).toBeHidden();
+  await other.close();
+  await box.fill('');
 });
 
 test('Cancel on the countdown: the card is not approved', async () => {
