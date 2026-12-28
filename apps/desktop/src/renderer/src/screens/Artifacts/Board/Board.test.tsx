@@ -1294,8 +1294,8 @@ describe('BoardViewer (ADR 0022)', () => {
     expect(await screen.findByRole('dialog', { name: 'Columns and properties' })).toBeTruthy();
   });
 
-  it('Autopilot cannot be switched on in an untrusted project: it says why and links to trusting it', async () => {
-    useProjects.setState({ list: [{ id: 'oide', name: 'oide', path: '/p/oide', trusted: false, createdAt: 1 }], loaded: true });
+  it('Autopilot cannot be switched on in an untrusted project: it says why and links to trusting that project', async () => {
+    useProjects.setState({ list: [{ id: 'other', name: 'other', path: '/p/other', trusted: false, createdAt: 1 }, { id: 'oide', name: 'oide', path: '/p/oide', trusted: false, createdAt: 1 }], loaded: true });
     render(<Harness />);
     const sw = await screen.findByRole('switch', { name: /Autopilot/ });
     expect(sw.getAttribute('aria-disabled')).toBe('true');
@@ -1309,7 +1309,7 @@ describe('BoardViewer (ADR 0022)', () => {
     await act(async () => undefined);
     expect(autopilotCalls).toEqual([]);
     fireEvent.click(screen.getByRole('button', { name: 'Trust this project…' }));
-    expect(useRouter.getState().route).toMatchObject({ screen: 'settings', params: { section: 'projects' } });
+    expect(useRouter.getState().route).toEqual({ screen: 'settings', params: { section: 'projects', anchor: 'project', projectId: 'oide' } });
   });
 
   it('Autopilot in a trusted project can be switched on, with no reason shown', async () => {

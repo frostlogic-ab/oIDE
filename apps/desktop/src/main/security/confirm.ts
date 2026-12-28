@@ -78,7 +78,7 @@ export const TRUST_DETAIL =
   'honour its git config and hooks, and it is watched and fetched in the background.\n\n' +
   'An untrusted project gets none of this: agents only load your own Claude Code settings and oIDE\'s MCP servers, git runs with the ' +
   "repository's hooks, filters and other programs switched off, and nothing runs in the background. CLAUDE.md, skills and commands in the " +
-  'repo can still reach the agent as text. You can change this later in the project menu.';
+  'repo can still reach the agent as text. You can change this later in Settings › Projects.';
 
 /** Defence in depth: whatever a caller passes, no field can carry hidden or reordering characters. */
 function sanitize(opts: ConfirmOptions): ConfirmOptions {
