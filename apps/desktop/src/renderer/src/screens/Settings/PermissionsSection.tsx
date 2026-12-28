@@ -150,11 +150,11 @@ function RuleList({ title, rules, onChange }: { title: string; rules: string[]; 
       <ul className="list-none m-0 p-0 flex flex-col gap-1.5 mt-2.5" aria-label={title}>
         {rules.length === 0 && <li className="text-[12.5px] text-ink-3">No rules yet.</li>}
         {rules.map((r) => (
-          <li key={r} title={r} className="font-mono flex items-center justify-between px-3 py-2 rounded-md bg-card border border-line-2 text-[12px]">
-            {ruleLabel(r)}
+          <li key={r} title={r} className="font-mono flex items-center justify-between phone:gap-3 px-3 py-2 touch:py-0 rounded-md bg-card border border-line-2 text-[12px]">
+            <span className="min-w-0 phone:py-2 phone:break-all">{ruleLabel(r)}</span>
             <button
               type="button"
-              className="border-0 bg-transparent text-ink-3 hover:text-ink text-[12px] font-sans"
+              className="shrink-0 touch:min-h-11 touch:min-w-11 border-0 bg-transparent text-ink-3 hover:text-ink text-[12px] font-sans"
               aria-label={`Remove ${ruleLabel(r)}`}
               onClick={() => onChange(rules.filter((x) => x !== r))}
             >
@@ -164,7 +164,7 @@ function RuleList({ title, rules, onChange }: { title: string; rules: string[]; 
         ))}
       </ul>
       <div className="flex items-start gap-2 mt-2">
-        <div className="flex flex-col gap-1 flex-1 max-w-[420px]">
+        <div className="flex flex-col gap-1 flex-1 max-w-[420px] phone:min-w-0">
           <label htmlFor={inputId} className="sr-only">
             Add a rule to {title}
           </label>
@@ -188,7 +188,7 @@ function RuleList({ title, rules, onChange }: { title: string; rules: string[]; 
             </span>
           )}
         </div>
-        <button type="button" onClick={add} className="h-8 px-3 rounded-md border border-line-3 bg-transparent text-ink text-[12.5px] hover:bg-raised">
+        <button type="button" onClick={add} className="h-8 touch:min-h-11 shrink-0 px-3 rounded-md border border-line-3 bg-transparent text-ink text-[12.5px] hover:bg-raised">
           Add rule
         </button>
       </div>

@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { Settings, type OideBridge } from '@oide/protocol';
+import { TOUCH_QUERY } from '@oide/ui';
 import { installFallbackBridge } from '../../lib/bridge';
 import { connectKeybindings, LEGACY_STORAGE_KEY } from '../../lib/keybindings';
 import { Keymap } from '../../lib/keymap';
@@ -149,5 +150,60 @@ describe('Settings › Keyboard shortcuts', () => {
     expect(fresh.getBindings()['agent.next']).toEqual(['ArrowDown']);
     expect(patches()).toEqual([{ keybindings: { 'agent.next': ['ArrowDown'] } }]);
     expect(localStorage.getItem(LEGACY_STORAGE_KEY)).toBeNull();
+  });
+});
+
+describe('Settings › Keyboard shortcuts by touch', () => {
+  beforeEach(() => vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === TOUCH_QUERY, addEventListener: () => undefined, removeEventListener: () => undefined })));
+  afterEach(() => vi.unstubAllGlobals());
+
+  const change = (name: string) => fireEvent.click(screen.getByRole('button', { name: `Change shortcut for ${name}` }));
+  const recorder = (name: string) => screen.queryByRole('button', { name: `New shortcut for ${name}` });
+
+  it('the recorder says that it needs a hardware keyboard, and Cancel or a tap elsewhere leaves it', () => {
+    render(<KeysSection km={km} />);
+    expect(screen.getByText(/That needs a hardware keyboard; Reset works without one\./)).toBeTruthy();
+    change('Next agent');
+    const rec = recorder('Next agent')!;
+    expect(rec.textContent).toBe('Needs a hardware keyboard');
+    const said = rec.getAttribute('aria-describedby')!.split(' ').map((id) => document.getElementById(id)!.textContent);
+    expect(said).toEqual(['Needs a hardware keyboard', 'Press the new keys on it. Without one, tap Cancel or anywhere else.']);
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+    // A tap on the recorder itself keeps it.
+    fireEvent.click(rec);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(recorder('Next agent')).toBeNull();
+
+    change('Next agent');
+    fireEvent.click(screen.getByRole('heading', { level: 2, name: 'Shortcuts' }));
+    expect(recorder('Next agent')).toBeNull();
+    // The focus went with the recorder: it returns to the row, for a screen reader.
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Change shortcut for Next agent' }));
+
+    // Another row's Change opens that one with the same tap.
+    change('Next agent');
+    change('Previous agent');
+    expect(recorder('Next agent')).toBeNull();
+    expect(recorder('Previous agent')).not.toBeNull();
+    expect(patches()).toEqual([]);
+  });
+
+  it('a hardware keyboard records as ever, and a tap elsewhere then keeps what it recorded', async () => {
+    render(<KeysSection km={km} />);
+    change('Next agent');
+    fireEvent.keyDown(recorder('Next agent')!, { key: 'l' });
+    expect(recorder('Next agent')!.textContent).toBe('L');
+    fireEvent.click(screen.getByRole('heading', { level: 2, name: 'Shortcuts' }));
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Save' })));
+    expect(patches()).toEqual([{ keybindings: { 'agent.next': ['L'] } }]);
+  });
+
+  it('Reset goes back to the default without a keyboard, also while another row waits for keys', async () => {
+    await act(async () => km.assign('agent.next', 'L'));
+    render(<KeysSection km={km} />);
+    change('Previous agent');
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Reset shortcut for Next agent' })));
+    expect(km.getBindings()['agent.next']).toEqual(['J']);
+    expect(recorder('Previous agent')).toBeNull();
   });
 });

@@ -46,8 +46,9 @@ import { isWebMode } from '../../lib/web/bridge';
 import { overPlainHttp } from '../../lib/web/plainHttp';
 import { VoiceSetupHost } from '../../components/orchestrator/VoiceSetupLine';
 import { VoicePicker } from '../Artifacts/VoicePicker';
+import { useTouch } from '../../lib/phone';
 import { ComboRecorder } from './ComboRecorder';
-import { H1, Pills, Rd, Row, Sec, describedBy, inp, inpInvalid, outlineBtn, savePatch } from './ui';
+import { H1, Pills, Rd, Row, Sec, describedBy, fullOnPhone, inp, inpInvalid, outlineBtn, savePatch } from './ui';
 
 type O = Settings['orchestrator'];
 
@@ -570,7 +571,7 @@ function CloudVoice({ provider, web, stored, o, onKeySaved, onKeyRemoved }: { pr
             </span>
           ) : (
             <form
-              className="flex items-center gap-2"
+              className={cn('flex items-center gap-2 phone:flex-wrap', fullOnPhone)}
               onSubmit={(e) => {
                 e.preventDefault();
                 const value = key.trim();
@@ -589,7 +590,7 @@ function CloudVoice({ provider, web, stored, o, onKeySaved, onKeyRemoved }: { pr
                 aria-labelledby={titleId}
                 aria-describedby={describedBy(descId, errorId)}
                 aria-invalid={tooShort || undefined}
-                className={cn(inp, 'w-[240px] font-mono', tooShort && inpInvalid)}
+                className={cn(inp, 'w-[240px] font-mono', fullOnPhone, tooShort && inpInvalid)}
                 placeholder="API key"
                 value={key}
                 onChange={(e) => setKey(e.target.value)}
@@ -623,7 +624,7 @@ function RealtimeNameRow({ title, field, value, desc }: { title: string; field: 
           aria-labelledby={titleId}
           aria-describedby={describedBy(descId, errorId)}
           aria-invalid={bad || undefined}
-          className={cn(inp, 'w-[240px] font-mono', bad && inpInvalid)}
+          className={cn(inp, 'w-[240px] font-mono', fullOnPhone, bad && inpInvalid)}
           placeholder="Provider default"
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
@@ -640,6 +641,7 @@ function RealtimeNameRow({ title, field, value, desc }: { title: string; field: 
 /** `web`: a browser page hears keys only while it has the focus, so nothing is said about other apps. */
 function PushToTalkRow({ value, web }: { value: string; web: boolean }) {
   const mac = keymap.mac;
+  const touch = useTouch();
   const [recording, setRecording] = useState<{ combo?: string } | null>(null);
   const status = useShortcutStatus((s) => s.status);
   // A result for the shortcut before this one says nothing about it.
@@ -651,6 +653,7 @@ function PushToTalkRow({ value, web }: { value: string; web: boolean }) {
       desc={
         <>
           In oIDE, hold it to talk and let go to send, or tap it to start and again to stop.{!onlyInside && !web && ' From another app, each press starts or stops listening.'}
+          {touch && ' Without a keyboard, tap the microphone button at the top right: once to talk, again to send.'}
           <span role="status" className={cn('block text-warn', onlyInside && 'mt-1')}>
             {state === 'taken' &&
               `${comboLabel(value, mac)} is used by another app, so push to talk works only inside oIDE. Choose another shortcut, or free it in that app: oIDE tries again each time you leave oIDE.`}
