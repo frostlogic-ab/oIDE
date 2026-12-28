@@ -27,7 +27,7 @@ afterEach(async () => {
   while (cleanups.length) await cleanups.pop()!();
 });
 
-async function harness(opts: { extraFlags: string; maxRunning?: number; beforeCreate?: () => Promise<void>; runSetup?: WorktreeProvider['runSetup']; removeWorktree?: WorktreeProvider['remove']; attachments?: AttachmentProvider; ask?: string[]; customModels?: CustomModel[]; accounts?: Record<string, string>; agents?: AgentsBackend; bypass?: () => boolean; extensionInstructions?: ExtensionInstructions[]; onLaunch?: (launch: DriverStartOptions['launch']) => void; afterStart?: (handle: AgentHandle) => Promise<void> }): Promise<Harness> {
+async function harness(opts: { extraFlags: string; maxRunning?: number; sshAgent?: SettingsProvider['sshAgent']; beforeCreate?: () => Promise<void>; runSetup?: WorktreeProvider['runSetup']; removeWorktree?: WorktreeProvider['remove']; attachments?: AttachmentProvider; ask?: string[]; customModels?: CustomModel[]; accounts?: Record<string, string>; agents?: AgentsBackend; bypass?: () => boolean; extensionInstructions?: ExtensionInstructions[]; onLaunch?: (launch: DriverStartOptions['launch']) => void; afterStart?: (handle: AgentHandle) => Promise<void> }): Promise<Harness> {
   const settings = testSettings({ extraFlags: opts.extraFlags, maxRunning: opts.maxRunning ?? 3 });
   const mcp = new OideMcpServer({ appDataDir: tempDir('oide-app-'), ...(opts.agents ? { agents: opts.agents } : {}) });
   await mcp.start();
@@ -61,6 +61,7 @@ async function harness(opts: { extraFlags: string; maxRunning?: number; beforeCr
     ...(opts.bypass ? { orchestratorBypass: opts.bypass } : {}),
     ...(opts.extensionInstructions ? { extensionInstructions: () => opts.extensionInstructions! } : {}),
     ...(opts.accounts ? { accountConfigDir: (id: string) => opts.accounts![id] } : {}),
+    ...(opts.sshAgent ? { sshAgent: opts.sshAgent } : {}),
   };
   // The real Claude Code driver (on fake-claude), seen by the test: the exact launch plan of each start.
   const real = new ClaudeCliDriver();
@@ -1962,6 +1963,32 @@ it('gives an agent what built-in extensions say about their servers, and a triag
   await h.sup.spawn(spec({ artifactId: 'board-1', workIn: 'artifact-folder', boardTriage: true }));
   await waitFor(() => launches.length === 2, 10_000, 'the triage agent launched');
   expect(launches.map((l) => l.appendSystemPrompt.includes('THE INDEX TEXT'))).toEqual([true, false]);
+}, 30_000);
+
+it('gives an agent its own SSH agent, starts it without one when that fails, and never asks for one for a reviewer or a triage agent', async () => {
+  const launches: Array<DriverStartOptions['launch']> = [];
+  const asked: string[] = [];
+  let fails = false;
+  const sshAgent: SettingsProvider['sshAgent'] = async (_spec, id) => {
+    asked.push(id);
+    if (fails) throw new Error('no socket');
+    return { socket: `/run/${id}.sock` };
+  };
+  const h = await harness({ extraFlags: '--fake-scenario basic', sshAgent, onLaunch: (l) => void launches.push(l) });
+  const start = async (patch: Partial<AgentSpecInput> = {}) => {
+    const n = launches.length;
+    const [a] = await h.sup.spawn(spec(patch));
+    await waitFor(() => launches.length === n + 1, 10_000, 'the agent launched');
+    return { id: a!.id, sock: launches[n]!.env.SSH_AUTH_SOCK };
+  };
+  const agent = await start();
+  expect(agent.sock).toBe(`/run/${agent.id}.sock`);
+  expect((await start({ reviewOf: agent.id, title: 'Review: x' })).sock).toBeUndefined();
+  expect((await start({ artifactId: 'board-1', workIn: 'artifact-folder', boardTriage: true })).sock).toBeUndefined();
+  expect(asked).toEqual([agent.id]);
+  fails = true;
+  expect((await start()).sock).toBeUndefined();
+  expect(asked).toHaveLength(2);
 }, 30_000);
 
 describe('a board triage agent (AgentSpec.boardTriage, ADR 0057)', () => {
