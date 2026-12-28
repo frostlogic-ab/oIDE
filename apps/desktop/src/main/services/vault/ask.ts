@@ -68,12 +68,15 @@ export class VaultAsks implements Omit<VaultBackend, 'fetch'> {
     return this.locked() ? { locked: true } : { locked: false, entries: this.o.store.listEntries().entries };
   }
 
-  async ask({ agentId }: { agentId: string }, input: { entry: string; use: VaultUse; reason: string }, signal?: AbortSignal): Promise<VaultAskOutcome> {
+  /** `check`: throws when the entry cannot be used like that. It runs once the Vault is open, before a request is. */
+  async ask({ agentId }: { agentId: string }, input: { entry: string; use: VaultUse; reason: string; check?: (entry: string) => void }, signal?: AbortSignal): Promise<VaultAskOutcome> {
     let waited: VaultAheadResult | undefined;
     const r = await this.settled(agentId, signal, (yes) => {
       // Nothing is used here, so there is nothing to ask again for.
       if (waited && yes) return { state: 'allowed', value: { how: yes, name: waited.name, kind: waited.kind, use: waited.use } };
-      waited = this.o.access.ask({ agent: agentId, entry: this.entry(input.entry).id, use: input.use, reason: input.reason });
+      const entry = this.entryId(input.entry);
+      input.check?.(entry);
+      waited = this.o.access.ask({ agent: agentId, entry, use: input.use, reason: input.reason });
       const { name, kind, use } = waited;
       return waited.state === 'allowed' ? { state: 'allowed', value: { how: waited.how, name, kind, use } } : { state: 'waiting', request: waited.request, name };
     });
@@ -161,6 +164,10 @@ export class VaultAsks implements Omit<VaultBackend, 'fetch'> {
     const [first] = this.waits.get(agentId) ?? [];
     if (!first) this.waits.delete(agentId);
     this.o.setWait(agentId, first && { since: first.since, locked: this.locked(), ...(first.requestId ? { requestId: first.requestId } : {}) });
+  }
+
+  entryId(asked: string): string {
+    return this.entry(asked).id;
   }
 
   /** By id, or by name without regard to case. Names are the person's, so two entries can have the same one. */

@@ -1,6 +1,6 @@
 import { Agent as HttpAgent, request as httpRequest, type ClientRequest, type IncomingMessage, type RequestOptions } from 'node:http';
 import { Agent as HttpsAgent, request as httpsRequest } from 'node:https';
-import type { VaultAccessInfo, VaultEntryKind, VaultEntrySummary, VaultUse, VaultUseStopped } from '@oide/protocol';
+import type { VaultAccessInfo, VaultEntryKind, VaultEntrySummary, VaultFetchFailed, VaultUse, VaultUseStopped } from '@oide/protocol';
 import { VAULT_FETCH_LIMITS, type VaultFetchInput, type VaultFetchOutcome } from '@oide/mcp-server';
 import type { VaultEntry, VaultStore } from '@oide/store';
 import { IpcError } from '../../ipc/router.js';
@@ -11,6 +11,7 @@ import { valueRemover } from './redact.js';
 import type { VaultService } from './vault.js';
 
 type Credential = NonNullable<VaultFetchInput['credential']>;
+type Why = VaultUseStopped | VaultFetchFailed;
 type Answered = Extract<VaultFetchOutcome, { outcome: 'answered' }>;
 
 /** For tests: a server on this computer with a certificate of its own, under any name. */
@@ -22,7 +23,7 @@ export interface VaultFetchesOptions {
   access: Pick<VaultAccess, 'onEnd'>;
   asks: Pick<VaultAsks, 'use'>;
   /** Each request that was allowed, once it is over (telemetry). */
-  sent?: (agent: string, s: { kind: VaultEntryKind; as: Credential['as']; result: 'ok' | 'redirect' | 'refused' | 'server-error' | VaultUseStopped; ms: number }) => void;
+  sent?: (agent: string, s: { kind: VaultEntryKind; as: Credential['as']; result: 'ok' | 'redirect' | 'refused' | 'server-error' | Why; ms: number }) => void;
   connection?: VaultFetchConnection;
   timeoutMs?: number;
 }
@@ -52,7 +53,7 @@ const classOf = (status: number) => (status < 300 ? 'ok' : status < 400 ? 'redir
 /** Ends a request without an answer. Nothing of the error it came from is kept: it could quote what was sent. */
 class NoAnswer extends Error {
   constructor(
-    readonly why: VaultUseStopped,
+    readonly why: Why,
     readonly code?: string,
   ) {
     super(why);
@@ -85,6 +86,11 @@ export class VaultFetches {
     this.stop((r) => r.agent === id, 'archived');
   }
 
+  /** At quit, before the Vault closes. */
+  dispose(): void {
+    this.stop(() => true, 'quit');
+  }
+
   private stop(which: (r: Running) => boolean, why: VaultUseStopped): number {
     const found = [...this.running].filter(which);
     for (const r of found) r.stop(why);
@@ -97,7 +103,7 @@ export class VaultFetches {
     const as = credentialFor(entry.kind, plan.credential);
     const abort = new AbortController();
     let stopped: VaultUseStopped | undefined;
-    const over = (result: number | VaultUseStopped) => {
+    const over = (result: number | Why) => {
       done(typeof result === 'number' ? { ok: result < 400, code: result } : { ok: false, stopped: result });
       this.o.sent?.(agent, { kind: entry.kind, as: as.as, result: typeof result === 'number' ? classOf(result) : result, ms: Date.now() - began });
     };

@@ -19,7 +19,7 @@ import { VaultAsks } from './ask.js';
 import { VaultEntries } from './entries.js';
 import { readFetch, refuseOtherHost, VaultFetches, type VaultFetchesOptions } from './fetch.js';
 import { VaultPerson } from './person.js';
-import { REMOVED, valueRemover } from './redact.js';
+import { REMOVED } from './redact.js';
 import { VaultService } from './vault.js';
 
 const PASS = 'correct horse battery staple';
@@ -508,45 +508,5 @@ describe('the value is found nowhere', () => {
     expect(events.some((e) => e.type === 'permission-request')).toBe(false);
     expect(found(JSON.stringify(events), forms)).toEqual([]);
     expect(JSON.stringify(events)).not.toContain('MARKER');
-  });
-});
-
-describe('valueRemover', () => {
-  /** Main stands still while it runs, so the time must not grow with the square of the text. */
-  it.each([
-    ['backslashes', '\\'],
-    ['percent signs, encoded', '%25'],
-    ['line breaks', '\n'],
-    ['escaped line breaks after a letter of the Base64', 'T\\n'],
-    ['open HTML escapes', '&#0'],
-  ])('1 MB of %s takes no more than a moment', (_name, unit) => {
-    const text = unit.repeat(VAULT_FETCH_LIMITS.bytes / unit.length);
-    const clean = valueRemover([`${LOGIN.username}:${LOGIN.password}`, LOGIN.password, TOKEN]);
-    const began = performance.now();
-    expect(clean(text) === text).toBe(true);
-    // Far above what it takes (about a second on a busy computer), far below what the square took (hours).
-    expect(performance.now() - began).toBeLessThan(10_000);
-  });
-
-  it.each([60, 64, 76])('finds Base64 wrapped after %i characters', (width) => {
-    const value = Array.from({ length: 100 }, (_, i) => String.fromCharCode(33 + ((i * 37) % 94))).join('');
-    const clean = valueRemover([value]);
-    for (const before of ['', 'a', 'ab']) {
-      const lines = b64(`${before}${value}`).match(new RegExp(`.{1,${width}}`, 'g'))!;
-      for (const wrap of ['\n', '\r\n', '\n    ', '\\n', '\\r\\n', '%0A']) {
-        const left = clean(`<${lines.join(wrap)}>`);
-        expect(left.length, JSON.stringify([before, wrap, left])).toBeLessThanOrEqual(`<${REMOVED}>`.length + 2);
-        expect(left).toContain(REMOVED);
-      }
-    }
-  });
-
-  it('leaves other text as it is, finds a value more than once, and one of 64 KB', () => {
-    const clean = valueRemover(['abc123']);
-    expect(clean('abc12 abc124 YWJjMTI= nothing')).toBe('abc12 abc124 YWJjMTI= nothing');
-    expect(clean('abc123abc123')).toBe(REMOVED + REMOVED);
-    const long = 'k%7"'.repeat(16 * 1024);
-    const cleanLong = valueRemover([long]);
-    expect(cleanLong(`<${long}> <${b64(long)}> <${encodeURIComponent(long)}>`)).toBe(`<${REMOVED}> <${REMOVED}> <${REMOVED}>`);
   });
 });

@@ -10,7 +10,7 @@ import { ARTIFACT_FOLDER_LIMITS, criteriaAnswersProblem, normalizeVerdict, PROPO
 import { ArtifactStore, openStore } from '@oide/store';
 import { applyTextEdits, formatReviewDiff, OideMcpServer } from './server.js';
 import { ArtifactWriteConflict } from './conflict.js';
-import type { AgentsBackend, AgentToolHandlers, ArtifactsBackend, CaptureBackend, ResearchHandoffBackend, ResearchHandoffRequest, ReviewsBackend, StartAgentRequest, VaultAskOutcome, VaultFetchOutcome, VaultBackend, VideoExportBackend } from './types.js';
+import type { AgentsBackend, AgentToolHandlers, ArtifactsBackend, CaptureBackend, ResearchHandoffBackend, ResearchHandoffRequest, ReviewsBackend, StartAgentRequest, VaultAskOutcome, VaultBackend, VaultFetchOutcome, VaultRunBackend, VideoExportBackend } from './types.js';
 import { suggestRule, summarizeTool } from './rules.js';
 
 const servers: OideMcpServer[] = [];
@@ -2359,6 +2359,29 @@ describe('the Vault: vault_list, vault_ask and vault_fetch (ADR 0068)', () => {
     const r = await t.call('vault_ask', ASK);
     expect(r.text).toMatch(words);
     expect(r.isError).toBe(isError);
+  });
+
+  it('vault_run: offered with the Vault, checked before main sees it, and answered with the output', async () => {
+    const RUN = { entry: 'npm', program: 'npm', args: ['publish'], secretIn: { way: 'env', variable: 'NODE_AUTH_TOKEN' }, reason: 'To release.' };
+    const ran: unknown[] = [];
+    const none = { text: '', cut: false };
+    const vaultRun: VaultRunBackend = {
+      run: async (ctx, input) => {
+        ran.push([ctx.agentId, input]);
+        return { outcome: 'ran', command: 'npm publish', code: 1, stdout: none, stderr: { text: 'E403\n', cut: true } };
+      },
+    };
+    const t = await vaultSetup({}, { vaultRun });
+    expect(await t.names()).toEqual(['vault_list', 'vault_ask', 'vault_fetch', 'vault_run']);
+    expect(await t.call('vault_run', RUN)).toEqual({ text: 'npm publish\nIt ended with exit code 1.\n\nErrors (only the end of it):\nE403', isError: true });
+    expect(ran).toEqual([['agent-1', RUN]]);
+    for (const over of [{ secretIn: { way: 'env' } }, { secretIn: { way: 'env', variable: 'A=B' } }, { secretIn: { way: 'other' } }, { args: 'publish' }, { args: ['a\0b'] }, { program: '' }, { reason: '' }, { shell: true }]) {
+      expect(await t.call('vault_run', { ...RUN, ...over }), JSON.stringify(over)).toEqual({ text: expect.stringMatching(/^Invalid input/), isError: true });
+    }
+    const hidden = await vaultSetup({ available: () => false }, { vaultRun });
+    expect(await hidden.names()).toEqual([]);
+    expect((await hidden.call('vault_run', RUN)).isError).toBe(true);
+    expect(ran).toHaveLength(1);
   });
 
   it.each([

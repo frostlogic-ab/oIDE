@@ -555,8 +555,9 @@ export class VaultAccess {
   }
 }
 
+/** Also the same way for the secret to go in: that is part of what the person allowed. */
 function sameUse(a: VaultUse, b: VaultUse): boolean {
-  if ('command' in a || 'command' in b) return 'command' in a && 'command' in b && a.command === b.command;
+  if ('command' in a || 'command' in b) return 'command' in a && 'command' in b && a.command === b.command && JSON.stringify(a.secretIn) === JSON.stringify(b.secretIn);
   if ('url' in a || 'url' in b) return 'url' in a && 'url' in b && a.method === b.method && a.url === b.url;
   return a.host === b.host;
 }
