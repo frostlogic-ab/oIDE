@@ -21,13 +21,13 @@ import { stopSubagent } from '../../Focus/actions';
 
 export const tileDomId = (agentId: string) => `wall-tile-${agentId}`;
 
-/** Move DOM focus (and the selection) to an agent's tile, or its row on the line. */
-export function focusTile(agentId: string): void {
+/** Move DOM focus (and the selection) to an agent's tile, or its row on the line. `block`: where it scrolls to. */
+export function focusTile(agentId: string, block: 'nearest' | 'center' = 'nearest'): void {
   useWall.getState().setFocused(agentId);
   const el = document.getElementById(tileDomId(agentId));
   if (el) {
     el.focus({ preventScroll: true });
-    el.scrollIntoView?.({ block: 'nearest' });
+    el.scrollIntoView?.({ block });
   }
 }
 

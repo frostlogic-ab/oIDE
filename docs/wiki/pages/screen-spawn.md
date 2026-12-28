@@ -104,6 +104,8 @@ nothing here applies.
   nothing.
 - **Save as schedule** (and Edit in Settings) has one padding, the three rules side by side at 360px, days in rows of four, and
   its buttons in the footer, in view above the keyboard.
+- **After Spawn agent** the new agent's row is in view and marked, also when it starts and moves to Working
+  ([the Line on a phone](screen-wall.md#the-line-on-a-phone)).
 
 ## Rules
 
@@ -192,7 +194,7 @@ default model; `buildSpec` checks Bypass against Settings › Antigravity, refus
 
 On a phone, `Spawn.test.tsx`, `SpawnCodex.test.tsx`, `SpawnAntigravity.test.tsx` and `ContextChips.test.tsx` cover Back, the columns
 and a draft that keeps its CLI, model and mode over Minimize. `e2e/phone-spawn.spec.ts` does it by tapping, at 390 × 844, 360 × 800
-and 420px high: every option for each CLI, context, Minimize and Back, a schedule made and changed, agents started.
+and 420px high: every option for each CLI, context, Minimize and Back, a schedule made and changed, agents started, the new one's row in view among 14 others.
 
 ## One-time teaching tips
 
