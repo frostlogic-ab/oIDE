@@ -206,6 +206,10 @@ test('a sketch is drawn with a finger, attached and closed at 360px', async () =
       await expect(sketch.getByRole('button', { name })).toBeInViewport({ ratio: 1 });
       await expectFingerSize(sketch.getByRole('button', { name }));
     }
+    // Excalidraw's toolbar: ten tools and the menu of more.
+    const toolbar = sketch.locator('.App-toolbar--mobile').locator('.ToolIcon__icon, .App-toolbar__extra-tools-trigger');
+    await expect(toolbar).toHaveCount(11);
+    for (const tool of await toolbar.all()) await expect(tool).toBeInViewport({ ratio: 1 });
   }
   // Nothing drawn: Close closes at once.
   await sketch.getByRole('button', { name: 'Close', exact: true }).tap();
@@ -213,18 +217,42 @@ test('a sketch is drawn with a finger, attached and closed at 360px', async () =
 
   await tools().getByRole('button', { name: 'Sketch' }).tap();
   await expect(sketch.locator('canvas').first()).toBeVisible();
-  await sketch.getByTestId('toolbar-rectangle').locator('..').tap();
+  // No tool is picked first: a new sketch opens with the pen.
+  await expect(sketch.getByTestId('toolbar-freedraw')).toBeChecked();
   const middle = await middleOf(sketch.locator('canvas').first());
   const from = { x: middle.x - 80, y: middle.y - 60 };
   await touch(page, from, { path: Array.from({ length: 10 }, (_, i) => ({ x: from.x + (i + 1) * 15, y: from.y + (i + 1) * 11 })) });
   const attach = sketch.getByRole('button', { name: /^Attach sketch/ });
   await expect(attach).toBeEnabled();
   await phoneShot(page, AREA, 'sketch');
+  // Esc on a tablet's keyboard: the pen it opened with is nothing to cancel, so it asks at once.
+  await page.keyboard.press('Escape');
+  await page.getByRole('dialog', { name: 'Discard this sketch?' }).getByRole('button', { name: 'Keep drawing' }).tap();
   await page.setViewportSize(PHONE);
   await phoneShot(page, AREA, 'sketch');
   await attach.tap();
   await expect(sketch).toHaveCount(0);
   await expect(tray()).toContainText('sketch.png');
+  // The picture is the stroke: a dark line on white, from corner to corner, so through the middle.
+  const picture = tray().getByRole('button', { name: 'Edit sketch.png' }).locator('img');
+  await expect(picture).toHaveAttribute('src', /^data:image\/png;base64,/);
+  const pixels = await picture.evaluate(async (img: HTMLImageElement) => {
+    await img.decode();
+    const c = document.createElement('canvas');
+    c.width = img.naturalWidth;
+    c.height = img.naturalHeight;
+    const g = c.getContext('2d')!;
+    g.drawImage(img, 0, 0);
+    const near = 20;
+    const d = g.getImageData(c.width / 2 - near, c.height / 2 - near, near * 2, near * 2).data;
+    let dark = 0;
+    for (let i = 0; i < d.length; i += 4) if (d[i]! < 80 && d[i + 1]! < 80 && d[i + 2]! < 80) dark++;
+    return { width: c.width, height: c.height, corner: [...g.getImageData(0, 0, 1, 1).data.slice(0, 3)], dark };
+  });
+  expect(pixels.width).toBeGreaterThan(150);
+  expect(pixels.height).toBeGreaterThan(110);
+  expect(pixels.corner).toEqual([255, 255, 255]);
+  expect(pixels.dark).toBeGreaterThan(20);
   await tray().getByRole('button', { name: 'Remove sketch.png' }).tap();
 });
 
