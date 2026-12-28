@@ -455,7 +455,7 @@ export function NewArtifactDialog({ open, onClose, projects, defaultProjectId, d
       if (from === 'link') {
         const linkKind = linkCheck.figma ? 'design' : kind;
         meta = await oide.invoke('artifacts.importLink', { url: linkCheck.link, ...titled, ...(linkKind ? { kind: linkKind } : {}), projectId, location: location_ });
-        toast(`Retrieving ${meta.title} with an agent. You can follow it on the Wall.`, 'info');
+        toast(`Retrieving ${meta.title} with an agent. You can follow it on the Agents screen.`, 'info');
       } else if (from === 'files') {
         meta = await oide.invoke('artifacts.importFiles', {
           filePaths: chosen.files.map((f) => f.path),
@@ -627,8 +627,8 @@ export function NewArtifactDialog({ open, onClose, projects, defaultProjectId, d
                 error={linkCheck.shown ? <span role="alert">{linkCheck.shown}</span> : undefined}
                 hint={
                   linkCheck.figma
-                    ? "An agent reads the frame with the Figma connector of your Claude Code CLI and writes it as a design here, with the frame's screenshot and variables. You can follow it on the Wall."
-                    : "An agent opens the link with your Claude Code CLI and copies its files here. You can follow it on the Wall; the artifact fills in when it's done."
+                    ? "An agent reads the frame with the Figma connector of your Claude Code CLI and writes it as a design here, with the frame's screenshot and variables. You can follow it on the Agents screen."
+                    : "An agent opens the link with your Claude Code CLI and copies its files here. You can follow it on the Agents screen; the artifact fills in when it's done."
                 }
               />
               {linkCheck.figma && !linkCheck.error && (

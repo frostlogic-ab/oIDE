@@ -122,7 +122,7 @@ function CommandBarPanel({ mode, query }: { mode: 'commands' | 'sessions'; query
     document.getElementById(`${listId}-${current}`)?.scrollIntoView({ block: 'nearest' });
   }, [current, listId]);
 
-  // Consecutive rows of one group share a heading.
+  // Consecutive rows of one group share a heading; `buildCommandBarRows` keeps a group's rows together.
   const sections: Array<{ group: string; start: number; end: number }> = [];
   rows.forEach((row, i) => {
     const last = sections[sections.length - 1];

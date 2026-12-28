@@ -984,7 +984,7 @@ Verified without them:
 
 - **When.** The checks would not run (`checksPlan` in `services/verification.ts`): the list is new or
   changed (on the default branch or in the main checkout) and nobody accepted it here: `missing: 'not-accepted'`,
-  reason "The checks list changed: accept it in Review › Project checks…", or "This project has checks that
+  reason "The checks list changed: accept it in Review › Checks oIDE ran…", or "This project has checks that
   nobody accepted on this computer yet: …" with `firstAccept` ([first time or changed](#first-time-or-changed)); the file cannot be read or
   parsed, or git failed reading it, or oIDE could not read the list at all: `'unreadable'`, "Checks file
   unreadable (…)"; Settings › Agents turns checks off: `'off'`; `ChecksService.run` refused to start:

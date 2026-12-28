@@ -249,6 +249,13 @@ describe('how long finished work waits', () => {
     expect(lineSentence({ ready: 0, usualMs: 6 * MIN })).toEqual({ slowest: false, text: 'Nothing finished is waiting for you.' });
     expect(lineSentence({ ready: 3, usualMs: 6 * MIN })).toBeUndefined();
   });
+
+  it('with nothing finished, the bar says how many agents need the person', () => {
+    expect(lineSentence({ ready: 0, needs: 4 })).toEqual({ slowest: false, text: 'Nothing finished is waiting, but 4 agents need you.' });
+    expect(lineSentence({ ready: 0, needs: 1 })?.text).toBe('Nothing finished is waiting, but 1 agent needs you.');
+    expect(lineSentence({ ready: 0, needs: 0 })?.text).toBe('Nothing finished is waiting for you.');
+    expect(lineSentence({ ready: 3, needs: 4, waitMs: 4 * MIN })?.text).toBe('Finished work has waited up to 4m for you.');
+  });
 });
 
 it('the pace of landings needs three of them and an hour', () => {

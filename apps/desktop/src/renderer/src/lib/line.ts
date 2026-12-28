@@ -7,7 +7,7 @@ import { isOverBudget, needsPerson, waitsAfterAutoBlock, type AgentStatus, type 
 import { agentStatusMeta } from '@oide/ui';
 import { ciDidNotRun } from '../components/PrLink';
 import { checksMissingLabel, verificationBadge } from '../screens/Review/verification';
-import { tileStatusLabel } from '../screens/Wall/logic';
+import { asksQuestion, tileStatusLabel } from '../screens/Wall/logic';
 import { isNeedsYou, onWall, waitsForChecksAccept } from '../stores/agents';
 import { heldByVault } from '../stores/vaultRequests';
 
@@ -136,6 +136,8 @@ export function placeOf(a: AgentSummary): LinePlace {
   if (isOverBudget(a)) return place('stopped', 'Over its budget');
   if (a.status !== 'has-question' && waitsAfterAutoBlock(a)) return place('question', AUTO_BLOCKED);
   if (heldByVault(a)) return place('vault');
+  // The CLI sends an AskUserQuestion as a permission request.
+  if (asksQuestion(a)) return place('question');
   const mark = STATUS_MARK[a.status];
   if (mark === 'limit') return place(mark);
   // At work on what the gate sent back.

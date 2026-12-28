@@ -34,6 +34,18 @@ describe('command bar rows', () => {
     expect(rows.map((r) => r.group)).toEqual(['Recently opened', 'Agents', 'Go to', 'Go to']);
   });
 
+  it('shows each group once, in the order of its first row, also where a command group is called Files', () => {
+    const mixed = [cmd('a', 'Go to Files'), cmd('b', 'Spawn an agent', 'Agents'), cmd('c', 'New file…', 'Files'), cmd('d', 'Go to Vault'), cmd('e', 'Next agent', 'Agents')];
+    const rows = (query: string, files: FileNameMatch[] = []) => buildCommandBarRows({ query, commands: mixed, agents: [], files, recent: [] });
+    expect(rows('').map((r) => r.id)).toEqual(['a', 'd', 'b', 'e', 'c']);
+    for (const query of ['', '>', '>e', 'e']) {
+      const groups = rows(query, [file('src/e.ts')]).map((r) => r.group);
+      expect(groups.filter((g, i) => g !== groups[i - 1])).toEqual([...new Set(groups)]);
+    }
+    // The best match stays first: Enter runs it.
+    expect(rows('next')[0]).toMatchObject({ id: 'e' });
+  });
+
   it('carries ":line" and ":line:col" to the file rows', () => {
     const rows = buildCommandBarRows({ query: 'retry.ts:42:3', commands, agents: [], files: [file('src/retry.ts')], recent: [] });
     expect(rows[0]).toMatchObject({ kind: 'file', line: 42, column: 3 });

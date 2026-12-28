@@ -63,7 +63,7 @@ export function StopAgentsDialog({ boardId, items, onClose }: { boardId: string;
       open
       onClose={() => onClose(items)}
       title={many ? 'Stop the agents working on these cards?' : 'Stop the agent working on this card?'}
-      description={many ? 'Stopping keeps their worktrees; discard them from the Wall when you are done with them.' : 'Stopping keeps its worktree; discard it from the Wall when you are done with it.'}
+      description={many ? 'Stopping keeps their worktrees; discard them from the Agents screen when you are done with them.' : 'Stopping keeps its worktree; discard it from the Agents screen when you are done with it.'}
       width={440}
       position="center"
       initialFocus={autopilot ? stop : keep}

@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { pageFromCaption, Settings, TIP_IDS, type AgentSummary, type AgentVerification, type FileDiff, type TipId } from '@oide/protocol';
 import { setupMockApp } from '../SourceControl/testing';
+import { stubMedia } from '../../lib/mediaTestHelper';
 import { useAgents } from '../../stores/agents';
 import { useArchive } from '../../stores/archive';
 import { useProjects } from '../../stores/projects';
@@ -496,6 +497,23 @@ describe('Review screen', () => {
     fireEvent.click(archive);
     await waitFor(() => expect(invoke).toHaveBeenCalledWith('agents.archive', { agentId: 'a-webhook' }));
     await waitFor(() => expect(useRouter.getState().route.screen).toBe('wall'));
+  });
+
+  it.each([true, false])('with no changes, says why where the person looks first (phone: %s)', async (phone) => {
+    if (phone) stubMedia({ phone: true });
+    try {
+      const { invoke, real } = await setupMockApp({ screen: 'review', params: { agentId: 'a-webhook' } });
+      invoke.mockImplementation((async (command: string, input: unknown) => (command === 'git.diff' ? [] : real(command as never, input as never))) as never);
+      render(<ReviewScreen />);
+      // On a phone Files is the part on screen; a wide window has the diff beside it.
+      await waitFor(() => expect(screen.getAllByText('No changes yet').filter((e) => !e.closest('main'))).toHaveLength(phone ? 1 : 0));
+      const files = screen.getByRole('complementary', { name: 'Changed files' });
+      expect(within(files).getByRole('heading', { name: '0 files changed' })).toBeTruthy();
+      expect(within(files).queryAllByText('This worktree has no changes against its base.')).toHaveLength(phone ? 1 : 0);
+      if (!phone) expect(await within(screen.getByRole('main')).findByText('No changes yet')).toBeTruthy();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('when git.diff fails, shows an error with Try again instead of "No changes yet", and retry reloads', async () => {

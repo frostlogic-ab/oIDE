@@ -3,6 +3,7 @@ import type { AgentSummary, PermissionRequest } from '@oide/protocol';
 import { Icon, IconButton, Tooltip, cn, useContextMenu } from '@oide/ui';
 import { useAgentLandsItself } from '../lib/useLandsItself';
 import { agentMenuItems, agentMenuLabel, type AgentMenuSurface } from '../lib/agentMenu';
+import { markdownPreview } from '../lib/markdownPreview';
 import { placeOf, type LineMark, type LinePlace } from '../lib/line';
 import { limitReset, statusTime } from '../lib/lineStatus';
 import { useRowText } from '../lib/phone';
@@ -163,7 +164,7 @@ function RowReason({ agent, place, notMerging }: { agent: AgentSummary; place: L
 /** What a waiting agent asked, or stopped with. */
 function waitsFor(agent: AgentSummary, mark: LineMark): string | undefined {
   if (agent.status === 'needs-permission' && agent.pendingPermission) return askedText(agent, agent.pendingPermission);
-  if (agent.status === 'has-question') return agent.lastMessage;
+  if (agent.status === 'has-question') return agent.lastMessage && markdownPreview(agent.lastMessage);
   return mark === 'stopped' ? errorLine(agent) : undefined;
 }
 

@@ -3,6 +3,7 @@ import { ASK_USER_QUESTION_TOOL, budgetLimitText, overBudgetText, screenshotsLab
 import { Button, DiffStat, Icon, IconButton, LinkButton, Tooltip, cn } from '@oide/ui';
 import { commandLabel, commandStatusText, splitCommands } from '../../../lib/background';
 import { clockText, formatResetTime } from '../../../lib/format';
+import { markdownPreview } from '../../../lib/markdownPreview';
 import { useTouch } from '../../../lib/phone';
 import { useShortcutLabel } from '../../../lib/useKeymap';
 import { useSecondClock } from '../../../lib/useSecondClock';
@@ -38,6 +39,9 @@ import { askedView, openOnTile, WholeText, wholeTextId } from './WholeRequest';
  */
 const BOX = 'mx-3 bg-chrome rounded-md h-[92px] box-border overflow-hidden';
 const ACTIVITY_BOX = 'mx-3 bg-chrome rounded-md h-[108px] box-border overflow-hidden';
+
+/** What the agent wrote, without its Markdown: a tile shows a few lines of it as plain text. */
+const preview = (markdown: string | undefined): string | undefined => (markdown === undefined ? undefined : markdownPreview(markdown));
 
 /** The black box in the middle of a tile: activity, the permission prompt, the question, … */
 export function TileBody({ agent }: { agent: AgentSummary }) {
@@ -96,13 +100,13 @@ export function TileBody({ agent }: { agent: AgentSummary }) {
     case 'question':
       return (
         <div className={`${BOX} p-2.5 text-[12px] text-ink-2 leading-normal`}>
-          <p className="m-0 line-clamp-4">{agent.lastMessage ?? (agent.status === 'turn-ended' ? 'The agent ended its turn.' : 'The agent finished its turn and is waiting for you.')}</p>
+          <p className="m-0 line-clamp-4">{preview(agent.lastMessage) ?? (agent.status === 'turn-ended' ? 'The agent ended its turn.' : 'The agent finished its turn and is waiting for you.')}</p>
         </div>
       );
     case 'job':
       return (
         <div className={`${BOX} p-2.5 flex flex-col gap-1.5 text-[12px] text-ink-2 leading-normal`}>
-          <p className="m-0 line-clamp-2">{agent.lastMessage ?? 'The agent ended its turn.'}</p>
+          <p className="m-0 line-clamp-2">{preview(agent.lastMessage) ?? 'The agent ended its turn.'}</p>
           <JobLine agent={agent} />
         </div>
       );
@@ -111,7 +115,7 @@ export function TileBody({ agent }: { agent: AgentSummary }) {
       const verifying = isVerifying(agent) && agent.verification;
       return (
         <div className={`${BOX} p-2.5 flex flex-col gap-1.5 text-[12px] text-ink-2`}>
-          <span className={verifying || agent.checksRun ? 'line-clamp-2' : 'line-clamp-3'}>{agent.review?.summary ?? agent.lastMessage ?? 'Submitted for review.'}</span>
+          <span className={verifying || agent.checksRun ? 'line-clamp-2' : 'line-clamp-3'}>{preview(agent.review?.summary ?? agent.lastMessage) ?? 'Submitted for review.'}</span>
           {verifying ? <VerificationLine v={verifying} run={agent.checksRun} /> : <LandingOrChecksLine agent={agent} />}
           <span className="flex items-center gap-2 min-w-0 text-[11.5px]">
             {agent.diff && <DiffStat mono files={agent.diff.files} additions={agent.diff.additions} deletions={agent.diff.deletions} className="text-ink-3 shrink-0" />}

@@ -1351,7 +1351,7 @@ describe('VerificationService: declared checks that did not run (checks-missing)
     expect(h.reviewer.start).not.toHaveBeenCalled();
     expect(h.history).toEqual(['checking', 'checks-missing']);
     expect(h.ver()).toMatchObject({ state: 'checks-missing', missing: 'not-accepted', checks: 'skipped' });
-    expect(h.ver()!.reason).toMatch(/^The checks list changed\b.*: accept it in Review › Project checks\./);
+    expect(h.ver()!.reason).toMatch(/^The checks list changed\b.*: accept it in Review › Checks oIDE ran\./);
     expect(h.onVerified).not.toHaveBeenCalled();
     // One notice for the project's list: the first agent held raises it.
     expect(h.notifyReady).toHaveBeenCalledWith('a1', expect.objectContaining({ outcome: 'checks-missing', held: { raised: true } }));
@@ -1362,7 +1362,7 @@ describe('VerificationService: declared checks that did not run (checks-missing)
     const h = harness({ planned: checksPlan({ declared: true, checks: [{}], accepted: false, acceptedBefore: false, errors: [] }) });
     await h.submit();
     expect(h.ver()).toMatchObject({ state: 'checks-missing', missing: 'not-accepted', firstAccept: true });
-    expect(h.ver()!.reason).toMatch(/^This project has checks that nobody accepted on this computer yet: accept them in Review › Project checks\./);
+    expect(h.ver()!.reason).toMatch(/^This project has checks that nobody accepted on this computer yet: accept them in Review › Checks oIDE ran\./);
     expect(h.ver()!.reason).not.toMatch(/changed/);
     const end = h.notifyReady.mock.calls.at(-1)![1] as GateEnd;
     expect(end.held).toEqual({ raised: true, first: true });

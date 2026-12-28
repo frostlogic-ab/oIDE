@@ -1327,7 +1327,7 @@ describe('New artifact dialog', () => {
     fireEvent.click(button('Retrieve'));
     await waitFor(() => expect(onCreated).toHaveBeenCalledWith(linked));
     expect(invoke).toHaveBeenCalledWith('artifacts.importLink', { url, projectId: 'oide', location: 'app-data' });
-    expect(useUi.getState().toasts.map((t) => t.message)).toContain('Retrieving claude.ai artifact with an agent. You can follow it on the Wall.');
+    expect(useUi.getState().toasts.map((t) => t.message)).toContain('Retrieving claude.ai artifact with an agent. You can follow it on the Agents screen.');
   });
 
   it('A link: refuses other hosts, needs a project, and sends a chosen title and kind', async () => {

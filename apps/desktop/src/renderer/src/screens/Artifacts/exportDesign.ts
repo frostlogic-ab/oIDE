@@ -91,7 +91,7 @@ export function designExportItems(o: {
             id: 'export-video',
             label: 'Export video…',
             icon: 'play' as const,
-            title: [`A short product video of ${o.page ? o.page.label : 'the design'}, made by an agent on the Wall`, o.unsaved].filter(Boolean).join('. '),
+            title: [`A short product video of ${o.page ? o.page.label : 'the design'}, made by an agent on the Agents screen`, o.unsaved].filter(Boolean).join('. '),
             onSelect: o.video,
           },
         ]
@@ -177,7 +177,7 @@ export async function exportVideo(
     const out = await oide.invoke('artifacts.exportVideo', { id: artifact.id, options, ...(projectId ? { projectId } : {}) });
     if (out.status === 'started') {
       const { agentId } = out;
-      toast(`Video of ${artifact.title} started on the Wall`, 'success', { action: { label: 'Open', run: () => openVideoAgent(agentId) }, duration: 10_000 });
+      toast(`Video of ${artifact.title} started on the Agents screen`, 'success', { action: { label: 'Open', run: () => openVideoAgent(agentId) }, duration: 10_000 });
     }
     return out.status;
   } catch (err) {

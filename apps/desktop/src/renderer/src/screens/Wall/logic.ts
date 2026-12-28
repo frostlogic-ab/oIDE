@@ -205,6 +205,9 @@ export const START_AGENT_TOOL = 'mcp__oide__agents_start';
 export const allowedFromTile = (req: Pick<PermissionRequest, 'toolName'>): boolean =>
   req.toolName !== START_AGENT_TOOL && req.toolName !== EXIT_PLAN_TOOL && req.toolName !== ASK_USER_QUESTION_TOOL;
 
+/** The open request is a question (AskUserQuestion): the agent waits for an answer, not for a permission. */
+export const asksQuestion = (a: Pick<AgentSummary, 'status' | 'pendingPermission'>): boolean => a.status === 'needs-permission' && a.pendingPermission?.toolName === ASK_USER_QUESTION_TOOL;
+
 export function permissionView(req: PermissionRequest, subagents: SubagentInfo[]): PermissionView {
   const input = (req.input && typeof req.input === 'object' ? req.input : {}) as Record<string, unknown>;
   const sub = req.subagentId ? subagents.find((s) => s.id === req.subagentId) : undefined;
@@ -361,12 +364,13 @@ export function worksInProjectFolder(a: Pick<AgentSummary, 'workIn' | 'branch' |
 
 /**
  * Tile status label: "Interrupted" for an agent oIDE's restart or crash stopped mid-work, "Verifying"
- * while the verification gate checks or reviews submitted work (ADR 0036).
+ * while the verification gate checks or reviews submitted work (ADR 0036), "Has a question" while its request is one.
  */
 export function tileStatusLabel(a: AgentSummary, metaLabel: string): string {
   if (a.status === 'rate-limited') return 'Paused by plan limit';
   if (isVerifying(a)) return 'Verifying';
   if (heldByVault(a)) return 'Waits for the vault';
+  if (asksQuestion(a)) return 'Has a question';
   if (a.status === 'stopped' && a.interrupted) return 'Interrupted';
   return metaLabel;
 }

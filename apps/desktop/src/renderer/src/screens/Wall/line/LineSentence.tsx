@@ -2,7 +2,7 @@ import { useMemo } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import type { Scope } from '@oide/protocol';
 import { useLandsItself } from '../../../lib/useLandsItself';
-import { agentsInScope, useAgents } from '../../../stores/agents';
+import { agentsInScope, isNeedsYou, useAgents } from '../../../stores/agents';
 import { useNow } from '../actions';
 import { lineSentence, readyWait, usualTimes } from './lineTimes';
 import { useLineHistory, useLineHistoryLoader, useLineRuns } from './useLineHistory';
@@ -22,10 +22,11 @@ export function LineSentence({ scope }: { scope: Scope }) {
   const runs = useLineRuns(scope);
   const usualMs = useMemo(() => usualTimes(runs).ready, [runs]);
   const { ready, waitMs } = useReadyWait(scope);
+  const needs = useAgents((s) => agentsInScope(s.byId, s.order, scope).filter(isNeedsYou).length);
   // With no work on the line at all there is nothing to say about it.
   const hasWork = useAgents((s) => s.loaded && agentsInScope(s.byId, s.order, scope).length > 0);
   const hasLanded = useLineHistory((s) => !!s.landed?.length);
-  const sentence = hasWork || hasLanded ? lineSentence({ ready, waitMs, usualMs }) : undefined;
+  const sentence = hasWork || hasLanded ? lineSentence({ ready, needs, waitMs, usualMs }) : undefined;
   if (!sentence) return null;
   return (
     <p data-testid="line-sentence" className="m-0 min-w-[200px] basis-0 grow-3 text-[13px] leading-4 text-ink-3 @max-[705px]/wall:order-last @max-[705px]/wall:basis-full">
