@@ -229,9 +229,10 @@ oIDE sends one web request with a token or a login added, and gives the agent th
 - **The connection** goes to the name that was checked, with normal certificate checks, through no proxy, also when the environment sets one. Redirects are not
   followed: the agent gets the answer with its `Location`.
 - **Limits** (`VAULT_FETCH_LIMITS`): 60 seconds, 1 MB each way.
-- **The answer**: status, headers and body. The value is replaced by `[removed by oIDE]`: as it is, in Base64 (also inside something longer, as the Basic pair),
+- **The answer**: status, headers and body. The value is replaced by `[removed by oIDE]`: as it is, in Base64 (also inside something longer, as the Basic pair, and wrapped over lines),
   URL-encoded, and escaped in JSON or HTML. A login's user name is not removed. `Set-Cookie` is left out, and the answer says so. A body that is not text (by its type, its
-  encoding or its bytes; also a compressed one) or is too large comes back as type and size only. A service that writes the value in another way, such as reversed or as a hash, gets it through.
+  encoding or its bytes; also a compressed one) or is too large comes back as type and size only. A service that writes the value in another way, such as reversed or as a hash, gets it through. The search
+  is linear in the size of the answer: it runs in main, where neither the time limit nor a revoke could stop it.
 - **Ended early** by a revoke, removing the entry, archiving or removing the agent, a lock, a dropped call or the time limit. The service may have got the request all the same, and the agent is told that.
 - **Logged**: the use with method, host, path without the query, and the result: the status, or `stopped` with why. Errors of the connection are kept as their code
   (`ECONNREFUSED`) only.

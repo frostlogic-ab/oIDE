@@ -157,9 +157,10 @@ export function readFetch({ method, url: text, headers, body, credential }: Vaul
   if (url.username || url.password || /^[a-z]+:\/*[^/?#]*@/i.test(text)) throw refuse('The url may not hold a user name or password. oIDE adds the credential itself.');
   url.hash = '';
   const secure = url.protocol === 'https:';
-  const port = Number(url.port) || (secure ? 443 : 80);
+  // Port 0 stays 0, which `readHost` refuses: the usual port would not be the one the person sees.
+  const port = url.port === '' ? (secure ? 443 : 80) : Number(url.port);
   const host = readHost(`${url.hostname}:${port}`, 'token');
-  if (host === undefined) throw refuse('The url needs a full host name such as api.example.com, localhost or an IPv4 address.');
+  if (host === undefined) throw refuse('The url needs a full host name such as api.example.com, localhost or an IPv4 address, and a port from 1 to 65535 if it names one.');
   const hostname = host.replace(/:\d+$/, '');
   if (!secure && hostname !== 'localhost' && hostname !== '127.0.0.1') throw refuse('Plain http is only for localhost: anyone on the way could read the credential. Use https.');
 
@@ -279,11 +280,12 @@ function parseExactly(text: string): unknown {
 /** Only through what the body itself holds, so `/__proto__/x` is a field like any other and never reaches oIDE's own objects. */
 function setAt(json: unknown, pointer: string, value: string): void {
   if (!pointer.startsWith('/')) throw refuse('Give the place in a JSON body as a JSON Pointer, such as /auth/token.');
+  const { isRawJSON } = JSON as unknown as { isRawJSON(value: unknown): boolean };
   const keys = pointer.slice(1).split('/').map((k) => k.replace(/~1/g, '/').replace(/~0/g, '~'));
   const put = (into: object, key: string, v: unknown) => Object.defineProperty(into, key, { value: v, enumerable: true, configurable: true, writable: true });
   let at = json;
   keys.forEach((key, i) => {
-    if (typeof at !== 'object' || at === null || (Array.isArray(at) && !/^(?:0|[1-9]\d{0,3})$/.test(key))) throw refuse(`The JSON body has no place ${pointer}.`);
+    if (typeof at !== 'object' || at === null || isRawJSON(at) || (Array.isArray(at) && !/^(?:0|[1-9]\d{0,3})$/.test(key))) throw refuse(`The JSON body has no place ${pointer}.`);
     if (i === keys.length - 1) put(at, key, value);
     else {
       if (!Object.hasOwn(at, key)) put(at, key, {});

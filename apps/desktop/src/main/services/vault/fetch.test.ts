@@ -298,6 +298,8 @@ describe('what is refused, before anybody is asked', () => {
     ['a header with a line break', { headers: { 'X-Mine': 'a\r\nHost: evil.example' } }, /The header X-Mine has a line break in it/],
     ['a header name with a line break', { headers: { 'X-Mine\r\nHost': 'a' } }, /A header name has a character/],
     ['the credential in Host', { credential: { as: 'header', header: 'Host' } }, /cannot go in the header Host/],
+    ['port 0', { url: 'https://api.example.test:0/' }, /a port from 1 to 65535/],
+    ['a place below a number in the JSON body', { method: 'POST', body: '{"a":1}', credential: { as: 'json', secretAt: '/a/b' } }, /The JSON body has no place \/a\/b\./],
     ['a place that the JSON body does not have', { method: 'POST', body: '[1]', credential: { as: 'json', secretAt: '/x' } }, /has no place/],
   ])('%s', async (_name, input, why) => {
     const t = await vaultWith({ hosts: ['api.example.test'] });
@@ -510,6 +512,35 @@ describe('the value is found nowhere', () => {
 });
 
 describe('valueRemover', () => {
+  /** Main stands still while it runs, so the time must not grow with the square of the text. */
+  it.each([
+    ['backslashes', '\\'],
+    ['percent signs, encoded', '%25'],
+    ['line breaks', '\n'],
+    ['escaped line breaks after a letter of the Base64', 'T\\n'],
+    ['open HTML escapes', '&#0'],
+  ])('1 MB of %s takes no more than a moment', (_name, unit) => {
+    const text = unit.repeat(VAULT_FETCH_LIMITS.bytes / unit.length);
+    const clean = valueRemover([`${LOGIN.username}:${LOGIN.password}`, LOGIN.password, TOKEN]);
+    const began = performance.now();
+    expect(clean(text) === text).toBe(true);
+    // Far above what it takes (about a second on a busy computer), far below what the square took (hours).
+    expect(performance.now() - began).toBeLessThan(10_000);
+  });
+
+  it.each([60, 64, 76])('finds Base64 wrapped after %i characters', (width) => {
+    const value = Array.from({ length: 100 }, (_, i) => String.fromCharCode(33 + ((i * 37) % 94))).join('');
+    const clean = valueRemover([value]);
+    for (const before of ['', 'a', 'ab']) {
+      const lines = b64(`${before}${value}`).match(new RegExp(`.{1,${width}}`, 'g'))!;
+      for (const wrap of ['\n', '\r\n', '\n    ', '\\n', '\\r\\n', '%0A']) {
+        const left = clean(`<${lines.join(wrap)}>`);
+        expect(left.length, JSON.stringify([before, wrap, left])).toBeLessThanOrEqual(`<${REMOVED}>`.length + 2);
+        expect(left).toContain(REMOVED);
+      }
+    }
+  });
+
   it('leaves other text as it is, finds a value more than once, and one of 64 KB', () => {
     const clean = valueRemover(['abc123']);
     expect(clean('abc12 abc124 YWJjMTI= nothing')).toBe('abc12 abc124 YWJjMTI= nothing');
