@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { AgentProvider } from '../../agent.js';
-import { VaultEntryKind } from '../../vault.js';
+import { VaultEntryKind, VaultUseStopped } from '../../vault.js';
 import { DurationBucket } from '../buckets.js';
 import { def } from '../define.js';
 
@@ -31,5 +31,16 @@ export const VAULT_EVENTS = {
     question:
       'How long does an agent that asks for an entry wait, is a locked Vault the reason, and do the agent CLIs hold the call until the answer or drop it? One per call that had to wait; none when access given before allows it.',
     props: z.object({ provider: AgentProvider, outcome: z.enum(['allowed', 'denied', 'gone', 'dropped']), locked: z.boolean(), waited: DurationBucket }),
+  }),
+  vault_command_run: def({
+    from: 'main',
+    question: 'Do agents run commands with a secret, how does the secret go in, and do the commands work or does oIDE have to stop them? One per command that ran.',
+    props: z.object({
+      provider: AgentProvider,
+      kind: VaultEntryKind,
+      way: z.enum(['stdin', 'env', 'login', 'file']),
+      outcome: z.enum(['ok', 'failed', ...VaultUseStopped.options]),
+      took: DurationBucket,
+    }),
   }),
 } as const;

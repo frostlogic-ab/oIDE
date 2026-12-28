@@ -172,17 +172,36 @@ export const VaultLogStarter = z.discriminatedUnion('kind', [
 ]);
 export type VaultLogStarter = z.infer<typeof VaultLogStarter>;
 
+const VariableName = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,199}$/, 'A variable name has letters, digits and _ only.');
+/**
+ * How a command gets the secret (wiki vault.md › Commands with a secret). `login`: the user name and the password of a login
+ * in two variables; the other ways give a login's password alone. `file`: a temporary file, whose path goes in the
+ * variable, in place of `{file}` in the arguments, or both.
+ */
+export const VaultSecretIn = z.discriminatedUnion('way', [
+  z.strictObject({ way: z.literal('stdin') }),
+  z.strictObject({ way: z.literal('env'), variable: VariableName }),
+  z.strictObject({ way: z.literal('login'), usernameVariable: VariableName, passwordVariable: VariableName }),
+  z.strictObject({ way: z.literal('file'), variable: VariableName.optional() }),
+]);
+export type VaultSecretIn = z.infer<typeof VaultSecretIn>;
+
+/** `secretIn`: set when oIDE runs the command itself, which is then written exactly as it runs. Show it with the command. */
 export const VaultLogTarget = z.union([
   z.strictObject({ host: z.string().min(1).max(VAULT_LOG_LIMITS.host) }),
-  z.strictObject({ command: z.string().min(1).max(VAULT_LOG_LIMITS.command) }),
+  z.strictObject({ command: z.string().min(1).max(VAULT_LOG_LIMITS.command), secretIn: VaultSecretIn.optional() }),
 ]);
 export type VaultLogTarget = z.infer<typeof VaultLogTarget>;
 
 export const VaultLogDecision = z.enum(['once', 'session', 'always', 'denied', 'no-answer', 'revoked']);
 export type VaultLogDecision = z.infer<typeof VaultLogDecision>;
 
+/** Why oIDE ended a use before it was done. */
+export const VaultUseStopped = z.enum(['revoked', 'removed', 'archived', 'locked', 'cancelled', 'timed-out', 'quit']);
+export type VaultUseStopped = z.infer<typeof VaultUseStopped>;
+
 /** `code`: an HTTP status or an exit code. */
-export const VaultLogResult = z.strictObject({ ok: z.boolean(), code: z.number().int().optional() });
+export const VaultLogResult = z.strictObject({ ok: z.boolean(), code: z.number().int().optional(), stopped: VaultUseStopped.optional() });
 export type VaultLogResult = z.infer<typeof VaultLogResult>;
 
 /** What the person does with the Vault itself, and with one of its entries. */

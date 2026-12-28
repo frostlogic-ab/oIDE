@@ -57,7 +57,8 @@ export class VaultAsks implements VaultBackend {
     return this.locked() ? { locked: true } : { locked: false, entries: this.o.store.listEntries().entries };
   }
 
-  async ask({ agentId }: { agentId: string }, input: { entry: string; use: VaultLogTarget; reason: string }, signal?: AbortSignal): Promise<VaultAskOutcome> {
+  /** `check`: throws when the entry cannot be used like that. It runs once the Vault is open, before a request is. */
+  async ask({ agentId }: { agentId: string }, input: { entry: string; use: VaultLogTarget; reason: string; check?: (entry: string) => void }, signal?: AbortSignal): Promise<VaultAskOutcome> {
     if ((this.waits.get(agentId)?.size ?? 0) >= VAULT_ACCESS_LIMITS.openRequests) {
       throw new IpcError(`${VAULT_ACCESS_LIMITS.openRequests} of your calls wait for the person already. Wait for an answer to one of them.`, 'too_many');
     }
@@ -66,7 +67,9 @@ export class VaultAsks implements VaultBackend {
     let answer: VaultAskOutcome = { outcome: 'dropped' };
     try {
       while (this.locked()) if ((await this.next(agentId, wait, signal)) === 'dropped') return answer;
-      const asked = this.o.access.ask({ agent: agentId, entry: this.entryId(input.entry), use: input.use, reason: input.reason });
+      const entry = this.entryId(input.entry);
+      input.check?.(entry);
+      const asked = this.o.access.ask({ agent: agentId, entry, use: input.use, reason: input.reason });
       const { name, kind, use } = asked;
       if (asked.state === 'allowed') return (answer = { outcome: 'allowed', how: asked.how, name, kind, use });
       wait.requestId = asked.request;
@@ -114,7 +117,7 @@ export class VaultAsks implements VaultBackend {
   }
 
   /** By id, or by name without regard to case. Names are the person's, so two entries can have the same one. */
-  private entryId(asked: string): string {
+  entryId(asked: string): string {
     const { entries } = this.o.store.listEntries();
     if (entries.some((e) => e.id === asked)) return asked;
     const named = entries.filter((e) => e.name.toLowerCase() === asked.toLowerCase());

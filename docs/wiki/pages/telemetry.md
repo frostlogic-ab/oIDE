@@ -432,6 +432,7 @@ The [orchestrator](orchestrator.md) ([ADR 0059](../../adr/0059-an-orchestrator-a
 | `vault_entry_added` | main | `kind` [token, login, ssh-key, file], `made` (true: oIDE made the SSH key) | What do people keep in the Vault, and do they let oIDE make an SSH key or paste their own? One per entry added. |
 | `vault_request_decided` | main | `kind` [token, login, ssh-key, file], `decision` [once, session, always, denied], `attended` (false: Autopilot or a schedule started the agent, or the one that started it) | How do people answer an agent that asks for an entry, and does it differ for agents that work with nobody watching? One per request the person answered; not for uses that access given before allows. |
 | `vault_ask_waited` | main | `provider`, `outcome` [allowed, denied, gone, dropped], `locked` (the Vault was locked when the agent asked), `waited` (duration bucket) | How long do agents wait for the Vault, and does their CLI give up before the person answers? One per `vault_ask` call that had to wait; not for one that access given before answers at once. |
+| `vault_command_run` | main | `provider`, `kind` [token, login, ssh-key, file], `way` [stdin, env, login, file], `outcome` [ok, failed, revoked, removed, archived, locked, cancelled, timed-out, quit], `took` (duration bucket) | Do agents run commands with a secret (`vault_run`), how does the secret go in, and do they work or does oIDE have to stop them? One per command that ran; never the command, the variable or its output. |
 
 ### Which version each user runs
 

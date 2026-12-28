@@ -94,6 +94,7 @@ import { VaultAccess, type VaultAgent } from './vault/access.js';
 import { VaultAsks } from './vault/ask.js';
 import { VaultEntries } from './vault/entries.js';
 import { VaultPerson } from './vault/person.js';
+import { VaultRuns } from './vault/run.js';
 import { VaultService } from './vault/vault.js';
 import { WorktreePool } from './worktree-pool.js';
 import { OrphanSweep } from './orphan-sweep.js';
@@ -710,6 +711,17 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     setWait: (id, wait) => late.agents?.supervisor.setVaultWait(id, wait),
     waited: (id, { outcome, locked, ms }) => void ctx.telemetry?.service.track('vault_ask_waited', { provider: providerOf(vaultAgent(id)?.spec ?? {}), outcome, locked, waited: durationBucket(ms) }),
   });
+  // `vault_run`.
+  const vaultRuns = new VaultRuns({
+    store: store.vault,
+    vault,
+    access: vaultAccess,
+    asks: vaultAsks,
+    cwd: (id) => late.agents?.supervisor.get(id)?.worktreePath,
+    dir: join(ctx.userDataDir, 'vault-run'),
+    ran: (id, { ms, ...run }) => void ctx.telemetry?.service.track('vault_command_run', { provider: providerOf(vaultAgent(id)?.spec ?? {}), ...run, took: durationBucket(ms) }),
+    log: ctx.log,
+  });
   // Do not disturb: while notifications are paused the orchestrator says nothing aloud (read at each line).
   const paused = () => notificationsPausedUntil(settings.get().agents.notifications) !== undefined;
 
@@ -1015,6 +1027,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       send: (c, input) => agentMessages.send(c.agentId, input),
     },
     vault: vaultAsks,
+    vaultRun: vaultRuns,
     // Video export sessions (ADR 0052): the design of a video-export agent on the Wall (archived ones are not in
     // the supervisor), and its takes saved by the video export service.
     videoExport: {
@@ -1787,6 +1800,9 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   agents.supervisor.on('archived', (s) => overlapNotices.forget(s.id));
   agents.supervisor.on('removed', (id) => agentMessages.forget(id));
   agents.supervisor.on('archived', (s) => agentMessages.forget(s.id));
+  // Before its access ends: always access does not end with the agent, but its commands do.
+  agents.supervisor.on('removed', (id) => vaultRuns.agentGone(id));
+  agents.supervisor.on('archived', (s) => vaultRuns.agentGone(s.id));
   agents.supervisor.on('removed', (id) => vaultAccess.agentRemoved(id));
   agents.supervisor.on('archived', (s) => vaultAccess.agentArchived(s.id));
   // The cloud realtime voice (set once voice in is made, below): while it is connected it says the orchestrator's
@@ -3161,6 +3177,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     async dispose() {
       if (disposed) return;
       disposed = true;
+      vaultRuns.dispose();
       vault.dispose();
       cleanupScheduler.stop();
       orphans.stop();
