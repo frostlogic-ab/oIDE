@@ -161,7 +161,7 @@ header Update button ([desktop-shell](desktop-shell.md)).
   | `changes` | classifies the PR's files (GitHub API) into code / docs site / docs only | everything counts as code |
   | `checks` (ubuntu) | `typecheck`, `lint` (skipped for docs-only PRs), `wiki:lint`, `licenses:check`, `docs:build` when `docs/site/**` changed | same, no docs build (`docs.yml` builds and deploys) |
   | `test` | Vitest on ubuntu, windows, macos (skipped for docs-only PRs), then the gate batches soak; 45 minutes at most (Windows takes 22 to 29, by the runner it gets) | same |
-  | `e2e` | desktop and web server build (`build:web`) + Playwright on ubuntu under `xvfb-run`; the [web spec](web-mode.md#end-to-end-tests) uses the runner's own Chrome or Chromium | on ubuntu, windows and macos |
+  | `e2e` | desktop and web server build (`build:web`) + Playwright on ubuntu under `xvfb-run`, in four parts side by side; the [web spec](web-mode.md#end-to-end-tests) uses the runner's own Chrome or Chromium | on ubuntu, windows and macos, in four parts each |
   | `CI ok` | the one check to require in branch protection: fails unless every job passed or was skipped (a failed, cancelled or abandoned job, e.g. a macOS job no runner picked up, is red) | same |
 
   Why: typecheck and lint give the same answer on every OS, so they run once. Unit tests stay on
@@ -181,6 +181,11 @@ header Update button ([desktop-shell](desktop-shell.md)).
   its own, so a real failure is neither hidden nor retried. At most two automatic re-runs per run;
   pull requests are re-run by hand. (The dispatch, not `workflow_run`, which
   `test/security/round2-workflows.test.ts` forbids.)
+  The e2e specs in one job take about 45 minutes (473 tests, 2026-12-28). At the old limit of 30 GitHub cut the job off, so the specs
+  at the end of the alphabet never ran and hid a real fault. Playwright splits them by file (`--shard`), with about as many
+  tests in each part. The slow Electron specs come first, so part 1 is the longest: about 19 minutes on ubuntu, worked out
+  from the times of single tests. A job that GitHub cuts off prints no errors and uploads nothing, so Playwright stops
+  itself before that: `globalTimeout` is 40 minutes (`playwright.config.ts`), the job's limit 45.
   Playwright output is uploaded on failure. `codeql.yml` (security-extended, no build) runs on PRs
   except docs-only ones, on every push to main (the baseline PR alerts are compared against, also
   never cancelled) and weekly.
