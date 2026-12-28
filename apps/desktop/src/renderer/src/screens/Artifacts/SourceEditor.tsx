@@ -11,8 +11,9 @@
  * key after it moved the cursor). That was the macOS E2E losing "with **jitter**." mid-typing.
  */
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
-import { Spinner } from '@oide/ui';
+import { Spinner, cn } from '@oide/ui';
 import type { SourceLanguage } from './model';
+import { PHONE_EDGES } from './phoneClasses';
 
 /**
  * Keys typed into an embedded editor stay there. Monaco types through an EditContext element (and
@@ -141,7 +142,7 @@ export default function SourceEditor({
 
   return (
     <div
-      className="relative flex-1 min-w-0 min-h-0 rounded-lg border border-line-3 bg-ground overflow-hidden"
+      className={cn('relative flex-1 min-w-0 min-h-0 rounded-lg border border-line-3 bg-ground overflow-hidden', PHONE_EDGES)}
       onKeyDown={keepKeysInEditor}
     >
       {state === 'loading' && (

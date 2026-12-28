@@ -1028,7 +1028,7 @@ describe('Artifact agents live in their artifact (ADR 0017, amendment 2026-12-07
   });
 
   it('a desktop notification about an artifact agent opens that artifact with its Agent panel showing', async () => {
-    useArtifactFeedback.getState().setPanelOpen(false);
+    useArtifactFeedback.setState({ panelOpen: false });
     useRouter.setState({ route: { screen: 'wall', params: {} }, back: [], forward: [] });
     const off = connectArtifactOpenRequests();
     emit('artifacts.openRequested', { id: 'a-doc', agentId: 'ag-wait' });
@@ -1158,8 +1158,8 @@ describe('Research records (screen-artifacts.md › Research records, ADR 0056)'
   it("the open view: Research record · v3, and the strip follows the research agent; Answer goes to its question in the Agent panel", async () => {
     list.push(record());
     onTestFinished(() => void list.pop());
-    useArtifactFeedback.getState().setPanelOpen(false);
-    onTestFinished(() => useArtifactFeedback.getState().setPanelOpen(true));
+    useArtifactFeedback.setState({ panelOpen: false });
+    onTestFinished(() => useArtifactFeedback.setState({ panelOpen: true }));
     setConv('running');
     useRouter.setState({ route: { screen: 'artifacts', params: { artifactId: 'a-research', open: true } }, back: [], forward: [] });
     render(<ArtifactsScreen />);

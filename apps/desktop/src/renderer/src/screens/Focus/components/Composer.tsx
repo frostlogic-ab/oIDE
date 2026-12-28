@@ -278,7 +278,7 @@ export function Composer({ ref: handle, agentId, projectId, placeholder, command
             onChange={(e) => setText(e.target.value)}
             onKeyDown={onKeyDown}
             onPaste={atts.onPaste}
-            className={`${rows ? COMPACT_COMPOSER.text : 'flex-1'} ${docked ? 'box-border px-3 max-h-[calc(var(--app-height)*0.3)]' : ''} min-w-0 resize-none border-0 outline-none bg-transparent text-ink text-[13.5px] leading-[20px] touch:leading-[22px] py-[5px] placeholder:text-ink-3 focus-visible:outline-none`}
+            className={`${rows ? COMPACT_COMPOSER.text : 'flex-1'} ${docked ? 'box-border px-3' : ''} phone:max-h-[calc(var(--app-height)*0.3)] min-w-0 resize-none border-0 outline-none bg-transparent text-ink text-[13.5px] leading-[20px] touch:leading-[22px] py-[5px] placeholder:text-ink-3 focus-visible:outline-none`}
           />
           <div role={rows ? 'group' : undefined} aria-label={rows ? 'Message tools' : undefined} className={rows ? `${COMPACT_COMPOSER.tools} ${docked ? 'px-2' : ''}` : 'contents'}>
             <AttachFileButton state={atts} disabled={disabled} />

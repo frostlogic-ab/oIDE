@@ -36,6 +36,7 @@ import { splitEdits } from './designEdits';
 import { useArtifactDrafts } from './draftStore';
 import { DesignPanel, type SelectNav } from './DesignPanel';
 import { useArtifactFeedback, useMarkerPins } from './feedbackStore';
+import { PHONE_EDGES } from './phoneClasses';
 import { DesignFrame, type DesignSource } from './Preview';
 import { pinWhere, snippet, type FeedbackPin } from './model';
 import {
@@ -733,6 +734,7 @@ export function DesignCanvas({ meta, saved, pages, tool, onTool, onPickable, onO
           tabIndex={0}
           className={cn(
             'oide-canvas relative flex-1 min-h-0 rounded-xl border overflow-hidden select-none touch-none',
+            PHONE_EDGES,
             tool && pickable ? 'border-accent' : 'border-line-2',
             panning ? 'cursor-grabbing' : space ? 'cursor-grab' : undefined,
           )}

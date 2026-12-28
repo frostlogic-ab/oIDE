@@ -10,17 +10,19 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { applyBoardOps, cardContentHash, parseBoard, resolveRoles, serializeBoard, type AgentSummary, type ArtifactMeta, type ResearchSource, type BoardCard, type BoardOp, type CardImageUpload, type BoardOpResult, type BoardPlanSource, type CommandOutput, type KanbanBoard } from '@oide/protocol';
-import { Button, Dialog, Icon, IconButton, Menu, Tooltip } from '@oide/ui';
+import { Button, Dialog, Icon, IconButton, Menu, Tooltip, cn } from '@oide/ui';
 import { ipcErrorMessage, oide } from '../../../lib/bridge';
 import { boardFlowLine, plural } from '../../../lib/format';
+import { MAIN_MIN_CLASS } from '../../../lib/panels';
+import { usePhone } from '../../../lib/phone';
 import { useKeymapScope } from '../../../lib/useKeymap';
 import { useAgents } from '../../../stores/agents';
 import { useAutopilot } from '../../../stores/autopilot';
 import { useSettings } from '../../../stores/settings';
 import { toast } from '../../../stores/ui';
-import { AgentPanel, AgentPanelStrip } from '../AgentPanel';
 import { ArtifactHeader, ArtifactHeaderStrip } from '../ArtifactHeader';
 import { useArtifactFeedback } from '../feedbackStore';
+import { AgentSide, ArtifactPartSwitch, useArtifactPart } from '../phone';
 import { authorLabel, relativeTime } from '../model';
 import { ApproveCardsDialog } from './ApproveCardsDialog';
 import { AutopilotBar } from './AutopilotBar';
@@ -59,7 +61,8 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
   const { meta } = detail;
   const agents = useAgents((s) => s.byId);
   const agentTitle = (id: string) => agents[id]?.title;
-  const panelOpen = useArtifactFeedback((s) => s.panelOpen);
+  const phone = usePhone();
+  const part = useArtifactPart(meta.id);
   /** With Autopilot on: the queue card that starts first (ADR 0039). */
   const nextCardId = useAutopilot((s) => (s.boards[meta.id]?.enabled ? s.boards[meta.id]?.next : undefined));
   const nextHolding = useAutopilot((s) => (s.paused ? 'paused' : s.boards[meta.id]?.holding));
@@ -301,7 +304,7 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
   const openConversation = (agent: AgentSummary) => {
     useAgents.getState().applySummary(agent);
     useArtifactFeedback.getState().selectConversation(meta.id, agent.id);
-    useArtifactFeedback.getState().setPanelOpen(true);
+    useArtifactFeedback.getState().setPanelOpen(meta.id, true);
   };
   const startTriage = async () => {
     if (liveTriage) {
@@ -399,13 +402,10 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
       <div role="status" aria-live="polite" className="sr-only">
         {message}
       </div>
-      <div className="flex-1 min-h-0 flex">
-        {panelOpen ? (
-          <AgentPanel meta={meta} version={meta.version} versions={detail.versions} board={board} onPlan={() => setPlanning('agent_panel')} onResearch={() => setResearching('board_panel')} onCollapse={() => useArtifactFeedback.getState().setPanelOpen(false)} />
-        ) : (
-          <AgentPanelStrip meta={meta} onExpand={() => useArtifactFeedback.getState().setPanelOpen(true)} />
-        )}
-        <main aria-label={`${meta.title} board`} className="flex-1 min-w-[360px] min-h-0 flex flex-col p-4">
+      {phone && <ArtifactPartSwitch meta={meta} label="Board" part={part} />}
+      <div className="flex-1 min-h-0 flex phone:relative">
+        <AgentSide part={part} meta={meta} version={meta.version} versions={detail.versions} board={board} onPlan={() => setPlanning('agent_panel')} onResearch={() => setResearching('board_panel')} />
+        <main aria-label={`${meta.title} board`} className={cn('flex-1 min-h-0 flex flex-col p-4 phone:p-2', MAIN_MIN_CLASS, phone && part === 'agent' && 'invisible')}>
           {board ? (
             <BoardView
               boardId={meta.id}
@@ -506,7 +506,7 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
             // what it reads and adds. The others keep going in their tabs.
             useAgents.getState().applySummary(agent);
             useArtifactFeedback.getState().selectConversation(meta.id, agent.id);
-            useArtifactFeedback.getState().setPanelOpen(true);
+            useArtifactFeedback.getState().setPanelOpen(meta.id, true);
             toast(
               `The planning agent is reading the project. Its cards appear here as it adds them.${alongside.length ? ' Your other conversations keep going: switch at the top of the Agent panel.' : ''}`,
               'success',

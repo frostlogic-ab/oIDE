@@ -280,7 +280,7 @@ function ResearchPlanDialog({ record, boards, initialBoardId, note, onClose }: {
     // The planning agent is one of the board's conversations: the board opens with its Agent panel on it.
     useAgents.getState().applySummary(agent);
     useArtifactFeedback.getState().selectConversation(boardMeta.id, agent.id);
-    useArtifactFeedback.getState().setPanelOpen(true);
+    useArtifactFeedback.getState().setPanelOpen(boardMeta.id, true);
     navigate('artifacts', { artifactId: boardMeta.id, open: true });
     toast(
       `The planning agent is reading ${record.title} and the project. Its cards appear on ${boardMeta.title} as it adds them.${alongside.length ? ' Your other conversations on the board keep going.' : ''}`,
