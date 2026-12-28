@@ -1,8 +1,8 @@
 # Vault screen
 
 The rail's key, directly under Source control (on a phone: the first row in More). Here the person makes the [Vault](vault.md), unlocks
-and locks it, replaces its recovery code, sees its entries and adds new ones. Editing, showing and removing an entry, who has access,
-and the log have no screen yet. While the status is `off` (without
+and locks it, replaces its recovery code, and sees, adds, edits, replaces, shows, copies and removes its entries. Who has access and
+the log have no screen yet. While the status is `off` (without
 `OIDE_VAULT_PREVIEW=1`) the rail, More and the command bar do not offer it.
 
 Design: the oIDE design "Vault", `index.html`. Code: `apps/desktop/src/renderer/src/screens/Vault/`, `stores/vault.ts`. What the
@@ -28,14 +28,14 @@ with this part of the screen.
 
 - **A row**: icon and name, the kind and "only" its hosts and commands, who has access ("oide and 1 agent", "2 projects", "No access
   given") and when it was last used. Without entries it says what to do. Damaged entries are counted below the list.
-- **The panel** beside the list (`PANELS.vaultEntry`, on a phone a [sheet](phone.md#side-panels-are-sheets)) has one entry or the form.
-- **Details** (`EntryDetails.tsx`): the note, where it can be used, an SSH key's public half with Copy, the value as dots, and the last
-  use with a link to the agent. An agent that was deleted is named without a link.
+- **The panel** beside the list (`PANELS.vaultEntry`, on a phone a [sheet](phone.md#side-panels-are-sheets)) has one entry, the form for a new one, or the form to edit it.
+- **Details** (`EntryDetails.tsx`): the note, where it can be used, an SSH key's public half with Copy, the value as dots with Show… and
+  Copy…, and the last use with a link to the agent. An agent that was deleted is named without a link.
 - Further tabs go in the two `Tabs` lists of `Unlocked.tsx`: Log on the screen, Access and Log on an entry.
 
 ## Adding an entry
 
-`EntryForm.tsx`, one form for the four kinds. After saving, the panel shows the new entry.
+`EntryForm.tsx`, one form for the four kinds. Its fields (`fields.tsx`) and rules (`draft.ts`) are shared with Edit and Replace. After saving, the panel shows the new entry.
 
 | Kind | Its value | Where it may be used |
 | --- | --- | --- |
@@ -55,6 +55,31 @@ with this part of the screen.
 
 **Values** are in the form's own state only, never in a store, a route, a toast or a log. The form is emptied when main has saved it, and
 is gone with the panel. Their fields turn off autofill, password managers, automatic capitals and spell checking (`VALUE_FIELD`).
+
+## What is done with an entry
+
+Below the details: Remove…, Replace value… and Edit. Beside the value: Show… and Copy…. The dialogs are in `EntryDialogs.tsx`.
+
+| Action | What it says | Passphrase |
+| --- | --- | --- |
+| **Edit** (`EditForm.tsx`, in the panel) | with a new host or command: who has access and can use it there once saved. Access for one use does not count | only with a new host or command |
+| **Replace value** | access stays; where to end the old value ("Revoke it at npm too") | no |
+| **Show** | that it is logged | each time |
+| **Copy** | the same; of a login it copies the password | each time |
+| **Remove** | who loses access, that the log is kept, that old backups may still hold the encrypted value, and where to end the credential | no |
+
+- **Edit sends only what changed**, so a list that another window changed meanwhile is not put back. Main has the last word on the
+  passphrase ([rules](vault.md#entries)). With changes it asks before it closes, like the form for a new entry.
+- **An SSH key** is replaced with one oIDE makes (`vault.replaceSshKey`), whose public half then shows on the entry, or with a pasted one.
+- **Where to end a credential** (`endItToo` in `parts.tsx`): on GitHub or at npm when all its places are there, at its one host, else "at
+  its provider". Nothing is looked up.
+- **A shown value hides** (`useShown.ts`) when the panel closes or Edit opens, when the Vault locks, when the window loses the focus or the
+  page is hidden, when the entry changes, and after 30 seconds. If the window lost the focus while the passphrase was checked, nothing is shown.
+- **A copied value** (`clipboard.ts`) is cleared after 60 seconds if it is still on the clipboard. On the desktop main does that
+  ([`vault.clearCopied`](vault.md#entries)), since a page may read the clipboard only with the focus. In a browser the page does it, once it
+  has the focus, and only when the browser already lets it read the clipboard (Chrome with that permission; not an iPhone or Firefox).
+  Otherwise the message says that the value stays. A clipboard history, such as that of Windows, keeps its own copy.
+- The browser gets the copy as a promise within the click: an iPhone refuses one that comes after the passphrase was checked.
 
 ## The dialogs
 
@@ -90,7 +115,8 @@ event does not replace it. `refused` comes only from this page's own `vault.stat
   about no field (no connection) is an alert below. Typing takes the error away.
 - When the state changes and what had the focus is gone, the words that say the state get it ("Unlocked since 08:31").
 - The form opens with the focus on Kind (arrow keys choose). After saving, the words that say so get it. When the panel closes, the
-  focus goes back to the entry's row or to Add entry.
+  focus goes back to the entry's row or to Add entry. Edit starts at Name (on a phone at the form, so no keyboard opens), and Cancel goes
+  back to Edit.
 - The dialogs' fields have no `autoFocus`: `Dialog` focuses the first one, and can then give the focus back when it closes.
 
 ## On a phone
@@ -101,8 +127,8 @@ the form are full-width sheets.
 ## Telemetry
 
 The page view `/vault`, and `vault_created` and `vault_unlocked` from main ([telemetry](telemetry.md)). `vault_entry_added`, also from main,
-says which kinds go in and whether oIDE made the key. They answer whether people make a Vault, fill it and go on using it, so the
+says which kinds go in and whether oIDE made the key, and `vault_entry_managed` what is done with them later. They answer whether people make a Vault, fill it and go on using it, so the
 screen has no event of its own.
 
-Tests: `screens/Vault/Vault.test.tsx`, `screens/Vault/Entries.test.tsx` (each kind; looks for a marker value in the page after saving), `components/frame/Rail.test.tsx`, `e2e/vault.spec.ts` (keyboard only, with a restart) and
+Tests: `screens/Vault/Vault.test.tsx`, `screens/Vault/Entries.test.tsx` (each kind; looks for a marker value in the page after saving), `screens/Vault/Manage.test.tsx` (each action, and when a shown value hides), `components/frame/Rail.test.tsx`, `e2e/vault.spec.ts` (keyboard only, with a restart) and
 `e2e/phone-vault.spec.ts` (touch, and a page over plain HTTP).
