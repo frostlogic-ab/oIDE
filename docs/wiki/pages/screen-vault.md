@@ -189,7 +189,7 @@ event does not replace it. `refused` comes only from this page's own `vault.stat
   focus goes back to the entry's row or to Add entry. Edit starts at Name (on a phone at the form, so no keyboard opens), and Cancel goes
   back to Edit.
 - After giving or revoking access the words that say who has it now get the focus. Give access opens at the chosen one of its two cards.
-- The dialogs' fields have no `autoFocus`: `Dialog` focuses the first one, and can then give the focus back when it closes.
+- The dialogs' fields need no `autoFocus`: `Dialog` focuses the first one, and gives the focus back when it closes.
 
 ## On a phone
 
