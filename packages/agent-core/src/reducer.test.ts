@@ -654,6 +654,23 @@ describe('a vault_ask call that waits (vaultWait)', () => {
     expect(r.summary.status).toBe('ready-for-review');
   });
 
+  it('once the call is over without an answer the agent works on, ends its turn, and waits on without a process', () => {
+    const r = waiting();
+    const over = { ...wait, noAnswer: true as const };
+    r.setVaultWait(over, 20);
+    expect(r.summary).toMatchObject({ status: 'running', runningSince: 20, vaultWait: over });
+    r.apply(ev({ type: 'permission-request', request }));
+    r.apply(ev({ type: 'permission-resolved', requestId: 'r1', behavior: 'allow' }));
+    expect(r.summary.status).toBe('running');
+    r.apply(ev({ type: 'result', isError: false, text: 'Publishing is blocked.' } as never));
+    r.setVaultWait({ ...over, locked: true }, 30);
+    r.apply(ev({ type: 'exit', code: 0 } as never));
+    expect(r.summary).toMatchObject({ status: 'turn-ended', vaultWait: { ...over, locked: true } });
+    r.setVaultWait(undefined, 31);
+    expect(r.summary.status).toBe('turn-ended');
+    expect(r.summary).not.toHaveProperty('vaultWait');
+  });
+
   it.each(['stopped', 'paused'] as const)('leaves a %s agent as it is, and ends with the process', (status) => {
     const r = waiting();
     r.apply(ev({ type: 'status', status }));

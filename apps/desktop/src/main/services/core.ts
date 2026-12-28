@@ -2,7 +2,7 @@ import { existsSync, lstatSync, realpathSync, statSync } from 'node:fs';
 import { rmdir } from 'node:fs/promises';
 import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { AGY_DEFAULT_MODEL, CODEX_DEFAULT_MODEL, ToolUseOrigins, type AgentDriver, type detectAntigravity, type detectCodex } from '@oide/agent-core';
+import { AGY_DEFAULT_MODEL, CODEX_DEFAULT_MODEL, oideNoticeSummary, oideNoticeText, ToolUseOrigins, type AgentDriver, type detectAntigravity, type detectCodex } from '@oide/agent-core';
 import { Git, WorktreeManager, baseMergedInFiles, changedFiles as gitChangedFiles, commit as gitCommit, diffSince as gitDiffSince, isInside, mergedInOnly, onlyBaseMergedIn, resolvedBaseMerge, resolveTool, samePath, setRepoTrustResolver, status as gitStatus, worktreeFingerprint, type GhCli } from '@oide/git';
 import { ArtifactWriteConflict, OideMcpServer, type ArtifactsBackend as McpArtifactsBackend } from '@oide/mcp-server';
 import { z } from 'zod';
@@ -125,6 +125,8 @@ export interface Services {
   vaultClipboard: VaultClipboard;
   /** Who may use an entry: agents' requests, the person's answers and the access they gave. Not part of the permission prompts. */
   vaultAccess: VaultAccess;
+  /** The agents' calls to it, and the agents that wait for it. */
+  vaultAsks: VaultAsks;
   worktrees: WorktreeManager;
   /** Warm worktrees: finished builders' worktrees kept ready for the next ones. */
   pool: WorktreePool;
@@ -707,13 +709,21 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   });
   vaultEntries.onRemoved((id) => vaultAccess.entryRemoved(id));
   // `vault_list` and `vault_ask`.
-  const vaultAsks = new VaultAsks({
+  const vaultAsks: VaultAsks = new VaultAsks({
     store: store.vault,
     vault,
     access: vaultAccess,
     agent: vaultAgent,
     setWait: (id, wait) => late.agents?.supervisor.setVaultWait(id, wait),
+    wake: (id, msg) => late.agents?.sendVaultNotice(id, msg),
+    stopped: (id) => late.agents?.supervisor.get(id)?.status === 'stopped',
+    noAnswer: (id, name) => {
+      const msg = { kind: 'oide-notice' as const, notice: 'vault-no-answer' as const, ...(name === undefined ? {} : { name }) };
+      if (late.agents?.supervisor.get(id)) late.agents.supervisor.recordNotice(id, oideNoticeSummary(msg), oideNoticeText(msg));
+    },
+    log: ctx.log,
     waited: (id, { outcome, locked, ms }) => void ctx.telemetry?.service.track('vault_ask_waited', { provider: providerOf(vaultAgent(id)?.spec ?? {}), outcome, locked, waited: durationBucket(ms) }),
+    told: (id, { what, why, ms }) => void ctx.telemetry?.service.track('vault_agent_told', { provider: providerOf(vaultAgent(id)?.spec ?? {}), what, woken: why ?? 'yes', waited: durationBucket(ms) }),
   });
   // `vault_run`.
   const vaultRuns = new VaultRuns({
@@ -1807,8 +1817,9 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   // Before its access ends: always access does not end with the agent, but its commands do.
   agents.supervisor.on('removed', (id) => vaultRuns.agentGone(id));
   agents.supervisor.on('archived', (s) => vaultRuns.agentGone(s.id));
-  agents.supervisor.on('removed', (id) => vaultAccess.agentRemoved(id));
-  agents.supervisor.on('archived', (s) => vaultAccess.agentArchived(s.id));
+  agents.supervisor.on('removed', (id) => (vaultAccess.agentRemoved(id), vaultAsks.agentGone(id)));
+  agents.supervisor.on('archived', (s) => (vaultAccess.agentArchived(s.id), vaultAsks.agentGone(s.id)));
+  agents.supervisor.on('summary', (s) => vaultAsks.agentChanged(s.id));
   // The cloud realtime voice (set once voice in is made, below): while it is connected it says the orchestrator's
   // replies and `say` lines in its own words, so local voice stays quiet.
   const realtimeVoice: { current?: VoiceInSetup['realtime'] } = {};
@@ -3015,6 +3026,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   await extensions.start().catch((err) => ctx.log.error('extensions failed to start', err));
   startup?.mark('extensions.start');
   await agents.restore();
+  // Agents that waited for the Vault when oIDE stopped: it is locked now, and the unlock sees to them.
+  vaultAsks.restore(agents.supervisor.list());
   startup?.mark('agents.restore');
   // Before anything can archive an agent (the window, Autopilot, the reviewer recovery): keys of archives a quit cut short.
   git.dropStaleCleanupKeys();
@@ -3095,6 +3108,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     vaultEntries,
     vaultClipboard,
     vaultAccess,
+    vaultAsks,
     worktrees,
     pool,
     artifacts,

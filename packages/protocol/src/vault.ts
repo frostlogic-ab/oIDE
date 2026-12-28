@@ -45,6 +45,21 @@ export const VaultStatus = z.discriminatedUnion('state', [
 ]);
 export type VaultStatus = z.infer<typeof VaultStatus>;
 
+/**
+ * The status after an unlock, with what it did for the agents that waited, each counted once. `needAnswer`: they need
+ * the person's answer to use an entry. `carryOn`: every other agent that goes on now. An agent that oIDE may not wake
+ * (`VaultNotWoken`) is in neither.
+ */
+export const VaultUnlocked = z.strictObject({
+  state: z.literal('unlocked'),
+  unlockedSince: z.number().int(),
+  runningSince: RunningSince,
+  retryAt: RetryAt,
+  refused: Refused,
+  agents: z.strictObject({ carryOn: z.number().int().nonnegative(), needAnswer: z.number().int().nonnegative() }),
+});
+export type VaultUnlocked = z.infer<typeof VaultUnlocked>;
+
 /** The only time this recovery code is given. */
 export const VaultCreated = z.strictObject({ recoveryCode: z.string(), status: VaultStatus });
 export type VaultCreated = z.infer<typeof VaultCreated>;
@@ -240,6 +255,8 @@ export const VaultLogEvent = z.union([
       result: VaultLogResult.optional(),
       /** With `always` for all agents of the project: whether it holds for Autopilot and scheduled agents too. */
       unattended: z.boolean().optional(),
+      /** With `no-answer`: the agent was told to go on without it, and can still get an answer. Else nobody can answer any more. */
+      stillOpen: z.literal(true).optional(),
     })
     .refine((e) => (e.decision === undefined || e.decision === 'no-answer') === (e.decidedBy === undefined), { path: ['decidedBy'], message: 'Say who decided' }),
   z.strictObject({ kind: z.literal('person'), action: VaultLogVaultAction }),
@@ -299,6 +316,28 @@ export const VaultAsk = z.strictObject({
 });
 export type VaultAsk = z.infer<typeof VaultAsk>;
 
+/** How long a `vault_ask` call waits before it tells the agent to go on without an answer. */
+export const VAULT_ANSWER_WAIT_MS = 10 * 60_000;
+
+/**
+ * Why oIDE did not wake an agent to tell it the answer: its card is over its budget, the person stopped it, its plan
+ * limit stopped it, or it cannot be resumed (its worktree is gone). It is told once it is back at work.
+ */
+export const VaultNotWoken = z.enum(['budget', 'stopped', 'limit', 'blocked']);
+export type VaultNotWoken = z.infer<typeof VaultNotWoken>;
+
+/** What oIDE says to an agent that asked: the same words in the answer of `vault_ask` and in a later message. */
+export const VAULT_WORDS = {
+  use: (use: VaultLogTarget): string => ('command' in use ? `for ${use.command}` : `at ${use.host}`),
+  howLong: { once: 'once', session: 'for the rest of this session', always: 'until the user takes it back' },
+  denied: (name: string): string => `${name} was denied. Do not ask for the same thing again. Carry on without it, or say what is blocked.`,
+  gone: (name: string): string => `Nobody can answer this request any more: ${name} was removed from the Vault. Carry on without it, or say what is blocked.`,
+  noAnswer: (name: string): string =>
+    `There is no answer yet for ${name}. Carry on with work that does not need it. If nothing is left, end your turn and say what is blocked. The request stays open, and I will tell you when it is answered.`,
+  locked: 'The Vault is still locked. Carry on with work that does not need it. If nothing is left, end your turn and say what is blocked. I will tell you when it is unlocked.',
+  unlocked: 'The Vault is unlocked. Ask again for what you need and carry on.',
+} as const;
+
 /** An open request, as the person sees it. */
 export const VaultRequest = z.strictObject({
   id: Id,
@@ -315,6 +354,8 @@ export const VaultRequest = z.strictObject({
   outside: z.boolean(),
   /** The agent's own words. */
   reason: z.string(),
+  /** Answered already, and nothing is left to answer: it is listed only until oIDE can tell the agent. */
+  untold: z.strictObject({ decision: z.enum(['once', 'session', 'always', 'denied']), why: VaultNotWoken }).optional(),
 });
 export type VaultRequest = z.infer<typeof VaultRequest>;
 
