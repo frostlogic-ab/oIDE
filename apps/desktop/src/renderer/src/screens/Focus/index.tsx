@@ -456,7 +456,7 @@ function FocusBody({ agent, subagentId, commandId, stops, projectName, warnAt, d
       {/* A size container: the header and the permission prompt adapt to the session width. */}
       <main
         ref={sessionRef}
-        className="@container flex-1 min-w-[360px] min-h-0 flex flex-col @max-[705px]/focus:min-w-0 @max-[705px]/focus:overflow-x-hidden @max-[705px]/focus:overflow-y-auto phone:scroll-pb-28"
+        className="group/session @container flex-1 min-w-[360px] min-h-0 flex flex-col @max-[705px]/focus:min-w-0 @max-[705px]/focus:overflow-x-hidden @max-[705px]/focus:overflow-y-auto phone:scroll-pb-28"
         onPointerDown={panels?.leave}
         onFocus={panels?.leave}
         aria-label={command ? `Background command ${commandLabel(command)}` : sub ? `Subagent ${sub.name}` : agent.title}
@@ -547,8 +547,9 @@ function FocusBody({ agent, subagentId, commandId, stops, projectName, warnAt, d
             )}
           </div>
         </div>
+        {/* On a phone Find in transcript takes its room. Hidden, not unmounted: the text, files and artifacts in it stay. */}
         {canWrite && (
-          <div ref={dockRef} className="px-5 pb-4 phone:p-0 phone:sticky phone:bottom-0 phone:z-20">
+          <div ref={dockRef} className="px-5 pb-4 phone:p-0 phone:sticky phone:bottom-0 phone:z-20 phone:group-has-[[role=search]]/session:hidden">
             <div className="max-w-[860px] mx-auto">
               <Composer
                 ref={composerRef}
