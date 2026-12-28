@@ -246,10 +246,16 @@ const ERROR_READ = 4000;
 // eslint-disable-next-line no-control-regex -- terminal colours, which a CLI's stderr can have
 const COLOURS = /\u001b\[[0-9;?]*[ -/]*[@-~]/g;
 
+/** The first line that says something of the error the agent stopped with, as plain text. */
+export function errorLine({ error }: Pick<AgentSummary, 'error'>, max = ERROR_MAX): string | undefined {
+  const line = error?.slice(0, ERROR_READ).replace(COLOURS, '').split(/[\r\n\u2028\u2029]/).map((l) => plainText(l, ERROR_READ)).find(Boolean);
+  return line && plainText(line, max);
+}
+
 /** The first line that says something of the error all of them stopped with, as plain text and cut; undefined when they differ or one has none. */
 function sharedError(agents: readonly AgentSummary[]): string | undefined {
   // Compared before the cut: two long errors can differ only at their end.
-  const lines = agents.map((a) => a.error?.slice(0, ERROR_READ).replace(COLOURS, '').split(/[\r\n\u2028\u2029]/).map((l) => plainText(l, ERROR_READ)).find(Boolean));
+  const lines = agents.map((a) => errorLine(a, ERROR_READ));
   const [first] = lines;
   return first && lines.every((l) => l === first) ? plainText(first, ERROR_MAX) : undefined;
 }
