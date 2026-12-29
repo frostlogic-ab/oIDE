@@ -443,6 +443,18 @@ The [orchestrator](orchestrator.md) ([ADR 0059](../../adr/0059-an-orchestrator-a
 | `vault_fetch_ended` | main | `provider`, `kind` [token, login, ssh-key, file], `as` [bearer, header, basic, form, json], `result` [ok, redirect, refused, server-error (by status), revoked, removed, archived, locked, cancelled, timed-out, quit, not-sent, connection, certificate], `took` (duration bucket) | Do web requests with a Vault entry work, how does the credential go in, and what stops them? One per `vault_fetch` that was allowed. Never the address, method, status or entry. |
 | `vault_command_run` | main | `provider`, `kind` [token, login, ssh-key, file], `way` [stdin, env, login, file], `outcome` [ok, failed, revoked, removed, archived, locked, cancelled, timed-out, quit], `took` (duration bucket) | Do agents run commands with a secret (`vault_run`), how does the secret go in, and do they work or does oIDE have to stop them? One per command that ran; never the command, the variable or its output. |
 
+### Setup (`events/setup.ts`)
+
+[First-run setup](setup.md) ([ADR 0070](../../adr/0070-first-run-setup.md)) and each project's setup list. Never an answer, a path or a project's name. The screens that send them follow on their own cards. Like every event they need consent, and the privacy question waits until setup closes, so a person's first setup is mostly not counted.
+
+| Event | From | Properties | Product question |
+| --- | --- | --- | --- |
+| `setup_opened` | renderer | `from` [first_start, status_bar, settings] (`first_start`: it opened by itself) | Do people come back to setup after the first start, and from where? One each time setup opens. |
+| `setup_left` | renderer | `step` [how, agents, voice, suggested, vault, project, finish] (`finish`: the last screen), `done` (0 to 6: steps done by then) | At which step do people leave setup, and how much is done by then? One each time setup closes. |
+| `setup_step_done` | renderer | `step` [how, agents, voice, suggested, vault, project] | Which steps do people finish and which do they skip? One per step that becomes done while setup is open. |
+| `setup_suggestion_used` | renderer | `setting` [provider, reviewer, max_running, autopilot_pick, keep_current, focus, bypass], `all` (true: the button that uses them all) | Which suggested settings do people take, one at a time or all at once? One per setting; never its value. |
+| `project_setup_part` | renderer | `part` [trust, dependencies, checks, landing, board] | Which parts of a project's setup list do people finish? One per part that becomes done. |
+
 ### Which version each user runs
 
 The app version reaches Umami three ways, so it can be read from whichever view fits the question:

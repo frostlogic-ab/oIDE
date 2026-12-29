@@ -44,6 +44,8 @@ import { RealtimeVoiceEvent } from './realtime-voice.js';
 import { VoiceOutEvent, VoiceOutPlayedInput, VoiceOutStatus } from './voice-out.js';
 import { VoiceModelDownloadInput, VoiceSetupDismissInput, VoiceSetupEvent, VoiceSetupStatus } from './voice-setup.js';
 import { ProjectScript } from './scripts.js';
+// First-run setup (ADR 0070). Its own line, so the lists above merge cleanly.
+import { SetupState, SetupUpdateInput } from './setup.js';
 // The Vault (ADR 0068). Its own line, so the lists above merge cleanly.
 import { VaultRemoved, VaultRemoveInput } from './vault.js';
 import { VaultConfirmTabInput, VaultCreated, VaultCreateInput, VaultRecoverInput, VaultRecoveryCodeReplaced, VaultReplaceRecoveryCodeInput, VaultStatus, VaultTabConfirmed, VaultUnlocked, VaultUnlockInput } from './vault.js';
@@ -205,6 +207,15 @@ export const Commands = {
   'app.whatsNew': cmd(Void, WhatsNew.nullable()),
   /** Records the running version as seen, so What's new does not open again. */
   'app.whatsNewSeen': cmd(z.object({ via: WhatsNewClose }), Ok),
+  /** First-run setup: the person's answers, the steps they went through, and whether setup opened, was left and shows in the status bar. */
+  'setup.get': cmd(Void, SetupState),
+  /**
+   * Save answers of setup, steps the person has left, or whether unfinished setup shows in the status bar. Only what is
+   * given changes; `visited` adds steps. Answers only make suggestions: no setting changes with them.
+   */
+  'setup.update': cmd(SetupUpdateInput, SetupState),
+  /** A window asks whether it should open setup by itself: true once per profile, for the first window that asks on a new one. */
+  'setup.claimOpen': cmd(Void, z.boolean()),
   /** A screen's error boundary caught an error; main writes it (redacted) to the main log. No props, state, prompts or code. */
   'app.reportError': cmd(z.object({ screen: z.string().max(60), name: z.string().max(120), message: z.string().max(2000), stack: z.string().max(8000).optional(), componentStack: z.string().max(8000).optional() }), Ok),
   /**
@@ -1965,6 +1976,8 @@ export const Events = {
   /** An agent's review comments changed in main (a reviewer agent's findings arrived). */
   'review.commentsChanged': z.object({ agentId: Id }),
   'settings.changed': Settings,
+  /** First-run setup changed: an answer, a step, that it opened or was left, or its place in the status bar. To every window. */
+  'setup.changed': SetupState,
   'cli.changed': CliInfo,
   /** Any agent CLI's detection changed (ADR 0030); provider is always set. */
   'providers.cliChanged': CliInfo,
