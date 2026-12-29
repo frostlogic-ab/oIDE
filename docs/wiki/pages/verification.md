@@ -1883,11 +1883,14 @@ What happens after Verified is measured too when the landing queue merges the wo
 - **Main enforces it** (`planLanding` in `handlers/settings.ts`): any mode but Manual needs a trusted
   project; "Merge into main" needs declared checks ("Declare checks first: oIDE merges only after they pass.";
   the option is disabled in Settings too) and, the first time for a project, a native confirmation that oIDE
-  merges Verified work into main and pushes it, with no pull request (`localmerge-confirmed:<projectId>`).
+  merges Verified work into main (and pushes it, with push on), with no pull request (`localmerge-confirmed:<projectId>`).
   Turned on while the checks are not accepted here, the accept question follows at once, after the mode is saved
   (`askChecksForMergeMain`, every time the mode goes on): declining it keeps the mode, and nothing lands until they are
   accepted ([orchestrator](orchestrator.md#every-command-oide_commands-and-oide_invoke)).
-  "And push main" turning on later asks every time. The switches from before (`openPr: 'verified'`,
+  After that first time, every change that makes "And push main" take effect asks "Also push main in … after each
+  merge?": push turned on under Merge into main, or Merge into main chosen again with push on, in the same change or
+  saved before. Declined, nothing of the change is saved. Push saved under another mode does nothing and asks nothing
+  until then; Merge into main again with push off, push off and Manual ask nothing. The switches from before (`openPr: 'verified'`,
   `localMerge.*.on: true`) are refused, so nothing gets around these rules.
 - **Migration.** Once, at startup (`migrateLandingModes`, core): a project with the local merge queue on starts on
   Merge into main (its "and push" as it was); one without it, while the global "Open pull requests on their own"
@@ -1961,7 +1964,7 @@ own **Merge** and a push instead of a forge (oIDE's own: main is a row of `Merge
   (`agents.landing.localMerge[projectId].push`, on when the mode is chosen) and "Check up to N Verified changes
   together" (`agents.landing.batch[projectId]`, 1 to 10, default 4; `landingBatchOf`; [batches](#landing-batches)). Local only, trusted projects with
   declared checks only. Main asks in a native dialog the first time it is chosen for a project
-  (`localmerge-confirmed:<projectId>` in `ui_state`) and every time push goes on later. Landing does not also open
+  (`localmerge-confirmed:<projectId>` in `ui_state`) and every time push takes effect later (turned on, or this mode chosen again with push on). Landing does not also open
   pull requests for that project (`onVerified` in core pokes the queue instead of `autoOpenPr`), and the forge's
   auto-merge does not apply there.
 - **Service.** `LocalLandingService` (`apps/desktop/src/main/services/local-landing.ts`), event-driven (agent
