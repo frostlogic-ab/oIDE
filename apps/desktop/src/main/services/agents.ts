@@ -1720,7 +1720,7 @@ export class AgentsService {
   }
 
   /**
-   * Back to the Wall. Resumable when its session and worktree still exist. A worktree cleaned up while its branch was
+   * Back to the Wall. Resumable when its session (or none yet: it never started) and worktree still exist. A worktree cleaned up while its branch was
    * kept is made again from that branch first (`recreateWorktree`); otherwise Resume is blocked.
    */
   unarchive(agentId: string): Promise<AgentSummary> {
@@ -1775,7 +1775,8 @@ export class AgentsService {
     // Asked after any await: put back by another path meanwhile.
     if (this.supervisor.get(agentId)) return this.require(agentId);
     if (!this.o.store.agents.get(agentId)) throw new IpcError(`No archived agent ${agentId}`, 'not_found');
-    const noSession = !summary.sessionId;
+    // Codex and Antigravity name their session themselves: without one, only an agent known never to have run starts with its goal.
+    const noSession = !summary.sessionId && summary.started !== false;
     if (wt && !gone && !artifactFolder && !samePath(p.path, wt)) this.o.ctx.roots.add(wt, 'worktree');
     this.rows.add(agentId);
     const back = this.supervisor.unarchive({
