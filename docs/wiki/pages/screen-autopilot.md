@@ -87,8 +87,9 @@ the controls, as on [Usage](screen-usage.md).
 Each branch agent at work in the scope shows as a small marker on its stage (`lineNodeOf` from `@oide/protocol`, read
 from the agents store, so markers move as agents do), coloured by status: running green, needs you amber, review
 blue, error red (queued and paused grey). A marker is a real `<button>` named "Title, Status" in a list named "Agents
-in Build"; hover and keyboard focus show the same in a tooltip; a click opens the agent in Focus. A stage shows five
-markers at most, then "+N".
+in Build"; hover and keyboard focus show the same in a tooltip; a click opens the agent in Focus. An agent whose open
+request is an `AskUserQuestion` says "Has a question", not "Needs permission" (`asksQuestion`, as on the Wall). A stage
+shows five markers at most, then "+N".
 
 ## Inspector
 
