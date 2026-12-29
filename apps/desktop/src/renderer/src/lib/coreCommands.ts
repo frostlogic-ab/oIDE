@@ -206,7 +206,7 @@ export function registerCoreCommands(): () => void {
       },
     },
     { id: 'oide.go.sourceControl', title: 'Go to Source control', group: 'Go to', keywords: ['git', 'worktrees', 'commit'], run: () => navigate('source-control') },
-    { id: 'oide.go.vault', title: 'Go to the Vault', group: 'Go to', keywords: ['credentials', 'secrets', 'tokens', 'passwords', 'ssh', 'keys'], run: () => navigate('vault') },
+    { id: 'oide.go.vault', title: 'Go to the Vault', group: 'Go to', keywords: ['credentials', 'secrets', 'tokens', 'passwords', 'ssh', 'keys'], run: () => navigate('vault', {}) },
     {
       id: 'oide.vault.unlock',
       title: 'Unlock the Vault…',
