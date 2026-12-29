@@ -108,7 +108,8 @@ block once it is drawn, then drops the anchor (Autopilot readiness' actions, [au
 Ready page (`goOnWithSetup`), or **Back to the board** (`backToBoard`: a step Back when the board is the step before, else it opens the
 board). `from` stays when the anchor is dropped, and goes when another section opens or, on a phone, with Back to the list. While it is
 there the head sticks to the top, since a link opens on a block further down; `scroll-pt` keeps that block below it.
-A project added [in the New project dialog](new-project.md#after-it-is-added) during setup passes `'setup'`. No link passes a board yet.
+A project added [in the New project dialog](new-project.md#after-it-is-added) during setup passes `'setup'`. A board passes itself from its
+[readiness panel](autopilot.md#setup-readiness), "Trust this project…" and its landing hold's links.
 
 ## Project panels
 

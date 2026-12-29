@@ -6,9 +6,10 @@ export type ProjectSettingsBlock = Extract<SettingsAnchor, 'project' | 'project-
 /**
  * Opens Settings › Projects on one project's block. Every link that knows its project uses it, so nobody has to find
  * the project in the list. An untrusted project has no Checks or Landing block: a link about trust opens `project`.
- * `from` puts a button back to there in the section's head.
+ * `from` puts a button back to there in the section's head; a board is also marked to come back to (`returnToBoard`).
  */
 export function openProjectSettings(projectId: string, block: ProjectSettingsBlock, from?: SettingsFrom): void {
+  if (typeof from === 'object') returnToBoard(from.boardId);
   navigate('settings', { section: 'projects', anchor: block, projectId, ...(from ? { from } : {}) });
 }
 

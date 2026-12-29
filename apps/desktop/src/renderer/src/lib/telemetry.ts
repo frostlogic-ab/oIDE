@@ -380,8 +380,8 @@ export function trackAutopilotRunOpened(outcome: 'merged' | 'discarded' | 'archi
   send({ type: 'event', name: 'autopilot_run_opened', props: { outcome, rounds: countBucket(rounds) } });
 }
 
-/** A station's action in Autopilot readiness: which station only. */
-export function trackReadinessAction(station: 'project' | 'board' | 'cards' | 'checks' | 'gate' | 'human-paths' | 'landing' | 'merge' | 'main-ci' | 'accounts' | 'limits'): void {
+/** A station's action in Autopilot readiness, or its Go on with project setup: which one only. */
+export function trackReadinessAction(station: 'project' | 'board' | 'cards' | 'checks' | 'gate' | 'human-paths' | 'landing' | 'merge' | 'main-ci' | 'accounts' | 'limits' | 'project-setup'): void {
   if (!usageOn()) return;
   send({ type: 'event', name: 'autopilot_readiness_action', props: { station } });
 }

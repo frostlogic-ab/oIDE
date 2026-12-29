@@ -430,7 +430,7 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
             // On a phone its rows scroll before they take the room of the board.
             <ArtifactHeaderStrip label="Board status" className="phone:relative phone:max-h-[calc(var(--app-height)*0.45)] turned:max-h-[calc(var(--app-height)*0.25)] phone:overflow-y-auto">
               {meta.projectId && <AutopilotBar meta={meta} board={'board' in saved ? saved.board : null} onOpenSettings={() => setSettings('columns')} readiness={readiness.stations} onOpenReadiness={openReadiness} toApprove={toApprove.length} onApproveCards={() => setApproving(true)} />}
-              {meta.projectId && <LandingHoldBar projectId={meta.projectId} />}
+              {meta.projectId && <LandingHoldBar projectId={meta.projectId} boardId={meta.id} />}
               {phone ? (
                 <>
                   {meta.projectId && <LandingHoldRow projectId={meta.projectId} />}
@@ -497,6 +497,7 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
           <ReadinessPanel
             meta={meta}
             stations={readiness.stations}
+            checks={readiness.checks}
             onRefresh={readiness.refresh}
             onClose={() => useReadinessPanel.getState().close()}
             onOpenRoles={() => setSettings('columns')}

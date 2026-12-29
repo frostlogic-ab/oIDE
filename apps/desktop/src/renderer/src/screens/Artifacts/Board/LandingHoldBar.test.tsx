@@ -5,6 +5,7 @@ import { LOCAL_LANDING_HOLDS, localLandingHoldActions, localLandingHoldDetailTex
 import { PHONE_QUERY } from '@oide/ui';
 import { useLanding } from '../../../stores/landing';
 import { oide } from '../../../lib/bridge';
+import { backToBoard } from '../../../lib/projectSettings';
 import { showMainChanges } from '../../../lib/showChanges';
 import { useRouter } from '../../../stores/router';
 import { formatResetTime } from '../../../lib/format';
@@ -28,29 +29,44 @@ afterEach(() => {
 describe('LandingHoldBar (the board strip says why landing holds)', () => {
   it('shows the hold, the first file and the waiting count; Show changes opens Source control on the project', () => {
     useLanding.setState({ status: { paused: false, projects: [held({ holding: 'main_dirty', holdingSince: 1, holdingDetail: { operation: 'merge', files: ['.oide/config.json'] } })] } });
-    render(<LandingHoldBar projectId="p1" />);
+    render(<LandingHoldBar projectId="p1" boardId="b1" />);
     expect(screen.getByTestId('landing-hold-line').textContent).toBe('Landing holds: a merge is unfinished in the project folder, with conflicts in .oide/config.json: finish or abort it · 27 waiting');
     fireEvent.click(screen.getByRole('button', { name: /Show changes/ }));
     expect(showMainChanges).toHaveBeenCalledWith('p1');
   });
 
+  it.each([
+    ['no_checks', 'Review and accept checks', 'checks'],
+    ['push_refused', 'Change how work lands', 'landing'],
+  ] as const)('%s: %s opens Settings with the way back to the board', (holding, name, anchor) => {
+    useRouter.setState({ route: { screen: 'artifacts', params: { artifactId: 'b1' } }, back: [], forward: [] });
+    useLanding.setState({ status: { paused: false, projects: [held({ holding, holdingSince: 1 })] } });
+    render(<LandingHoldBar projectId="p1" boardId="b1" />);
+    fireEvent.click(screen.getByRole('button', { name }));
+    expect(useRouter.getState().route).toEqual({ screen: 'settings', params: { section: 'projects', anchor, projectId: 'p1', from: { boardId: 'b1' } } });
+    backToBoard('b1');
+    expect(useRouter.getState().route).toEqual({ screen: 'artifacts', params: { artifactId: 'b1', open: true } });
+    // The board was the step before: nothing is left in between.
+    expect(useRouter.getState().back).toEqual([]);
+  });
+
   it('a missing base branch is named', () => {
     useLanding.setState({ status: { paused: false, projects: [held({ holding: 'main_not_base', holdingSince: 1, holdingDetail: { branch: 'develop' }, queued: ['a1'] })] } });
-    render(<LandingHoldBar projectId="p1" />);
+    render(<LandingHoldBar projectId="p1" boardId="b1" />);
     expect(screen.getByTestId('landing-hold-line').textContent).toBe('Landing holds: the branch develop does not exist on this computer · 1 waiting');
   });
 
   it('shows nothing while the queue moves, is paused, or or for another project', () => {
-    const { rerender } = render(<LandingHoldBar projectId="p1" />);
+    const { rerender } = render(<LandingHoldBar projectId="p1" boardId="b1" />);
     expect(screen.queryByTestId('landing-hold')).toBeNull();
     useLanding.setState({ status: { paused: true, projects: [held({ holding: 'paused' })] } });
-    rerender(<LandingHoldBar projectId="p1" />);
+    rerender(<LandingHoldBar projectId="p1" boardId="b1" />);
     expect(screen.queryByTestId('landing-hold')).toBeNull();
     useLanding.setState({ status: { paused: false, projects: [held({ projectId: 'p2', holding: 'main_dirty' })] } });
-    rerender(<LandingHoldBar projectId="p1" />);
+    rerender(<LandingHoldBar projectId="p1" boardId="b1" />);
     expect(screen.queryByTestId('landing-hold')).toBeNull();
     useLanding.setState({ status: { paused: false, projects: [held({ holding: 'no_checks', queued: ['a1'] })] } });
-    rerender(<LandingHoldBar projectId="p1" />);
+    rerender(<LandingHoldBar projectId="p1" boardId="b1" />);
     expect(screen.getByTestId('landing-hold-line').textContent).toBe('Landing holds: the project has no accepted checks: oIDE merges only after they pass · 1 waiting');
   });
 
@@ -60,7 +76,7 @@ describe('LandingHoldBar (the board strip says why landing holds)', () => {
     useLanding.setState({ status: { paused: false, projects: [held({ holding: 'no_identity', holdingSince: 1, queued: ['a1', 'a2'] })] } });
     render(
       <>
-        <LandingHoldBar projectId="p1" />
+        <LandingHoldBar projectId="p1" boardId="b1" />
         <LandingHoldRow projectId="p1" />
       </>,
     );
@@ -86,7 +102,7 @@ describe('LandingHoldBar (the board strip says why landing holds)', () => {
     try {
       const stopped = ['EBUSY', 'EPERM', 'ENOSPC'].map((error, i) => ({ agentId: `a${i}`, why: 'tries' as const, error, tries: 3 }));
       useLanding.setState({ status: { paused: false, projects: [held({ queued: [], stopped })] } });
-      render(<LandingHoldBar projectId="p1" />);
+      render(<LandingHoldBar projectId="p1" boardId="b1" />);
       const text = () => screen.getByTestId('landing-waits').textContent;
       expect(text()).toContain('EBUSY');
       expect(text()).not.toContain('EPERM');
@@ -105,18 +121,18 @@ describe('LandingHoldBar (the board strip says why landing holds)', () => {
     useAgents.setState({ byId: { a1: { id: 'a1', title: 'Add login' }, a2: { id: 'a2', title: 'Fix totals' } } as never });
     const retrying = [{ agentId: 'a1', error: 'index.lock exists', tries: 1, maxTries: 3, nextAt }];
     useLanding.setState({ status: { paused: false, projects: [held({ queued: [], retrying })] } });
-    const { rerender } = render(<LandingHoldBar projectId="p1" />);
+    const { rerender } = render(<LandingHoldBar projectId="p1" boardId="b1" />);
     const retry = `Add login: Try 1 of 3 failed: index.lock exists. Next try ${formatResetTime(nextAt)}, or when main moves`;
     expect(screen.getByTestId('landing-waits').textContent).toBe(retry);
     expect(screen.queryByTestId('landing-hold')).toBeNull();
     useLanding.setState({ status: { paused: false, projects: [held({ queued: [], retrying, stopped: [{ agentId: 'a2', why: 'tries', error: 'EBUSY', tries: 3 }] })] } });
-    rerender(<LandingHoldBar projectId="p1" />);
+    rerender(<LandingHoldBar projectId="p1" boardId="b1" />);
     const stopped = 'Fix totals: oIDE stopped after 3 tries: EBUSY. Merge it from Review';
     expect(screen.getByTestId('landing-waits').textContent).toBe(`${stopped} · and 1 more`);
     expect(screen.getByTestId('landing-waits').title).toBe(`${stopped}\n${retry}`);
     // Paused, no try has a time.
     useLanding.setState({ status: { paused: true, projects: [held({ queued: [], retrying })] } });
-    rerender(<LandingHoldBar projectId="p1" />);
+    rerender(<LandingHoldBar projectId="p1" boardId="b1" />);
     expect(screen.getByTestId('landing-waits').textContent).toBe('Add login: Try 1 of 3 failed: index.lock exists. The next try waits until landing resumes');
     useAgents.setState({ byId: before });
   });
