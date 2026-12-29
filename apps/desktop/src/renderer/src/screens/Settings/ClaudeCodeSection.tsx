@@ -8,7 +8,8 @@ import { toast } from '../../stores/ui';
 import { AccountsList } from './AccountsList';
 import { CliInstallHelp } from './CliInstallHelp';
 import { ModelsSection } from './ModelsSection';
-import { H1, Rd, Row, Sec, describedBy, fullOnPhone, inp, inpSm, outlineBtn, savePatch } from './ui';
+import { AllowBypassSetting } from './setupRows';
+import { H1, Rd, Row, Sec, fullOnPhone, inp, inpSm, outlineBtn, savePatch } from './ui';
 
 export const MODE_OPTIONS: Array<{ value: PermissionMode; label: string }> = [
   { value: 'auto', label: 'Auto: approves safe actions, pauses on risky ones' },
@@ -152,35 +153,7 @@ function ClaudeCliTab({ settings, goModels }: { settings: Settings; goModels: ()
           </select>
         )}
       </Row>
-      <Row
-        title="Allow Bypass permissions"
-        desc={
-          <>
-            Shows Bypass in the mode list. Agents in this mode never ask before running commands, in their own worktree or, if you pick it, in the project folder itself.
-            {allowBypass && (
-              <span className="block mt-1 text-warn">Bypass agents can run any command without asking. Only use it for work you would let run unattended.</span>
-            )}
-          </>
-        }
-      >
-        {({ titleId, descId }) => (
-          <label className="flex items-center gap-2 touch:min-h-11 cursor-pointer">
-            <input
-              type="checkbox"
-              className="accent-accent"
-              aria-describedby={describedBy(titleId, descId)}
-              checked={allowBypass}
-              onChange={(e) => {
-                const on = e.target.checked;
-                const patch: Record<string, unknown> = { allowBypass: on };
-                if (!on && settings.claude.defaultMode === 'bypassPermissions') patch.defaultMode = 'auto';
-                void savePatch({ claude: patch });
-              }}
-            />
-            Allowed
-          </label>
-        )}
-      </Row>
+      <AllowBypassSetting settings={settings} />
       <Row title="Extra CLI flags" desc="Added to every session.">
         {({ titleId, descId }) => <ExtraFlagsInput section="claude" value={settings.claude.extraFlags} labelledBy={titleId} describedById={descId} />}
       </Row>

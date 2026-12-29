@@ -43,6 +43,7 @@ import { CloudVoice } from './CloudVoice';
 import { PushToTalkRow } from './PushToTalkRow';
 import { VoiceModeRadios, isCloudMode, useVoiceMode } from './VoiceMode';
 import { WakeWordRow } from './WakeWordRow';
+import type { SuggestedRowProps } from './autopilotRows';
 import { saveOrchestrator as save } from './orchestratorPatch';
 import { useOrchestratorSwitch } from './useOrchestratorSwitch';
 import { H1, Pills, Rd, Row, Sec, describedBy, inp, inpInvalid, outlineBtn, savePatch } from './ui';
@@ -360,11 +361,12 @@ export function ModelStateRow({ model, title }: { model: 'stt' | 'tts'; title: s
 }
 
 /** "Tell me when agents finish or need me" (`orchestrator.announceEvents`, on by default). */
-export function OrchestratorAnnounceSwitch({ settings }: { settings: Settings }) {
+export function OrchestratorAnnounceSwitch({ settings, desc, badge }: Omit<SuggestedRowProps, 'onSaved'>) {
   return (
     <Row
       title="Tell me when agents finish or need me"
-      desc="oIDE tells the orchestrator when an agent finishes or fails, needs you (a permission, a question, Auto mode stopped it), when work is Verified, sent back or merged, and when CI fails on main. It says what is worth hearing in one sentence. Needs you goes at once; the rest is grouped."
+      desc={desc ?? 'oIDE tells the orchestrator when an agent finishes or fails, needs you (a permission, a question, Auto mode stopped it), when work is Verified, sent back or merged, and when CI fails on main. It says what is worth hearing in one sentence. Needs you goes at once; the rest is grouped.'}
+      badge={badge}
     >
       {({ titleId, descId }) => (
         <Toggle

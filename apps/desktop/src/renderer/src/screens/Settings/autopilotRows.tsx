@@ -4,7 +4,7 @@
  * reads the live settings it is given and saves at once through `savePatch`; `onSaved` runs once a change is saved
  * (the Autopilot screen counts it, `autopilot_line_setting_changed`).
  */
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useState, type ReactNode } from 'react';
 import { AGENT_PROVIDER_LABELS, reviewerOrder, type AgentProvider, type ReviewerCli, type Settings } from '@oide/protocol';
 import { IconButton, Toggle, cn } from '@oide/ui';
 import { AutopilotPoolPicker } from '../../components/AutopilotPoolPicker';
@@ -20,8 +20,16 @@ export interface RowProps {
   onSaved?: () => void;
 }
 
+/** A row setup suggests too: it can give the person's own reason and wear a badge. Without them it is the usual row. */
+export interface SuggestedRowProps extends RowProps {
+  /** Replaces the usual description. */
+  desc?: ReactNode;
+  /** Beside the title. */
+  badge?: ReactNode;
+}
+
 /** Save a patch; `onSaved` runs only when it was saved (a refused save shows its toast). */
-function save(patch: Record<string, unknown>, onSaved?: () => void): void {
+export function save(patch: Record<string, unknown>, onSaved?: () => void): void {
   void savePatch(patch).then((s) => {
     if (s) onSaved?.();
   });
@@ -47,6 +55,7 @@ export function NumberSetting({
   setting,
   title,
   desc,
+  badge,
   value,
   validate,
   onSave,
@@ -59,7 +68,8 @@ export function NumberSetting({
   /** The row's `data-setting`: its settings path (drive mode pulses it). */
   setting?: string;
   title: string;
-  desc: string;
+  desc: ReactNode;
+  badge?: ReactNode;
   value: number;
   validate: (n: number) => string | undefined;
   onSave: (n: number) => void;
@@ -83,7 +93,7 @@ export function NumberSetting({
   };
 
   return (
-    <Row id={id} setting={setting} title={title} desc={desc} error={error}>
+    <Row id={id} setting={setting} title={title} desc={desc} badge={badge} error={error}>
       {({ titleId, descId, errorId }) => (
         <span className="flex items-center gap-2">
           <input
@@ -106,9 +116,9 @@ export function NumberSetting({
 }
 
 /** A switch row. */
-function ToggleSetting({ setting, title, desc, checked, disabled, alsoDescribedBy, onChange }: { setting?: string; title: string; desc: string; checked: boolean; disabled?: boolean; alsoDescribedBy?: string; onChange: (on: boolean) => void }) {
+export function ToggleSetting({ setting, title, desc, badge, checked, disabled, alsoDescribedBy, onChange }: { setting?: string; title: string; desc: ReactNode; badge?: ReactNode; checked: boolean; disabled?: boolean; alsoDescribedBy?: string; onChange: (on: boolean) => void }) {
   return (
-    <Row setting={setting} title={title} desc={desc}>
+    <Row setting={setting} title={title} desc={desc} badge={badge}>
       {({ titleId, descId }) => <Toggle aria-labelledby={titleId} aria-describedby={describedBy(descId, alsoDescribedBy)} checked={checked} disabled={disabled} onChange={onChange} />}
     </Row>
   );
@@ -117,7 +127,7 @@ function ToggleSetting({ setting, title, desc, checked, disabled, alsoDescribedB
 // ------------------------------------------------------------------------------------------- running
 
 /** Settings › Agents › Agent CLI for new agents (`spawn.defaultProvider`): the CLI Spawn and Autopilot start on. */
-export function AgentCliSetting({ settings, onSaved }: RowProps) {
+export function AgentCliSetting({ settings, onSaved, desc, badge }: SuggestedRowProps) {
   const agyFound = useAgy((s) => Boolean(s.info?.found));
   const codexFound = useCodex((s) => Boolean(s.info?.found));
   const providers: Array<{ value: AgentProvider; label: string }> = [
@@ -126,19 +136,20 @@ export function AgentCliSetting({ settings, onSaved }: RowProps) {
     { value: 'codex', label: codexFound ? AGENT_PROVIDER_LABELS.codex : `${AGENT_PROVIDER_LABELS.codex} (not found)` },
   ];
   return (
-    <Row setting="spawn.defaultProvider" title="Agent CLI for new agents" desc="Which CLI Spawn picks first. You can still choose another one for each agent. Claude Code is used when the chosen CLI is not found.">
+    <Row setting="spawn.defaultProvider" title="Agent CLI for new agents" desc={desc ?? 'Which CLI Spawn picks first. You can still choose another one for each agent. Claude Code is used when the chosen CLI is not found.'} badge={badge}>
       {() => <Pills label="Agent CLI for new agents" options={providers} value={settings.spawn.defaultProvider} onChange={(v) => save({ spawn: { defaultProvider: v } }, onSaved)} />}
     </Row>
   );
 }
 
 /** Settings › Agents › Fix pull requests on their own: conflicts with the base branch, failing CI. */
-export function AutoFixPrsSetting({ settings, onSaved }: RowProps) {
+export function AutoFixPrsSetting({ settings, onSaved, desc, badge }: SuggestedRowProps) {
   const fix = settings.agents.autoFixPrs;
   return (
     <Row setting="agents.autoFixPrs"
       title="Fix pull requests on their own"
-      desc="When an agent's open pull request conflicts with its base branch or fails CI, oIDE sends the agent the problem and pushes its fix to the PR once it submits. At most 3 tries in a row per PR."
+      desc={desc ?? "When an agent's open pull request conflicts with its base branch or fails CI, oIDE sends the agent the problem and pushes its fix to the PR once it submits. At most 3 tries in a row per PR."}
+      badge={badge}
     >
       {({ titleId }) => (
         <fieldset aria-labelledby={titleId} className="m-0 p-0 border-0 flex flex-col gap-1.5">
@@ -163,11 +174,12 @@ export function AutoFixPrsSetting({ settings, onSaved }: RowProps) {
  * Keep branches current (ADR 0038): main is merged into waiting branches after each background fetch
  * round when the merge is clean. Off by default and local.
  */
-export function KeepCurrentSetting({ settings, onSaved }: RowProps) {
+export function KeepCurrentSetting({ settings, onSaved, desc, badge }: SuggestedRowProps) {
   return (
     <ToggleSetting setting="agents.landing.keepCurrent"
       title="Keep waiting branches current with main"
-      desc="After each background fetch, oIDE merges main (origin's, for a pull request) into the branch of every agent that waits for review, is Verified or has a pull request open, when the merge is clean. Then the checks run again, and a pull request branch is pushed only once it is Verified again. A conflict changes nothing: the agent shows Conflicts with main and Review offers Ask to resolve. Never a rebase or force-push, never while the agent works, never in an untrusted project. In a project where work lands with Merge into main, a clean merge is left to the merge queue, which merges main in and checks it once when the work lands: no checks run again here; conflicts still go to the agent at once."
+      desc={desc ?? "After each background fetch, oIDE merges main (origin's, for a pull request) into the branch of every agent that waits for review, is Verified or has a pull request open, when the merge is clean. Then the checks run again, and a pull request branch is pushed only once it is Verified again. A conflict changes nothing: the agent shows Conflicts with main and Review offers Ask to resolve. Never a rebase or force-push, never while the agent works, never in an untrusted project. In a project where work lands with Merge into main, a clean merge is left to the merge queue, which merges main in and checks it once when the work lands: no checks run again here; conflicts still go to the agent at once."}
+      badge={badge}
       checked={settings.agents.landing.keepCurrent}
       onChange={(v) => save({ agents: { landing: { keepCurrent: v } } }, onSaved)}
     />
@@ -176,11 +188,12 @@ export function KeepCurrentSetting({ settings, onSaved }: RowProps) {
 
 // ------------------------------------------------------------------------------------- verification
 
-export function RunChecksSetting({ settings, onSaved, alsoDescribedBy }: RowProps & { alsoDescribedBy?: string }) {
+export function RunChecksSetting({ settings, onSaved, desc, badge, alsoDescribedBy }: SuggestedRowProps & { alsoDescribedBy?: string }) {
   return (
     <ToggleSetting setting="agents.verification.checks"
       title="Run the project's checks when an agent submits"
-      desc="oIDE runs the commands in the project's .oide/checks.json in the agent's worktree and shows the results in Review. Trusted projects only, once you accept the list. You can always run them from Review."
+      desc={desc ?? "oIDE runs the commands in the project's .oide/checks.json in the agent's worktree and shows the results in Review. Trusted projects only, once you accept the list. You can always run them from Review."}
+      badge={badge}
       checked={settings.agents.verification.checks}
       {...(alsoDescribedBy ? { alsoDescribedBy } : {})}
       onChange={(on) => save({ agents: { verification: { checks: on } } }, onSaved)}
@@ -214,11 +227,12 @@ export function RerunOnlyFailedSetting({ settings, onSaved }: RowProps) {
   );
 }
 
-export function ReviewerSetting({ settings, onSaved, alsoDescribedBy }: RowProps & { alsoDescribedBy?: string }) {
+export function ReviewerSetting({ settings, onSaved, desc, badge, alsoDescribedBy }: SuggestedRowProps & { alsoDescribedBy?: string }) {
   return (
     <ToggleSetting setting="agents.verification.reviewer"
       title="Ask an independent reviewer"
-      desc="After the checks, a read-only reviewer agent reads the work and gives a verdict. It uses your plan. The Adversarial review technique does a similar job inside the builder's own session."
+      desc={desc ?? "After the checks, a read-only reviewer agent reads the work and gives a verdict. It uses your plan. The Adversarial review technique does a similar job inside the builder's own session."}
+      badge={badge}
       checked={settings.agents.verification.reviewer}
       {...(alsoDescribedBy ? { alsoDescribedBy } : {})}
       onChange={(on) => save({ agents: { verification: { reviewer: on } } }, onSaved)}
@@ -380,12 +394,13 @@ export function MaxRoundsSetting({ settings, onSaved }: RowProps) {
  * Settings › Agents › Autopilot › Accounts Autopilot uses: the account pool and how Autopilot picks from it,
  * the same picker as the readiness panel's Accounts station (wiki autopilot.md › Account pool).
  */
-export function PoolSetting({ settings }: { settings: Settings }) {
+export function PoolSetting({ settings, desc, badge }: Omit<SuggestedRowProps, 'onSaved'>) {
   const info = usePoolInfo();
   return (
     <Row setting="agents.autopilot.pool"
       title="Accounts Autopilot uses"
-      desc="Which Claude Code accounts and other agent CLIs Autopilot starts agents on, and how it picks one for each start. Only CLIs oIDE found are listed. The board's Autopilot readiness shows the same choice."
+      desc={desc ?? "Which Claude Code accounts and other agent CLIs Autopilot starts agents on, and how it picks one for each start. Only CLIs oIDE found are listed. The board's Autopilot readiness shows the same choice."}
+      badge={badge}
     >
       {({ titleId }) => <AutopilotPoolPicker settings={settings} info={info} labelledBy={titleId} />}
     </Row>
@@ -463,11 +478,12 @@ export function HoldWhileMainFailsSetting({ settings, onSaved }: RowProps) {
 }
 
 /** Triage before dispatch (ADR 0057, `agents.autopilot.triage`): the board's triage agent checks approved cards first. */
-export function TriageSetting({ settings, onSaved }: RowProps) {
+export function TriageSetting({ settings, onSaved, desc, badge }: SuggestedRowProps) {
   return (
     <ToggleSetting setting="agents.autopilot.triage"
       title="Triage approved cards before an agent starts them"
-      desc="The board's triage agent checks each approved card in the board's chat (paths, criteria, blockers) and marks it ready or sends it back to you; its edits keep your approval, and the card shows what it changed."
+      desc={desc ?? "The board's triage agent checks each approved card in the board's chat (paths, criteria, blockers) and marks it ready or sends it back to you; its edits keep your approval, and the card shows what it changed."}
+      badge={badge}
       checked={settings.agents.autopilot?.triage ?? true}
       onChange={(on) => save({ agents: { autopilot: { triage: on } } }, onSaved)}
     />
