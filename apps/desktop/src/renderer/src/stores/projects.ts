@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { Project } from '@oide/protocol';
+import { ORCHESTRATOR_HOME_ID, type Project } from '@oide/protocol';
 import { invokeOr, oide } from '../lib/bridge';
 
 interface ProjectsState {
@@ -40,6 +40,8 @@ export const useProjects = create<ProjectsState>()((set) => ({
 }));
 
 export function projectName(list: Project[], projectId: string | undefined): string {
+  // The orchestrator belongs to no project (ADR 0059).
+  if (projectId === ORCHESTRATOR_HOME_ID) return 'oIDE';
   return list.find((p) => p.id === projectId)?.name ?? projectId ?? '';
 }
 

@@ -584,8 +584,8 @@ not offered `agents_start` (`AgentStarterService.canStart`, and the launch defau
 `AgentsService.spawnOrchestrator`; `agents.spawn` and every other path refuse `kind` (`assertSpawnPurpose`).
 - **Spawn**: `workIn: 'artifact-folder'` with no `artifactId`, one attempt, never Bypass (else `LaunchError`). Main's
   worktree provider gives it `<userData>/orchestrator/<agentId>` before any project lookup, and deletes that folder
-  like an artifact agent's when it is removed. It is filed under a real project (the agents table needs one): the most
-  recently opened.
+  like an artifact agent's when it is removed. It is filed under a reserved row of its own, not one of the
+  person's projects ([its home](orchestrator.md#its-home)).
 - **No Max running slot**: `takesRunningSlot` is false for it, so it starts at once and its messages wake it whoever
   waits (`startUnqueued`, `wake`); `runningCount` never counts it. The agents it starts are ordinary and do.
 - **Launch**: no project for it (no rules, untrusted: `--setting-sources user --strict-mcp-config`), oIDE's MCP server

@@ -51,7 +51,7 @@ test('with the switch on, a settings change goes ahead with no countdown and no 
       text: `Change the accent colour. [fake-scenario:oide-invoke]\nfake-invoke: ${JSON.stringify({ command: 'settings.update', input: { patch: { ui: { accent } } }, mode: 'background' })}`,
       source: 'text',
     });
-  // The orchestrator works on the person's projects: one is open.
+  // An open project, as for most people (it needs none: orchestrator-no-project.spec.ts).
   await invoke('projects.open', { path: repo });
   await invoke('settings.update', { patch: { orchestrator: { enabled: true, confirmSeconds: 9 } } });
 

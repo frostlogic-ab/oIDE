@@ -23,6 +23,8 @@ export interface OrchestratorAgentsDeps {
   /** A live agent (`supervisor.get`). */
   agent(id: string): AgentSummary | undefined;
   spec(id: string): AgentSpec | undefined;
+  /** The last opened project, if any: an artifact without an open project of its own gets its agent there. */
+  openProject(): string | undefined;
   /** `ArtifactAgentService.start`. */
   startArtifactAgent(input: StartArtifactAgentInput): Promise<AgentSummary>;
   /** `AgentsService.send` (wakes an idle agent). */
@@ -62,13 +64,14 @@ export class OrchestratorAgentsService implements OrchestratorAgentsBackend {
   }
 
   async startArtifactAgent(ctx: ArtifactContext, input: OrchestratorArtifactStart): Promise<{ agentId: string; title: string; status: string }> {
-    const caller = this.caller(ctx, 'artifact_agent_start');
+    this.caller(ctx, 'artifact_agent_start');
     const text = input.text.trim();
     this.assertText(text, 'artifact_agent_start');
+    const projectId = this.d.openProject();
     try {
       const a = await this.d.startArtifactAgent({
         id: input.artifactId,
-        projectId: caller.projectId,
+        ...(projectId ? { projectId } : {}),
         text,
         ...(input.mode ? { mode: input.mode } : {}),
         ...(input.model ? { model: { model: input.model } } : {}),

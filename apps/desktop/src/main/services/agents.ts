@@ -5,7 +5,7 @@ import { LaunchError, Supervisor, WORKTREE_GONE, type AgentDriver, type DesignRu
 import { BranchGoneError, Git, WorktreePathTakenError, isInside, pathKey, readPrConventions, samePath, type CreatedWorktree, type CreateWorktreeOptions, type WorktreeManager } from '@oide/git';
 import type { OideMcpServer } from '@oide/mcp-server';
 import { ENTRY_FILES, entryFileOf, readOideFile, type PlanUsageRepo, type SettingsService, type Store } from '@oide/store';
-import { askedQuestions, bareModelFamily, budgetHeld, landingModeOf, notificationsPausedUntil, cleanAgentTitle, DEFAULT_ACCOUNT, isArtifactConversation, isEmptyOideBoard, isOverBudget, overBudgetText, providerOf, waitsAfterAutoBlock, isImportStubContent, modelFamilyOf, needsPerson, restsOnVault, isSafeArtifactPath, LEGACY_IMPORT_STUB_MAX_BYTES, repairAgentSummary, type AgentEvent, type AgentSpec, type AgentSpecInput, type AgentStatus, type AgentSummary, type ArchiveReason, type ArtifactKind, type AutoBlocked, type Effort, type ModelFamily, type FlowDispatch, type FlowEventKind, type FlowGateBatch, type MessageAttachment, type PermissionAnswer, type PermissionMode, type Project, type Settings, type UserMessage, type VaultNotice, type VaultNotWoken } from '@oide/protocol';
+import { askedQuestions, bareModelFamily, budgetHeld, landingModeOf, notificationsPausedUntil, cleanAgentTitle, DEFAULT_ACCOUNT, isArtifactConversation, isEmptyOideBoard, isOverBudget, overBudgetText, providerOf, waitsAfterAutoBlock, isImportStubContent, modelFamilyOf, needsPerson, restsOnVault, isSafeArtifactPath, LEGACY_IMPORT_STUB_MAX_BYTES, repairAgentSummary, type AgentEvent, type AgentSpec, type AgentSpecInput, type AgentStatus, type AgentSummary, type ArchiveReason, type ArtifactKind, type AutoBlocked, type Effort, type ModelFamily, type FlowDispatch, type FlowEventKind, type FlowGateBatch, type MessageAttachment, type PermissionAnswer, type PermissionMode, type Project, type Settings, type UserMessage, type VaultNotice, type VaultNotWoken, ORCHESTRATOR_HOME_ID } from '@oide/protocol';
 import type { MainContext } from '../context.js';
 import { IpcError } from '../ipc/router.js';
 import type { ModelKeys } from '../security/model-keys.js';
@@ -1441,7 +1441,7 @@ export class AgentsService {
    * `kind` on every other path). It takes no Max running slot (`takesRunningSlot`), so it starts at once.
    */
   async spawnOrchestrator(input: AgentSpecInput & { kind: 'orchestrator' }): Promise<AgentSummary> {
-    this.o.projects.require(input.projectId);
+    if (input.projectId !== ORCHESTRATOR_HOME_ID) throw new IpcError('The orchestrator belongs to no project.', 'invalid_input');
     if (this.o.mcpReady && !this.o.mcpReady()) throw new IpcError(MCP_DOWN, 'unavailable');
     try {
       const [a] = await this.supervisor.spawn({ ...input, workIn: 'artifact-folder', attempts: 1 });
@@ -2000,7 +2000,7 @@ export class AgentsService {
     this.o.store.ui.kv.delete(RESUME_KEY);
     const mcpDown = Boolean(this.o.mcpReady && !this.o.mcpReady());
     const entries = records
-      .filter((r) => r.summary && this.o.projects.get(r.projectId))
+      .filter((r) => r.summary && (r.projectId === ORCHESTRATOR_HOME_ID || this.o.projects.get(r.projectId)))
       .map((r) => {
         const s = r.summary!;
         const working = ACTIVE.has(s.status) || marked.has(s.id);
