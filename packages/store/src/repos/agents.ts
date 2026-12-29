@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { AgentSpec, AgentStatus, AgentSummary, ArchiveReason, Id, SubagentInfo, UserMessage, repairAgentSummary, type AgentKind, type AgentSpecInput } from '@oide/protocol';
+import { AgentSpec, AgentStatus, AgentSummary, ArchiveReason, Id, MessageAttachment, SubagentInfo, UserMessage, repairAgentSummary, type AgentKind, type AgentSpecInput } from '@oide/protocol';
 import { cachedStatement, fromJson, toJson, type Database } from '../db.js';
 import { num, opt, type Row } from '../util.js';
 
@@ -351,6 +351,38 @@ export class AgentsRepo {
       return p.success ? [p.data] : [];
     });
     return { messages, unreadable: saved.length - messages.length };
+  }
+
+  /**
+   * Replace what was attached to the goal of an agent that has not started; an empty list deletes it. `picked`: path keys
+   * of those files that the person picked, the only ones main may copy into the agent's folder after a restart.
+   */
+  saveGoalAttachments(id: string, attachments: readonly MessageAttachment[], picked: readonly string[]): void {
+    if (!attachments.length) this.d.db.prepare('DELETE FROM goal_attachments WHERE agent_id = ?').run(id);
+    else
+      this.d.db
+        .prepare('INSERT INTO goal_attachments (agent_id, data, picked) VALUES (?, ?, ?) ON CONFLICT (agent_id) DO UPDATE SET data = excluded.data, picked = excluded.picked')
+        .run(id, JSON.stringify(attachments), JSON.stringify(picked));
+  }
+
+  /** What was attached to the goal of an agent that has not started. `unreadable`: how many no longer match the contract (left out). */
+  goalAttachments(id: string): { attachments: MessageAttachment[]; picked: string[]; unreadable: number } {
+    const r = this.d.db.prepare('SELECT data, picked FROM goal_attachments WHERE agent_id = ?').get(id) as Row | undefined;
+    if (!r) return { attachments: [], picked: [], unreadable: 0 };
+    let saved: unknown;
+    let picked: string[];
+    try {
+      saved = fromJson(r.data);
+      picked = z.array(z.string()).parse(fromJson(r.picked));
+    } catch {
+      return { attachments: [], picked: [], unreadable: 1 };
+    }
+    if (!Array.isArray(saved)) return { attachments: [], picked: [], unreadable: 1 };
+    const attachments = saved.flatMap((a) => {
+      const p = MessageAttachment.safeParse(a);
+      return p.success ? [p.data] : [];
+    });
+    return { attachments, picked, unreadable: saved.length - attachments.length };
   }
 
   summaries(projectId?: string): AgentSummary[] {

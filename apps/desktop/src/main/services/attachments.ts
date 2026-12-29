@@ -1,4 +1,4 @@
-import { lstat, mkdir, open, readFile, realpath, stat, unlink, writeFile } from 'node:fs/promises';
+import { access, constants, lstat, mkdir, open, readFile, realpath, stat, unlink, writeFile } from 'node:fs/promises';
 import { basename, extname, isAbsolute, join, posix, relative, resolve } from 'node:path';
 import { Git, pathKey } from '@oide/git';
 import {
@@ -24,6 +24,8 @@ import { isInside } from '../security/paths.js';
  * - `copyAttachments` copies files into `<agent folder>/.oide/attachments/<timestamp>-<name>` and
  *   adds `/.oide/attachments/` to the repository's `info/exclude` (never the user's .gitignore).
  *   Images never touch disk here: they go to the CLI as content blocks.
+ * - The goal's attachments of an agent that has not started are saved with `pickedFiles`: which of them
+ *   were picked. After a restart `Services.picked` is empty, and the agent's first launch may copy those, only.
  */
 
 export const ATTACHMENTS_DIR = '.oide/attachments';
@@ -51,6 +53,10 @@ const isUnc = (p: string) => /^[\\/]{2}/.test(p);
 
 function refuse(message: string): never {
   throw new IpcError(message, 'invalid_input');
+}
+
+function unreadable(name: string): never {
+  refuse(`${name}: the attached file is gone or cannot be read. Put it back and try again.`);
 }
 
 /**
@@ -163,6 +169,11 @@ export async function validateAttachments(attachments: readonly MessageAttachmen
   return out;
 }
 
+/** The path keys of the files among `attachments` that the person picked or dropped: what `copyAttachments` may copy. */
+export function pickedFiles(attachments: readonly MessageAttachment[], picked: ReadonlySet<string>): string[] {
+  return attachments.flatMap((a) => (a.kind === 'file' && isAbsolute(a.path) && picked.has(pathKey(resolve(a.path))) ? [pathKey(resolve(a.path))] : []));
+}
+
 /** `20261125T143012` (UTC), the copies' name prefix. */
 function stamp(now: number): string {
   return new Date(now).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, '');
@@ -213,7 +224,8 @@ export async function excludeAttachments(cwd: string): Promise<void> {
  * Copy file attachments into `<cwd>/.oide/attachments/` and return them with paths relative to `cwd`
  * (forward slashes). Images pass through untouched. Files already inside `cwd` are referenced where
  * they are. Only files the user picked or dropped (`picked`, `pathKey`ed) are ever read and copied:
- * anything else outside `cwd` is refused, whatever folder it was validated against.
+ * anything else outside `cwd` is refused, whatever folder it was validated against. A file that is gone
+ * or cannot be read is an error that names it: a message never goes out without its file in silence.
  */
 export async function copyAttachments(cwd: string, attachments: readonly MessageAttachment[], picked: ReadonlySet<string>, now = Date.now()): Promise<MessageAttachment[]> {
   const files = attachments.filter((a): a is FileAttachment => a.kind === 'file');
@@ -230,6 +242,7 @@ export async function copyAttachments(cwd: string, attachments: readonly Message
     const src = resolve(isAbsolute(a.path) ? a.path : join(cwd, a.path));
     if (isInside(cwd, src)) {
       // Already in the agent's folder: referenced where it is, never read or copied by oIDE.
+      if (!(await isReadableFile(src))) unreadable(a.name);
       out.push({ ...a, path: relative(cwd, src).split('\\').join('/') });
       continue;
     }
@@ -241,7 +254,7 @@ export async function copyAttachments(cwd: string, attachments: readonly Message
       target = `${base.slice(0, base.length - ext.length)}-${i}${ext}`;
     }
     used.add(target.toLowerCase());
-    await writeInside(cwd, target, await readFile(src));
+    await writeInside(cwd, target, await readFile(src).catch(() => unreadable(a.name)));
     out.push({ kind: 'file', path: `${ATTACHMENTS_DIR}/${target}`, name: a.name, size: a.size });
   }
   return out;
@@ -289,6 +302,17 @@ async function writeInside(cwd: string, name: string, data: Buffer): Promise<voi
   } finally {
     await fh.close();
     if (!ok) await unlink(file).catch(() => undefined);
+  }
+}
+
+/** A plain file (a link is not followed) that this user may read. Never opens it. */
+async function isReadableFile(p: string): Promise<boolean> {
+  try {
+    if (!(await lstat(p)).isFile()) return false;
+    await access(p, constants.R_OK);
+    return true;
+  } catch {
+    return false;
   }
 }
 

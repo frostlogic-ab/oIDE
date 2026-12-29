@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { pathKey } from '@oide/git';
 import type { MessageAttachment } from '@oide/protocol';
-import { copyAttachments, readPickedFiles, safeFileName, sniffImage, validateAttachments } from './attachments';
+import { copyAttachments, pickedFiles, readPickedFiles, safeFileName, sniffImage, validateAttachments } from './attachments';
 
 const PNG_B64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==';
 const PNG = Buffer.from(PNG_B64, 'base64');
@@ -154,5 +154,29 @@ describe('copyAttachments reads only what the user picked', () => {
   it('refuses a file outside the agent folder that was validated against another root but never picked', async () => {
     const projectFile = join(outside, 'secret.txt'); // e.g. in the project folder Spawn validated against
     await expect(copyAttachments(worktree, [{ kind: 'file', path: projectFile, name: 'secret.txt', size: 10 }], new Set())).rejects.toThrow(/only files you attach/);
+  });
+});
+
+describe("a goal's files after a restart (nothing is picked in this session)", () => {
+  const file = (path: string, name: string): MessageAttachment => ({ kind: 'file', path, name, size: 5 });
+
+  it('copies a file that was picked and saved for the agent; any other path outside its folder is still refused', async () => {
+    const notes = file(join(outside, 'notes.txt'), 'notes.txt');
+    // In the project folder, so Spawn's check let it through, but never picked: not copied then, and not after a restart.
+    const unpicked = file(join(outside, 'secret.txt'), 'secret.txt');
+    const saved = pickedFiles([image(), notes, unpicked], pickedNotes());
+    expect(saved).toEqual([pathKey(join(outside, 'notes.txt'))]);
+
+    const [copy] = await copyAttachments(worktree, [notes], new Set(saved));
+    expect(readFileSync(join(worktree, (copy as { path: string }).path), 'utf8')).toBe('hello');
+    await expect(copyAttachments(worktree, [notes, unpicked], new Set(saved))).rejects.toThrow(/secret\.txt: only files you attach/);
+  });
+
+  it('names a file that is gone, outside the agent folder or in it', async () => {
+    const gone = join(outside, 'gone.txt');
+    await expect(copyAttachments(worktree, [file(gone, 'gone.txt')], new Set([pathKey(gone)]))).rejects.toThrow(/^gone\.txt: the attached file is gone or cannot be read/);
+    await expect(copyAttachments(worktree, [file(join(worktree, 'deleted.txt'), 'deleted.txt')], new Set())).rejects.toThrow(/^deleted\.txt: the attached file is gone/);
+    // A folder took its place.
+    await expect(copyAttachments(worktree, [file(outside, 'was-a-file.txt')], new Set([pathKey(outside)]))).rejects.toThrow(/^was-a-file\.txt: the attached file is gone or cannot be read/);
   });
 });

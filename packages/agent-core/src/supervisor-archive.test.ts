@@ -2,7 +2,7 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { OideMcpServer } from '@oide/mcp-server';
-import { AgentSpec, type AgentEvent, type AgentEventDraft, type AgentSpecInput, type AgentSummary } from '@oide/protocol';
+import { AgentSpec, type AgentEvent, type AgentEventDraft, type AgentSpecInput, type AgentSummary, type MessageAttachment } from '@oide/protocol';
 import { fakeCli, stamp, tempDir, testSettings, waitFor } from '../test/helpers.js';
 import type { EventSink, SettingsProvider, WorktreeProvider } from './ports.js';
 import { AgentReducer, createSummary } from './reducer.js';
@@ -21,6 +21,7 @@ async function harness(extraFlags: string, maxRunning = 3, runSetup?: WorktreePr
   await mcp.start();
   const events: AgentEvent[] = [];
   const saved = new Map<string, AgentSummary>();
+  const savedFirst = new Map<string, MessageAttachment[]>();
   const removedWorktrees: string[] = [];
   const worktrees: WorktreeProvider = {
     create: async ({ slug }) => {
@@ -31,7 +32,7 @@ async function harness(extraFlags: string, maxRunning = 3, runSetup?: WorktreePr
     remove: async ({ path }) => void removedWorktrees.push(path),
     ...(runSetup ? { runSetup } : {}),
   };
-  const sink: EventSink = { append: (e) => void events.push(e), saveSummary: (s) => void saved.set(s.id, structuredClone(s)) };
+  const sink: EventSink = { append: (e) => void events.push(e), saveSummary: (s) => void saved.set(s.id, structuredClone(s)), saveFirstAttachments: (id, list) => void (list.length ? savedFirst.set(id, structuredClone([...list])) : savedFirst.delete(id)) };
   const provider: SettingsProvider = { get: () => settings, cli: () => fakeCli, project: () => ({ path: '/repo', trusted: true, rules: { allow: [], deny: [] } }) };
   const sup = new Supervisor({ worktrees, sink, settings: provider, broker: mcp });
   cleanups.push(async () => {
@@ -40,7 +41,7 @@ async function harness(extraFlags: string, maxRunning = 3, runSetup?: WorktreePr
   });
   const get = (id: string) => sup.get(id)!;
   const status = (id: string, s: string) => waitFor(() => sup.get(id)?.status === s && sup.get(id), 10_000, `${id} → ${s} (now ${sup.get(id)?.status})`);
-  return { sup, mcp, settings, events, saved, removedWorktrees, get, status };
+  return { sup, mcp, settings, events, saved, savedFirst, removedWorktrees, get, status };
 }
 
 const spec = (patch: Partial<AgentSpecInput> = {}): AgentSpec => AgentSpec.parse({
@@ -109,6 +110,27 @@ describe('Supervisor.archive / unarchive', () => {
     expect(blocked.resumeBlocked).toBe(WORKTREE_GONE);
     await expect(h.sup.resume(a!.id)).rejects.toThrow(/cannot be resumed/);
     expect(() => h.sup.send(a!.id, { kind: 'text', text: 'hi' })).toThrow(/cannot be resumed/);
+  }, 30_000);
+
+  it('archived before it started and brought back: Resume sends the goal with its attachments', async () => {
+    const h = await harness('--fake-scenario basic');
+    h.settings.agents.maxRunning = 0;
+    const attachments: MessageAttachment[] = [
+      { kind: 'image', mediaType: 'image/png', dataBase64: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==', name: 'shot.png' },
+      { kind: 'file', path: '/picked/notes.txt', name: 'notes.txt', size: 5 },
+    ];
+    const [a] = await h.sup.spawn(spec({ attachments }));
+    const id = a!.id;
+    await h.sup.archive(id, { reason: 'archived-by-user' });
+    expect(h.savedFirst.get(id)).toEqual(attachments);
+
+    const h2 = await harness('--fake-scenario basic');
+    h2.savedFirst.set(id, h.savedFirst.get(id)!);
+    h2.sup.unarchive({ spec: spec(), summary: h.saved.get(id)!, lastSeq: 10, firstAttachments: h.savedFirst.get(id)! });
+    await h2.sup.resume(id);
+    await h2.status(id, 'turn-ended');
+    expect(h2.events.filter((e) => e.type === 'user-text')).toMatchObject([{ text: expect.stringContaining('Make the tests pass.'), attachments }]);
+    expect(h2.savedFirst.has(id)).toBe(false);
   }, 30_000);
 
   it('unarchive of an agent that never started: Resume starts it with its goal; archived again after it worked, it is resumed', async () => {
