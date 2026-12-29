@@ -53,14 +53,14 @@ const announced = (h: Harness) => h.eventsOf('projects.changed').flat().map((p) 
 
 /**
  * The same profile as an oIDE from before the home left it: the orchestrator's agent filed under `projectId`, no reserved
- * row, and the schema at version 25 (migration 26 moves rows only, so taking its rows and its mark back is exact).
+ * row, and migration 26 not applied (it moves rows only, so taking its rows and its mark back is exact).
  */
 function asBefore(userData: string, projectId: string): void {
   const old = openDatabase(join(userData, 'oide.db'), { migrations: MIGRATIONS });
   old.db.prepare("UPDATE agents SET project_id = ?, spec = json_set(spec, '$.projectId', ?), summary = json_set(summary, '$.projectId', ?) WHERE project_id = ?").run(projectId, projectId, projectId, ORCHESTRATOR_HOME_ID);
   old.db.prepare('UPDATE flow_events SET project_id = ? WHERE project_id = ?').run(projectId, ORCHESTRATOR_HOME_ID);
   old.db.prepare('DELETE FROM projects WHERE id = ?').run(ORCHESTRATOR_HOME_ID);
-  old.db.prepare('DELETE FROM schema_migrations WHERE version >= 26').run();
+  old.db.prepare('DELETE FROM schema_migrations WHERE version = 26').run();
   old.close();
 }
 
@@ -91,7 +91,7 @@ describe("the orchestrator's home", { timeout: 90_000 }, () => {
     const before = await thread(first);
     await quit(first);
     asBefore(first.userData, p.id);
-    const stored = openDatabase(join(first.userData, 'oide.db'), { migrations: MIGRATIONS.filter((m) => m.version < 26) });
+    const stored = openDatabase(join(first.userData, 'oide.db'), { migrations: MIGRATIONS.filter((m) => m.version !== 26) });
     const EVENTS = 'SELECT * FROM events WHERE agent_id = ? ORDER BY seq';
     const old = stored.db.prepare(EVENTS).all(agentId);
     expect(stored.db.prepare('SELECT project_id FROM agents WHERE id = ?').get(agentId)).toEqual({ project_id: p.id });

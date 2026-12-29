@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { z } from 'zod';
-import { ORCHESTRATOR_HOME_ID, type AgentSummary, type CustomServer, type InstalledExtension, type UserMessage } from '@oide/protocol';
+import { ORCHESTRATOR_HOME_ID, type AgentSummary, type CustomServer, type InstalledExtension, type MessageAttachment, type UserMessage } from '@oide/protocol';
 import { join } from 'node:path';
 import { EventsRepo, MIGRATIONS, openDatabase, openStore } from '../src/index.js';
 import { spec, tempDir } from './helpers.js';
@@ -112,6 +112,32 @@ describe('held messages (migration 25)', () => {
     expect(s.agents.held('a1')).toEqual({ messages: [messages[1]], unreadable: 1 });
     s.database.db.prepare("UPDATE held_messages SET data = '{'").run();
     expect(s.agents.held('a1')).toEqual({ messages: [], unreadable: 1 });
+    s.agents.remove('a1');
+    expect(rows()).toBe(0);
+  });
+});
+
+describe('goal attachments (migration 27)', () => {
+  const attachments: MessageAttachment[] = [
+    { kind: 'image', mediaType: 'image/png', dataBase64: 'iVBORw0KGgo=', name: 'shot.png' },
+    { kind: 'file', path: '/picked/a.txt', name: 'a.txt', size: 3 },
+  ];
+
+  it('are kept with the files that were picked, deleted by an empty list and with their agent; an unreadable one hides no other', () => {
+    const { s, p } = setup();
+    const none = { attachments: [], picked: [], unreadable: 0 };
+    const rows = () => (s.database.db.prepare('SELECT COUNT(*) AS n FROM goal_attachments').get() as { n: number }).n;
+    s.agents.insert({ id: 'a1', projectId: p.id, spec: spec(p.id), status: 'queued' });
+    expect(s.agents.goalAttachments('a1')).toEqual(none);
+    s.agents.saveGoalAttachments('a1', attachments, ['/picked/a.txt']);
+    expect(s.agents.goalAttachments('a1')).toEqual({ attachments, picked: ['/picked/a.txt'], unreadable: 0 });
+    s.agents.saveGoalAttachments('a1', [], []);
+    expect(rows()).toBe(0);
+    s.agents.saveGoalAttachments('a1', attachments, []);
+    s.database.db.prepare('UPDATE goal_attachments SET data = ?').run(JSON.stringify([{ kind: 'from-a-newer-build' }, attachments[1]]));
+    expect(s.agents.goalAttachments('a1')).toEqual({ attachments: [attachments[1]], picked: [], unreadable: 1 });
+    s.database.db.prepare("UPDATE goal_attachments SET picked = '{'").run();
+    expect(s.agents.goalAttachments('a1')).toEqual({ attachments: [], picked: [], unreadable: 1 });
     s.agents.remove('a1');
     expect(rows()).toBe(0);
   });

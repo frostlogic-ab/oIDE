@@ -626,4 +626,18 @@ UPDATE flow_events SET project_id = 'oide-orchestrator'
   WHERE agent_id IN (SELECT id FROM agents WHERE project_id = 'oide-orchestrator');
 `,
   },
+  {
+    version: 27,
+    name: 'goal attachments',
+    // What was attached to the goal of an agent that has not started, kept until the goal is sent. `data`: a JSON array.
+    // `picked`: a JSON array of the path keys oIDE may copy into the agent's folder, because the person picked those files.
+    // Not in `agents`, for the reason above.
+    up: `
+CREATE TABLE goal_attachments (
+  agent_id TEXT PRIMARY KEY REFERENCES agents(id) ON DELETE CASCADE,
+  data TEXT NOT NULL,
+  picked TEXT NOT NULL
+);
+`,
+  },
 ];

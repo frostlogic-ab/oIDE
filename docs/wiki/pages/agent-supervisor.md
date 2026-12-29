@@ -206,6 +206,14 @@ Injected interfaces (`ports.ts`):
   them when it starts: after its goal, in the order they were sent, with their kind and attachments. One that was paused or
   starting comes back stopped and gets them at its next start. The saved ones are deleted just before delivery, so none is sent
   twice, and with Stop, Archive and Remove, which drop held messages. Notes from other agents (`riders`, `sendOrHold`) are not saved.
+- The goal's attachments over a restart (`AgentRecord.firstAttachments`): never in the stored spec or the summary, but saved on
+  their own at the spawn, per attempt (`EventSink.saveFirstAttachments`, table `goal_attachments`, [storage](storage.md)), and
+  given back in `RestoreEntry.firstAttachments` to `restore` and `unarchive`, so the first launch sends them with the goal. Stop, Pause and
+  Archive keep them, because Resume starts such an agent with its goal. They are deleted once the goal was sent (Codex and
+  Antigravity: once the CLI reported its session) and with the agent. The list of picked files (`Services.picked`) lasts one
+  session, so main saves which of the files were picked (`pickedFiles`) and lets `copyAttachments` copy those, for that agent's
+  first launch only; a file in the project folder that was never picked is refused as before the restart. A file that is gone or
+  cannot be read fails the start with an error that names it; the attachments stay, so Resume tries again.
 - Archive: `archive(agentId, { reason, mergeCommit?, deleteWorktree? })` denies pending prompts, ends
   the process, optionally removes the worktree, stamps `summary.archived`, saves it and drops the
   agent (event `archived`). `unarchive({ spec, summary, lastSeq, resumeBlocked? })` brings it back
@@ -416,7 +424,7 @@ stand-in title (`autoTitle`) is remade from it with main's `titleFromGoal` (atte
 stand-in, so the agent still names the task once it starts; the summary is published without a `title-changed`
 event (the transcript would say "Renamed to …"). A given title is kept. Main
 saves the spec at once (a restart starts it with the new goal) and tracks `agent_goal_edited`. Spawn attachments
-stay attached. `goalEditable(summary)` in protocol is the renderer's side of the same check.
+stay attached (over a restart too). `goalEditable(summary)` in protocol is the renderer's side of the same check.
 `agents.getArchived` registers the archived agent's kept worktree as a root again (restore registers only the
 Wall's), so Reveal and Open in Files work after a restart, also for sibling worktrees.
 
