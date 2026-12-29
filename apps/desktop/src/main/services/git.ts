@@ -106,6 +106,7 @@ import type { MainContext } from '../context.js';
 import { IpcError } from '../ipc/router.js';
 import { isAllowedExternalUrl } from '../security/external.js';
 import { cleanupBackoffMs } from '../reliability/cleanup-queue.js';
+import { WatcherLostError } from '../watcher/watcher-process.js';
 import type { ProjectsService } from './projects.js';
 import { CHECKS_POLL_MS, PrWatcher, toAgentPr } from './pr-watch.js';
 import { LeftoversService } from './leftovers.js';
@@ -177,22 +178,6 @@ interface CheckoutWatch {
   errors: number;
   retry?: ReturnType<typeof setTimeout> | undefined;
 }
-
-/** `@parcel/watcher`, ignoring `.git` and `node_modules`. Loaded lazily (native module). */
-export const parcelWatch: WatchFn = async (dir, onChange, onError) => {
-  const watcher = await import('@parcel/watcher');
-  return watcher.subscribe(
-    dir,
-    (err, events) => {
-      // An error means events were lost, and the native watcher drops its callbacks after most of them.
-      if (err) onError(err);
-      else onChange(events.map((e) => e.path));
-    },
-    // On Windows pick the native backend: the default probes watchman through cmd, which prints
-    // "'watchman' is not recognized" on every start (m4).
-    { ignore: ['.git', 'node_modules', '**/.git/**', '**/node_modules/**'], ...(process.platform === 'win32' ? { backend: 'windows' as const } : {}) },
-  );
-};
 
 /**
  * A fingerprint of the agent branch's own git state, from one git spawn (the `.git` folder is not
@@ -414,7 +399,7 @@ const DAY = 24 * 60 * 60 * 1000;
 /**
  * Source control: sync state, fetch/pull/push, commits, worktree cards (ahead/behind, diff stats,
  * PR state via the user's own `gh`), overlap warnings, diffs, local merge and cleanup. Watches each
- * checkout (`@parcel/watcher`) and refreshes tile diff counts with a debounce; fetches every
+ * checkout (through the file watcher process, main/watcher/) and refreshes tile diff counts with a debounce; fetches every
  * Settings > Agents > fetch interval minutes. Emits `git.changed { projectId }`.
  */
 export class GitService {
@@ -3814,7 +3799,11 @@ export class GitService {
       (err: unknown) => {
         if (!current()) return undefined;
         if (entry.errors) this.watchLost(path, entry, err);
-        else {
+        else if (err instanceof WatcherLostError) {
+          // Not this folder's fault. It never ran, so only the restart reports a change.
+          entry.live = false;
+          this.watchLost(path, entry, err);
+        } else {
           this.o.ctx.log.warn('file watcher failed', path, err);
           // A watcher that never fires must not count as one (isWatching): drop it.
           this.watchers.delete(path);

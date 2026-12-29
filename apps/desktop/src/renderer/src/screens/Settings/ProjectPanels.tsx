@@ -8,9 +8,8 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useState } fro
 import { create } from 'zustand';
 import { landingModeOf, type Project, type Settings } from '@oide/protocol';
 import { Icon, Tooltip, cn } from '@oide/ui';
-import { ipcErrorMessage, oide } from '../../lib/bridge';
+import { useSetTrust } from '../../lib/useSetTrust';
 import { useLanding } from '../../stores/landing';
-import { useProjects } from '../../stores/projects';
 import { settingsAnchorId, useRouter, type SettingsAnchor } from '../../stores/router';
 import { toast } from '../../stores/ui';
 import { useProjectChecks } from '../Review/ProjectChecks';
@@ -144,14 +143,7 @@ export function ProjectPanels({
       ? projects.filter((p) => p.name.toLowerCase().includes(q) || p.path.toLowerCase().includes(q))
       : projects;
 
-  const setTrust = async (p: Project, trusted: boolean) => {
-    try {
-      const updated = await oide.invoke('projects.trust', { projectId: p.id, trusted });
-      useProjects.getState().set(useProjects.getState().list.map((x) => (x.id === p.id ? updated : x)));
-    } catch (err) {
-      toast(`Could not change trust for ${p.name}: ${ipcErrorMessage(err)}`, 'error');
-    }
-  };
+  const setTrust = useSetTrust();
 
   return (
     <>

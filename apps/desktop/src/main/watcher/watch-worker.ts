@@ -57,7 +57,10 @@ function guardAgainst(mainPid: number): void {
 
 const message = (err: unknown) => String((err as Error)?.message ?? err).slice(0, 500);
 
-/** As `parcelWatch` in services/git.ts: no `.git` or `node_modules`, and on Windows no probe for watchman through cmd. */
+/**
+ * No `.git` or `node_modules`. On Windows the native backend is named: the default probes watchman through cmd, which prints
+ * "'watchman' is not recognized" on every start. An error means that events were lost; the library drops its callbacks after most.
+ */
 async function subscribe(id: number, dir: string): Promise<AsyncSubscription> {
   const watcher = await import('@parcel/watcher');
   return watcher.subscribe(

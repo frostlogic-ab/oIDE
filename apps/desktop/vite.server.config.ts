@@ -36,6 +36,8 @@ export default defineConfig({
         index: resolve(root, 'src/server/index.ts'),
         // Extension host code runs in a child process per extension (out/server/host-process.js).
         'host-process': resolve(root, '../../packages/extension-host/src/host-process.ts'),
+        // Checkouts are watched in a child process (out/server/watch-worker.js).
+        'watch-worker': resolve(root, 'src/main/watcher/watch-worker.ts'),
         // On-device speech to text and the voice run in child processes too (out/server/stt-worker.js, tts-worker.js).
         'stt-worker': resolve(root, 'src/main/voice/stt-worker.ts'),
         'tts-worker': resolve(root, 'src/main/voice/tts-worker.ts'),

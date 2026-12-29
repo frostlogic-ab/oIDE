@@ -60,7 +60,7 @@ import { LandingChecksService } from './landing-checks.js';
 import { GateBatchService } from './gate-batch.js';
 import { setupKeyAt } from './default-setup.js';
 import { cpuLoadSampler } from './machine-load.js';
-import { GitService, LandingChanged, parcelWatch, type WatchFn } from './git.js';
+import { GitService, LandingChanged, type WatchFn } from './git.js';
 import { LocalLandingService } from './local-landing.js';
 import { bundledInitializationOptions, bundledServerScript } from '@oide/language-servers';
 import { ArtifactNetwork } from './artifact-network.js';
@@ -99,6 +99,7 @@ import { VaultClipboard } from './vault/clipboard.js';
 import { VaultEntries } from './vault/entries.js';
 import { VaultFetches } from './vault/fetch.js';
 import { VaultSystem } from './vault/move.js';
+import { WatcherProcess } from '../watcher/watcher-process.js';
 import { AgentSockets } from './vault/ssh/agent-sockets.js';
 import { VaultPerson } from './vault/person.js';
 import { VaultRuns } from './vault/run.js';
@@ -1400,6 +1401,15 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     onGaveUp: (p) => queueNotice(cleanupNotices.gaveUp(p)),
     log: ctx.log,
   });
+  const fileWatcher =
+    platform.background && platform.forkWatcher && !opts.watch
+      ? new WatcherProcess({
+          fork: platform.forkWatcher,
+          log: ctx.log,
+          // Electron's `child-process-gone` leaves out a killed process, and web mode has no such event.
+          onLost: (reason) => void ctx.telemetry?.service.error({ name: 'FileWatcherLost', message: reason, stack: '' }, { source: 'file-watcher', process: 'file-watcher', handled: true }),
+        })
+      : undefined;
   const git = new GitService({
     ctx,
     store,
@@ -1454,7 +1464,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     },
     removeWorktreeOf: (id, o) => agents.removeWorktreeOf(id, o),
     readyWorktrees: (projectId) => pool.paths(projectId),
-    watch: platform.background ? (opts.watch ?? parcelWatch) : opts.watch,
+    watch: opts.watch ?? fileWatcher?.watch,
     background: platform.background,
     ...(opts.gh ? { gh: opts.gh } : {}),
   });
@@ -3340,7 +3350,9 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       await agents.shutdown().catch((err) => ctx.log.warn('agent shutdown failed', err));
       // After agents: closes watchers and waits for in-flight git work, so nothing holds files
       // in a worktree when the process exits or the caller deletes it.
-      await git.dispose().catch(() => undefined);
+      // The watcher process ends right after git began: a frozen one would keep git waiting for its answers.
+      const gitStopped = git.dispose();
+      await Promise.allSettled([gitStopped, fileWatcher?.dispose()]);
       await lsp.dispose().catch(() => undefined);
       await extensions.dispose().catch(() => undefined);
       // Before the store closes: its throttled push reads tokens today from the database.

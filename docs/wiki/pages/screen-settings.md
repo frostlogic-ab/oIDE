@@ -119,6 +119,9 @@ setting looks like it belongs to the neighbouring project.
   errors", "Can't read branch rules", "Landing on hold"). Clicking a chip opens the panel and scrolls to and
   focuses its block. With unsaved edits of the checks or the setup command the header shows **Unsaved changes** and the panel will not
   close (a toast says to save or discard first); Collapse all leaves it open too.
+  Turning **Trusted** on shows the native trust question of a first open ([security](security.md#workspace-trust)); the box
+  is ticked only after "Trust project", and "Not now" leaves it off with no toast. Turning it off asks nothing. Both go
+  through `useSetTrust` (`lib/useSetTrust.ts`), the hook for every trust control in the window.
 - **Body**, collapsed by default: groups **Checks** (the editor, then Check submitted work together), **Setup command** ([below](#setup-command)), **Autopilot** (trusted projects only: **Model Autopilot's agents start
   with**, `agents.autopilot.models[projectId]`, `ProjectAutopilotModels.tsx`, also on the Autopilot screen's Build stage. Claude
   Code: Project's default with the preset's name, each preset, or One model with model and effort; Codex and Antigravity: From

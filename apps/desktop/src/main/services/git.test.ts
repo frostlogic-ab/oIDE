@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { WorktreeManager, removeTree, worktreeFingerprint } from '@oide/git';
 import type { AgentPrInfo, AgentSummary, UserMessage } from '@oide/protocol';
 import { CleanupQueue, CleanupScheduler } from '../reliability/cleanup-queue.js';
+import { WatcherLostError } from '../watcher/watcher-process.js';
 import { FOCUS_FETCH_MS, GitService, MAX_AUTO_FIXES, WATCH_RETRY_MAX_MS, WATCH_RETRY_MS, WATCH_STABLE_MS, ciNotRunComment, ciOnlyNotRun, type WatchFn } from './git.js';
 
 /**
@@ -176,6 +177,25 @@ describe('GitService: a running watcher that reports an error', () => {
     await vi.advanceTimersByTimeAsync(1000);
     expect(changed).toContain('p1');
     expect(seen).toEqual([null, null, [join(wt, 'a.ts')]]);
+    await svc.dispose();
+    expect(open()).toBe(0);
+  });
+
+  it('a first subscribe that failed because the watcher process was lost is tried again after the wait, and reports one change', async () => {
+    const { svc, wt, subs, seen, open } = watched(async (n) => {
+      if (n === 1) throw new WatcherLostError('it exited');
+    });
+    await vi.advanceTimersByTimeAsync(WATCH_RETRY_MS - 1);
+    expect(svc.isWatching(wt)).toBe(false);
+    expect(subs).toHaveLength(1);
+    expect(seen).toEqual([]);
+
+    await vi.advanceTimersByTimeAsync(1);
+    expect(subs.map((s) => s.dir)).toEqual([wt, wt]);
+    expect(svc.isWatching(wt)).toBe(true);
+    expect(seen).toEqual([null]);
+    subs[1]!.change([join(wt, 'a.ts')]);
+    expect(seen).toEqual([null, [join(wt, 'a.ts')]]);
     await svc.dispose();
     expect(open()).toBe(0);
   });

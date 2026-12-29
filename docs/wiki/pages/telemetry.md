@@ -476,7 +476,8 @@ filter on hostname `oide` to leave out development builds.
 Reported (when "Send crash and error reports" is on): main uncaught exceptions and unhandled
 rejections, renderer `window.onerror` and unhandled rejections (`lib/telemetry.ts`), screen error
 boundaries (through `app.reportError`), renderer process gone, child processes gone, extension host
-failures (never the extension's name), and agent errors as `AgentError` with the code only (never the
+failures (never the extension's name), a lost file watcher process (`FileWatcherLost`, source `file-watcher`, desktop only; the message is
+only `exited`, `not-answering` or `backend-error`), and agent errors as `AgentError` with the code only (never the
 CLI's message). Benign browser notices that reach `window.onerror` are never reported
 (`lib/benignErrors.ts`): Chromium's "ResizeObserver loop completed with undelivered notifications"
 (and its older "limit exceeded" form), raised when a ResizeObserver callback changes layout, as the

@@ -128,14 +128,14 @@ The domain layer runs in plain Node so `test/integration` can drive it without E
 ```
 services/index.ts             createServices(ctx): TerminalService + electronPlatform(ctx) → createCoreServices, artifact protocol, onQuit(dispose)
 services/platform.ts          Platform: cipher (safeStorage), pickFolder/pickFile, confirmTrust, notify, openExternal,
-                              forkHost + hostEntry, builtinExtensionDirs, bundledIndexPath, cliPathOverride, terminals, background
+                              forkHost + hostEntry, forkWatcher (out/main/watch-worker.js), builtinExtensionDirs, bundledIndexPath, cliPathOverride, terminals, background
 services/electron-platform.ts the Electron Platform; registerArtifactScheme / handleArtifactScheme (oide-artifact://)
 services/core.ts              createCoreServices(opts) → Services; resolveArtifactUrl, ARTIFACT_CSP
 services/projects.ts          ProjectsService: open (picker, must be a git repo → top level, trust dialog on first open), trust, remove, roots
 services/agents.ts            AgentsService: Supervisor + ports (WorktreeProvider, EventSink, SettingsProvider, SecretProvider),
                               notifications, EditTracker (files being edited), restore/resume, shutdown
 services/git.ts               GitService: sync/fetch/pull/push/commit/log, worktree cards + PR (gh), overlaps, diff, mergeLocal + cleanup,
-                              openPr, pruneOrphans, @parcel/watcher per checkout, debounced tile diffs, periodic fetch
+                              openPr, pruneOrphans, a watch per checkout (main/watcher/), debounced tile diffs, periodic fetch
 services/extensions.ts        ExtensionsService: registry, installer, CustomTools, McpProxy, ExtensionHostClient, dev mode, agentConfig()
 services/cli.ts               CliService: detectCli (OIDE_CLAUDE_PATH > Settings CLI path > PATH > installer folders), signedIn learned from agents
 shell-path.ts                 resolveShellPath: the login shell's PATH for an app opened from the Dock/Finder (see Lifecycle)
