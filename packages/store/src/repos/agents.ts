@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { AgentSpec, AgentStatus, AgentSummary, ArchiveReason, Id, SubagentInfo, UserMessage, repairAgentSummary, type AgentKind, type AgentSpecInput } from '@oide/protocol';
+import { AgentSpec, AgentStatus, AgentSummary, ArchiveReason, Id, ORCHESTRATOR_HOME_ID, SubagentInfo, UserMessage, repairAgentSummary, type AgentKind, type AgentSpecInput } from '@oide/protocol';
 import { cachedStatement, fromJson, toJson, type Database } from '../db.js';
 import { num, opt, type Row } from '../util.js';
 
@@ -198,11 +198,12 @@ export class AgentsRepo {
    * that worked on an artifact (`spec.artifactId`): the Wall's Archived view never lists them (ADR 0017,
    * amendment 2026-12-07). `artifactId` lists only that artifact's earlier conversations (its History).
    * A video export session (`spec.purpose: 'video-export'`, ADR 0052) is a Wall session, not a conversation:
-   * the Wall's Archived view lists it and its design's History does not.
+   * the Wall's Archived view lists it and its design's History does not. An orchestrator agent is never listed: it
+   * belongs to no project, and its thread is in the orchestrator's panel.
    */
   listArchived(opts: { projectId?: string; artifactId?: string; query?: string; limit?: number; cursor?: { at: number; id: string }; artifactAgents?: boolean } = {}): ArchivedPage {
-    const where = ['archived_at IS NOT NULL'];
-    const args: Array<string | number> = [];
+    const where = ['archived_at IS NOT NULL', 'project_id <> ?'];
+    const args: Array<string | number> = [ORCHESTRATOR_HOME_ID];
     // CASE: a row whose spec is not JSON stays in (the reader skips it) instead of failing the query.
     const artifactOf = "(CASE WHEN json_valid(spec) THEN json_extract(spec, '$.artifactId') END)";
     const video = "(CASE WHEN json_valid(spec) THEN json_extract(spec, '$.purpose') END) IS 'video-export'";

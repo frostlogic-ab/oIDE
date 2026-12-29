@@ -340,6 +340,8 @@ export interface McpArtifactsExtras {
   parentArtifactOf?: (agentId: string) => string | undefined;
   /** The orchestrator (ADR 0059): parity with the person, so it sees every project's artifacts, trusted or not. */
   seesAll?: (agentId: string) => boolean;
+  /** The project a new artifact of the orchestrator belongs to (it has none itself): the last opened one, if any. */
+  openProject?: () => string | undefined;
   /** An agent's new artifact was filed into a folder (the screen refreshes; telemetry: how, and whether folders were made). */
   onAgentFiled?: (how: 'named' | 'inherited', createdFolders: number) => void;
 }
@@ -643,6 +645,7 @@ export function mcpArtifacts(store: ArtifactStore, trusted: (projectId: string) 
           }
         } else folderId = folders.folderOf(input.folder.sameAs);
       }
+      const projectId = extras.seesAll?.(ctx.agentId) ? extras.openProject?.() : ctx.projectId;
       const meta = await store.createForAgent(
         {
           title: input.title,
@@ -650,7 +653,7 @@ export function mcpArtifacts(store: ArtifactStore, trusted: (projectId: string) 
           ...(content !== undefined ? { content } : {}),
           ...(input.files?.length ? { files: await decode(ctx.agentId, input.files) } : {}),
           ...(input.entry ? { entry: input.entry } : {}),
-          ...(ctx.projectId ? { projectId: ctx.projectId } : {}),
+          ...(projectId ? { projectId } : {}),
         },
         ctx.agentId,
       );
@@ -864,6 +867,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     artifactOf: (agentId) => late.agents?.supervisor.spec(agentId)?.artifactId,
     videoExportOf: (agentId) => late.agents?.supervisor.spec(agentId)?.purpose === 'video-export',
     seesAll: (agentId) => late.agents?.supervisor.spec(agentId)?.kind === 'orchestrator',
+    openProject: () => store.projects.list()[0]?.id,
     agentTitle: (agentId) => late.agents?.supervisor.get(agentId)?.title,
     onBoardChange: (ops) => {
       ctx.telemetry?.service.track('board_changed', { by: 'agent', area: boardOpsArea(ops), ops: countBucket(ops.length) });
@@ -1203,6 +1207,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     orchestratorAgents: new OrchestratorAgentsService({
       agent: (id) => late.agents?.supervisor.get(id),
       spec: (id) => late.agents?.supervisor.spec(id),
+      openProject: () => store.projects.list()[0]?.id,
       startArtifactAgent: (input) => (late.artifactAgents ? late.artifactAgents.start(input) : Promise.reject(new Error('oIDE is still starting. Try again in a moment.'))),
       send: (id, msg) => {
         if (!late.agents) throw new Error('oIDE is still starting. Try again in a moment.');
@@ -1803,6 +1808,15 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     agents: () => agents.list(),
     spawn: (spec) => agents.spawn(spec, { byAgent: true }),
     hasProject: (id) => !!projects.get(id),
+    orchestratorProject: (boardId) => {
+      let own: string | undefined;
+      try {
+        own = boardId === undefined ? undefined : artifacts.metaOf(boardId).projectId;
+      } catch {
+        // No such board: `cards.check` says so.
+      }
+      return own && projects.get(own) ? own : projects.list()[0]?.id;
+    },
     defaults: agentDefaults,
     agyModels: () => agy.current().models?.map((m) => m.id),
     codexModels: () => codex.current().models?.map((m) => m.id),
@@ -1921,14 +1935,14 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     log: (m, d) => ctx.log.warn('[voice-out]', m, d ?? ''),
     relay: (text) => realtimeVoice.current?.relay(text) ?? false,
   });
-  // The orchestrator (ADR 0059): one long-lived conversation main owns, filed under the most recently opened project.
+  // The orchestrator (ADR 0059): one long-lived conversation main owns, filed under a reserved row of its own, no project.
   const heardLate: { current?: OrchestratorHeardService } = {};
   const orchestrator = new OrchestratorService({
     supervisor: agents.supervisor,
     spawn: (spec) => agents.spawnOrchestrator(spec),
     settings: () => settings.get(),
     turnOn: () => void settings.update({ orchestrator: { enabled: true } }),
-    homeProject: () => projects.list()[0]?.id,
+    homeProject: () => store.projects.orchestratorHome(agents.orchestratorRoot).id,
     cliFound: (provider) => (provider === 'codex' ? codex : provider === 'antigravity' ? agy : cli).current().found,
     windowFor: (from) => windowFor(ctx, from),
     emit: (e) => ctx.emit('orchestrator.event', e.kind === 'reply' && e.speak && realtimeVoice.current?.relay(e.text) ? { ...e, speak: false } : e),

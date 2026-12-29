@@ -40,6 +40,7 @@ import {
   isImportStubContent,
   isSafeArtifactPath,
   LEGACY_IMPORT_STUB_MAX_BYTES,
+  ORCHESTRATOR_HOME_ID,
   REACT_DESIGN_ENTRY,
   titleFromContent,
   type ArtifactContent,
@@ -560,7 +561,7 @@ export class ArtifactStore {
   }
 
   private projectExists(id: string): boolean {
-    return !!this.d.db.prepare('SELECT 1 FROM projects WHERE id = ?').get(id);
+    return !!this.d.db.prepare('SELECT 1 FROM projects WHERE id = ? AND id <> ?').get(id, ORCHESTRATOR_HOME_ID);
   }
 
   private metaFromIndex(id: string): ArtifactMeta {

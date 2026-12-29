@@ -320,6 +320,12 @@ export const OrchestratorSettings = z
 export type OrchestratorSettings = z.infer<typeof OrchestratorSettings>;
 export type OrchestratorSettingsInput = z.input<typeof OrchestratorSettings>;
 
+/**
+ * The `projects` row the orchestrator's agents are filed under (ADR 0059 amendment 2026-12-29): oIDE's own, never one of
+ * the person's projects, so no project command knows it. Other project ids are random UUIDs.
+ */
+export const ORCHESTRATOR_HOME_ID = 'oide-orchestrator';
+
 export const DEFAULT_ORCHESTRATOR_SETTINGS: OrchestratorSettings = OrchestratorSettings.parse({});
 
 /**

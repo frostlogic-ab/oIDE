@@ -82,6 +82,10 @@ export interface OrchestratorGuideDeps {
   now?(): number;
 }
 
+/** `project_status` with no project open: what still works, and that it offers to add one. */
+const NO_PROJECT =
+  `No project is open in oIDE yet. Tell the person so when it matters, and offer to add one: a new repository, a clone or a folder they have (oide_guide { feature: "projects" }). Until then you can answer questions about oIDE, change settings and write docs, designs and whiteboards; every agent (an artifact's too), Autopilot and landing need a project.`;
+
 const NOT_ORCHESTRATOR = "These tools are only for oIDE's orchestrator.";
 
 export class OrchestratorGuideService implements OrchestratorGuideBackend {
@@ -156,7 +160,7 @@ export class OrchestratorGuideService implements OrchestratorGuideBackend {
       project = projects.find((p) => p.id === input.projectId);
       if (!project) throw new IpcError(`No open project ${input.projectId}. Call project_status with no argument for the open projects.`, 'not_found');
     } else if (projects.length === 1) project = projects[0];
-    else if (projects.length === 0) return { projects: listed, note: 'No project is open in oIDE yet: a new project, a clone or an existing folder comes first.' };
+    else if (projects.length === 0) return { projects: listed, note: NO_PROJECT };
     else return { projects: listed, note: 'Several projects are open: call project_status with the projectId the person means.' };
     return { projects: listed, status: await this.report(project!), ...(artifact ? { artifact } : {}) };
   }

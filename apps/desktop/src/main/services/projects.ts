@@ -2,7 +2,7 @@ import { existsSync, statSync } from 'node:fs';
 import { lstat, mkdir, readdir, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
-import { Git, GitNotFoundError, adoptInstalledGit, cloneRepo, isMissingIdentity, pathKey, removeTree, samePath, type GhCli } from '@oide/git';
+import { Git, GitNotFoundError, adoptInstalledGit, cloneRepo, isInside, isMissingIdentity, pathKey, removeTree, samePath, type GhCli } from '@oide/git';
 import { folderNameProblem, type CloneProgress, type GithubRepo, type Project } from '@oide/protocol';
 import type { Store } from '@oide/store';
 import type { MainContext } from '../context.js';
@@ -97,6 +97,7 @@ export class ProjectsService {
     const picked = path ?? (await this.o.platform.pickFolder('Open a project (a git repository)'));
     if (!picked) return null;
     const abs = resolve(picked);
+    this.assertNotOurs(abs);
     if (!existsSync(abs) || !statSync(abs).isDirectory()) throw new IpcError(`Folder not found: ${abs}`, 'not_found');
     if (!(await this.isRepo(abs))) {
       throw new IpcError(`${abs} is not a git repository. Initialize git there to use it as a project.`, 'not_a_repo', 'not_a_repo');
@@ -114,6 +115,7 @@ export class ProjectsService {
   async initFolder(path: string, commitFiles = true): Promise<Project> {
     if (!this.mayOpen(path)) throw new IpcError('Choose the folder with the folder picker.', 'forbidden_path', 'forbidden_path');
     const abs = resolve(path);
+    this.assertNotOurs(abs);
     if (!existsSync(abs) || !statSync(abs).isDirectory()) throw new IpcError(`Folder not found: ${abs}`, 'not_found');
     if (await this.isRepo(abs)) return (await this.open(abs))!;
     // A broken `.git` that is not a repository: never touch it.
@@ -293,6 +295,7 @@ export class ProjectsService {
     const problem = folderNameProblem(name);
     if (problem) throw new IpcError(problem, 'invalid_input');
     const abs = resolve(parent);
+    this.assertNotOurs(abs);
     if (!this.mayUseParent(abs)) throw new IpcError('Choose the location with the folder picker.', 'forbidden_path', 'forbidden_path');
     if (!existsSync(abs) || !statSync(abs).isDirectory()) throw new IpcError(`Folder not found: ${abs}`, 'not_found');
     const target = join(abs, name);
@@ -314,6 +317,12 @@ export class ProjectsService {
     } catch (err) {
       this.o.ctx.log.warn('could not clean up after a failed new project', err);
     }
+  }
+
+  /** The orchestrator's scratch folder is oIDE's own (its reserved home, ADR 0059): never a project, nor the place of one. */
+  private assertNotOurs(abs: string): void {
+    const home = join(this.o.ctx.userDataDir, 'orchestrator');
+    if (isInside(home, abs)) throw new IpcError("oIDE keeps the orchestrator's own files in that folder. Choose another one.", 'forbidden_path', 'forbidden_path');
   }
 
   private mayUseParent(abs: string): boolean {
