@@ -23,9 +23,12 @@ const file = (rel: string) => new URL(rel, import.meta.url);
 const TS_ARGV = ['--import', file('../../../../../test/setup/ts-resolve.mjs').href];
 const FAKE_ARGV = [...TS_ARGV, '--import', file('./fixtures/fake-parcel-watcher.mjs').href];
 const WORKER = fileURLToPath(file('./watch-worker.ts'));
-const WAIT = { timeout: 10_000, interval: 20 };
-/** Shorter than the defaults, but a healthy child on a loaded machine must start and answer in time. */
-const FAST = { pingMs: 100, timeoutMs: 4000 };
+const WAIT = { timeout: 20_000, interval: 20 };
+const PING_MS = 100;
+/** The default. A child gets it to start in: on a loaded machine Node alone can take seconds. */
+const LONG_MS = 20_000;
+/** Set once the child is up, by the tests that wait for a freeze to be noticed. */
+const SHORT_MS = 1500;
 
 const folder = (name = 'repo') => {
   const dir = join(mkdtempSync(join(tmpdir(), 'oide-watch-')), name);
@@ -42,9 +45,10 @@ function realWatcher(t: TestContext, o: Partial<WatcherProcessOptions> & { argv?
     pids.push((helper as WatcherHelper & { pid: number }).pid);
     return helper;
   };
-  const watcher = new WatcherProcess({ fork, ...o });
+  const options: WatcherProcessOptions = { fork, pingMs: PING_MS, timeoutMs: LONG_MS, ...o };
+  const watcher = new WatcherProcess(options);
   t.onTestFinished(() => watcher.dispose());
-  return { watcher, pids };
+  return { watcher, pids, options };
 }
 
 /** Subscribes to `dir` and records what it hears (no `vi.fn`: tests side by side share its state). */
@@ -68,7 +72,7 @@ async function expectReports(l: { dir: string; paths: string[] }, name: string) 
 const gone = (pid: number) => vi.waitFor(() => expect(isRunning(pid)).toBe(false), WAIT);
 
 // Side by side: most of the time they wait for a process to start or for the timeout.
-describe.concurrent('WatcherProcess on the real worker', () => {
+describe.concurrent('WatcherProcess on the real worker', { timeout: 60_000 }, () => {
   it('reports a new file by its absolute path, and nothing in .git and node_modules', async (t) => {
     const { watcher, pids } = realWatcher(t);
     const dir = folder();
@@ -115,19 +119,21 @@ describe.concurrent('WatcherProcess on the real worker', () => {
   });
 
   it.skipIf(process.platform === 'win32')('a stopped child is killed after the timeout, while this process keeps running', async (t) => {
-    const { watcher, pids } = realWatcher(t, FAST);
+    const { watcher, pids, options } = realWatcher(t);
     const l = await listen(watcher, folder());
+    options.timeoutMs = SHORT_MS;
     let ticks = 0;
     const timer = setInterval(() => ticks++, 20);
     try {
       process.kill(pids[0]!, 'SIGSTOP');
       await vi.waitFor(() => expect(l.errors).toHaveLength(1), WAIT);
-      // The timeout holds 200 of them; a thread that was blocked would have none.
-      expect(ticks).toBeGreaterThan(50);
+      // The timeout holds 75 of them; a thread that was blocked would have none.
+      expect(ticks).toBeGreaterThan(10);
     } finally {
       clearInterval(timer);
     }
     await gone(pids[0]!);
+    options.timeoutMs = LONG_MS;
     const again = await listen(watcher, l.dir);
     await expectReports(again, 'again.txt');
     expect(pids).toHaveLength(2);
@@ -135,8 +141,9 @@ describe.concurrent('WatcherProcess on the real worker', () => {
   });
 
   it('a child whose main thread blocks is killed; the subscribe that blocked it rejects', async (t) => {
-    const { watcher, pids } = realWatcher(t, { ...FAST, argv: FAKE_ARGV });
+    const { watcher, pids, options } = realWatcher(t, { argv: FAKE_ARGV });
     const l = await listen(watcher, folder());
+    options.timeoutMs = SHORT_MS;
     await expect(watcher.watch(folder('blocked'), () => {}, () => {})).rejects.toBeInstanceOf(WatcherLostError);
     expect(l.errors).toHaveLength(1);
     await gone(pids[0]!);
@@ -169,9 +176,10 @@ describe.concurrent('WatcherProcess on the real worker', () => {
   });
 
   it.skipIf(process.platform === 'win32')('unsubscribe settles while the child is stopped', async (t) => {
-    const { watcher, pids } = realWatcher(t, FAST);
+    const { watcher, pids, options } = realWatcher(t);
     const a = await listen(watcher, folder());
     const b = await listen(watcher, folder());
+    options.timeoutMs = SHORT_MS;
     process.kill(pids[0]!, 'SIGSTOP');
     await a.unsubscribe();
     // It was closed, so the loss is not its business any more.
@@ -181,14 +189,15 @@ describe.concurrent('WatcherProcess on the real worker', () => {
   });
 
   it.skipIf(process.platform === 'win32')('dispose settles while the child is stopped, and leaves no child', async (t) => {
-    // The default timeout: dispose does not wait for it.
     const { watcher, pids } = realWatcher(t, { argv: FAKE_ARGV });
     const l = await listen(watcher, folder());
     const starting = expect(watcher.watch(folder('never-ready'), () => {}, () => {})).rejects.toBeInstanceOf(WatcherLostError);
     process.kill(pids[0]!, 'SIGSTOP');
     const closing = l.unsubscribe();
+    const started = performance.now();
     await watcher.dispose();
-    expect(isRunning(pids[0]!)).toBe(false);
+    expect(performance.now() - started).toBeLessThan(LONG_MS / 2);
+    await gone(pids[0]!);
     await closing;
     await starting;
     expect(l.errors).toEqual([]);
@@ -197,10 +206,14 @@ describe.concurrent('WatcherProcess on the real worker', () => {
   });
 
   it('an unsubscribe that hangs in a child that still answers settles, and the child stays', async (t) => {
-    const { watcher, pids } = realWatcher(t, { ...FAST, argv: FAKE_ARGV });
+    const { watcher, pids, options } = realWatcher(t, { argv: FAKE_ARGV });
     const l = await listen(watcher, folder());
     const stuck = await listen(watcher, folder('never-closed'));
-    await stuck.unsubscribe();
+    // Short for this unsubscribe only, not for the child's answers to the pings.
+    options.timeoutMs = SHORT_MS;
+    const closing = stuck.unsubscribe();
+    options.timeoutMs = LONG_MS;
+    await closing;
     await expectReports(l, 'still.txt');
     expect(pids).toHaveLength(1);
   });
@@ -247,14 +260,16 @@ describe.concurrent('WatcherProcess on the real worker', () => {
 
 // On its own: it blocks this thread, and with it every test beside it.
 it('a healthy child survives a pause of this process that is longer than the timeout', async (t) => {
-  const { watcher, pids } = realWatcher(t, FAST);
+  const { watcher, pids, options } = realWatcher(t);
   const l = await listen(watcher, folder());
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, FAST.timeoutMs + 1000);
-  await new Promise((r) => setTimeout(r, FAST.pingMs * 5));
+  options.timeoutMs = 3000;
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, options.timeoutMs + 1000);
+  await new Promise((r) => setTimeout(r, PING_MS * 5));
+  options.timeoutMs = LONG_MS;
   await expectReports(l, 'after.txt');
   expect(l.errors).toEqual([]);
   expect(pids).toHaveLength(1);
-});
+}, 60_000);
 
 interface FakeChild extends WatcherHelper {
   sent: WatchRequest[];

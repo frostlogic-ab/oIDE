@@ -109,14 +109,16 @@ export interface WatcherProcessOptions {
 
 export class WatcherProcess {
   private readonly o: WatcherProcessOptions;
-  private readonly timeoutMs: number;
   private child: Child | undefined;
   private nextId = 1;
   private disposed = false;
 
   constructor(o: WatcherProcessOptions) {
     this.o = o;
-    this.timeoutMs = o.timeoutMs ?? 20_000;
+  }
+
+  private get timeoutMs(): number {
+    return this.o.timeoutMs ?? 20_000;
   }
 
   readonly watch: WatchFn = async (dir, onChange, onError) => {
