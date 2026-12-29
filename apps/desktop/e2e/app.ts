@@ -25,7 +25,7 @@ export const CODEX_REPLAY = resolve(appDir, '../../tools/codex-fixtures/bin', pr
 /**
  * Launches the built app (out/main/index.js) with a throwaway userData folder. `env` adds variables,
  * e.g. `OIDE_CLAUDE_PATH` (CLI override) and `OIDE_E2E_TRUST=trust` (answers the trust dialog).
- * `OIDE_E2E_SETUP: ''` is a first start, which opens setup (it starts as left otherwise), and a step's name opens setup there.
+ * `OIDE_E2E_SETUP: ''` is a first start, which opens setup (it starts as left otherwise, without its tab), and a step's name opens setup there.
  * `OIDE_E2E_TIPS: ''` shows the one-time teaching tips (they start as seen otherwise).
  * `userData` runs on a folder the test made and removes itself (a restart on the same data); `args` go to Electron.
  */
@@ -40,7 +40,7 @@ export async function launchApp(extraEnv: Record<string, string> = {}, opts: { u
   env.OIDE_NPM_REGISTRY = 'off';
   // One-time teaching tips start as seen, so they never cover what a test looks for (e2e/tips.spec.ts opts in).
   env.OIDE_E2E_TIPS = 'off';
-  // Setup starts as left, so a fresh profile opens on Agents (e2e/setup.spec.ts asks for a first start).
+  // Setup starts as left and its tab as hidden, so a fresh profile opens on Agents and nothing is added to it (e2e/setup.spec.ts asks for a first start).
   env.OIDE_E2E_SETUP = 'left';
   // Never the agy installed on this machine (ADR 0030): a path that does not exist, unless a test sets one.
   env.OIDE_AGY_PATH = join(appDir, 'e2e', 'no-agy');

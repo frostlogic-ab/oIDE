@@ -87,7 +87,7 @@ export interface Platform {
    * of first-run setup (e2e/setup-voice.spec.ts), and none opens it by itself.
    */
   openSetup?: SetupStep;
-  /** E2E only, read as `openSetup` is (`OIDE_E2E_SETUP=left`): setup counts as left, so it never opens by itself over what a test looks at. */
+  /** E2E only, read as `openSetup` is (`OIDE_E2E_SETUP=left`): setup counts as left and its tab as hidden, so neither changes what a test looks at. */
   setupLeft?: boolean;
   /**
    * E2E only (unpackaged builds, `OIDE_E2E_RENEW_AT`): when the orchestrator's session is renewed, so a short run gets

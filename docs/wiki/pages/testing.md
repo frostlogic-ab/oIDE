@@ -329,7 +329,7 @@ WAV fixture through the microphone path ([orchestrator](orchestrator.md#end-to-e
 the web server reads it too, from a source checkout on loopback only ([web mode](web-mode.md#end-to-end-tests)).
 `OIDE_E2E_RENEW_AT=<tokens>` (unpackaged builds only) renews the orchestrator's session after every turn above that size.
 `OIDE_E2E_SETUP` (unpackaged builds, and a server from a source checkout on loopback) says how [first-run setup](setup.md) starts.
-`launchApp` and `launchWebApp` set `left`: main marks it as left, so a fresh profile opens on Agents and has the Setup tab in its status bar. `''` is a real
+`launchApp` and `launchWebApp` set `left`: main marks it as left and hides its tab, so a fresh profile opens on Agents with nothing added to the status bar or a phone's bottom bar. `''` is a real
 first start, which opens setup and holds the privacy question back (`setup.spec.ts`). A step (`voice`) opens every window on it,
 through `app.info` › `openSetup` (`setup-voice.spec.ts`). `forgetSetup(userData)` turns a closed profile into one from before setup existed.
 `launchApp` also sets `OIDE_E2E_TIPS=off` (unpackaged builds only): main marks every one-time teaching

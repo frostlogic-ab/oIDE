@@ -48,7 +48,7 @@ export interface LaunchedWebApp {
  * `hosts` are more names the server answers to, on its own port (the browser finds them with `--host-resolver-rules`).
  * `phone` opens the page as a phone does: 390 × 844, a finger as the pointer, the mobile viewport (helpers in phone.ts).
  * `deviceScaleFactor: 1` with it draws frames of another origin (a design, the browser preview) at their real size (wiki phone.md).
- * `OIDE_E2E_SETUP: ''` in `extraEnv` is a first start, which opens setup; it starts as left otherwise.
+ * `OIDE_E2E_SETUP: ''` in `extraEnv` is a first start, which opens setup; it starts as left otherwise, without its tab.
  * `OIDE_E2E_HEADED=1` shows the browser.
  */
 export async function launchWebApp(

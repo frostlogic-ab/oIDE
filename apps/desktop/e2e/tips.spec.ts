@@ -118,7 +118,7 @@ test('after setup was left, the first tip is on the Setup tab and never on Setti
       await first.close();
     }
     // oIDE started again on the same profile: no tab, and neither tip.
-    const again = await launchApp({ OIDE_E2E_TIPS: '' }, { userData });
+    const again = await launchApp({ OIDE_E2E_TIPS: '', OIDE_E2E_SETUP: '' }, { userData });
     try {
       const { page } = again;
       await expect(page.getByRole('navigation', { name: 'Primary' })).toBeVisible();
