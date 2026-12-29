@@ -7,10 +7,10 @@ import { copyText } from '../Focus/actions';
 import { outlineBtn } from './ui';
 
 /**
- * How to install an agent CLI that was not found, before the Check again of its Settings section or of `CliNotReady`:
+ * How to install an agent CLI that was not found, before the Check again of its status card (`CliStatusCard`) or of `CliNotReady`:
  * the vendor's own command for the operating system oIDE (in web mode, its server) runs on, and the vendor's page.
  * oIDE never runs the installer. `cliPath`: the path set in Settings, the only place detection looks while it is set.
- * `place`: the Settings section has the path field below this; the notice has a Set path button that leads there.
+ * `place`: the Settings section has the path field below this; elsewhere (`notice`) a Set path button beside this leads there.
  */
 export function CliInstallHelp({ provider, cliPath, place = 'settings' }: { provider: AgentProvider; cliPath?: string | undefined; place?: 'settings' | 'notice' }) {
   const notice = place === 'notice';

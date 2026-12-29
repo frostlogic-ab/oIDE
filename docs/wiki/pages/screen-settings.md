@@ -293,10 +293,46 @@ in one shows in the other at once. Each row takes an optional `onSaved`, which t
 `autopilot_line_setting_changed` event; Settings sends nothing new. The reviewer CLI radios take their group name from
 `useId`, so both screens can draw them at once.
 
+## The CLI status card
+
+`CliStatusCard.tsx` is the one status card of an agent CLI. The Claude Code, Antigravity and Codex sections draw it, and
+setup's Agents step is meant to. It reads the CLI's own store (`useCli`, `useAgy`, `useCodex`) through `cliHealth`,
+`agyHealth` or `codexHealth`, all in `stores/cli.ts`, which check in this order: missing, not signed in, untested version,
+sign-in being checked or not checked, signed in ([claude-accounts](claude-accounts.md)).
+
+- What differs per CLI is one table in the file (`COPY`): titles, tested range, whether Sign in is there for every found
+  CLI (Antigravity, Codex) or only for a signed-out one (Claude Code), and when it says that the sign-in is known once
+  an agent starts.
+- `children` are lines only one CLI has: Codex's usage windows and reached limit, Antigravity's used-up quota.
+- `place`: `settings` (default) has the CLI path field below the card. `notice` is for anywhere else: a missing CLI then
+  also gets **Set path**, which opens that CLI's section here (`openCliPath` in `components/CliNotReady.tsx`).
+
+`AccountsList` takes `startAdding`, which opens the Add account form at once; Settings does not use it.
+
+## The rows setup suggests
+
+First-run setup suggests settings with their real rows, so a row is written once and saves the same way in both places. Two files hold them:
+
+- `autopilotRows.tsx` (above): Agent CLI for new agents, Ask an independent reviewer, Accounts Autopilot uses, Keep waiting branches
+  current, Run the project's checks, Fix pull requests on their own, Triage approved cards.
+- `setupRows.tsx`: **Max agents running at once** (`MaxRunningSetting`), **Default focus** (`DefaultFocusSetting`) and **Allow Bypass
+  permissions** (`AllowBypassSetting`; off also moves a Bypass default mode to Auto), which Agents, Claude Code › Models and Claude Code draw.
+
+`OrchestratorAnnounceSwitch` (`OrchestratorSection.tsx`) is one of them too. Each takes two optional props (`SuggestedRowProps`):
+`desc` replaces the usual description, the warning in Allow Bypass included, with the person's own reason, and `badge` stands beside
+the title ("Suggested: on"). The badge is not part of the control's name; a control described by its row's text is described by the badge
+too. Settings passes neither.
+
+Two switches in `setupRows.tsx` are for setup only, and Settings keeps its checkboxes. Each is on when at least one of its settings is on,
+and a flip sets all of them:
+
+- `DesktopNotificationsSwitch`, "Notify me when an agent…": needs permission, has a question, ready and error. The app icon badge and
+  Do not disturb (`snoozedUntil`) are not part of it.
+- `AutoFixPrsSwitch`, "Fix pull requests on their own": merge conflicts and failing CI.
+
 ## A CLI that is not installed
 
-When detection does not find a CLI, the status card of its section (Claude Code, Antigravity, Codex) shows
-`CliInstallHelp.tsx` before Check again:
+When detection does not find a CLI, its [status card](#the-cli-status-card) shows `CliInstallHelp.tsx` before Check again:
 
 - The vendor's own install command with **Copy**: the shell installer on macOS and Linux, the PowerShell one on Windows.
   `oide.platform` decides; in web mode that is the server's platform, and the text says to run it on the server's computer.
@@ -370,6 +406,9 @@ to `settings.saveCustomModel`, then "Key stored" shows and the key is nowhere in
 does not save. On a phone: the list alone, a section and Back (the button and the browser's), a link to one setting, a search result,
 a saved change, a field in use saved by Back, and turning the phone both ways. `AgentsSection.test.tsx` taps a help text open and closed.
 
+`SetupRows.test.tsx` (jsdom): each [row setup suggests](#the-rows-setup-suggests) with a given reason and badge, without them, and the patch it saves; Allow Bypass off with a
+Bypass default mode; the notification switch with all, some and none on, leaving `badge` and `snoozedUntil` alone; the one switch over the two pull request settings.
+
 `e2e/phone-settings.spec.ts` (the built web app, touch): at 390 and 360px every section opens and is left, every help text of Settings
 opens inside the window, a search result, the orchestrator's "Bypass on" link and a saved setting. Then, on Settings filled with long
 names (`e2e/settings-setup.ts`), every section, tab and project panel with its forms open: no control outside the window, nothing to
@@ -383,6 +422,9 @@ pictures go to `test-results/phone/settings`. A new form in a section belongs in
 progress → Restart to update only calls `updates.install({ consent: true, from: 'settings' })` after the inline confirm;
 Download automatically and Install when oIDE closes start checked and save `downloadAutomatically` / `installOnQuit`;
 unsigned builds show Open release page instead of Download; disabled builds explain why; errors use `role=alert`.
+
+`CliStatusCard.test.tsx` (jsdom) runs every state of the card for each of the three CLIs, and Set path.
+`AccountsList.test.tsx`: the Add account form with and without `startAdding`.
 
 `AntigravitySection.test.tsx` (jsdom): the nav groups (Agent CLIs lists Claude Code and Antigravity; Models is
 no nav entry), the `models` route opens Claude Code › Models with Claude Code current, the tabs switch the
