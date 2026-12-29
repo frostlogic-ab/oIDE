@@ -24,6 +24,11 @@ under `/workspace`.
 Volumes: `oide-home` (`/home/node`: Claude Code sign-in, git and ssh config, oIDE's profile in
 `~/.oide-web`, the speech and voice models included: `~/.oide-web/voice`) and `oide-workspace` (`/workspace`, your projects).
 
+The build stage ends with `node tools/watcher-check/run.mjs /app/apps/desktop/out/server/watch-worker.js`: it starts the image's own
+[file watcher process](reliability.md#the-file-watcher-process), watches a temporary folder and writes a file. An image where
+`@parcel/watcher` does not load, or reports no change, does not build. The runtime stage is the same Debian (bookworm), so what loads in
+the build stage loads there. Without Docker, run it on `apps/desktop/out/server/watch-worker.js` after `build:web`.
+
 ### Settings (`.env` next to `docker-compose.yml`)
 
 | Variable | Default | Meaning |

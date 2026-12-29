@@ -370,6 +370,7 @@ describe('WatcherProcess with a fake child', () => {
       const log = { info: vi.fn(), warn: vi.fn() };
       const { watcher, children, running } = fakeWatcher({ onLost, log });
       await running('/a');
+      await running('/b');
       children[0]!.exit(1);
       const { id } = await running('/a');
       children[1]!.say({ type: 'failed', id, error: 'Unable to poll: Interrupted system call' });
@@ -378,7 +379,13 @@ describe('WatcherProcess with a fake child', () => {
       await running('/a');
       await watcher.dispose();
       expect(onLost.mock.calls).toEqual([['exited'], ['backend-error'], ['not-answering']]);
-      expect(log.info.mock.calls).toEqual([100, 101, 102, 103].map((pid) => ['file watcher process started', { pid }]));
+      // The second line comes with the first folder a child watches, and once: the release check reads it.
+      expect(log.info.mock.calls).toEqual(
+        [100, 101, 102, 103].flatMap((pid) => [
+          ['file watcher process started', { pid }],
+          ['file watcher process is watching', { pid }],
+        ]),
+      );
       expect(log.warn.mock.calls.map(([, detail]) => detail as unknown)).toEqual([
         expect.objectContaining({ reason: 'exited', pid: 100 }),
         expect.objectContaining({ reason: 'backend-error', pid: 101 }),

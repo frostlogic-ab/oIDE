@@ -19,6 +19,13 @@ libraries are **devDependencies** of `@oide/desktop`, so they are bundled and ne
 
 `asarUnpack` keeps `@lydell/node-pty*`, `@parcel/watcher*` and any `*.node` outside the asar so they
 can be loaded. `npmRebuild: false`: both natives are N-API prebuilds and work in Electron unchanged.
+
+**Both CPUs from one computer.** Every build makes an x64 and an arm64 app, but pnpm installs only the prebuilt packages
+of the computer it runs on. `pnpm.supportedArchitectures` in the root `package.json` therefore asks for both CPUs (of this
+system), and three `!…${arch}…` patterns under `files` in `electron-builder.yml` keep the other CPU's binaries out of each
+app. Until 2026-12-29 the arm64 app for Linux had x64 binaries only, so no terminal, file watcher or voice; Windows arm64 and
+macOS x64 were installed and packaged the same way. A new native dependency with a package per CPU needs a pattern there too.
+
 `node:sqlite` is built into Electron's Node (ADR 0001). `electronVersion` is pinned in the config
 because the hoisted `node_modules` layout keeps electron-builder from reading it; bump it together
 with the `electron` devDependency. `tslib` is an explicit devDependency because pnpm's hoisted linker
@@ -58,6 +65,30 @@ GrantFileProtocolExtraPrivileges stays at its default: the renderer is loaded fr
 module scripts, which needs it. Because Node inspection is fused off, Playwright cannot drive a
 packaged build; e2e tests run against `out/` (unpackaged), and a packaged build can be inspected with
 `--remote-debugging-port`.
+
+### The packaged watcher check
+
+The [file watcher process](reliability.md#the-file-watcher-process) loads its native module from outside the asar. When that fails,
+oIDE starts all the same and no longer notices changed files, and the e2e tests (unpackaged) do not see it. So
+`node tools/watcher-check/packaged.mjs <folder with the unpacked apps>` checks a packaged build:
+
+- For every unpacked app in the folder: `app.asar` holds `out/main/watch-worker.js`, and `@parcel/watcher` and its prebuilt binary for
+  that system and CPU lie in `app.asar.unpacked` (and the archive lists them as unpacked).
+- On Linux, the app of the computer's own CPU is started with a temporary home and profile (`OIDE_USER_DATA`) that has one trusted
+  project. Within 60 s `main.log` must say `file watcher process is watching`: the line comes after the native module loaded and
+  the project's folder is watched (`file watcher process started` comes before that, so it proves nothing). `file watcher failed` or
+  `file watcher process lost` fails the check at once. The packaged app has no test switch for this. Without a display the
+  script uses Chromium's headless one. Windows and macOS: files only.
+
+`release.yml` runs it (under `xvfb-run` on Linux) in the step before "Package", on an unpacked build of its own
+(`--dir --x64 --arm64 --publish never`, about half a minute, output in `release/check`, deleted afterwards). Why not an `afterPack` hook:
+
+- electron-builder packs, builds and uploads one CPU after the other, so x64 installers could be uploaded before the hook sees arm64.
+- `afterPack` runs before the fuses are set, so it would start another app than the one that ships.
+- A hook would also run in every local `pnpm dist`.
+
+The price: the checked app is not the very same folder as the uploaded one, but it is packed by the same configuration from the same `out/`
+and `node_modules`. Only signing and the feed options differ. After a local `dist`, run it on `apps/desktop/release/<version>`.
 
 ## Auto-update (M7)
 
@@ -194,7 +225,8 @@ header Update button ([desktop-shell](desktop-shell.md)).
   Conventional Commits. See [release-pipeline](release-pipeline.md).
 - `release.yml` (`workflow_call` from release-please with a `tag`, or manual `workflow_dispatch` with
   an optional tag): a verify job checks out the tag and fails unless it equals `v` + the
-  `apps/desktop/package.json` version, then typecheck, lint, test, licences. One build job per OS runs
+  `apps/desktop/package.json` version, then typecheck, lint, test, licences. One build job per OS runs the
+  [voice check](release-pipeline.md#the-voice-check) and the [packaged watcher check](#the-packaged-watcher-check), then
   `electron-builder --publish always` to the draft release (manual runs without a tag: `--publish
   never`, installers as workflow artifacts only). Signing is gated per secret (a step exposes
   only whether each is set): Windows Azure Trusted Signing (`AZURE_*` secrets + signing vars →
@@ -311,4 +343,5 @@ pnpm --filter @oide/desktop preview    # run the built app
 pnpm --filter @oide/desktop e2e        # build + Playwright smoke
 pnpm --filter @oide/desktop dist       # build + installers for this OS (unsigned, no publish)
 pnpm --filter @oide/desktop exec electron-builder --config electron-builder.yml --dir   # unpacked app only
+node tools/watcher-check/packaged.mjs apps/desktop/release/<version>   # can the packaged app watch files?
 ```

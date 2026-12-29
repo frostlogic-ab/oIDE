@@ -54,7 +54,8 @@ auto-update: [packaging](packaging.md).
    - **verify** checks out the tag, fails unless the tag is `v` + `apps/desktop/package.json`
      version, and runs typecheck, lint, test and the licence check.
    - **build** runs on `ubuntu-latest`, `windows-latest` and `macos-latest`. Right after the app is built, the
-     voice check (below) must pass on each of them. electron-builder
+     voice check (below) must pass on each of them, and before anything is uploaded the
+     [packaged watcher check](packaging.md#the-packaged-watcher-check) too. electron-builder
      (`--publish always`, `releaseType=draft`) finds the draft release by its tag and uploads the
      installers (Windows NSIS + zip, macOS dmg + zip, Linux AppImage + deb + rpm, x64 and arm64) and
      the update files. Signing per platform only when its secrets exist ([packaging](packaging.md)).

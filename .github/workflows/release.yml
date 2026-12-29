@@ -9,7 +9,8 @@ name: Release
 #   2. verify: the tag must equal apps/desktop/package.json "version" (with a leading v); then
 #      typecheck, lint, test and licences.
 #   3. build: one job per OS; the built app must speak a line with the real Kokoro voice
-#      (tools/voice-check), then electron-builder uploads the installers and the update feed
+#      (tools/voice-check) and the packaged app must start its file watcher (tools/watcher-check),
+#      then electron-builder uploads the installers and the update feed
 #      (latest*.yml; its GitHub publisher writes no beta*.yml) to the draft release of that tag.
 #   4. finalize: SHA256SUMS (and GPG signatures when the key exists), then tools/release-feed/verify-feed.mjs
 #      checks that every platform's latest*.yml is there and names only attached files, then the
@@ -218,6 +219,19 @@ jobs:
       - name: Every shipped font has a recorded licence
         # With out/renderer present, the check also matches each built font file to a record.
         run: pnpm licenses:check
+
+      # Before "Package", because that step also uploads: the same app, unpacked only and without signing or secrets
+      # (docs/wiki/pages/packaging.md#the-packaged-watcher-check). Looks at the files for both CPUs; on Linux it also
+      # starts the app. Its own output folder, deleted afterwards, so nothing of it can be uploaded.
+      - name: The packaged app can start its file watcher
+        shell: bash
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: |
+          pnpm --filter @oide/desktop exec electron-builder --config electron-builder.yml --dir --x64 --arm64 --publish never -c.directories.output=release/check
+          check=(node tools/watcher-check/packaged.mjs apps/desktop/release/check)
+          if [[ "$RUNNER_OS" == "Linux" ]]; then xvfb-run -a "${check[@]}"; else "${check[@]}"; fi
+          rm -rf apps/desktop/release/check
 
       - name: App Store Connect key file
         if: runner.os == 'macOS' && steps.signing.outputs.mac_sign == 'true' && steps.signing.outputs.notarize_key == 'true'
