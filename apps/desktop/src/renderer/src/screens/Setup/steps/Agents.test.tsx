@@ -162,6 +162,12 @@ describe('CLIs and accounts', () => {
     expect((card('Claude Code').getByRole('button', { name: 'Add and sign in' }) as HTMLButtonElement).disabled).toBe(false);
   });
 
+  it('several accounts, but Claude unticked since: no account list on the card shown for want of an answer', async () => {
+    await show({ subs: [], multi: true });
+    expect(card('Claude Code').getByRole('button', { name: 'Sign in' })).toBeTruthy();
+    expect(screen.queryByRole('list', { name: 'Claude Code accounts' })).toBeNull();
+  });
+
   it('has no account list while Claude Code is not installed', async () => {
     computer.clis.claude = notFound('claude');
     await show({ subs: ['claude'], multi: true });

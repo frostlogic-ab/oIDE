@@ -42,7 +42,9 @@ export default function Agents() {
   };
 
   const extraAccounts = settings?.accounts.list.length ?? 0;
-  const accounts = settings && claudeFound && (answers.multi || extraAccounts > 0) ? <AccountsList settings={settings} startAdding={extraAccounts === 0} /> : undefined;
+  // The answer stays when Claude is unticked in step 1, and then says nothing.
+  const several = answers.multi === true && chosen.includes('claude');
+  const accounts = settings && claudeFound && (several || extraAccounts > 0) ? <AccountsList settings={settings} startAdding={extraAccounts === 0} /> : undefined;
 
   return (
     <>
