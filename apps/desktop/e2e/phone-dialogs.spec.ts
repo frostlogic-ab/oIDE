@@ -111,8 +111,9 @@ const trust = () => page.getByRole('dialog', { name: /[Tt]rust/ });
 const row = (name: string) => picker().getByRole('list', { name: 'Folder contents' }).getByRole('button', { name, exact: true });
 const inView = (l: Locator) => expect(l).toBeInViewport({ ratio: 1 });
 
-/** Through the command bar; its button is called after what the screen offers first. */
+/** Through the command bar, from Agents: on a phone Settings, where an added project ends, has no button for it. */
 async function runCommand(command: string): Promise<void> {
+  await goToScreen(page, 'Agents');
   await page.getByRole('banner').locator('button[aria-keyshortcuts]').first().tap();
   await page.locator('input[role="combobox"]').fill(command);
   await page.getByRole('option', { name: new RegExp(command) }).first().tap();
@@ -122,6 +123,17 @@ async function openNewProject(tab: 'Open folder' | 'Clone repository' | 'New rep
   const command = { 'Open folder': 'Open project folder', 'Clone repository': 'Clone repository', 'New repository': 'New repository' }[tab];
   await runCommand(command);
   await expect(newProject().getByRole('tab', { name: tab })).toHaveAttribute('aria-selected', 'true');
+}
+
+/** An added project goes on to its settings, with its setup list in view. */
+async function expectSetupList(name: string, shot?: string): Promise<void> {
+  const list = page.getByRole('region', { name: `Set up ${name}` });
+  await expect(list.getByRole('heading', { name: `Set up ${name}` })).toBeInViewport({ ratio: 1 });
+  await expect(page.locator('[id^="settings-project-setup-"]:focus')).toContainText(`Set up ${name}`);
+  if (shot) {
+    await expectInReach(page);
+    await phoneShot(page, AREA, shot);
+  }
 }
 
 /** No row, field or button of the dialog is under finger size. */
@@ -195,6 +207,7 @@ for (const phone of PHONES) {
       await yes.tap();
       await expect(newProject()).toHaveCount(0);
       await page.setViewportSize(phone);
+      await expectSetupList(`shop-${phone.width}`, 'added');
       expect((await invoke('projects.list', undefined)) as Array<{ name: string; trusted: boolean }>).toContainEqual(expect.objectContaining({ name: `shop-${phone.width}`, trusted: true }));
     });
 
@@ -259,6 +272,7 @@ for (const phone of PHONES) {
       await expect(newProject()).toHaveCount(0);
       expect(existsSync(join(root, 'code', `alpha-${phone.width}`, 'README.md'))).toBe(true);
       await page.setViewportSize(phone);
+      await expectSetupList(`alpha-${phone.width}`);
     });
 
     test('a new repository is created, in a short window too', async () => {
@@ -275,6 +289,7 @@ for (const phone of PHONES) {
       await expect(newProject()).toHaveCount(0);
       expect(existsSync(join(root, 'code', `fresh-${phone.width}`, '.git'))).toBe(true);
       await page.setViewportSize(phone);
+      await expectSetupList(`fresh-${phone.width}`);
     });
 
     test('Research and the shortcuts fit', async () => {

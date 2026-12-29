@@ -24,6 +24,8 @@ export interface Toast {
   /** Toasts with the same key are one toast: a repeat refreshes it instead of stacking. */
   key?: string;
   kind?: ToastKind;
+  /** Shows over an open dialog, for a toast about what was just done in it. Not on a phone, where it would cover the dialog's buttons. */
+  overDialog?: boolean;
   /** The permission request a `needs-permission` toast is for. */
   requestId?: string;
   /** How many times the same toast was raised (shown as "×2"). */
