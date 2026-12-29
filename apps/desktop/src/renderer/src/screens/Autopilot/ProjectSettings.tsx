@@ -20,7 +20,7 @@ import { useSettings } from '../../stores/settings';
 import { toast } from '../../stores/ui';
 import { autopilotBlocker } from '../Artifacts/Board/AutopilotBar';
 import { readinessStations, type ChecksInfo } from '../Artifacts/Board/readiness';
-import { useProjectChecks } from '../Review/ProjectChecks';
+import { useAcceptChecks, useProjectChecks } from '../Review/ProjectChecks';
 import { HumanPathsBlock } from '../Settings/HumanPathsBlock';
 import { ProjectAutopilotExtensions } from '../Settings/ProjectAutopilotExtensions';
 import { ProjectAutopilotModels } from '../Settings/ProjectAutopilotModels';
@@ -287,19 +287,9 @@ function SetupPart({ project, settings, on }: PartProps) {
 
 function ChecksPart({ project, settings, on }: PartProps) {
   const { info, error, reload } = useProjectChecks(project.id, project.trusted);
-  const [busy, setBusy] = useState(false);
+  const { busy, accept: askAccept } = useAcceptChecks(project.id, reload);
   const accept = async (hash: string) => {
-    setBusy(true);
-    try {
-      // Main confirms in a native dialog and refuses when the file changed meanwhile.
-      await oide.invoke('checks.accept', { projectId: project.id, hash });
-      on('checks_accept')();
-    } catch (err) {
-      toast(`Couldn't accept the checks: ${ipcErrorMessage(err)}`, 'error');
-    } finally {
-      await reload();
-      setBusy(false);
-    }
+    if (await askAccept(hash)) on('checks_accept')();
   };
   const edit = (
     <Button size={28} variant="secondary" onClick={() => openProjectSettings(project.id, 'checks')}>

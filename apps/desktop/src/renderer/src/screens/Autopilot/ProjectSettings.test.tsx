@@ -9,6 +9,7 @@ import { useProjects } from '../../stores/projects';
 import { useRouter } from '../../stores/router';
 import { useScope } from '../../stores/scope';
 import { useSettings } from '../../stores/settings';
+import { useUi } from '../../stores/ui';
 import { NO_CHECKS_FOR_MERGE_MAIN } from '../Settings/ProjectLanding';
 import { NewArtifactDialogHost } from '../Artifacts/NewArtifactDialogHost';
 import AutopilotScreen from './index';
@@ -208,6 +209,28 @@ describe("Autopilot inspector › a project's settings", () => {
     expect(within(part()).getByRole('combobox', { name: 'Check submitted work together' })).toBeTruthy();
     fireEvent.click(within(part()).getByRole('button', { name: 'Edit checks…' }));
     expect(useRouter.getState().route).toEqual({ screen: 'settings', params: { section: 'projects', anchor: 'checks', projectId: PROJECT.id } });
+  });
+
+  it.each([
+    ['Cancel in main: no error', '[declined] The checks were not accepted.', []],
+    ['an untrusted project: the error says so', '[forbidden] Trust the project first.', ["Couldn't accept the checks: Trust the project first."]],
+  ])('Checks: not accepted, Accept can be pressed again and nothing is counted. %s', async (_name, refusal, errors) => {
+    useUi.setState({ toasts: [] });
+    checks = { checks: [{ id: 'test', name: 'Tests', command: 'pnpm test', timeoutSec: 600 }], trusted: true, accepted: false, hash: 'h1', exists: true, errors: [] };
+    const answer = invoke.getMockImplementation()!;
+    invoke.mockImplementation(async (command, input) => {
+      if (command === 'checks.accept') throw new Error(refusal);
+      return answer(command, input);
+    });
+    show('checks');
+    const accept = (await within(part()).findByRole('button', { name: 'Accept' })) as HTMLButtonElement;
+    fireEvent.click(accept);
+    expect(accept.disabled).toBe(true);
+    await waitFor(() => expect(accept.disabled).toBe(false));
+    expect(invoke).toHaveBeenCalledWith('checks.accept', { projectId: PROJECT.id, hash: 'h1' });
+    expect(useUi.getState().toasts.map((t) => [t.level, t.message])).toEqual(errors.map((e) => ['error', e]));
+    expect(tracked().filter((e) => (e as { name?: string }).name === 'autopilot_line_setting_changed')).toEqual([]);
+    invoke.mockImplementation(answer);
   });
 
   it('Setup: the setup line in the words of the readiness panel', async () => {
