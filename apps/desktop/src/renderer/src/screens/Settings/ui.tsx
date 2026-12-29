@@ -100,8 +100,8 @@ export const CompactRows = createContext(false);
 /**
  * One settings row: title + description on the left, the control on the right. `control` receives
  * the ids to wire `aria-labelledby` / `aria-describedby`. `info`: the full explanation, behind an
- * info tooltip next to the title, when `desc` is the one-line version. On a phone a control that does not fit beside
- * the text goes below it, and is never wider than the row.
+ * info tooltip next to the title, when `desc` is the one-line version. `badge` stands beside the title and is part
+ * of `descId`. On a phone a control that does not fit beside the text goes below it, and is never wider than the row.
  */
 export function Row({
   id,
@@ -109,6 +109,7 @@ export function Row({
   title,
   desc: fullDesc,
   info: fullInfo,
+  badge,
   children,
   error,
   className,
@@ -120,6 +121,8 @@ export function Row({
   title: ReactNode;
   desc?: ReactNode;
   info?: ReactNode;
+  /** Beside the title (setup's "Suggested"): it describes the control and is not part of its name. */
+  badge?: ReactNode;
   error?: ReactNode;
   className?: string;
   children: (ids: { titleId: string; descId?: string; errorId?: string }) => ReactNode;
@@ -130,6 +133,7 @@ export function Row({
   const base = useId();
   const titleId = `${base}-t`;
   const descId = desc ? `${base}-d` : undefined;
+  const badgeId = badge ? `${base}-b` : undefined;
   const errorId = error ? `${base}-e` : undefined;
   const titleEl = (
     <span id={titleId} data-row-label className="font-semibold">
@@ -153,10 +157,15 @@ export function Row({
       )}
     >
       <div className={cn('flex-1 flex flex-col gap-[3px]', compact ? 'min-w-[150px]' : 'min-w-[260px] phone:min-w-[180px]')}>
-        {info ? (
-          <span className="flex items-center gap-1.5">
+        {info || badge ? (
+          <span className={cn('flex items-center', badge ? 'gap-2 flex-wrap' : 'gap-1.5')}>
             {titleEl}
-            <InfoTip label={`About ${typeof title === 'string' ? title : 'this setting'}`}>{info}</InfoTip>
+            {info && <InfoTip label={`About ${typeof title === 'string' ? title : 'this setting'}`}>{info}</InfoTip>}
+            {badge && (
+              <span id={badgeId} className="inline-flex">
+                {badge}
+              </span>
+            )}
           </span>
         ) : (
           titleEl
@@ -172,7 +181,7 @@ export function Row({
           </span>
         )}
       </div>
-      {children({ titleId, descId, errorId })}
+      {children({ titleId, descId: describedBy(badgeId, descId), errorId })}
     </div>
   );
 }
