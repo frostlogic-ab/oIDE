@@ -215,4 +215,48 @@ describe('Unarchive recreates a cleaned-up worktree from its kept branch (real r
     expect(back.resumeBlocked).toBe(WORKTREE_GONE);
     expect(back.worktreeRecreated).toBeUndefined();
   });
+
+  describe.each(['codex', 'antigravity'] as const)('a %s agent without a session', (provider) => {
+    const NEVER = 'This agent never started a session, so there is nothing to resume.';
+    /** Archived before its CLI reported a session; `started` as saved (unset on a row from before that field). */
+    async function sessionless(t: ReturnType<typeof setup>, patch: Partial<AgentSummary>) {
+      const wt = await t.archivedAgent('a1', 'no-session');
+      const { sessionId: _, ...rest } = t.db.agents.get('a1')!.summary!;
+      t.db.agents.saveSummary({ ...rest, provider, status: 'stopped', ...patch });
+      return wt;
+    }
+    /** Archived while it waited in the queue: it never had a worktree. */
+    const queued = { worktreePath: undefined, branch: undefined, resumeBlocked: undefined, archived: { at: 3, reason: 'archived-by-user' as const, worktreeRemoved: false } };
+
+    it('that never started comes back with Resume free', async () => {
+      const t = setup();
+      await sessionless(t, { ...queued, started: false });
+      const back = await t.svc.unarchive('a1');
+      expect(back.resumeBlocked).toBeUndefined();
+      expect(back).toMatchObject({ status: 'stopped', started: false });
+    });
+
+    it('that never started gets its deleted worktree again', async () => {
+      const t = setup();
+      const wt = await sessionless(t, { started: false });
+      const back = await t.svc.unarchive('a1');
+      expect(back.resumeBlocked).toBeUndefined();
+      expect(back.worktreeRecreated?.branch).toBe(wt.branch);
+      expect(existsSync(wt.path)).toBe(true);
+    });
+
+    it('that never started stays blocked when its worktree and branch are gone', async () => {
+      const t = setup();
+      const wt = await sessionless(t, { started: false });
+      sh(t.repo, 'branch', '-D', wt.branch);
+      expect((await t.svc.unarchive('a1')).resumeBlocked).toBe(WORKTREE_GONE);
+      expect(existsSync(wt.path)).toBe(false);
+    });
+
+    it('from before `started` was saved stays blocked', async () => {
+      const t = setup();
+      await sessionless(t, queued);
+      expect((await t.svc.unarchive('a1')).resumeBlocked).toBe(NEVER);
+    });
+  });
 });

@@ -29,4 +29,13 @@ describe('WorktreeRecreatedNote', () => {
     expect(archivedResumeNote({ ...a, archived: { ...removed, worktreeRemoved: false }, sessionId: undefined }, true)).toBe('It cannot be resumed.');
     expect(archivedResumeNote({ archived: removed }, true)).toBe('Unarchive it to put it back on the Agents screen and resume it.');
   });
+
+  it('the archived note promises a new worktree to an agent that never started, in the same cases', () => {
+    const removed = { at: 1, reason: 'archived-by-user' as const, worktreeRemoved: true };
+    const a = { resumeBlocked: 'gone', archived: removed, worktreePath: '/wt/x', branch: 'oide/x', started: false };
+    expect(archivedResumeNote(a, true)).toBe('Its worktree was deleted. Unarchive makes it again from oide/x when that branch is still there and its old folder is free.');
+    expect(archivedResumeNote(a, false)).toBe('Its worktree was deleted, so it cannot be resumed.');
+    expect(archivedResumeNote({ ...a, worktreePath: undefined }, true)).toBe('Its worktree was deleted, so it cannot be resumed.');
+    expect(archivedResumeNote({ ...a, branch: undefined }, true)).toBe('Its worktree was deleted, so it cannot be resumed.');
+  });
 });
