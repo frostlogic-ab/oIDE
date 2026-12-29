@@ -6,9 +6,9 @@ Related: [what's new](whats-new.md), [telemetry](telemetry.md), [protocol](proto
 
 **Built so far:** what setup remembers, its commands, the window's store, the screen with its step list, Skip and Back, the steps
 [How you work](#how-you-work), [Agents](#the-agents-step), [Voice](#voice), [Suggested settings](#suggested-settings) and
-[Vault](#vault), and each project's setup list in Settings › Projects. The other steps have only their heading and intro. Their
-contents, the status bar tab and Settings › Setup follow on their own cards. **Nothing opens the screen yet**, the orchestrator included
-(`UI_SCREENS` leaves it out), and nothing calls `claimOpen`.
+[Vault](#vault), the last page [Ready](#ready), and each project's setup list in Settings › Projects. The other steps have only their
+heading and intro. Their contents, the status bar tab and Settings › Setup follow on their own cards. **Nothing opens the screen yet**,
+the orchestrator included (`UI_SCREENS` leaves it out), and nothing calls `claimOpen`.
 
 ## What is remembered
 
@@ -177,6 +177,30 @@ the [Vault screen](screen-vault.md#the-dialogs).
   any other screen, and Back returns to the step.
 - When the state changes, its words take the focus (`useStateFocus`, shared with the Vault screen).
 
+## Ready
+
+`steps/Ready.tsx`, the last page: what works now, what each open step leaves the person without, and what to say first. It keeps nothing.
+
+| Heading | When |
+| --- | --- |
+| oIDE is ready | all six steps are done |
+| Nothing is set up yet | none is |
+| You can start now | an agent can start on some CLI (`agentsUsable`) |
+| Add an agent to start | none can: missing or signed out |
+| Looking for your agents… | the CLIs have not answered yet |
+
+- **The line under it** says how many of the project's [five parts](#a-projects-setup-list) are left once all steps are done, else where the rest waits. It names the status
+  bar only with `tabShown`, and never on a phone, which has none.
+- **What to say first** shows while the orchestrator is on and a CLI can run it. `useTalk` decides how: hold the push to talk keys that are set
+  (`orchestrator.pushToTalk`), tap the microphone by touch, or click the circle and type. Typing is for who chose it, and for where voice does not work (yet): models
+  missing or downloading, voice not available, web mode without HTTPS.
+- **Where voice runs** is `voiceRuns` (`steps.ts`): the cloud voice in use when it has its key, else the local models, as when a person talks.
+- **A line per step**: a fact from the real settings when it is done, else what is missing and Set up, which opens the step. "Checking…" until main has answered.
+- **The project** is the one added last. Its line counts the five parts, with Go on to its setup list while some are left, which leads back here (`from: 'setup'`). A part that can't be read
+  leaves the count out.
+- **The bar** (`ReadyActions`) has Go to Agents, and Open the board when that project has a board with a queue, the first of them. Both leave setup. On a phone
+  the two stand under Back and All steps.
+
 ## When a step is done
 
 `stepDone` in `apps/desktop/src/renderer/src/lib/setup/steps.ts`, pure; `facts.ts` reads the stores. What was set elsewhere in oIDE counts.
@@ -201,6 +225,8 @@ questions, and `&clis=all` adds the other two CLIs. `?setup=agents` with `&clis=
 states of the Agents step, with the answers the design has beside them.
 `?setup=voice&voice=setup` is the Voice step before its button is pressed;
 `&voice=downloading&orchestrator=idle` while it downloads.
+Ready with all of it done but Suggested settings, which counts once opened:
+`?setup=finish&subs=claude,codex&work=auto&clis=all&voice=downloaded&vault=unlocked`; with nothing: `?setup=finish&clis=missing&wall=no-projects`.
 `&vault=locked|unlocked|insecure` (`lib/mock/vault.ts`) shows the Vault in another state than none.
 
 ## A project's setup list
@@ -236,5 +262,6 @@ In the renderer: `lib/setup/suggestions.test.ts` (each line of the table) and `s
 `lib/setup/steps.test.ts` (each step's rule), `screens/Setup/steps/HowYouWork.test.tsx` (the questions),
 `screens/Setup/steps/Agents.test.tsx` (the Agents step: the design's five states, git, gh, web mode),
 `screens/Setup/steps/Voice.test.tsx` (the Voice step), `screens/Setup/steps/VaultStep.test.tsx` (the Vault step),
+`screens/Setup/steps/Ready.test.tsx` (Ready: the design's three states, each heading, talking and typing, the board),
 `screens/Setup/Setup.test.tsx` (the screen) and
 `components/frame/AppFrame.test.tsx` (the frame around it).
