@@ -228,7 +228,7 @@ export class ProjectsService {
       this.emitChanged();
       return existing;
     }
-    const trust = trusted ?? (await this.o.platform.confirmTrust({ name: basename(top), path: top }));
+    const trust = trusted ?? (await this.askTrust(top));
     const p = this.o.store.projects.open(top, { trusted: trust });
     this.o.ctx.roots.add(p.path, 'project');
     await this.fire(this.opened, p);
@@ -331,8 +331,19 @@ export class ProjectsService {
     return this.list().some((p) => samePath(p.path, abs));
   }
 
-  async trust(id: string, trusted: boolean): Promise<Project> {
-    this.require(id);
+  /** "Do you trust the files in …?", the one native question for an open and for the Trusted switch. */
+  private askTrust(path: string): Promise<boolean> {
+    return this.o.platform.confirmTrust({ name: basename(path), path });
+  }
+
+  /** `ask`: trusting shows the native question first; "Not now" throws `declined` and changes nothing. */
+  async trust(id: string, trusted: boolean, opts: { ask?: boolean | undefined } = {}): Promise<Project> {
+    const { path } = this.require(id);
+    if (trusted && opts.ask) {
+      if (!(await this.askTrust(path))) throw new IpcError('The project was not trusted.', 'declined');
+      // It may have been removed while the question was open.
+      this.require(id);
+    }
     const p = this.o.store.projects.setTrusted(id, trusted);
     await this.fire(this.trustChanged, p);
     this.emitChanged();

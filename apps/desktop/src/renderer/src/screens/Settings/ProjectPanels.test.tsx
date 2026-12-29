@@ -7,6 +7,7 @@ import { openProjectSettings } from '../../lib/projectSettings';
 import { useProjects } from '../../stores/projects';
 import { useRouter } from '../../stores/router';
 import { useSettings } from '../../stores/settings';
+import { useUi } from '../../stores/ui';
 import SettingsScreen from './index';
 import { ProjectsSection } from './OtherSections';
 import { FILTER_FROM, landingLabel, useProjectPanels } from './ProjectPanels';
@@ -161,8 +162,50 @@ describe('Settings › Projects: one panel per project', () => {
     expect((trusted as HTMLInputElement).checked).toBe(false);
     fireEvent.click(trusted);
     await waitFor(() =>
-      expect(invoke).toHaveBeenCalledWith('projects.trust', { projectId: 'billing-api', trusted: true }),
+      expect(invoke).toHaveBeenCalledWith('projects.trust', { projectId: 'billing-api', trusted: true, ask: true }),
     );
+  });
+
+  it('Trusted asks when it goes on and not when it goes off; "Not now" leaves the box off with no error', async () => {
+    const { invoke, real } = await setupMockApp();
+    await useSettings.getState().load();
+    useUi.setState({ toasts: [] });
+    let answer: 'yes' | 'no' | 'broken' = 'yes';
+    invoke.mockImplementation(async (command, input) => {
+      if (command === 'projects.trust' && answer === 'no')
+        throw new Error('[declined] The project was not trusted.');
+      if (command === 'projects.trust' && answer === 'broken') throw new Error('[internal] Disk full');
+      return real(command, input);
+    });
+    function Live() {
+      return <ProjectsSection projects={useProjects((s) => s.list)} errors={[]} settings={null} />;
+    }
+    render(<Live />);
+    const box = () => within(panel('billing-api')).getByRole<HTMLInputElement>('checkbox', { name: 'Trusted' });
+    const sent = () => invoke.mock.calls.filter(([c]) => c === 'projects.trust').map(([, i]) => i);
+    expect(box().checked).toBe(true);
+
+    fireEvent.click(box());
+    await waitFor(() => expect(box().checked).toBe(false));
+    expect(sent()).toEqual([{ projectId: 'billing-api', trusted: false }]);
+
+    answer = 'no';
+    await act(async () => void fireEvent.click(box()));
+    expect(sent().at(-1)).toEqual({ projectId: 'billing-api', trusted: true, ask: true });
+    expect(box().checked).toBe(false);
+    expect(useUi.getState().toasts).toEqual([]);
+
+    // A real failure still says so.
+    answer = 'broken';
+    await act(async () => void fireEvent.click(box()));
+    expect(box().checked).toBe(false);
+    expect(useUi.getState().toasts).toMatchObject([
+      { level: 'error', message: 'Could not change trust for billing-api: Disk full' },
+    ]);
+
+    answer = 'yes';
+    fireEvent.click(box());
+    await waitFor(() => expect(box().checked).toBe(true));
   });
 
   it('an untrusted project shows a line to trust it and no checks or landing controls', async () => {

@@ -120,7 +120,7 @@ describe('measured checks: what runs, and who decides', () => {
     expect(existsSync(join(repo, 'A.txt'))).toBe(false);
   });
 
-  it('checks.accept refuses a stale hash (conflict) and a denied confirmation (forbidden)', async () => {
+  it('checks.accept refuses a stale hash (conflict) and a denied confirmation (declined)', async () => {
     const repo = repoWithChecks(MAIN_LIST);
     const h = await harness();
     h.allowOpen(repo);
