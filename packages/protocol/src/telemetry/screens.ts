@@ -35,6 +35,7 @@ export const TELEMETRY_SCREENS = [
   'settings',
   'usage',
   'extension',
+  'setup',
 ] as const;
 export const TelemetryScreen = z.enum(TELEMETRY_SCREENS);
 export type TelemetryScreen = z.infer<typeof TelemetryScreen>;

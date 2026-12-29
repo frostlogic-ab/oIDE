@@ -106,7 +106,7 @@ test `apps/desktop/src/main/telemetry/umami.test.ts` holds a copy of those schem
 ## Screen views
 
 Synthetic URLs only: `/wall`, `/focus`, `/spawn`, `/source-control`, `/vault` ([screen-vault](screen-vault.md)), `/autopilot` ([screen-autopilot](screen-autopilot.md)), `/review`, `/files`, `/artifacts`,
-`/marketplace`, `/usage`, `/extension`, and `/settings/<section>` (`cli`, `models`, `antigravity`, `codex`, `agents`, `orchestrator`, `tech`, `perms`,
+`/marketplace`, `/usage`, `/extension`, `/setup` ([setup](setup.md); never its step), and `/settings/<section>` (`cli`, `models`, `antigravity`, `codex`, `agents`, `orchestrator`, `tech`, `perms`,
 `projects`, `artifacts`, `ext`, `keys`, `look`, `editor`, `notify` (web mode only, so never sent), `privacy`, `updates`, `diag`). No agent ids, paths or
 extension names. Events carry the current screen as their `url`.
 
@@ -445,13 +445,13 @@ The [orchestrator](orchestrator.md) ([ADR 0059](../../adr/0059-an-orchestrator-a
 
 ### Setup (`events/setup.ts`)
 
-[First-run setup](setup.md) ([ADR 0070](../../adr/0070-first-run-setup.md)) and each project's setup list. Never an answer, a path or a project's name. The screens that send them follow on their own cards. Like every event they need consent, and the privacy question waits until setup closes, so a person's first setup is mostly not counted.
+[First-run setup](setup.md) ([ADR 0070](../../adr/0070-first-run-setup.md)) and each project's setup list. Never an answer, a path or a project's name. The setup screen sends `setup_left` and `setup_step_done`; `openSetup` sends `setup_opened`, which nothing calls yet. The other two follow on their own cards. Like every event they need consent, and the privacy question waits until setup closes, so a person's first setup is mostly not counted.
 
 | Event | From | Properties | Product question |
 | --- | --- | --- | --- |
 | `setup_opened` | renderer | `from` [first_start, status_bar, settings] (`first_start`: it opened by itself) | Do people come back to setup after the first start, and from where? One each time setup opens. |
-| `setup_left` | renderer | `step` [how, agents, voice, suggested, vault, project, finish] (`finish`: the last screen), `done` (0 to 6: steps done by then) | At which step do people leave setup, and how much is done by then? One each time setup closes. |
-| `setup_step_done` | renderer | `step` [how, agents, voice, suggested, vault, project] | Which steps do people finish and which do they skip? One per step that becomes done while setup is open. |
+| `setup_left` | renderer | `step` [how, agents, voice, suggested, vault, project, finish] (`finish`: the last screen), `done` (0 to 6: steps done by then) | At which step do people leave setup, and how much is done by then? One each time setup closes, whichever way (Skip setup, Back, another screen). |
+| `setup_step_done` | renderer | `step` [how, agents, voice, suggested, vault, project] | Which steps do people finish and which do they skip? One per step that becomes done while setup is open, not for one that was done before or whose state only loaded late. |
 | `setup_suggestion_used` | renderer | `setting` [provider, reviewer, max_running, autopilot_pick, keep_current, focus, bypass], `all` (true: the button that uses them all) | Which suggested settings do people take, one at a time or all at once? One per setting; never its value. |
 | `project_setup_part` | renderer | `part` [trust, dependencies, checks, landing, board] | Which parts of a project's setup list do people finish? One per part that becomes done. |
 

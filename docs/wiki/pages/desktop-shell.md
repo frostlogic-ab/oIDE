@@ -354,7 +354,8 @@ On first launch (and only then) the rail's Settings button gets a one-time teach
 (`command`: command-bar trigger, Wall/Focus; no agent counters, the Wall shows those; `title`: screen title), `scopeSwitcher`
 (Files, Source control), `commandTrigger` (a `title` header that also shows the command-bar trigger
 with this placeholder; Files: "Search files, run a command, or jump to a session"), `customTitle` (screen fills `<HeaderSlot name="title">`, e.g. the Review
-breadcrumb), `overlay` (Spawn renders as a dialog over the Wall). Right of the logo, the header shows
+breadcrumb), `overlay` (Spawn renders as a dialog over the Wall), `fillsWindow` ([first-run setup](setup.md#the-screen): no rail, no status bar, no bar of a
+phone, and `SetupHeader` in place of `Header`: logo, title, Skip setup, the orchestrator's button; the orchestrator's pinned panel, the command bar, `SignInDialog` and the lines at the bottom stay). Right of the logo, the header shows
 `UpdateButton` (`components/frame/UpdateButton.tsx`, status from `lib/useUpdateStatus.ts`) only when
 there is an update to act on: downloaded → "Update" opens a confirm (agents stop) and calls
 `updates.install({ consent: true, from: 'header' })`; downloading → disabled "Downloading N%";

@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import type { ContextChip, LineNode, UsageRange } from '@oide/protocol';
+import type { SetupPage } from '../lib/setup/steps';
 
 /**
  * Typed in-app router. No URLs: a screen id plus typed params, with a back/forward history
@@ -49,6 +50,8 @@ export interface ScreenParams {
   usage: { range?: UsageRange };
   /** A full-screen extension panel (`contributes.panels` with `location: "screen"`). */
   extension: { extension: string; panelId: string };
+  /** First-run setup (ADR 0070), which fills the window. Without `step` it goes to the first one that is not done. */
+  setup: { step?: SetupPage };
 }
 
 export type ScreenId = keyof ScreenParams;
@@ -69,7 +72,7 @@ export const extensionSettingsId = (extension: string): string => `settings-ext-
 
 export type Route = { [K in ScreenId]: { screen: K; params: ScreenParams[K] } }[ScreenId];
 
-export const SCREEN_IDS: ScreenId[] = ['wall', 'focus', 'spawn', 'source-control', 'vault', 'autopilot', 'review', 'files', 'artifacts', 'marketplace', 'settings', 'usage', 'extension'];
+export const SCREEN_IDS: ScreenId[] = ['wall', 'focus', 'spawn', 'source-control', 'vault', 'autopilot', 'review', 'files', 'artifacts', 'marketplace', 'settings', 'usage', 'extension', 'setup'];
 
 interface RouterState {
   route: Route;

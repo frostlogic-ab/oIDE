@@ -26,16 +26,7 @@ export function Header({ def }: { def: ScreenDef }) {
 
   return (
     <header className="h-header shrink-0 flex items-center gap-4 px-4 phone:gap-1 phone:px-2 border-b border-line bg-chrome">
-      <button
-        type="button"
-        onClick={() => void oide.invoke('shell.openExternal', { url: SITE_URL }).catch((err: unknown) => toast(`Could not open getoide.com: ${ipcErrorMessage(err)}`, 'error'))}
-        title="Open getoide.com in your browser"
-        aria-label="oIDE, open getoide.com in your browser"
-        className="flex items-center gap-2 shrink-0 whitespace-nowrap rounded-md -mx-1 px-1 touch:relative touch:after:absolute touch:after:-inset-2.5 hover:bg-card"
-      >
-        <Logo size={26} />
-        <span className="font-bold tracking-[-0.01em] text-[14px] text-ink leading-none phone:hidden">oIDE</span>
-      </button>
+      <BrandButton />
 
       <UpdateButton />
 
@@ -58,6 +49,22 @@ export function Header({ def }: { def: ScreenDef }) {
       {touch && <MicButton className="self-start" />}
       <OrchestratorButton />
     </header>
+  );
+}
+
+/** The logo with the name, which opens getoide.com. Shared with setup's own top bar (SetupHeader.tsx). */
+export function BrandButton() {
+  return (
+    <button
+      type="button"
+      onClick={() => void oide.invoke('shell.openExternal', { url: SITE_URL }).catch((err: unknown) => toast(`Could not open getoide.com: ${ipcErrorMessage(err)}`, 'error'))}
+      title="Open getoide.com in your browser"
+      aria-label="oIDE, open getoide.com in your browser"
+      className="flex items-center gap-2 shrink-0 whitespace-nowrap rounded-md -mx-1 px-1 touch:relative touch:after:absolute touch:after:-inset-2.5 hover:bg-card"
+    >
+      <Logo size={26} />
+      <span className="font-bold tracking-[-0.01em] text-[14px] text-ink leading-none phone:hidden">oIDE</span>
+    </button>
   );
 }
 
