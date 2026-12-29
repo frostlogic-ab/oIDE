@@ -244,6 +244,12 @@ test('a doc is edited and saved; an older version is viewed, compared and restor
   await expect(page.getByRole('radio', { name: 'Inline' })).toBeChecked();
   const diff = page.getByTestId('artifact-version-diff');
   await expect(diff.locator('.line-insert').first()).toBeVisible();
+  // Its text and Monaco's field are 16px, as in the source editor, though it is read-only.
+  const changed = diff.locator('.editor.modified');
+  for (const text of [changed.locator('.view-line').first(), changed.locator('.native-edit-context, textarea.inputarea')]) {
+    await expect(text).toHaveCSS('font-size', '16px');
+    await expect(text).toHaveCSS('line-height', '24px');
+  }
   await atBothSizes('Release notes', 'compare-doc', diff);
   expect((await diff.boundingBox())!.height).toBeGreaterThan(300);
 
