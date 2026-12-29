@@ -328,7 +328,7 @@ describe('ReviewerService (ADR 0034)', () => {
     expect(harness({ builder: { reviewOf: 'agt-x' } }).svc.whyNot('agt-b')).toMatch(/is a reviewer/);
     expect(harness({ builder: { provider: 'antigravity' } }).svc.whyNot('agt-b')).toBeUndefined();
     expect(harness({ builder: { diff: { files: 0, additions: 0, deletions: 0 } } }).svc.whyNot('agt-b')).toMatch(/nothing to review/);
-    expect(harness().svc.whyNot('nope')).toMatch(/not on the Wall/);
+    expect(harness().svc.whyNot('nope')).toMatch(/not on the Agents screen/);
     expect(harness().svc.whyNot('agt-b')).toBeUndefined();
   });
 

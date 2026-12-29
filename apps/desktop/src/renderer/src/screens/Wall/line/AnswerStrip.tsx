@@ -52,7 +52,15 @@ export function AnswerStrip({ scope, query }: { scope: Scope; query: string }) {
   const shown = all ? groups : groups.slice(0, MAX_CARDS);
   const listId = useId();
   const list = useRef<HTMLOListElement>(null);
+  const order = shown.map((g) => g.key).join('\n\n');
+  // Scroll snapping (a phone) keeps the snapped card in view when others come in before it. That is right for a card the
+  // person went to; until then the row shows its first card. The scroll event of that snap comes after this effect.
+  const away = useRef(false);
+  useLayoutEffect(() => {
+    if (list.current && !away.current) list.current.scrollLeft = 0;
+  }, [order]);
   // The cards that were left out can still be past the edge of the row: from its start, as many of them show as fit.
+  // After the effect above, which would undo it.
   useLayoutEffect(() => {
     if (all) list.current?.children[MAX_CARDS]?.scrollIntoView?.({ block: 'nearest', inline: 'start' });
   }, [all]);
@@ -61,7 +69,6 @@ export function AnswerStrip({ scope, query }: { scope: Scope; query: string }) {
 
   const strip = useRef<HTMLElement>(null);
   useToastLift(strip);
-  const order = shown.map((g) => g.key).join('\n\n');
   const moved = useRef({ order, at: -Infinity });
   useLayoutEffect(() => {
     if (moved.current.order !== order) moved.current = { order, at: performance.now() };
@@ -85,7 +92,7 @@ export function AnswerStrip({ scope, query }: { scope: Scope; query: string }) {
           What clears
           <br className="wall-narrow:hidden" /> the most
         </h2>
-        <ol ref={list} id={listId} className="list-none m-0 p-0 min-w-0 flex overflow-x-auto wall-narrow:gap-2 wall-narrow:px-4 wall-narrow:pb-4 max-[480px]:snap-x max-[480px]:scroll-px-4">
+        <ol ref={list} id={listId} onScroll={(e) => void (away.current = e.currentTarget.scrollLeft > 1)} className="list-none m-0 p-0 min-w-0 flex overflow-x-auto wall-narrow:gap-2 wall-narrow:px-4 wall-narrow:pb-4 max-[480px]:snap-x max-[480px]:scroll-px-4">
           {shown.map((group, i) => (
             <Card
               key={group.key}

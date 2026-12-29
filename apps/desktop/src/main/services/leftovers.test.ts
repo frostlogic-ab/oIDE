@@ -159,12 +159,12 @@ describe('LeftoversService', SLOW, () => {
       { branch: 'oide/nope' },
     ]);
     expect(res.map((r) => r.ok)).toEqual([false, false, false, false, false, false, false]);
-    expect(res[0]!.error).toMatch(/agent on the Wall/);
+    expect(res[0]!.error).toMatch(/agent on the Agents screen/);
     expect(res[1]!.error).toMatch(/open pull request/);
     expect(res[2]!.error).toMatch(/2 commits on oide\/unmerged are not merged/);
     expect(res[3]!.error).toMatch(/new commits/);
     expect(res[4]!.error).toMatch(/uncommitted changes/);
-    expect(res[5]!.error).toMatch(/agent on the Wall/);
+    expect(res[5]!.error).toMatch(/agent on the Agents screen/);
     expect(res[6]!.error).toMatch(/no longer there/);
     // Nothing moved.
     expect(truth(s.repo, s.wm).branches).toContain('oide/live');

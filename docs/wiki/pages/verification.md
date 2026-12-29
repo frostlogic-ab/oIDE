@@ -88,7 +88,10 @@ through `needsPerson(summary)` ([ADR 0035](../../adr/0035-paths-that-always-need
   ([the words for both](#first-time-or-changed)). Both come with the commands and **Accept** (`checks.accept { projectId, hash }`). Saving from Settings ›
   Projects › Checks writes the file (trusted projects only) and accepts it. Either way the person
   confirms in a native dialog in main that lists the commands (skipped when saving an unchanged
-  or empty list). Turning on Merge into main asks the same question. Once accepted or saved, main sends
+  or empty list). A no there is the error code `declined`, used for nothing else: every screen that asks (`useAcceptChecks`,
+  Save checks) shows no error for it and can ask again, while an untrusted project (`forbidden`) or a list that changed
+  meanwhile (`conflict`) shows "Couldn't accept the checks: …". The orchestrator reads the no as `forbidden`, with the same words.
+  Turning on Merge into main asks the same question. Once accepted or saved, main sends
   `checks.listChanged { projectId }`, and every screen that shows the list (`useProjectChecks`) reads it again.
 
 ### oIDE's own checks (this repository)

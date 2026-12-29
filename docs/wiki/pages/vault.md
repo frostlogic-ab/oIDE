@@ -313,6 +313,7 @@ Two tools of [oIDE's MCP server](mcp-server.md); a third, [`vault_fetch`](#web-r
 - **One for a locked Vault**, however many agents wait: "Vault locked", "3 agents wait until you unlock it." The next one comes only after it was unlocked and locked again. After a restart it waits
   for `vaultRestored()`, so all that still wait are in one.
 - **One for each new request**: "*agent* waits for the Vault", "It asks to use an entry of the Vault." The same request again, or its call ending without an answer, is no news.
+  A summary names only one of its agent's requests, so a told one is remembered until it is over (`VaultAccess.isOpen`, asked only while the Vault is open), not until the summary names another.
 - **They never name the entry**: a notification stays on the desktop and in its history.
 - Settings › Agents › Notifications › Needs permission switches both off. Do not disturb keeps them off the desktop; the toast still shows.
 - The orchestrator hears of a locked Vault once, as `vault-locked` ([what it hears](orchestrator.md#what-the-orchestrator-hears-mainservicesorchestrator-heardts)). It may say so and open the screen. It cannot unlock or answer.

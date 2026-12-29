@@ -27,6 +27,6 @@ describe('WorktreeRecreatedNote', () => {
     expect(archivedResumeNote({ ...a, sessionId: undefined }, true)).toBe('Its worktree was deleted, so it cannot be resumed.');
     // Blocked for another reason (it never started a session) with its worktree still there.
     expect(archivedResumeNote({ ...a, archived: { ...removed, worktreeRemoved: false }, sessionId: undefined }, true)).toBe('It cannot be resumed.');
-    expect(archivedResumeNote({ archived: removed }, true)).toBe('Unarchive it to put it back on the Wall and resume it.');
+    expect(archivedResumeNote({ archived: removed }, true)).toBe('Unarchive it to put it back on the Agents screen and resume it.');
   });
 });

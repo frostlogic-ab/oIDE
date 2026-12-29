@@ -5,9 +5,13 @@ import type { AgentSummary } from '@oide/protocol';
 import { setupMockApp } from '../SourceControl/testing';
 import { useAgents } from '../../stores/agents';
 import { useRouter } from '../../stores/router';
+import { useUi } from '../../stores/ui';
 import { SummaryPanel } from './SummaryPanel';
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  useUi.setState({ toasts: [] });
+});
 
 const agentWith = (patch: Partial<AgentSummary> = {}): AgentSummary => ({ ...useAgents.getState().byId['a-webhook']!, ...patch });
 const panel = (agent: AgentSummary) => render(<SummaryPanel agent={agent} comments={[]} onSendFeedback={async () => {}} onJump={() => {}} />);
@@ -68,7 +72,7 @@ describe('Review › Checks oIDE ran', () => {
 
     const passed = panel(agentWith({ checksRun: { ...done, checks: check('passed'), pre: [{ id: 'lint', name: 'Lint', status: 'passed' }], batch: { id: 'b1', size: 3, members: [me.id, other.id, 'gone'], sha: '0123456789ab' } } }));
     expect(await screen.findByText('Passed together with 2 others')).toBeTruthy();
-    expect(within(group().getByRole('list', { name: 'Checked with' })).getAllByRole('listitem').map((r) => r.textContent)).toEqual([other.title, 'An agent no longer on the Wall']);
+    expect(within(group().getByRole('list', { name: 'Checked with' })).getAllByRole('listitem').map((r) => r.textContent)).toEqual([other.title, 'An agent no longer on the Agents screen']);
     expect(group().getByText('0123456')).toBeTruthy();
     expect(group().getByText(/^Lint passed on this agent's work alone first\./)).toBeTruthy();
     fireEvent.click(group().getByRole('link', { name: other.title }));
@@ -368,17 +372,25 @@ describe('Review › Checks oIDE ran', () => {
     await waitFor(() => expect(invoke).toHaveBeenCalledWith('checks.accept', { projectId: 'billing-api', hash }));
   });
 
-  it('keeps the banner when the person declines in main', async () => {
+  it.each([
+    ['Cancel in main: no error', '[declined] The checks were not accepted.', []],
+    ['an untrusted project: the error says so', '[forbidden] Checks run only in trusted projects. Trust the project first.', ["Couldn't accept the checks: Checks run only in trusted projects. Trust the project first."]],
+    ['a list that changed meanwhile: the error says so', "[conflict] The project's checks changed again.", ["Couldn't accept the checks: The project's checks changed again."]],
+  ])('not accepted keeps the banner, and Accept can be pressed again. %s', async (_name, refusal, errors) => {
     const { invoke, real } = await setupMockApp();
     invoke.mockImplementation(async (command, input) => {
-      if (command === 'checks.accept') throw new Error('[forbidden] The checks were not accepted.');
+      if (command === 'checks.accept') throw new Error(refusal);
       const out = await real(command, input);
       return (command === 'checks.forProject' ? { ...(out as object), accepted: false } : out) as never;
     });
     panel(agentWith({ checksRun: undefined }));
-    fireEvent.click(within(await screen.findByRole('region', { name: 'Checks to accept' })).getByRole('button', { name: 'Accept' }));
-    await waitFor(() => expect(invoke).toHaveBeenCalledWith('checks.accept', expect.anything()));
-    await waitFor(() => expect((within(screen.getByRole('region', { name: 'Checks to accept' })).getByRole('button', { name: 'Accept' }) as HTMLButtonElement).disabled).toBe(false));
+    const accept = () => within(screen.getByRole('region', { name: 'Checks to accept' })).getByRole('button', { name: 'Accept' }) as HTMLButtonElement;
+    await screen.findByRole('region', { name: 'Checks to accept' });
+    fireEvent.click(accept());
+    expect(accept().disabled).toBe(true);
+    await waitFor(() => expect(accept().disabled).toBe(false));
+    expect(invoke).toHaveBeenCalledWith('checks.accept', expect.anything());
+    expect(useUi.getState().toasts.map((t) => [t.level, t.message])).toEqual(errors.map((e) => ['error', e]));
   });
 
   it('says so for an untrusted project and for a project without checks', async () => {

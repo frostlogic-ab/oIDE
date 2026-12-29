@@ -5,6 +5,7 @@ import { setupMockApp } from '../SourceControl/testing';
 import { useProjects } from '../../stores/projects';
 import { settingsAnchorId, useRouter } from '../../stores/router';
 import { useSettings } from '../../stores/settings';
+import { useUi } from '../../stores/ui';
 import { AgentsSection } from './AgentsSection';
 import { ProjectsSection } from './OtherSections';
 import { useProjectPanels } from './ProjectPanels';
@@ -53,6 +54,28 @@ describe('Settings › Projects › Checks', () => {
       }),
     );
     await waitFor(() => expect(save.disabled).toBe(true));
+  });
+
+  it.each([
+    ['Cancel in main: no error', '[declined] The checks were not accepted.', []],
+    ['a file that cannot be written: the error says so', '[internal] The disk is full.', ["Couldn't save the checks: The disk is full."]],
+  ])('a list that was not saved keeps its edits, and Save can be pressed again. %s', async (_name, refusal, errors) => {
+    const { invoke, real } = await setupMockApp();
+    useUi.setState({ toasts: [] });
+    invoke.mockImplementation(async (command, input) => {
+      if (command === 'checks.save') throw new Error(refusal);
+      return (await real(command, input)) as never;
+    });
+    projectsSection();
+    const section = (await checksOf('billing-api')).closest('section')!;
+    const save = within(section).getByRole('button', { name: 'Save checks' }) as HTMLButtonElement;
+    fireEvent.click(within(section).getByRole('button', { name: 'Remove Typecheck' }));
+    fireEvent.click(save);
+    expect(save.disabled).toBe(true);
+    await waitFor(() => expect(save.disabled).toBe(false));
+    expect(invoke).toHaveBeenCalledWith('checks.save', expect.anything());
+    expect(within(section).queryByRole('button', { name: 'Remove Typecheck' })).toBeNull();
+    expect(useUi.getState().toasts.map((t) => [t.level, t.message])).toEqual(errors.map((e) => ['error', e]));
   });
 
   it('adds, keeps, changes and removes a check’s rerun of failing test files, and flags a slow check without one', async () => {

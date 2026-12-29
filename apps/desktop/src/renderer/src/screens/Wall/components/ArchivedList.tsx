@@ -92,7 +92,7 @@ export function ArchivedList({ scope }: { scope: Scope }) {
       <EmptyState
         icon="archive"
         title="No archived agents"
-        description="Agents you merge, discard or archive show up here with their transcript, branch and changes. Unarchive one to put it back on the Wall."
+        description="Agents you merge, discard or archive show up here with their transcript, branch and changes. Unarchive one to put it back on the Agents screen."
         className="flex-1"
       />
     );

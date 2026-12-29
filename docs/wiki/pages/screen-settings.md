@@ -227,13 +227,13 @@ it is not read for every project when the section opens); opening Settings on th
 project shows it at once. In the dev mock, `?settings=projects&anchor=leftovers&project=oide` opens it. One row per local `oide/*` branch and per folder
 in oIDE's worktree folders for the project (app-data and sibling roots); a worktree with its branch checked
 out is one row. Columns: branch or folder (and "Worktree", "No folder", "Folder missing", "Folder git no
-longer knows", or "N uncommitted files" in amber), agent ("On the Wall", "Archived", or "No agent"), last
+longer knows", or "N uncommitted files" in amber), agent ("On the Agents screen", "Archived", or "No agent"), last
 commit (relative, full date on hover), merged ("Merged into main", "Merged (PR #N)" for a squash-merged PR
 whose head is the branch tip, or "N commits not merged" in amber), size (each folder measured after the list
 shows, one at a time, never following links; "> …" when the walk stopped at 300,000 entries). Oldest first.
 [Ready worktrees](git-worktrees.md#warm-worktrees) have no row; the summary line counts them.
 
-Rows that **cannot be deleted here** show why instead of buttons: *Agent on the Wall* (any status; remove the
+Rows that **cannot be deleted here** show why instead of buttons: *Agent on the Agents screen* (any status; remove the
 agent instead), *PR #N open* (a link to the PR), *Pushed; PR not checked* (gh missing, signed out or failing
 and the branch is on `origin`; an amber line above the table says so), *Checked out elsewhere* (the main
 checkout or a worktree outside oIDE's folders), *Worktree locked*.

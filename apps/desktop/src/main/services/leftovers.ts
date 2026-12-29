@@ -68,7 +68,7 @@ export interface LeftoverRemoveResult {
 }
 
 const BLOCK_MESSAGE: Record<LeftoverBlock, string> = {
-  'live-agent': 'An agent on the Wall works here. Remove the agent instead.',
+  'live-agent': 'An agent on the Agents screen works here. Remove the agent instead.',
   'open-pr': 'The branch has an open pull request.',
   'pr-unknown': "The branch is pushed and oIDE couldn't check whether it has a pull request.",
   'checked-out': 'The branch is checked out outside oIDE’s worktree folders.',

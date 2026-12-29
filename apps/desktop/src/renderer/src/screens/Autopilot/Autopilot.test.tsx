@@ -270,6 +270,20 @@ describe('Autopilot screen, past runs and live agents', () => {
     fireEvent.click(ask);
     expect(useRouter.getState().route).toEqual({ screen: 'focus', params: { agentId: 'a-ask' } });
   });
+
+  it('says "Has a question" for an agent with an open question, in the amber of a permission', () => {
+    const waitsOn = (id: string, title: string, toolName: string): AgentSummary => ({
+      ...liveAgent(id, title, 'needs-permission'),
+      pendingPermission: { requestId: 'r', agentId: id, toolUseId: 't', toolName, input: {}, summary: 'x', createdAt: 60_000 },
+    });
+    const question = waitsOn('a-ask', 'Invoice rounding', 'AskUserQuestion');
+    const permission = waitsOn('a-perm', 'Tokens per card', 'Bash');
+    useAgents.setState({ byId: { [question.id]: question, [permission.id]: permission }, order: [question.id, permission.id] });
+    render(<AutopilotScreen />);
+    const markers = within(screen.getByRole('list', { name: 'Agents in Build' })).getAllByRole('button');
+    expect(markers.map((b) => b.getAttribute('aria-label'))).toEqual(['Invoice rounding, Has a question', 'Tokens per card, Needs permission']);
+    for (const m of markers) expect(m.querySelector('span')!.style.background).toBe('var(--color-warn)');
+  });
 });
 
 describe('Autopilot screen, whether it is on and why it waits', () => {

@@ -845,7 +845,7 @@ function NothingToPush({ agent, base, busy, onArchive }: { agent: AgentSummary; 
       </Button>
       <span id="nothing-to-push" className="text-[11.5px] text-ink-3 leading-[1.45]">
         {archivable
-          ? `Nothing to push: this worktree has no changes or commits against ${base}. Archive the session to take it off the Wall; you can unarchive it from Wall › Archived.`
+          ? `Nothing to push: this worktree has no changes or commits against ${base}. Archive the session to take it off the Agents screen; you can unarchive it from Agents › Archived.`
           : `Nothing to push yet: this worktree has no changes or commits against ${base}. You can archive the session once the agent stops working.`}
       </span>
     </>

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { PROJECT_CHECK_LIMITS, type Project, type ProjectCheck, type ProjectScript } from '@oide/protocol';
 import { Icon, cn } from '@oide/ui';
-import { invokeOr, ipcErrorMessage, oide } from '../../lib/bridge';
+import { invokeOr, ipcErrorMessage, isDeclined, oide } from '../../lib/bridge';
 import { trackChecksSuggestion } from '../../lib/telemetry';
 import { toast } from '../../stores/ui';
 import { EXAMPLE_CHECK, checkIdFromName, rerunFilesErrors, slowCheckHint, suggestChecks } from '../Review/checks';
@@ -168,7 +168,8 @@ export function ProjectChecksEditor({ project, checks, onDirtyChange }: { projec
       await reload();
       toast(`Saved the checks for ${project.name}`, 'success');
     } catch (err) {
-      toast(`Couldn't save the checks: ${ipcErrorMessage(err)}`, 'error');
+      // Cancel in main's question: the edits stay here, unsaved.
+      if (!isDeclined(err)) toast(`Couldn't save the checks: ${ipcErrorMessage(err)}`, 'error');
     } finally {
       setBusy(false);
     }

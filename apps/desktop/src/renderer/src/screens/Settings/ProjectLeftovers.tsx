@@ -405,7 +405,7 @@ function LeftoverCard({ row, base, size, busy, onDelete }: LeftoverProps) {
 }
 
 const TONE = { ok: 'text-ok', warn: 'text-warn', muted: 'text-ink-3' } as const;
-const agentState = (agent: NonNullable<AgentLeftover['agent']>) => (agent.state === 'live' ? 'On the Wall' : 'Archived');
+const agentState = (agent: NonNullable<AgentLeftover['agent']>) => (agent.state === 'live' ? 'On the Agents screen' : 'Archived');
 
 function LeftoverName({ row }: Pick<LeftoverProps, 'row'>) {
   return (
