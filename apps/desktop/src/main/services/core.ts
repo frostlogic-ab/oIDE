@@ -1175,6 +1175,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
                 return false;
               }
             },
+            boardHasProject: (id) => artifacts.metaOf(id).projectId !== undefined,
             boardCards: async (id) => (await artifacts.readBoard(id).catch(() => undefined))?.board.cards.map((c) => c.id),
             projectExists: (id) => store.projects.get(id) !== undefined,
             // A run to trace on the line: only whether it is there; its project and starter go back, never its title.
@@ -1260,6 +1261,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       track: (props) => void ctx.telemetry?.service.track('orchestrator_invoke', props),
       drive,
       saveDialog: () => platform.pickSavePath !== undefined,
+      missingStations: (boardId) => orchestratorGuide.missingStations(boardId),
       // A boardApply batch that would approve a card waits for the countdown (ADR 0037): checked on the board as it is.
       board: async (id) => {
         const { board } = await artifacts.readBoard(id);

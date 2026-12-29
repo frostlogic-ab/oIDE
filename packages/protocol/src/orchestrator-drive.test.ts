@@ -1,11 +1,34 @@
 import { describe, expect, it } from 'vitest';
 import { Commands } from './ipc.js';
 import { DRIVE_DIALOG_COMMANDS, orchestratorLeftOut, ORCHESTRATOR_LEFT_OUT } from './orchestrator-commands.js';
-import { driveHighlightAfter, drivePlanFor, isReadCommand, SETTINGS_KEY_SECTION } from './orchestrator-drive.js';
+import { driveHighlightAfter, drivePlanFor, driveRouteAfter, isReadCommand, SETTINGS_KEY_SECTION } from './orchestrator-drive.js';
 import { Settings } from './settings.js';
 import { UI_SETTINGS_SECTIONS } from './ui-open.js';
 
 const BOARD = 'art-board-1';
+
+describe('driveRouteAfter: where the window goes on once Autopilot was switched on', () => {
+  const on = { boardId: BOARD, enabled: true };
+  const status = (enabled: boolean) => ({ paused: false, boards: [{ boardId: 'art-other', enabled: true }, { boardId: BOARD, enabled }] });
+
+  it('a missing station: the board with its readiness panel', () => {
+    expect(driveRouteAfter('autopilot.setEnabled', on, status(true), 1)).toEqual({ to: 'artifact', artifactId: BOARD, readiness: true });
+  });
+
+  it('none missing: it stays on the Autopilot screen', () => {
+    expect(driveRouteAfter('autopilot.setEnabled', on, status(true), 0)).toBeUndefined();
+  });
+
+  it('the person declined the question, so Autopilot stayed off: it stays', () => {
+    expect(driveRouteAfter('autopilot.setEnabled', on, undefined, 2)).toBeUndefined();
+    expect(driveRouteAfter('autopilot.setEnabled', on, status(false), 2)).toBeUndefined();
+  });
+
+  it('switched off, or another command: it stays', () => {
+    expect(driveRouteAfter('autopilot.setEnabled', { ...on, enabled: false }, status(true), 2)).toBeUndefined();
+    expect(driveRouteAfter('autopilot.pause', { paused: true }, status(true), 2)).toBeUndefined();
+  });
+});
 
 describe('drivePlanFor: where drive mode takes the window', () => {
   it('a card command opens its board on the card, which pulses', () => {

@@ -77,8 +77,8 @@ export const AUTOPILOT_EVENTS = {
   autopilot_readiness_opened: def({
     from: 'renderer',
     question:
-      'Do people open Autopilot readiness (autopilot.md › Setup), from where (the header link, the switch when a station is missing, Columns and properties, the board menu), and how many of its eleven stations are ready when they do?',
-    props: z.object({ from: z.enum(['header', 'switch', 'board_settings', 'menu']), ready: z.number().int().min(0).max(11) }),
+      'Do people open Autopilot readiness (autopilot.md › Setup), from where (the header link, the switch when a station is missing, Columns and properties, the board menu, the switch on the Autopilot screen, the orchestrator), and how many of its eleven stations are ready when they do?',
+    props: z.object({ from: z.enum(['header', 'switch', 'board_settings', 'menu', 'autopilot_screen', 'orchestrator']), ready: z.number().int().min(0).max(11) }),
   }),
   autopilot_readiness_action: def({
     from: 'renderer',

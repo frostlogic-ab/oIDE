@@ -581,7 +581,8 @@ limits are global settings only (`agents.autopilot`). A deleted board loses its 
 `autopilot.setEnabled { boardId, enabled: true }` needs a board of an open, trusted project with a queue
 column; the first time per board main asks in a native dialog (`confirmNative`): the queue column, the
 mode agents start in, the limits, that it uses the plan, that only cards the person moved into the queue
-start, that it runs only while oIDE is open. Declined: `forbidden`, still off.
+start, that it runs only while oIDE is open. Declined: `forbidden`, still off. A missing readiness station never
+keeps the switch off: it goes on, and the [readiness panel](#setup-readiness) opens.
 
 ## IPC
 
@@ -780,7 +781,12 @@ they need. It never puts a card in the queue: Autopilot starts only what a perso
 
 Opened from: the header link; the switch, when it is switched on while a station is missing (after main's
 first-time dialog, whatever the answer; that dialog's text points at "Ready"); Columns and properties
-(footer, "Autopilot readiness…"); the board's More actions menu. Open or closed is per screen
+(footer, "Autopilot readiness…"); the board's More actions menu. From outside the board (`openBoardReadiness`,
+`Board/openReadiness.ts`) the board opens with its panel, only while a station is missing and never when the person
+declined the dialog and Autopilot stayed off: the board's switch on the
+[Autopilot screen](screen-autopilot.md#a-projects-settings), once its stations are read; and the orchestrator's
+`autopilot.setEnabled` in drive mode ([orchestrator](orchestrator.md#drive-or-background)), so a person who asks by voice
+sees what is missing. Its `ui_open { target: 'readiness', id }` opens the panel at any time. Open or closed is per screen
 (`useReadinessPanel`, a renderer store), so a trip to Settings keeps it.
 
 ### Accounts: can a sign-in start an agent

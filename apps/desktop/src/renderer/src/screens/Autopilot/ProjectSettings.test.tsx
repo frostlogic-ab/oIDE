@@ -11,6 +11,7 @@ import { useScope } from '../../stores/scope';
 import { useSettings } from '../../stores/settings';
 import { useUi } from '../../stores/ui';
 import { NO_CHECKS_FOR_MERGE_MAIN } from '../Settings/ProjectLanding';
+import { useReadinessPanel } from '../Artifacts/Board/openReadiness';
 import { NewArtifactDialogHost } from '../Artifacts/NewArtifactDialogHost';
 import AutopilotScreen from './index';
 
@@ -41,6 +42,8 @@ function merge(base: unknown, patch: unknown): unknown {
 let current: Settings;
 let checks: CommandOutput<'checks.forProject'>;
 let boards: ArtifactMeta[] = [BOARD];
+/** `git.mainCi`'s answer (null: it could not be read). */
+let mainCi: CommandOutput<'git.mainCi'> | null = null;
 const enabled = new Set<string>();
 const status = () => ({ paused: false, boards: [...enabled].map((boardId) => ({ boardId, enabled: true, waiting: 0, unapproved: 0 })) });
 
@@ -65,6 +68,8 @@ const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> =
     }
     case 'checks.forProject':
       return checks;
+    case 'git.mainCi':
+      return mainCi;
     case 'settings.humanPaths':
       return { builtIn: ['.github/workflows/**'], global: [], project: [], projectTrusted: true };
     case 'extensions.installed':
@@ -76,6 +81,12 @@ const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> =
       return null;
   }
 });
+
+/** No readiness station of the board missing: checks accepted, main's CI green. */
+function allReady() {
+  checks = { checks: [{ id: 'test', name: 'Tests', command: 'pnpm test', timeoutSec: 600 }], trusted: true, accepted: true, hash: 'h1', exists: true, errors: [], setup: { kind: 'lockfile', lockfile: 'pnpm-lock.yaml', command: 'pnpm install' } };
+  mainCi = { projectId: PROJECT.id, state: 'green', workflows: [], holding: false };
+}
 
 const inspector = () => screen.getByRole('complementary', { name: 'Inspector' });
 const part = () => within(inspector()).getByTestId('project-settings');
@@ -93,11 +104,13 @@ beforeEach(() => {
   invoke.mockClear();
   enabled.clear();
   boards = [BOARD];
+  mainCi = null;
   checks = { checks: [], trusted: true, accepted: false, hash: 'h0', exists: false, errors: [] };
   current = Settings.parse({ ...structuredClone(fxSettings), privacy: { usageAnalytics: true } });
   useSettings.setState({ settings: current });
   useProjects.setState({ list: [PROJECT], loaded: true });
   useAutopilot.setState({ paused: false, boards: {} });
+  useReadinessPanel.setState({ boardId: null, from: null });
 });
 afterEach(() => {
   cleanup();
@@ -156,7 +169,33 @@ describe("Autopilot inspector › a project's settings", () => {
     expect(tracked()).toContainEqual({ type: 'event', name: 'autopilot_line_setting_changed', props: { node: 'landing', setting: 'fix_main' } });
   });
 
-  it("Approved: a board's Autopilot switch calls autopilot.setEnabled, and Open board opens it", async () => {
+  it('Approved: switched on while a station is missing, the board opens with its readiness panel', async () => {
+    show('approved');
+    fireEvent.click(await within(part()).findByRole('switch', { name: 'Autopilot on Shop backlog' }));
+    // No checks are declared.
+    await waitFor(() => expect(useRouter.getState().route).toEqual({ screen: 'artifacts', params: { artifactId: BOARD.id, open: true } }));
+    expect(useReadinessPanel.getState()).toMatchObject({ boardId: BOARD.id, from: 'autopilot_screen' });
+    expect(enabled.has(BOARD.id)).toBe(true);
+  });
+
+  it('Approved: declined in the first-time dialog, Autopilot stays off and no panel opens', async () => {
+    const answer = invoke.getMockImplementation()!;
+    invoke.mockImplementation(async (command, input) => {
+      if (command === 'autopilot.setEnabled') throw new Error('[forbidden] Autopilot was not switched on.');
+      return answer(command, input);
+    });
+    show('approved');
+    const sw = (await within(part()).findByRole('switch', { name: 'Autopilot on Shop backlog' })) as HTMLButtonElement;
+    fireEvent.click(sw);
+    await waitFor(() => expect(useUi.getState().toasts.some((t) => t.message.startsWith('Autopilot is still off'))).toBe(true));
+    await waitFor(() => expect(sw.disabled).toBe(false));
+    expect(useRouter.getState().route.screen).toBe('autopilot');
+    expect(useReadinessPanel.getState().boardId).toBeNull();
+    invoke.mockImplementation(answer);
+  });
+
+  it("Approved: a board's Autopilot switch calls autopilot.setEnabled, and Open board opens it; ready, it stays here", async () => {
+    allReady();
     show('approved');
     const sw = await within(part()).findByRole('switch', { name: 'Autopilot on Shop backlog' });
     expect(sw.getAttribute('aria-checked')).toBe('false');
@@ -166,6 +205,11 @@ describe("Autopilot inspector › a project's settings", () => {
     expect(invoke).toHaveBeenCalledWith('autopilot.setEnabled', { boardId: BOARD.id, enabled: true });
     expect(within(part()).getByRole('switch', { name: 'Autopilot on Shop backlog' }).getAttribute('aria-checked')).toBe('true');
     expect(tracked()).toContainEqual({ type: 'event', name: 'autopilot_line_setting_changed', props: { node: 'approved', setting: 'board_autopilot' } });
+    // Its stations were read, and none is missing.
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('git.mainCi', { projectId: PROJECT.id }));
+    await act(async () => {});
+    expect(useRouter.getState().route.screen).toBe('autopilot');
+    expect(useReadinessPanel.getState().boardId).toBeNull();
     fireEvent.click(within(part()).getByRole('button', { name: 'Open board Shop backlog' }));
     expect(useRouter.getState().route).toEqual({ screen: 'artifacts', params: { artifactId: BOARD.id, open: true } });
   });

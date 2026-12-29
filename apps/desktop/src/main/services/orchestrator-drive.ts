@@ -143,6 +143,14 @@ export class OrchestratorDriveService {
     if (this.d.show(route)) await this.wait(this.pace().route);
   }
 
+  /**
+   * After a drive-mode command whose answer calls for another place (`driveRouteAfter`): the window goes on there. Not
+   * once the drive is over (Stop) or the person has the window.
+   */
+  async goOn(mode: OrchestratorPresentation, route: UiOpenRequest | undefined): Promise<void> {
+    if (this.current === 'driving') await this.before(mode, route);
+  }
+
   /** After a drive-mode command changed something: it pulses, and the drive waits so the person can follow. */
   async after(mode: OrchestratorPresentation, highlight: DriveHighlight | undefined): Promise<void> {
     if (mode !== 'drive' || !highlight || this.current !== 'driving') return;

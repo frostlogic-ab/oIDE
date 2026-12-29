@@ -15,7 +15,9 @@ function setup(opts: { window?: boolean; refuse?: () => string | undefined } = {
   const deps: UiOpenDeps = {
     agent: (id) => agents[id],
     artifactExists: (id) => id === 'art-1' || id === 'board-1',
-    boardCards: async (id) => (id === 'board-1' ? ['c_1', 'c_2'] : undefined),
+    // board-loose belongs to no project.
+    boardHasProject: (id) => id === 'board-1',
+    boardCards: async (id) => (id === 'board-1' ? ['c_1', 'c_2'] : id === 'board-loose' ? [] : undefined),
     projectExists: (id) => id === 'p1' || id === 'p2',
     // Past runs: agt-run (Autopilot's) and agt-hand (started by hand) in the last 7 days, agt-old only within 30 days.
     autopilotRun: (id, range) =>
@@ -34,6 +36,17 @@ function setup(opts: { window?: boolean; refuse?: () => string | undefined } = {
 }
 
 describe('ui_open in main', () => {
+  it("opens a board's Autopilot readiness panel, and refuses what is no board of a project", async () => {
+    const { open, shown, tracked } = setup();
+    expect(await open({ target: 'readiness', id: 'board-1' })).toEqual({ ok: true });
+    expect(shown).toEqual([{ to: 'artifact', artifactId: 'board-1', readiness: true }]);
+    expect(await open({ target: 'readiness', id: 'art-1' })).toMatchObject({ ok: false, reason: expect.stringMatching(/No board with that id/) });
+    expect(await open({ target: 'readiness', id: 'board-loose' })).toMatchObject({ ok: false, reason: expect.stringMatching(/belongs to no project/) });
+    expect(shown).toHaveLength(1);
+    expect(tracked).toEqual([['readiness', 'opened'], ['readiness', 'refused'], ['readiness', 'refused']]);
+    expect(UiOpenInput.safeParse({ target: 'readiness' }).success).toBe(false);
+  });
+
   it('routes each target to the window', async () => {
     const { open, shown, tracked } = setup();
     for (const input of [
