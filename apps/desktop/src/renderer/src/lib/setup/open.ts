@@ -1,0 +1,18 @@
+import { useWall } from '../../screens/Wall/wallState';
+import { navigate, useRouter } from '../../stores/router';
+import { trackSetupOpened, type SetupOpenedFrom } from '../telemetry';
+import { readSetupFacts } from './facts';
+import { firstOpenPage, stepsDone } from './steps';
+
+/** Opens setup at the first step that is not done, or at Ready. Where it is open already, the person stays on their step. */
+export function openSetup(from: SetupOpenedFrom): void {
+  if (useRouter.getState().route.screen === 'setup') return;
+  trackSetupOpened(from);
+  navigate('setup', { step: firstOpenPage(stepsDone(readSetupFacts())) });
+}
+
+/** Skip setup, and Go to Agents on Ready. The screen itself records that it was left, whichever way it goes (`useSetupVisit`). */
+export function leaveSetup(): void {
+  useWall.getState().showLive();
+  navigate('wall');
+}

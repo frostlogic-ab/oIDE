@@ -24,6 +24,7 @@
  * - a board column collapsed to a strip (its role and a card count bucket);
  * - a past run opened on the Autopilot screen (how it ended, its send-backs as a bucket);
  * - the terminal key bar on touch: which button (each once per window), and whether copy and paste had direct clipboard access;
+ * - first-run setup opened, left, and each step that became done in it (which step, how many done; never an answer);
  * - a sketch attached or discarded (where, an element count bucket, whether it was edited again);
  * - the Auto-mode block banner answered (Retry and ask me or Dismiss, in Focus or an artifact's Agent panel);
  * - the install help of a missing agent CLI used in Settings (which CLI, command copied or page opened);
@@ -46,6 +47,7 @@ import {
   type LineNode,
   type LineSettingKey,
   type LineSettingPart,
+  type SetupStep,
   type SketchSurface,
   type TelemetryScreen,
   type TelemetryTrackInput,
@@ -586,6 +588,27 @@ export function trackTerminalBar(action: TerminalBarAction, direct?: boolean): v
   if (!usageOn() || terminalBarSent.has(key)) return;
   terminalBarSent.add(key);
   send({ type: 'event', name: 'terminal_bar_used', props: { action, ...(direct === undefined ? {} : { direct }) } });
+}
+
+/** From where setup opens (`setup_opened`). */
+export type SetupOpenedFrom = 'first_start' | 'status_bar' | 'settings';
+
+/** First-run setup opened (lib/setup/open.ts): from where only. */
+export function trackSetupOpened(from: SetupOpenedFrom): void {
+  if (!usageOn()) return;
+  send({ type: 'event', name: 'setup_opened', props: { from } });
+}
+
+/** First-run setup closed, in any way: the step it was on and how many of the six steps are done. Never an answer. */
+export function trackSetupLeft(step: SetupStep | 'finish', done: number): void {
+  if (!usageOn()) return;
+  send({ type: 'event', name: 'setup_left', props: { step, done } });
+}
+
+/** A step of first-run setup became done while setup was open: which step only. */
+export function trackSetupStepDone(step: SetupStep): void {
+  if (!usageOn()) return;
+  send({ type: 'event', name: 'setup_step_done', props: { step } });
 }
 
 /** Spawn › Minimize, and the status bar dock tab: restore or discard. Never the goal. */
