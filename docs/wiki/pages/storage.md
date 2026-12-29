@@ -23,12 +23,13 @@ and the Security and Settings screen pages once written.
   store-only shapes). Events that no longer validate read back as `{ type: 'unknown', rawType }`
   so a timeline never breaks.
 
-## Tables (migration 1, plus 2: `review_comments.side`, 3: archived agents, 4: daily usage rollup, 5: reviewer comments, 6: flow events, 7: schedules, 8: `checks_flaky` flow events, 12: `flow_events.landing`, 14: `checks_done` and `gate_batch` flow events with `flow_events.gate_batch`, 16: `slot_wait`, `review_done` and `asked` flow events, 17: plan usage samples, 18: `sent_back` flow events, 19: `flow_events.dispatch`, 20: the Vault's tables, 21: push devices, 22: the Vault's open requests)
+## Tables (migration 1, plus 2: `review_comments.side`, 3: archived agents, 4: daily usage rollup, 5: reviewer comments, 6: flow events, 7: schedules, 8: `checks_flaky` flow events, 12: `flow_events.landing`, 14: `checks_done` and `gate_batch` flow events with `flow_events.gate_batch`, 16: `slot_wait`, `review_done` and `asked` flow events, 17: plan usage samples, 18: `sent_back` flow events, 19: `flow_events.dispatch`, 20: the Vault's tables, 21: push devices, 22: the Vault's open requests, 25: held messages)
 
 | Table | Contents | Repository |
 | --- | --- | --- |
 | `projects` | id, name, path, `path_key` (case-folded, unique), trusted, created/last opened | `ProjectsRepo`: `open(path)` (idempotent per folder), `get`, `byPath`, `list`, `setTrusted`, `rename`, `remove` (cascades) |
 | `agents` | spec JSON (`AgentSpec`), status, branch, worktree path, base ref, CLI session id, attempt group, latest `AgentSummary` JSON, timestamps | `AgentsRepo`: `insert`, `get`, `list({ projectId, statuses, attemptGroup })`, `update`, `saveSummary`, `summaries`, `remove`, `sessionsSince(ts)` (light rows for Usage; index `agents_created`, migration 4); record type `AgentRecord` |
+| `held_messages` | messages that wait for an agent to start (migration 25): `agent_id` (key, cascade on agent delete), `data` = JSON array of `UserMessage`, oldest first; no row when none wait ([agent-supervisor](agent-supervisor.md)) | `AgentsRepo.saveHeld`, `held` |
 | `subagents` | per agent + Task id: status, tier, model, times, `SubagentInfo` JSON | `SubagentsRepo`: `upsert`, `list`, `get`, `activeCount`, `countSince(ts)` |
 | `events` | agent_id, seq (PK with agent_id), type, ts, normalized `AgentEvent` JSON, raw CLI JSON | `EventsRepo` (below) |
 | `event_summaries` | compacted ranges: seq/ts range, counts by type, tools used, tokens, last text/result | `EventsRepo.summaries` |

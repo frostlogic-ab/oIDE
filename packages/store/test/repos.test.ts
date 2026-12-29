@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { z } from 'zod';
-import type { AgentSummary, CustomServer, InstalledExtension } from '@oide/protocol';
-import { EventsRepo, openStore } from '../src/index.js';
-import { spec } from './helpers.js';
+import type { AgentSummary, CustomServer, InstalledExtension, UserMessage } from '@oide/protocol';
+import { join } from 'node:path';
+import { EventsRepo, MIGRATIONS, openDatabase, openStore } from '../src/index.js';
+import { spec, tempDir } from './helpers.js';
 
 const DAY = 86_400_000;
 
@@ -21,6 +22,45 @@ describe('projects', () => {
     expect(s.projects.setTrusted(p.id, true).trusted).toBe(true);
     expect(s.projects.list()).toHaveLength(1);
     expect(() => s.projects.setTrusted('nope', true)).toThrow();
+  });
+});
+
+describe('held messages (migration 25)', () => {
+  const messages: UserMessage[] = [
+    { kind: 'text', text: 'first', attachments: [{ kind: 'file', path: '.oide/attachments/a.txt', name: 'a.txt', size: 3 }] },
+    { kind: 'command', command: '/compact' },
+  ];
+
+  it('an agent saved before the table still loads, with none, and can get some', () => {
+    const file = join(tempDir(), 'oide.db');
+    const old = openDatabase(file, { migrations: MIGRATIONS.filter((m) => m.version < 25) });
+    old.db.prepare("INSERT INTO projects (id, name, path, path_key, created_at) VALUES ('p1', 'p', '/p', '/p', 1)").run();
+    old.db.prepare("INSERT INTO agents (id, project_id, title, spec, status, created_at, updated_at) VALUES ('a1', 'p1', 'Old agent', ?, 'queued', 1, 1)").run(JSON.stringify(spec('p1')));
+    old.close();
+    const s = openStore(file);
+    expect(s.agents.list().map((a) => [a.id, a.status])).toEqual([['a1', 'queued']]);
+    expect(s.agents.held('a1')).toEqual({ messages: [], unreadable: 0 });
+    s.agents.saveHeld('a1', messages);
+    expect(s.agents.held('a1').messages).toEqual(messages);
+    s.close();
+  });
+
+  it('are replaced as a whole, deleted by an empty list and with their agent; an unreadable one hides no other', () => {
+    const { s, p } = setup();
+    const rows = () => (s.database.db.prepare('SELECT COUNT(*) AS n FROM held_messages').get() as { n: number }).n;
+    s.agents.insert({ id: 'a1', projectId: p.id, spec: spec(p.id), status: 'queued' });
+    s.agents.saveHeld('a1', messages.slice(0, 1));
+    s.agents.saveHeld('a1', messages);
+    expect(s.agents.held('a1').messages).toEqual(messages);
+    s.agents.saveHeld('a1', []);
+    expect(rows()).toBe(0);
+    s.agents.saveHeld('a1', messages);
+    s.database.db.prepare('UPDATE held_messages SET data = ?').run(JSON.stringify([{ kind: 'from-a-newer-build' }, messages[1]]));
+    expect(s.agents.held('a1')).toEqual({ messages: [messages[1]], unreadable: 1 });
+    s.database.db.prepare("UPDATE held_messages SET data = '{'").run();
+    expect(s.agents.held('a1')).toEqual({ messages: [], unreadable: 1 });
+    s.agents.remove('a1');
+    expect(rows()).toBe(0);
   });
 });
 

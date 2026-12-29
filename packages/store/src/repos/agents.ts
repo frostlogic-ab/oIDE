@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { AgentSpec, AgentStatus, AgentSummary, ArchiveReason, Id, SubagentInfo, repairAgentSummary, type AgentKind, type AgentSpecInput } from '@oide/protocol';
+import { AgentSpec, AgentStatus, AgentSummary, ArchiveReason, Id, SubagentInfo, UserMessage, repairAgentSummary, type AgentKind, type AgentSpecInput } from '@oide/protocol';
 import { cachedStatement, fromJson, toJson, type Database } from '../db.js';
 import { num, opt, type Row } from '../util.js';
 
@@ -327,6 +327,30 @@ export class AgentsRepo {
     if (s.baseRef !== undefined) patch.baseRef = s.baseRef;
     this.write(s.id, patch, true);
     return s.id;
+  }
+
+  /** Replace the messages that wait for the agent to start, oldest first; an empty list deletes them. */
+  saveHeld(id: string, messages: readonly UserMessage[]): void {
+    if (!messages.length) this.d.db.prepare('DELETE FROM held_messages WHERE agent_id = ?').run(id);
+    else this.d.db.prepare('INSERT INTO held_messages (agent_id, data) VALUES (?, ?) ON CONFLICT (agent_id) DO UPDATE SET data = excluded.data').run(id, JSON.stringify(messages));
+  }
+
+  /** The messages that wait for the agent to start, oldest first. `unreadable`: how many no longer match the contract (left out). */
+  held(id: string): { messages: UserMessage[]; unreadable: number } {
+    const r = this.d.db.prepare('SELECT data FROM held_messages WHERE agent_id = ?').get(id) as Row | undefined;
+    if (!r) return { messages: [], unreadable: 0 };
+    let saved: unknown;
+    try {
+      saved = fromJson(r.data);
+    } catch {
+      saved = undefined;
+    }
+    if (!Array.isArray(saved)) return { messages: [], unreadable: 1 };
+    const messages = saved.flatMap((m) => {
+      const p = UserMessage.safeParse(m);
+      return p.success ? [p.data] : [];
+    });
+    return { messages, unreadable: saved.length - messages.length };
   }
 
   summaries(projectId?: string): AgentSummary[] {
