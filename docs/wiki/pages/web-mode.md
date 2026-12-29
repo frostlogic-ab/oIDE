@@ -278,6 +278,8 @@ agent's new diff counts and finds a new file in quick open.
 
 `server/realtime-tabs.test.ts` covers [the cloud voice](#the-cloud-voice) with two tabs and a fake provider.
 
+`setup-voice.spec.ts` covers [trying voice in first-run setup](setup.md#trying-it), with the same fake microphone.
+
 `web-voice.spec.ts` covers [the microphone](#the-microphone), with a recorded request as Chromium's fake microphone: held and
 tapped, by button and shortcut, Esc, a tab closed while it listens, two tabs with the wake word on, and a plain HTTP address
 (a made-up host name mapped to loopback), where a cloud voice's key field shows its warning, and a cloud voice without a key. With a phone's window (390 × 844, touch) it covers the microphone button: in view on

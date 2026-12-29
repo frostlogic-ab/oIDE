@@ -56,6 +56,7 @@ export function webPlatform(o: { config: WebConfig; broker: WebDialogBroker; emi
     // In their own processes: a crash of the native engine must never stop the server and its agents.
     forkStt: nodeSttHelper(config.sttEntry),
     ...(config.scriptedStt ? { scriptedStt: config.scriptedStt } : {}),
+    ...(config.openSetup ? { openSetup: config.openSetup } : {}),
     forkTts: nodeTtsHelper(config.ttsEntry),
     builtinExtensionDirs: [config.extensionsDir],
     languageServerDirs: config.languageServerDirs,

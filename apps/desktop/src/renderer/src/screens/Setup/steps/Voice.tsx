@@ -3,8 +3,6 @@ import { AGENT_PROVIDER_LABELS, ORCHESTRATOR_REALTIME_LABELS, STT_LANGUAGES, VID
 import { Badge, Button, cn } from '@oide/ui';
 import { OrchestratorOrb } from '../../../components/orchestrator/OrchestratorOrb';
 import { OrchestratorStopNotice } from '../../../components/orchestrator/OrchestratorStopNotice';
-import { comboLabel, keymap } from '../../../lib/keymap';
-import { useTouch } from '../../../lib/phone';
 import { useSetupFacts } from '../../../lib/setup/facts';
 import { agentsUsable, orchestratorCli, voicePercent } from '../../../lib/setup/steps';
 import { microphoneNeedsHttps } from '../../../lib/voice/microphone';
@@ -13,11 +11,13 @@ import { isWebMode } from '../../../lib/web/bridge';
 import { useOrchestrator } from '../../../stores/orchestrator';
 import { navigate } from '../../../stores/router';
 import { useSettings } from '../../../stores/settings';
+import { useVoiceOnPage } from '../../../components/orchestrator/voiceOnPage';
 import { VOICE_SAMPLES, useSamplePlayer } from '../../Artifacts/VoicePicker';
 import { CloudVoice } from '../../Settings/CloudVoice';
 import { isCloudMode, useVoiceMode } from '../../Settings/VoiceMode';
 import { CLAUDE_MODELS, defaultOrchestratorModel } from '../../Settings/orchestratorModels';
 import { StepIntro } from '../StepIntro';
+import { VoiceTry } from './VoiceTry';
 import { cancelVoice, chooseTalking, chooseTyping, orchestratorRuns, setUpVoice, switchOnCloud, useVoiceSwitch } from './voiceSwitch';
 
 /** Where voice runs, or no voice. */
@@ -32,15 +32,19 @@ const NO_CLI = 'Add an agent CLI first';
 /** Step 3 of setup: the orchestrator, and talking to it (wiki setup.md › Voice). `voiceSwitch.ts` switches it on and off. */
 export default function Voice() {
   const o = useSettings((s) => s.settings?.orchestrator);
+  // The large circle to talk to takes its place.
+  const trying = useVoiceOnPage((s) => s.on);
   return (
     <>
       <div className="flex items-center gap-6">
         <div className="flex-1 min-w-0">
           <StepIntro title="Talk to oIDE">oIDE works best when you talk to it. The orchestrator is the one agent you speak to: it starts the others, opens designs, moves cards, and tells you when something needs you.</StepIntro>
         </div>
-        <span className="phone:hidden">
-          <OrchestratorOrb look="idle" size={72} />
-        </span>
+        {!trying && (
+          <span className="phone:hidden">
+            <OrchestratorOrb look="idle" size={72} />
+          </span>
+        )}
       </div>
       {o && <VoiceChoice o={o} />}
     </>
@@ -49,7 +53,9 @@ export default function Voice() {
 
 function VoiceChoice({ o }: { o: OrchestratorSettings }) {
   const facts = useSetupFacts();
-  const { busy, choosing } = useVoiceSwitch();
+  const { busy, choosing, failed } = useVoiceSwitch();
+  const voice = facts.voice;
+  const state = useOrchestrator((s) => s.status?.state);
   const mode = useVoiceMode(o.voiceMode);
   const available = useVoiceAvailable();
   const web = isWebMode();
@@ -69,6 +75,11 @@ function VoiceChoice({ o }: { o: OrchestratorSettings }) {
   const provider = orchestratorCli(facts, o.provider);
   const model = provider === o.provider ? o.model : defaultOrchestratorModel(provider);
   const cli = provider === o.provider ? {} : { provider, model };
+
+  const here = isCloudMode(mode.shown) ? mode.stored && o.voiceMode === mode.shown : !!voice?.stt.installed && voice.tts.installed && !voice.download && !voice.error;
+  // Also after its CLI stopped: what was said stays, with the reason below it.
+  const running = o.enabled && !busy && !failed && (orchestratorRuns(true, state) || state === 'error');
+  if (available && !typing && here && running && !(web && microphoneNeedsHttps())) return <VoiceTry o={o} web={web} onType={() => void chooseTyping(cli)} />;
 
   const pick = (choice: Choice) => {
     if (choice === 'type') return void chooseTyping(cli);
@@ -203,18 +214,16 @@ function LocalVoice({ o, web, off, orchestrator, onSetUp }: { o: OrchestratorSet
   const voice = useVoiceSetup((s) => s.status);
   const busy = useVoiceSwitch((s) => s.busy);
   const state = useOrchestrator((s) => s.status?.state);
-  const touch = useTouch();
   const downloading = !!voice?.download;
   const here = !!voice && voice.stt.installed && voice.tts.installed;
   const ready = here && !downloading && !voice.error && orchestratorRuns(o.enabled, state);
   const spoken = VIDEO_VOICES.find((v) => v.id === o.voice?.id);
   const language = STT_LANGUAGES.find((l) => l.code === o.sttLanguage)?.name ?? o.sttLanguage;
-  const talk = web && microphoneNeedsHttps() ? '' : touch ? ' Tap the microphone to talk.' : ` Hold ${comboLabel(o.pushToTalk, keymap.mac)} to talk.`;
 
   return (
     <section aria-label="What gets switched on" className={CARD}>
       <div className="flex flex-wrap items-center gap-3">
-        <span className="flex-1 min-w-[180px] font-semibold">{ready ? `Voice is ready.${talk}` : 'One button switches on all of this'}</span>
+        <span className="flex-1 min-w-[180px] font-semibold">{ready ? 'Voice is ready.' : 'One button switches on all of this'}</span>
         {downloading ? (
           <Button disabled={busy} onClick={() => void cancelVoice()}>
             Cancel
@@ -318,7 +327,7 @@ function Trouble({ on, onRetry }: { on: boolean; onRetry(): void }) {
   if (!on || busy || status?.state !== 'error') return null;
   return (
     <div className="mt-3">
-      <OrchestratorStopNotice status={status} onStarted={() => undefined} onSettings={() => undefined} />
+      <OrchestratorStopNotice status={status} inSetup />
     </div>
   );
 }

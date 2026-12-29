@@ -1,4 +1,5 @@
 import type { ForkFn } from '@oide/extension-host';
+import type { SetupStep } from '@oide/protocol';
 import type { Cipher } from '@oide/store';
 import type { ForkDeleteHelper } from '../reliability/tree-deleter.js';
 import type { ForkSttHelper } from '../voice/stt-engine.js';
@@ -81,6 +82,11 @@ export interface Platform {
    * (e2e/orchestrator-design.spec.ts) on a machine that never downloads a model.
    */
   scriptedStt?: string;
+  /**
+   * E2E only (unpackaged builds and a server from a source checkout, `OIDE_E2E_SETUP`): every window starts on this step
+   * of first-run setup, which has no way in of its own yet (e2e/setup-voice.spec.ts).
+   */
+  openSetup?: SetupStep;
   /**
    * E2E only (unpackaged builds, `OIDE_E2E_RENEW_AT`): when the orchestrator's session is renewed, so a short run gets
    * one (e2e/orchestrator-long-thread.spec.ts). None = `RENEWAL` (orchestrator-context.ts).

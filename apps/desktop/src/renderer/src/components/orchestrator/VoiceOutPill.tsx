@@ -9,6 +9,7 @@ import { useRealtimeVoice } from '../../lib/voice/realtimeVoice';
 import { orchestratorBusy, useOrchestrator } from '../../stores/orchestrator';
 import { useVoiceSetup } from '../../lib/voice/voiceSetup';
 import { usePanelOffersVoice } from './VoiceSetupLine';
+import { useVoiceOnPage } from './voiceOnPage';
 
 /**
  * Voice out (ADR 0061, wiki voice-out.md): connects the window's player (lib/voice/voiceOut.ts) and shows a line at
@@ -136,7 +137,10 @@ export function VoiceOutPill({ view, onStop, onDownload, onCancelDownload, onDis
 
 /** Mounted once (App): the window's voice out, and its pill. */
 export function VoiceOutHost() {
-  const view = useVoiceOut();
+  const all = useVoiceOut();
+  const onPage = useVoiceOnPage((s) => s.on);
+  // The page that shows the talk says itself that the sound is blocked.
+  const view = onPage ? { ...all, blocked: false } : all;
   const setup = useVoiceSetup((s) => !!s.status?.download);
   const touch = useTouch();
 

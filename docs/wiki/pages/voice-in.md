@@ -244,6 +244,11 @@ notification say the same.
 | `no-window` | the global shortcut with no oIDE window open; main finds this one itself | the notification |
 | `failed` | anything else, settings that are not loaded and a microphone unplugged before it listened included | the error itself, or its line |
 
+- **As a value**: `useVoiceIn` has the reason in `failure` beside the line in `error`, for a page that shows more than the line (setup's
+  refused microphone). It is null once a press starts, and for an error with no such reason. Never compare the texts.
+- **On setup's Voice step** ([setup](setup.md#trying-it)) the page itself shows what is heard, what was sent and a refused microphone, so the pill leaves
+  those out while it is open (`useVoiceOnPage` in `components/orchestrator/voiceOnPage.ts`).
+- **Who lets go**: the shortcut's key-up ends only a press of the shortcut. Space held on setup's circle is that button's own hold.
 - **Log**: main writes one info line per press to `main.log`, for example
   `[voice] push to talk: pressed by global shortcut, mic-blocked` (key, button or global shortcut). Never what was
   said, an error's text or the microphone's name: `voice.pressed` takes the enums only.

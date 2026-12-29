@@ -16,7 +16,7 @@ import { VoiceOutPill } from './VoiceOutPill';
 
 const MODEL: VoiceModelStatus = { model: 'whisper-base', label: 'Whisper base', bytes: 160_609_290, installed: true };
 const DOWNLOADING: VoiceModelStatus = { ...MODEL, installed: false, download: { received: 50, total: 100 } };
-const IDLE: VoiceInView = { state: 'idle', opening: false, pressed: false, partial: '', pressSends: false, spoken: 0, notices: [], last: null, level: 0, model: MODEL, needsModel: false, declined: false, waiting: false, error: null, micNotice: null };
+const IDLE: VoiceInView = { state: 'idle', opening: false, pressed: false, partial: '', tapped: false, pressSends: false, spoken: 0, notices: [], last: null, level: 0, model: MODEL, needsModel: false, declined: false, waiting: false, error: null, failure: null, micNotice: null };
 const nothing = () => undefined;
 
 /** The window is a browser tab of the web server. */

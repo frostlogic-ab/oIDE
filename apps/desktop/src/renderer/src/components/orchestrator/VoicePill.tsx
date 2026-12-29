@@ -14,6 +14,7 @@ import { useTouch } from '../../lib/phone';
 import { navigate } from '../../stores/router';
 import { MicIcon } from './MicButton';
 import { usePanelOffersVoice } from './VoiceSetupLine';
+import { useVoiceOnPage } from './voiceOnPage';
 
 /**
  * Voice in (ADR 0060, wiki voice-in.md): the line at the bottom of the window while the person talks to the
@@ -95,6 +96,12 @@ export interface VoicePillProps {
   setup?: boolean;
   /** Web mode: speech is turned into text on the oIDE server, not on this computer. */
   web?: boolean;
+}
+
+/** What is left for the pill while a page shows the talk itself (`useVoiceOnPage`): the other errors, offers and notices. */
+function withoutPage(view: VoiceInView): VoiceInView {
+  const talking = view.state === 'listening' || view.state === 'transcribing';
+  return { ...view, opening: false, last: null, ...(talking ? { state: 'idle' as const } : {}), ...(view.failure === 'mic-blocked' ? { error: null } : {}) };
 }
 
 /** The pill itself (what it shows comes from `useVoiceIn`). */
@@ -256,7 +263,9 @@ export function VoicePill({ view, shortcut, onDownload, onCancelDownload, onDism
  * an editor's own Ctrl+Space does not run while it records) and shows the pill.
  */
 export function VoicePillHost() {
-  const view = useVoiceIn();
+  const all = useVoiceIn();
+  const onPage = useVoiceOnPage((s) => s.on);
+  const view = onPage ? withoutPage(all) : all;
   const setup = useVoiceSetup((s) => !!s.status?.download);
   const orchestrator = useSettings((s) => s.settings?.orchestrator ?? null);
   const web = isWebMode();
@@ -366,7 +375,7 @@ export function VoicePillHost() {
   }, [view.micNotice, view.error]);
 
   // The lines about a message stay while it listens or is transcribed, then for a while.
-  const over = view.state === 'idle' || view.state === 'spotting';
+  const over = all.state === 'idle' || all.state === 'spotting';
   useEffect(() => {
     if (!view.notices.length || !over || view.error) return;
     const t = setTimeout(() => useVoiceIn.setState({ notices: [] }), NOTICE_MS);
@@ -376,13 +385,13 @@ export function VoicePillHost() {
   // The last sent request shows briefly, then the pill goes away.
   const [, setTick] = useState(0);
   useEffect(() => {
-    if (!view.last) return;
+    if (!all.last) return;
     const t = setTimeout(() => {
       useVoiceIn.setState({ last: null });
       setTick((n) => n + 1);
     }, 2500);
     return () => clearTimeout(t);
-  }, [view.last]);
+  }, [all.last]);
 
   // Off, or settings not loaded: only a press of the orchestrator button that could not listen says so.
   if (!orchestrator?.enabled && view.error !== VOICE_PRESS_LINES.off && view.error !== VOICE_PRESS_LINES.failed) return null;
@@ -408,11 +417,11 @@ export function VoicePillHost() {
       onDownload={() => void voiceIn?.downloadModel().catch((err: unknown) => useVoiceIn.setState({ error: String((err as Error).message) }))}
       onCancelDownload={() => void voiceIn?.cancelDownload()}
       onDismiss={() => voiceIn?.dismissModelPrompt()}
-      onDismissError={() => useVoiceIn.setState({ error: null })}
+      onDismissError={() => useVoiceIn.setState({ error: null, failure: null })}
       onSend={() => voiceIn?.send()}
       onCancel={() => voiceIn?.cancel()}
       onSettings={() => {
-        useVoiceIn.setState({ error: null });
+        useVoiceIn.setState({ error: null, failure: null });
         // The panel under the button would cover the settings it opens; a pinned one stays.
         if (useOrchestrator.getState().panel === 'open') useOrchestrator.getState().closePanel();
         navigate('settings', { section: 'orchestrator' });
