@@ -14,13 +14,14 @@ import {
   type ModelStrategy,
   type Settings,
 } from '@oide/protocol';
-import { Button, Dialog, SegmentedControl, Tabs, cn } from '@oide/ui';
+import { Button, Dialog, Tabs, cn } from '@oide/ui';
 import { ipcErrorMessage, oide } from '../../lib/bridge';
 import { useCli } from '../../stores/cli';
 import { toast } from '../../stores/ui';
 import { useVault } from '../../stores/vault';
 import { useModelKeys } from './modelKeys';
 import { CustomModelForm, PROVIDER_LABEL } from './CustomModelForm';
+import { DefaultFocusSetting } from './setupRows';
 import { H1, Pills, Rd, Row, Sec, fullOnPhone, inp, outlineBtn, savePatch } from './ui';
 
 const FAMILY_LABEL: Record<string, string> = { haiku: 'Haiku', sonnet: 'Sonnet', opus: 'Opus', fable: 'Fable' };
@@ -129,28 +130,12 @@ export function ModelsSection({ settings, builtIns, embedded = false }: { settin
   // Subagents can't be routed to another endpoint by the CLI, so your models are offered for the lead slot only.
   const familyOptions = modelOptions.filter((o) => !o.value.startsWith(CUSTOM_PREFIX));
 
-  const defaultOptions = [
-    ...presets.map((p) => ({ value: p.id, label: p.name })),
-    { value: 'custom', label: 'Custom (last used)' },
-  ];
-
   return (
     <>
       {embedded ? <Sec>Focus presets</Sec> : <H1>Models</H1>}
       <Rd>Edit what each focus preset does. Spawn agent uses these for Claude Code agents, and you can still override them per agent under Advanced.</Rd>
 
-      <Row title="Default focus" desc="Preselected when you spawn an agent.">
-        {() => (
-          <SegmentedControl
-            label="Default focus"
-            variant="inset"
-            size={28}
-            options={defaultOptions}
-            value={settings.models.defaultPresetId}
-            onChange={(v) => void savePatch({ models: { defaultPresetId: v } })}
-          />
-        )}
-      </Row>
+      <DefaultFocusSetting settings={settings} />
 
       <Sec>Presets</Sec>
       <Tabs
