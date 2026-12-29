@@ -45,7 +45,7 @@ describe('Settings › Projects › Agent branches and worktrees', () => {
   it('offers no delete for a live agent or an open PR', async () => {
     await open();
     const live = rowOf('oide/shell-layout');
-    expect(within(live).getByText('Agent on the Wall')).toBeTruthy();
+    expect(within(live).getByText('Agent on the Agents screen')).toBeTruthy();
     expect(within(live).queryByRole('button')).toBeNull();
     const pr = rowOf('oide/pr-preview');
     expect(within(pr).getByRole('link', { name: /PR #150 open/ })).toBeTruthy();
@@ -143,7 +143,7 @@ describe('Settings › Projects › Agent branches and worktrees on a phone', ()
   it('says in words why a row cannot be deleted: a phone shows no tooltip', async () => {
     await openCards();
     const live = cardOf('oide/shell-layout');
-    expect(live.textContent).toContain('Agent on the Wall: An agent on the Wall works here. Remove the agent from the Wall instead.');
+    expect(live.textContent).toContain('Agent on the Agents screen: An agent on the Agents screen works here. Remove the agent from the Agents screen instead.');
     expect(within(live).queryByRole('button')).toBeNull();
     const pr = cardOf('oide/pr-preview');
     expect(within(pr).getByRole('link', { name: 'PR #150 open' })).toBeTruthy();

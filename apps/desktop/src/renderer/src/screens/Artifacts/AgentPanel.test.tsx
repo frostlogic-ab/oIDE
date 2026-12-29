@@ -1078,7 +1078,7 @@ describe('Several conversations at once (the switcher)', () => {
       .getState()
       .toasts.find((x) => x.message === 'Ended "Make the prices bigger". It is in History');
     expect(t?.action?.label).toBe('Undo');
-    expect(useUi.getState().toasts.some((x) => /Archived|on the Wall/.test(x.message))).toBe(false);
+    expect(useUi.getState().toasts.some((x) => /Archived|on the Agents screen/.test(x.message))).toBe(false);
 
     archivedList = [
       AgentSummary.parse({

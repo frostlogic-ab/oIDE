@@ -3,9 +3,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
-import { oideNoticeText, Supervisor, type SettingsProvider } from '@oide/agent-core';
+import { oideNoticeText, Supervisor, type RestoreEntry, type SettingsProvider } from '@oide/agent-core';
 import { formatVaultAnswer, OideMcpServer } from '@oide/mcp-server';
-import { AgentSpec, AgentSummary, CliInfo, OideNoticeMessage, Settings, VAULT_ANSWER_WAIT_MS, VaultRequest, VaultUnlocked, VaultWait, type AgentEvent, type AgentSpecInput, type Project, type VaultHostKey, type VaultLogEvent, type VaultUse, type VaultNotice, type VaultNotWoken } from '@oide/protocol';
+import { AgentSpec, AgentSummary, CliInfo, OideNoticeMessage, Settings, VAULT_ANSWER_WAIT_MS, VaultRequest, VaultUnlocked, VaultWait, waitsOnVault, type AgentEvent, type AgentSpecInput, type Project, type VaultHostKey, type VaultLogEvent, type VaultUse, type VaultNotice, type VaultNotWoken } from '@oide/protocol';
 import { defaultSettings, openDatabase, openStore, VaultStore, type Database } from '@oide/store';
 import type { InvokeMeta } from '../../ipc/router.js';
 import { AgentsService } from '../agents.js';
@@ -14,6 +14,7 @@ import { VaultAsks } from './ask.js';
 import { VaultEntries } from './entries.js';
 import { VaultPerson } from './person.js';
 import { VaultService } from './vault.js';
+import { VaultWaitNotices } from './wait-notices.js';
 
 const PASS = 'correct horse battery staple';
 const desktop: InvokeMeta = { senderId: 1, frameUrl: 'file:///app/index.html' };
@@ -103,8 +104,8 @@ function vaultOn(d: Database, clock: ReturnType<typeof fakeClock>, hooks: Hooks)
   };
 }
 
-/** Agents known by their spec only. `held`: why one may not be woken. */
-async function setup(more: Pick<Hooks, 'prepareSsh'> = {}) {
+/** Agents known by their spec only. `held`: why one may not be woken. `waited` runs after each change of what one waits for. */
+async function setup(more: Pick<Hooks, 'prepareSsh'> = {}, waited = () => {}) {
   const clock = fakeClock();
   const agents = new Map<string, VaultAgent>();
   const add = (id: string, projectId = 'p1') => agents.set(id, { title: `Agent ${id}`, live: true, spec: { projectId } });
@@ -114,7 +115,11 @@ async function setup(more: Pick<Hooks, 'prepareSsh'> = {}) {
   const held = new Map<string, VaultNotWoken>();
   const hooks: Hooks = {
     agent: (id) => agents.get(id),
-    setWait: (id, w) => void (w ? waits.set(id, VaultWait.parse(w)) : waits.delete(id)),
+    setWait: (id, w) => {
+      if (w) waits.set(id, VaultWait.parse(w));
+      else waits.delete(id);
+      waited();
+    },
     wake: (agent, msg) => {
       const why = held.get(agent);
       if (!why) sent.push({ agent, msg: OideNoticeMessage.parse(msg) as VaultNotice });
@@ -622,6 +627,93 @@ describe('after a restart', () => {
   });
 });
 
+describe('what the person is told of requests', () => {
+  const TAG = { command: 'npm publish --tag next' };
+  /** The notices as `AgentsService` asks for them: at each new summary of an agent, and before it at each change of the lock. */
+  async function told() {
+    const news: string[] = [];
+    let locks = 0;
+    const seen = () => {
+      const { locked, requests } = notices.news([...t.waits].map(([id, vaultWait]) => AgentSummary.parse({ id, projectId: 'p1', title: id, status: 'needs-permission', mode: 'default', model: 'opus', createdAt: 1, updatedAt: 1, vaultWait })));
+      if (locked) locks++;
+      news.push(...requests.map((a) => a.vaultWait!.requestId!));
+    };
+    const t = await setup({}, seen);
+    const notices: VaultWaitNotices = new VaultWaitNotices((id) => t.access.isOpen(id));
+    notices.changed(false);
+    /** Asks, and its call ends without an answer. The id of its request. */
+    const left = async (agent: string, use = PUBLISH) => {
+      const asked = t.ask(agent, t, use);
+      const id = t.waits.get(agent)!.requestId!;
+      t.clock.pass(VAULT_ANSWER_WAIT_MS);
+      await asked;
+      return id;
+    };
+    const lock = () => (notices.changed(true), t.vault.lock());
+    const unlock = () => (notices.changed(false), t.unlock());
+    const answer = (id: string) => t.access.answer({ id, decision: 'denied' }, desktop);
+    const kept = () => [...(notices as unknown as { told: Set<string> }).told];
+    return { ...t, news, locks: () => locks, left, lock, unlock, answer, kept };
+  }
+
+  it('two of one agent are each told once, also when the second is answered first; a new one is told', async () => {
+    const t = await told();
+    const r1 = await t.left('a');
+    const asked = t.ask('a', t, TAG);
+    const r2 = t.waits.get('a')!.requestId!;
+    expect([r2 === r1, t.news]).toEqual([false, [r1, r2]]);
+    await t.answer(r2);
+    await asked;
+    // It names the first again.
+    expect(t.waits.get('a')).toMatchObject({ requestId: r1, noAnswer: true });
+    expect(t.news).toEqual([r1, r2]);
+
+    void t.ask('a', t, { command: 'npm publish --tag beta' });
+    const r3 = t.waits.get('a')!.requestId!;
+    expect(t.news).toEqual([r1, r2, r3]);
+  });
+
+  it('those of two agents are each told', async () => {
+    const t = await told();
+    const ids = [await t.left('a'), await t.left('b')];
+    expect(new Set(ids).size).toBe(2);
+    expect(t.news).toEqual(ids);
+  });
+
+  it('none is told again after the Vault was locked and unlocked, also one that no summary named meanwhile', async () => {
+    const t = await told();
+    const r1 = await t.left('a');
+    void t.ask('a', t, TAG);
+    const r2 = t.waits.get('a')!.requestId!;
+    t.lock();
+    expect(t.waits.get('a')).toMatchObject({ requestId: r2, locked: true });
+    await t.unlock();
+    await t.answer(r2);
+    expect(t.waits.get('a')).toMatchObject({ requestId: r1, locked: false });
+    expect([t.news, t.locks()]).toEqual([[r1, r2], 1]);
+  });
+
+  it('one that is over is forgotten: answered, or its agent or entry is gone', async () => {
+    const t = await told();
+    const r1 = await t.left('a');
+    const r2 = await t.left('a', TAG);
+    const r3 = await t.left('b');
+    expect(t.kept()).toEqual([r1, r2, r3]);
+    await t.answer(r2);
+    const r4 = await t.left('c');
+    expect(t.kept()).toEqual([r1, r3, r4]);
+    t.agents.delete('b');
+    t.access.agentRemoved('b');
+    t.asks.agentGone('b');
+    t.waits.delete('b');
+    await t.answer(r4);
+    expect(t.kept()).toEqual([r1]);
+    t.entries.remove(t.entry);
+    expect([t.kept(), t.waits.size]).toEqual([[], 0]);
+    expect(t.news).toEqual([r1, r2, r3, r4]);
+  });
+});
+
 async function until<T>(fn: () => T | undefined | false, what: string): Promise<T> {
   for (const end = Date.now() + 15_000; ; await new Promise((r) => setTimeout(r, 10))) {
     const v = fn();
@@ -630,49 +722,113 @@ async function until<T>(fn: () => T | undefined | false, what: string): Promise<
   }
 }
 
+/** One run of oIDE: the Vault, the MCP server and the real supervisor, as core.ts puts them together. `saved` outlives it, as `d` does. */
+async function runOn(d: Database, clock: ReturnType<typeof fakeClock>, { maxRunning, saved = new Map() }: { maxRunning: number; saved?: Map<string, RestoreEntry> }) {
+  const settings = Settings.parse({ claude: {}, models: {}, agents: { maxRunning, notifications: {} }, permissions: {}, ui: {} });
+  const cli = CliInfo.parse({ found: true, path: FAKE_CLAUDE, version: '2.1.325', inTestedRange: true, features: {} });
+  const late: { sup?: Supervisor } = {};
+  const t = vaultOn(d, clock, {
+    agent: (id) => {
+      const [s, spec] = [late.sup?.get(id), late.sup?.spec(id)];
+      return s && spec && { title: s.title, spec, live: true };
+    },
+    setWait: (id, w) => late.sup?.setVaultWait(id, w),
+    wake: (id, msg) => void late.sup!.send(id, msg),
+    stopped: (id) => late.sup?.get(id)?.status === 'stopped',
+  });
+  const mcp = new OideMcpServer({ appDataDir: mkdtempSync(join(tmpdir(), 'oide-vault-')), vault: Object.assign(t.asks, { fetch: () => Promise.reject(new Error('fetch.test.ts is for this')) }) });
+  await mcp.start();
+  const provider: SettingsProvider = { get: () => settings, cli: () => cli, project: () => ({ path: '/repo', name: 'repo', trusted: true, rules: { allow: [], deny: [] } }) };
+  const events: AgentEvent[] = [];
+  const sup = new Supervisor({
+    worktrees: { create: async () => ({ path: mkdtempSync(join(tmpdir(), 'oide-vault-wt-')), branch: 'oide/x', baseRef: 'main' }) },
+    sink: {
+      append: (e) => void events.push(e),
+      saveSummary: (summary, spec) => void saved.set(summary.id, structuredClone({ summary, spec, lastSeq: events.findLast((e) => e.agentId === summary.id)?.seq ?? 0 })),
+    },
+    settings: provider,
+    broker: mcp,
+  });
+  late.sup = sup;
+  /** In the order of `dispose` in core.ts. */
+  const quit = async () => {
+    t.vault.dispose();
+    t.asks.dispose();
+    await mcp.close();
+    await sup.shutdown();
+  };
+  cleanups.push(quit);
+  return { ...t, sup, events, saved, quit };
+}
+
+const spec = (title: string, call: { command: string }): AgentSpecInput => ({
+  projectId: 'p1',
+  title,
+  goal: `[fake-scenario:mcp-tool] [fake-tool:mcp__oide__vault_ask] [fake-args:${JSON.stringify({ entry: NPM, ...call, reason: REASON })}]`,
+  mode: 'auto',
+  strategy: { kind: 'single', lead: { model: 'sonnet' } },
+});
+
+async function firstRun(maxRunning: number) {
+  const clock = fakeClock();
+  const d = openDatabase(':memory:');
+  cleanups.push(() => d.close());
+  const t = await runOn(d, clock, { maxRunning });
+  await t.vault.create(PASS);
+  t.entries.add({ name: NPM, note: '', hosts: [], commands: ['npm publish'], value: { kind: 'token', token: 'the-value' } });
+  return { ...t, clock };
+}
+
+describe('oIDE quits while calls wait, on the real supervisor and the fake CLI', () => {
+  it('the agents wait on in the next run, but not one the person stopped', { timeout: 60_000 }, async () => {
+    const t = await firstRun(3);
+    const start = async (title: string, command: string) => (await t.sup.spawn(spec(title, { command })))[0]!.id;
+    const open = await start('Open', 'npm publish');
+    const stopped = await start('Stopped', 'npm publish --tag next');
+    const requestId = await until(() => t.sup.get(open)!.vaultWait?.requestId, 'the request');
+    await until(() => t.sup.get(stopped)!.vaultWait?.requestId, 'the request of the one that is stopped');
+    t.vault.lock();
+    const locked = await start('Locked', 'npm publish --tag beta');
+    await until(() => t.sup.get(locked)!.vaultWait, 'the call that waits for the unlock');
+    // The person's stop and the quit come together: its call has not heard of either.
+    const stop = t.sup.stop(stopped);
+    await Promise.all([stop, t.quit()]);
+
+    const next = await runOn(t.d, t.clock, { maxRunning: 3, saved: t.saved });
+    next.sup.restore([...t.saved.values()]);
+    // As `AgentsService.restore`: those that were working when it quit.
+    for (const id of [open, locked]) await next.sup.resume(id);
+    next.asks.restore(next.sup.list());
+    await until(() => [open, locked].every((id) => next.sup.get(id)!.status === 'turn-ended'), 'their sessions');
+    const wait = (id: string) => AgentSummary.parse(next.sup.get(id)).vaultWait;
+    expect(wait(open)).toEqual({ since: START, locked: true, requestId, noAnswer: true });
+    expect(wait(locked)).toEqual({ since: START, locked: true, noAnswer: true });
+    expect(wait(stopped)).toBeUndefined();
+    // Whom the unlock dialog counts.
+    expect(next.sup.list().filter(waitsOnVault).map((a) => a.id).sort()).toEqual([open, locked].sort());
+
+    const told = (id: string) => next.events.flatMap((e) => (e.agentId === id && e.type === 'user-text' && e.origin === 'oide' ? [e.text] : []));
+    await next.unlock();
+    await until(() => told(locked).length, 'the message to ask again');
+    expect(told(locked)).toEqual([expect.stringContaining('The Vault is unlocked. Ask again for what you need and carry on.')]);
+    expect(wait(open)).toEqual({ since: START, locked: false, requestId, noAnswer: true });
+    expect(told(open)).toEqual([]);
+
+    await next.answer(open, 'once');
+    expect(wait(open)).toBeUndefined();
+    await until(() => told(open).length, 'the answer');
+    expect(told(open)).toEqual([expect.stringContaining('You can use npm publish token now, once, for npm publish.')]);
+    expect(told(stopped)).toEqual([]);
+  });
+});
+
 describe('with Max running 1, on the real supervisor and the fake CLI', () => {
   it('the waiting agent frees its slot, a queued one starts, and the late answer queues the first until the slot is free', { timeout: 60_000 }, async () => {
-    const clock = fakeClock();
-    const settings = Settings.parse({ claude: {}, models: {}, agents: { maxRunning: 1, notifications: {} }, permissions: {}, ui: {} });
-    const cli = CliInfo.parse({ found: true, path: FAKE_CLAUDE, version: '2.1.325', inTestedRange: true, features: {} });
-    const late: { sup?: Supervisor } = {};
-    const d = openDatabase(':memory:');
-    cleanups.push(() => d.close());
-    const t = vaultOn(d, clock, {
-      agent: (id) => {
-        const [s, spec] = [late.sup?.get(id), late.sup?.spec(id)];
-        return s && spec && { title: s.title, spec, live: true };
-      },
-      setWait: (id, w) => late.sup?.setVaultWait(id, w),
-      wake: (id, msg) => void late.sup!.send(id, msg),
-    });
-    await t.vault.create(PASS);
-    t.entries.add({ name: NPM, note: '', hosts: [], commands: ['npm publish'], value: { kind: 'token', token: 'the-value' } });
-    const mcp = new OideMcpServer({ appDataDir: mkdtempSync(join(tmpdir(), 'oide-vault-')), vault: Object.assign(t.asks, { fetch: () => Promise.reject(new Error('fetch.test.ts is for this')) }) });
-    await mcp.start();
-    const provider: SettingsProvider = { get: () => settings, cli: () => cli, project: () => ({ path: '/repo', name: 'repo', trusted: true, rules: { allow: [], deny: [] } }) };
-    const events: AgentEvent[] = [];
-    const sup = new Supervisor({
-      worktrees: { create: async () => ({ path: mkdtempSync(join(tmpdir(), 'oide-vault-wt-')), branch: 'oide/x', baseRef: 'main' }) },
-      sink: { append: (e) => void events.push(e) },
-      settings: provider,
-      broker: mcp,
-    });
-    late.sup = sup;
-    cleanups.push(async () => {
-      await sup.shutdown();
-      await mcp.close();
-    });
+    const t = await firstRun(1);
+    const { sup, events, clock } = t;
     let most = 0;
     sup.on('summary', () => (most = Math.max(most, sup.runningCount())));
 
-    const spec = (title: string, call: { command: string }): AgentSpecInput => ({
-      projectId: 'p1',
-      title,
-      goal: `[fake-scenario:mcp-tool] [fake-tool:mcp__oide__vault_ask] [fake-args:${JSON.stringify({ entry: NPM, ...call, reason: REASON })}]`,
-      mode: 'auto',
-      strategy: { kind: 'single', lead: { model: 'sonnet' } },
-    });
     const [first] = await sup.spawn(spec('First', PUBLISH));
     await until(() => sup.get(first!.id)!.vaultWait?.requestId, 'the first request');
     // The second waits in a call too, so it holds the slot for as long as this test needs.

@@ -25,7 +25,8 @@ export function commandList(checks: readonly ProjectCheck[]): string {
 
 /**
  * A person accepts check commands in a native dialog in main, never only through the renderer:
- * they run unattended, with the user's rights, whenever an agent submits (ADR 0033).
+ * they run unattended, with the user's rights, whenever an agent submits (ADR 0033). A no throws `declined`, a code
+ * of its own, so the window can tell it from a refusal.
  */
 async function confirmChecks(ctx: MainContext, projectName: string, checks: readonly ProjectCheck[]): Promise<void> {
   const ok = await confirmNative(ctx, {
@@ -35,7 +36,7 @@ async function confirmChecks(ctx: MainContext, projectName: string, checks: read
     confirmLabel: 'Accept checks',
     danger: true,
   });
-  if (!ok) throw new IpcError('The checks were not accepted.', 'forbidden');
+  if (!ok) throw new IpcError('The checks were not accepted.', 'declined');
 }
 
 /** The list a person accepted (or saved) is in force: the gate, the landing queue and every open window go on with it. */
@@ -50,7 +51,7 @@ function checksInForce(s: Services, ctx: MainContext, projectId: string): void {
 
 /**
  * Ask the person to accept `list` as it was just read, and accept exactly that one: `checks.accept`, and
- * `settings.update` right after it turned Merge into main on. Throws `forbidden` when they decline and `conflict` when
+ * `settings.update` right after it turned Merge into main on. Throws `declined` when they decline and `conflict` when
  * the list changed while the question was open; nothing is accepted then.
  */
 export async function askToAcceptChecks(s: Services, ctx: MainContext, project: { id: string; name: string }, list: { checks: readonly ProjectCheck[]; hash: string }): Promise<void> {

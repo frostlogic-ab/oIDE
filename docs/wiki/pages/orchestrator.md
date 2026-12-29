@@ -1144,8 +1144,8 @@ command without one).
   open their dialog for the person in drive mode only ([Drive or background](#drive-or-background)).
 - **How work lands**: the orchestrator changes it itself with `settings.update` on `agents.landing.mode.<projectId>`:
   `manual`, `pull_request` (a trusted project) or `merge_main` (a trusted project with declared checks; nothing lands
-  until the person has accepted them). The countdown runs as for any setting, but the first `merge_main` in a project
-  asks only in main's native dialog, Bypass or not ([One question, not two](#one-question-not-two)). When the checks are not accepted on this computer, the next question
+  until the person has accepted them). The countdown runs as for any setting, but the first `merge_main` in a project,
+  and any later one with push on, asks only in main's native dialog, Bypass or not ([One question, not two](#one-question-not-two)). When the checks are not accepted on this computer, the next question
   follows at once, once the mode is saved: "Run these checks on agents' work?" with every command
   (`askChecksForMergeMain` in `main/handlers/settings.ts`; the dialog and the accept are `askToAcceptChecks` in
   `main/handlers/checks.ts`, shared with `checks.accept`). It is a separate yes. Declined, or the list changed while it was

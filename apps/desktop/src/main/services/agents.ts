@@ -152,6 +152,8 @@ export interface AgentsServiceOptions {
   picked?: Set<string>;
   /** A design's rules for its artifact agent's contract (services/design-rules.ts). Unset: no rules line. */
   designRules?: (artifactId: string) => Promise<DesignRulesRef | undefined>;
+  /** Nobody has answered this request to the Vault yet (`VaultAccess.isOpen`). Unset: none is ever over. */
+  vaultRequestOpen?: (request: string) => boolean;
 }
 
 /**
@@ -343,7 +345,7 @@ export class AgentsService {
   private readonly jobEnds = new JobEndHold();
   /** The last Auto-mode block each agent's notice told the person about (`autoBlocked.last.toolUseId`): told once. */
   private readonly autoBlockTold = new Map<string, string>();
-  private readonly vaultNotices = new VaultWaitNotices();
+  private readonly vaultNotices = new VaultWaitNotices((id) => this.o.vaultRequestOpen?.(id) ?? true);
   /** The last summary of each agent that waits for the Vault. */
   private readonly vaultWaiting = new Map<string, AgentSummary>();
   /** From `restore` until the Vault has looked at the agents too (`vaultRestored`): nothing is told yet. */

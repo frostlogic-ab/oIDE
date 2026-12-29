@@ -63,6 +63,25 @@ describe('checks accept dialog', () => {
   });
 
   it.each([
+    ['a no', { trusted: true, hash: 'h1' }, 'declined', 1],
+    ['an untrusted project', { trusted: false, hash: 'h1' }, 'forbidden', 0],
+    ['a list that changed since it was shown', { trusted: true, hash: 'h2' }, 'conflict', 0],
+  ])('checks.accept: %s has its own code, so the window can tell Cancel from a refusal', async (_name, cur, code, asked) => {
+    const confirm = vi.fn(() => false);
+    setConfirmOverride(confirm);
+    const handlers = new Map<string, (input: unknown) => Promise<unknown>>();
+    const accept = vi.fn(async () => {});
+    registerChecksHandlers(
+      { register: (name: string, fn: (input: unknown) => Promise<unknown>) => void handlers.set(name, fn) } as unknown as IpcRouter,
+      { checks: { forProject: async () => ({ checks: [test], accepted: false, ...cur }), accept }, projects: { require: () => ({ name: 'demo' }) } } as unknown as Services,
+      {} as MainContext,
+    );
+    await expect(handlers.get('checks.accept')!({ projectId: 'p1', hash: 'h1' })).rejects.toMatchObject({ code });
+    expect(confirm).toHaveBeenCalledTimes(asked);
+    expect(accept).not.toHaveBeenCalled();
+  });
+
+  it.each([
     ['declined', false, 'The checks were not accepted.'],
     ['changed while the question was open', true, 'changed again'],
   ])('%s: the gate, the landing queue and the windows are not told of an accept', async (_name, answer, message) => {

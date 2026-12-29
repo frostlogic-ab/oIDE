@@ -93,7 +93,7 @@ function Members({ label, ids, titleOf, children }: { label: string; ids: string
                   {title}
                 </a>
               ) : (
-                <span className="text-ink-3">An agent no longer on the Wall</span>
+                <span className="text-ink-3">An agent no longer on the Agents screen</span>
               )}
             </li>
           );

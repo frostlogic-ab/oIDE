@@ -332,7 +332,7 @@ export class CardChangeService {
 
   private async sendNow(agentId: string): Promise<void> {
     const s = this.deps.agent(agentId);
-    if (!s || s.archived) throw new CardChangeError('The agent is no longer on the Wall.');
+    if (!s || s.archived) throw new CardChangeError('The agent is no longer on the Agents screen.');
     const snap = this.deps.kv.get(SNAP_KEY(agentId), Snapshot);
     if (!snap) throw new CardChangeError('This agent has no card to send.');
     const meta = this.safeMeta(snap.boardId);
