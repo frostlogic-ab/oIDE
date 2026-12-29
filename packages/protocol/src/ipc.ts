@@ -45,7 +45,7 @@ import { VoiceOutEvent, VoiceOutPlayedInput, VoiceOutStatus } from './voice-out.
 import { VoiceModelDownloadInput, VoiceSetupDismissInput, VoiceSetupEvent, VoiceSetupStatus } from './voice-setup.js';
 import { ProjectScript } from './scripts.js';
 // First-run setup (ADR 0070). Its own line, so the lists above merge cleanly.
-import { SetupState, SetupUpdateInput } from './setup.js';
+import { SetupState, SetupStep, SetupUpdateInput } from './setup.js';
 // The Vault (ADR 0068). Its own line, so the lists above merge cleanly.
 import { VaultRemoved, VaultRemoveInput } from './vault.js';
 import { VaultConfirmTabInput, VaultCreated, VaultCreateInput, VaultRecoverInput, VaultRecoveryCodeReplaced, VaultReplaceRecoveryCodeInput, VaultStatus, VaultTabConfirmed, VaultUnlocked, VaultUnlockInput } from './vault.js';
@@ -186,7 +186,8 @@ export type Scope = z.infer<typeof Scope>;
 export const Commands = {
   // App / CLI
   /** oIDE's version, the platform and the user-data folder. */
-  'app.info': cmd(Void, z.object({ version: z.string(), platform: z.string(), userData: z.string() })),
+  /** `openSetup`: tests only (`Platform.openSetup`), the step of setup a window starts on. */
+  'app.info': cmd(Void, z.object({ version: z.string(), platform: z.string(), userData: z.string(), openSetup: SetupStep.optional() })),
   /**
    * Opens another oIDE window on the same profile (docs/wiki/pages/windows.md). `from` says which
    * control opened it (telemetry `window_opened`); main only accepts the in-window ones here.

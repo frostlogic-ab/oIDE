@@ -83,6 +83,8 @@ const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> =
     case 'voiceSetup.dismiss':
       main.dismissed = true;
       return voice();
+    case 'orchestrator.thread':
+      return { events: [] };
     case 'voiceSetup.status':
       return voice();
     default:
@@ -98,7 +100,7 @@ const push = (change: Partial<typeof main>) =>
   });
 
 /** The commands that change something, in order. */
-const changes = () => invoke.mock.calls.filter(([c]) => !/\.status$|^telemetry\./.test(c)).map(([c, input]) => (input === undefined ? [c] : [c, input]));
+const changes = () => invoke.mock.calls.filter(([c]) => !/\.status$|\.thread$|^telemetry\./.test(c)).map(([c, input]) => (input === undefined ? [c] : [c, input]));
 const names = () => changes().map(([c]) => c);
 const saved = (patch: Record<string, unknown>) => ['settings.update', { patch: { orchestrator: patch } }];
 const settings = () => useSettings.getState().settings!.orchestrator;
@@ -261,6 +263,22 @@ describe('on this computer', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
+  it('a failed start is over once it was started elsewhere, also when it stops later', async () => {
+    main = { ...main, stt: true, tts: true };
+    refuse = { 'orchestrator.start': '[internal] The CLI did not answer.' };
+    await show();
+    await press(/^Set up voice/);
+    expect(screen.getByRole('alert').textContent).toContain('did not start');
+    // They held the push to talk keys, or typed in its panel.
+    main.orchestrator = 'idle';
+    await act(async () => useOrchestrator.setState({ status: orchestrator() }));
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(button('Hold to talk to the orchestrator')).toBeTruthy();
+    await act(async () => useOrchestrator.setState({ status: { ...orchestrator(), state: 'error', error: 'exited with code 1' } }));
+    expect(screen.getByRole('alert').textContent).toBe('It stopped: exited with code 1');
+    expect(button('Hold to talk to the orchestrator')).toBeTruthy();
+  });
+
   it('a CLI that stops after the start says why', async () => {
     await show();
     await press(/^Set up voice/);
@@ -302,7 +320,8 @@ describe('on this computer', () => {
     expect(step()).toBe('Voice, done');
     expect(useVoiceSwitch.getState().turnedOn).toBe(false);
     await act(async () => void fireEvent.click(within(screen.getByRole('navigation', { name: 'Setup steps' })).getByRole('button', { name: /^Voice/ })));
-    expect(screen.getByText('Voice is ready. Hold Ctrl Space to talk.')).toBeTruthy();
+    expect(screen.getByText('Voice is ready')).toBeTruthy();
+    expect(screen.getByText('Hold Ctrl Space and talk')).toBeTruthy();
     expect(screen.queryByRole('button', { name: /^Set up voice/ })).toBeNull();
   });
 });
@@ -326,7 +345,7 @@ describe('a cloud voice', () => {
     refuse = {};
     invoke.mockClear();
     await saveKey(label);
-    await screen.findByText('The orchestrator is on');
+    await screen.findByText('Voice is ready');
     expect(changes()).toEqual([['orchestrator.setRealtimeKey', { provider, key: KEY }], saved({ voiceMode: provider, enabled: true }), ['orchestrator.start']]);
     expect(step()).toContain('Voice');
     expect(button('Continue')).toBeTruthy();
@@ -350,7 +369,7 @@ describe('a cloud voice', () => {
     await waitFor(() => expect(screen.getByRole('alert').textContent).toBe('The orchestrator did not start: The CLI did not answer.'));
     refuse = {};
     await press('Try again');
-    expect(screen.getByText('The orchestrator is on')).toBeTruthy();
+    expect(screen.getByText('Voice is ready')).toBeTruthy();
   });
 });
 
@@ -430,13 +449,20 @@ describe('in web mode', () => {
     vi.stubGlobal('navigator', Object.assign(Object.create(navigator), { mediaDevices: undefined }));
     await show();
     expect(screen.getByRole('note').textContent).toContain('only over HTTPS');
+    // Set up all the same: nothing to try here.
+    seed({ enabled: true });
+    main = { ...main, orchestrator: 'idle', stt: true, tts: true };
+    await act(async () => useOrchestrator.setState({ status: orchestrator() }));
+    await push({});
+    expect(screen.getByText('Voice is ready.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /to the orchestrator$/ })).toBeNull();
   });
 });
 
-it('on a touch device the ready line names the microphone button', async () => {
+it('on a touch device it says to tap the circle', async () => {
   stubMedia({ phone: false, touch: true });
   seed({ enabled: true });
   main = { ...main, orchestrator: 'idle', stt: true, tts: true };
   await show();
-  expect(screen.getByText('Voice is ready. Tap the microphone to talk.')).toBeTruthy();
+  expect(screen.getByText('Tap the circle and talk')).toBeTruthy();
 });

@@ -328,6 +328,8 @@ only) makes every utterance with speech transcribe to that text with no speech m
 WAV fixture through the microphone path ([orchestrator](orchestrator.md#end-to-end-create-a-design-for-this-brief));
 the web server reads it too, from a source checkout on loopback only ([web mode](web-mode.md#end-to-end-tests)).
 `OIDE_E2E_RENEW_AT=<tokens>` (unpackaged builds only) renews the orchestrator's session after every turn above that size.
+`OIDE_E2E_SETUP=<step>` (unpackaged builds, and a server from a source checkout on loopback) opens every window on that step of
+[first-run setup](setup.md), through `app.info` › `openSetup` (`setup-voice.spec.ts`).
 `launchApp` also sets `OIDE_E2E_TIPS=off` (unpackaged builds only): main marks every one-time teaching
 tip seen before the window opens, so a tip never covers what a test looks for (a tip is a non-modal
 `role="dialog"` and would match a bare `getByRole('dialog')`). `tips.spec.ts` opts back in with

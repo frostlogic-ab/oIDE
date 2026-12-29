@@ -8,7 +8,8 @@ Related: [what's new](whats-new.md), [telemetry](telemetry.md), [protocol](proto
 [How you work](#how-you-work), [Agents](#the-agents-step), [Voice](#voice), [Suggested settings](#suggested-settings), [Vault](#vault) and
 [First project](#first-project), the last page [Ready](#ready), and each project's setup list in Settings › Projects. The status bar tab and
 Settings › Setup follow on their own cards. **Nothing opens the screen yet**, the orchestrator included (`UI_SCREENS` leaves it out), and
-nothing calls `claimOpen`.
+nothing calls `claimOpen`. Only the e2e has a way in: `OIDE_E2E_SETUP=<step>` ([testing](testing.md)) opens every window on that
+step; packaged builds and the Docker image never read it.
 
 ## What is remembered
 
@@ -131,7 +132,29 @@ download outlives it. "Where should voice run?" has the voice modes of [Settings
   (`voiceSetup.dismiss`, and the one for spoken replies) and turns the orchestrator on. Picking a voice again stores `voice: null`.
 - **The CLI**: when the one in Settings cannot start an agent here and another can, the orchestrator is saved on that one with its default
   model (`orchestratorCli` in `lib/setup/steps.ts`). With none, a note leads to Agents and every way to switch it on is off.
-- On plain HTTP in web mode a note says that the microphone needs HTTPS.
+- On plain HTTP in web mode a note says that the microphone needs HTTPS, and there is nothing to try.
+
+### Trying it
+
+Once voice is ready (both models here, or the cloud key stored) and the orchestrator is on, `steps/VoiceTry.tsx` takes the place of the
+choices. Where voice runs is then changed in Settings › Orchestrator.
+
+- **The circle** listens at once, also while held with Space or Enter, and sends when let go, wherever the pointer is. By touch a tap starts
+  and a tap sends. Leaving the page while it is held lets go of it. Push to talk works beside it.
+- **The state** follows `orchestratorLook`, in an `aria-live` region: Hold <the keys that are set> and talk, Listening…, Working it out… (from the
+  moment it is let go), Speaking. A tapped request says how it is sent.
+- **What was said and the reply** are the real ones: `useVoiceIn` (`partial`, then `last`, kept here) and the orchestrator's thread. `replyTo` takes the
+  replies after the person's new line, so an old answer to the same question never shows. They are gone once the person leaves the step.
+- **The pills** leave out what the page shows (`useVoiceOnPage`): the words, a refused microphone and blocked sound. Other errors, offers and
+  notices still show there.
+- **Signed in**: "Claude Code is signed in: the orchestrator just ran on it." shows after a reply here, when that CLI reported its sign-in. It names the CLI the
+  orchestrator's agent runs on.
+- **It stopped**: `OrchestratorStopNotice` with `inSetup`: Sign in opens the CLI's own sign-in, Add an agent opens the Agents step, a plan limit says when it
+  resets, an error gives its reason. Only the person's Start again, or their next words, start it. When its CLI cannot start here and another can,
+  Start again is **Start on Codex** (the other's name): it saves the orchestrator on that one first (`startOnOther`), and what was said stays.
+- **Microphone refused** (`useVoiceIn.failure`, [voice in](voice-in.md#what-came-of-a-press)): Try again opens the microphone and listens until a pause; Type for now is I'd
+  rather type. Try again takes the focus from the circle and ignores a key that is still held from there.
+- **Wake word** (local voice only) and **Push to talk** with Change are the rows of Settings › Orchestrator, with the warning when another app holds the keys.
 
 ## Suggested settings
 
@@ -278,8 +301,10 @@ happened on another screen (a board). Never an answer.
 In the renderer: `lib/setup/suggestions.test.ts` (each line of the table) and `screens/Setup/steps/Suggested.test.tsx` (its page),
 `lib/setup/steps.test.ts` (each step's rule), `screens/Setup/steps/HowYouWork.test.tsx` (the questions),
 `screens/Setup/steps/Agents.test.tsx` (the Agents step: the design's five states, git, gh, web mode),
-`screens/Setup/steps/Voice.test.tsx` (the Voice step), `screens/Setup/steps/VaultStep.test.tsx` (the Vault step),
+`screens/Setup/steps/Voice.test.tsx` (the Voice step), `screens/Setup/steps/VoiceTry.test.tsx`
+(trying it, with the real voice controller and pills), `screens/Setup/steps/VaultStep.test.tsx` (the Vault step),
 `screens/Setup/steps/FirstProject.test.tsx` (the ways in, leaving during a clone, how far a project is, and the way to Ready),
 `screens/Setup/steps/Ready.test.tsx` (Ready: the design's three states, each heading, talking and typing, the board),
 `screens/Setup/Setup.test.tsx` (the screen) and
 `components/frame/AppFrame.test.tsx` (the frame around it).
+`apps/desktop/e2e/setup-voice.spec.ts`: trying voice in a real browser on the built web server, on a profile without a project.

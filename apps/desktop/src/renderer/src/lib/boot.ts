@@ -15,7 +15,7 @@ import { connectSettings, useSettings } from '../stores/settings';
 import { connectSetup, useSetup } from '../stores/setup';
 import { artifactReportOnScreen, connectNotifications, dismissPromptToasts, promptOnScreen, retireStaleToasts, type ToastView } from '../stores/ui';
 import { useRouter } from '../stores/router';
-import { isNotImplemented, oide } from './bridge';
+import { invokeOr, isNotImplemented, oide } from './bridge';
 import { connectAppMenu } from './appMenu';
 import { connectCommands, registerCoreCommands } from './coreCommands';
 import { connectExtensions } from '../extensions/store';
@@ -116,6 +116,12 @@ export function connectOrchestratorToasts(): () => void {
   });
 }
 
+/** E2E only: main says so when `OIDE_E2E_SETUP` names a step, which an installed oIDE never reads. */
+async function openSetupForTests(): Promise<void> {
+  const info = await invokeOr('app.info', undefined, null);
+  if (info?.openSetup) useRouter.getState().replace('setup', { step: info.openSetup });
+}
+
 /**
  * Subscribes every store to main's events, then loads initial state. Called once from App, and
  * again after a reload (also the automatic one after a renderer crash): main keeps every agent
@@ -182,6 +188,7 @@ export function startStores(): () => void {
 
   void quiet(useSettings.getState().load());
   void quiet(useSetup.getState().refresh());
+  void quiet(openSetupForTests());
   void quiet(useScope.getState().load());
   void quiet(useProjects.getState().load());
   // Retries with backoff by itself and keeps `loadError` for the Wall while it fails.

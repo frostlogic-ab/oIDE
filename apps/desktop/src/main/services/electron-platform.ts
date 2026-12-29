@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { app, BrowserWindow, clipboard, ClipboardItem, dialog, net, Notification, powerMonitor, protocol, safeStorage, shell, utilityProcess } from 'electron';
 import { utilityProcessFork } from '@oide/extension-host';
-import { VIDEO_TAKE_SCHEME } from '@oide/protocol';
+import { SetupStep, VIDEO_TAKE_SCHEME } from '@oide/protocol';
 import type { ArtifactStore } from '@oide/store';
 import type { MainContext } from '../context.js';
 import { utilityProcessDeleteHelper } from '../reliability/tree-deleter.js';
@@ -218,6 +218,7 @@ export function electronPlatform(ctx: MainContext, terminals: TerminalService): 
   const repoRoot = app.isPackaged ? '' : devRepoRoot(app.getAppPath());
   // E2E only (unpackaged builds): answer the trust dialog without showing it.
   const autoTrust = !app.isPackaged ? process.env.OIDE_E2E_TRUST : undefined;
+  const setupStep = SetupStep.safeParse(process.env.OIDE_E2E_SETUP);
   // E2E only (unpackaged builds): folders projects.open may open by path (SEC-08).
   const openable = !app.isPackaged && process.env.OIDE_E2E_OPEN_PATHS ? process.env.OIDE_E2E_OPEN_PATHS.split(delimiter).filter(Boolean) : undefined;
   return {
@@ -309,6 +310,8 @@ export function electronPlatform(ctx: MainContext, terminals: TerminalService): 
     forkStt: utilityProcessSttHelper(utilityProcess, join(import.meta.dirname, 'stt-worker.js')),
     // E2E only (unpackaged builds): a scripted transcript stands in for the speech model (voice/index.ts).
     ...(!app.isPackaged && process.env.OIDE_E2E_STT ? { scriptedStt: process.env.OIDE_E2E_STT } : {}),
+    // E2E only (unpackaged builds): every window starts on this step of first-run setup.
+    ...(!app.isPackaged && setupStep.success ? { openSetup: setupStep.data } : {}),
     // E2E only (unpackaged builds): the orchestrator's session is renewed after every turn above this many tokens.
     ...(!app.isPackaged && Number(process.env.OIDE_E2E_RENEW_AT) > 0
       ? { orchestratorRenewal: { largeTokens: Number(process.env.OIDE_E2E_RENEW_AT), hugeTokens: Number(process.env.OIDE_E2E_RENEW_AT), grownTokens: 1 } }

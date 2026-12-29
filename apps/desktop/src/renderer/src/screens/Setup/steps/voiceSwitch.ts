@@ -4,6 +4,7 @@ import { voiceOut } from '../../../lib/voice/voiceOut';
 import { useVoiceSetup } from '../../../lib/voice/voiceSetup';
 import { useOrchestrator } from '../../../stores/orchestrator';
 import { useSettings } from '../../../stores/settings';
+import { trackOrchestratorPanel } from '../../../lib/telemetry';
 import { useSetup } from '../../../stores/setup';
 import { toast } from '../../../stores/ui';
 import type { OrchestratorPrefs } from '../../Settings/orchestratorPatch';
@@ -39,8 +40,21 @@ export function orchestratorRuns(enabled: boolean, state: string | undefined): b
 async function start(prefs: Prefs): Promise<boolean> {
   if (!Object.keys(prefs).length && orchestratorRuns(isOn(), useOrchestrator.getState().status?.state)) return true;
   const r = await switchOrchestrator(true, prefs);
-  if (!r.ok && r.failed !== 'save') useVoiceSwitch.setState({ failed: { what: r.failed, reason: r.reason } });
+  // Not when it runs all the same: started elsewhere meanwhile.
+  if (!r.ok && r.failed !== 'save' && !orchestratorRuns(isOn(), useOrchestrator.getState().status?.state)) useVoiceSwitch.setState({ failed: { what: r.failed, reason: r.reason } });
   return r.ok;
+}
+
+/** A start that failed is over once it runs, also when it was started elsewhere: by the push to talk keys, or its panel. */
+useOrchestrator.subscribe(({ status }) => {
+  if (useVoiceSwitch.getState().failed?.what === 'start' && orchestratorRuns(isOn(), status?.state)) useVoiceSwitch.setState({ failed: null });
+});
+
+/** Start on another CLI, after its own stopped and cannot start here (`OrchestratorStopNotice`). What was said stays on the page. */
+export async function startOnOther(prefs: Prefs): Promise<void> {
+  trackOrchestratorPanel('start-again');
+  const r = await switchOrchestrator(true, prefs);
+  if (!r.ok && r.failed !== 'save') toast(`Could not start the orchestrator: ${r.reason}`, 'error');
 }
 
 /** One at a time: a second click while one runs does nothing. */

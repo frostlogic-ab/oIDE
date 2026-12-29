@@ -84,6 +84,8 @@ export interface VoiceInView {
   pressed: boolean;
   /** What was heard so far of the utterance. */
   partial: string;
+  /** A tap started it, so letting go does not send: a pause does, or the next press. */
+  tapped: boolean;
   /** Tapped with "When I press again": only the next press sends, so the pill says how. */
   pressSends: boolean;
   /** How long the person has been talking, in seconds (0: not long enough to show). */
@@ -105,6 +107,8 @@ export interface VoiceInView {
   /** What was said is kept while the speech model downloads (voice setup); it is sent once the model is ready. */
   waiting: boolean;
   error: string | null;
+  /** Why it does not listen, as a value; `error` is what the person reads. Null once a press starts, and for an error with no such reason. */
+  failure: VoicePressFailure | null;
   /** Another microphone listens because the chosen one is not connected; said once per disappearance. */
   micNotice: string | null;
 }
@@ -114,6 +118,7 @@ export const useVoiceIn = create<VoiceInView>()(() => ({
   opening: false,
   pressed: false,
   partial: '',
+  tapped: false,
   pressSends: false,
   spoken: 0,
   notices: [],
@@ -124,6 +129,7 @@ export const useVoiceIn = create<VoiceInView>()(() => ({
   declined: false,
   waiting: false,
   error: null,
+  failure: null,
   micNotice: null,
 }));
 
@@ -195,6 +201,8 @@ export class VoiceInController {
   private readonly endedEarly = new Map<string, 'ended' | 'replaced'>();
   /** When the push-to-talk key went down (a hold or a tap is decided when it goes up). */
   private pressedAt: number | undefined;
+  /** What is down is the shortcut, so its key-up ends it (not Space held on a button). */
+  private pressedByKey = false;
   /** The press that is down started a session (not the one that stopped a toggled session). */
   private pressStarted = false;
   /** Tells main that the press is a hold once it is longer than a tap. */
@@ -235,6 +243,7 @@ export class VoiceInController {
     if (down) {
       if (this.pressedAt !== undefined) return;
       this.pressedAt = this.d.now();
+      this.pressedByKey = source === 'key';
       if (this.listening()) {
         // A toggled session is listening: this press ends it.
         this.pressStarted = false;
@@ -256,14 +265,14 @@ export class VoiceInController {
     if (!s || s.trigger !== 'push' || s.ended) return;
     if (held < TAP_MS) {
       s.trigger = 'toggle';
-      useVoiceIn.setState({ pressSends: this.pressSends() });
+      useVoiceIn.setState({ tapped: true, pressSends: this.pressSends() });
       if (s.id) this.tellTap(s);
       return;
     }
     const opening = !s.id;
     this.settle(s, 'released-early');
     void this.stop(false);
-    if (opening) useVoiceIn.setState({ error: MIC_STILL_OPENING });
+    if (opening) useVoiceIn.setState({ error: MIC_STILL_OPENING, failure: 'released-early' });
   }
 
   /** The orchestrator button is held (`true`) or let go: always a hold, never a tap (the button tells them apart). */
@@ -318,7 +327,7 @@ export class VoiceInController {
       if (!e.repeat) this.push(true);
       return true;
     }
-    if (e.type === 'keyup' && this.pressedAt !== undefined) {
+    if (e.type === 'keyup' && this.pressedAt !== undefined && this.pressedByKey) {
       // Up on the key itself or on one of its modifiers ends the hold.
       const k = keyCombo({ type: e.type, key: e.key, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false });
       if (k === key || ['Control', 'Alt', 'Shift', 'Meta'].includes(e.key)) {
@@ -331,7 +340,7 @@ export class VoiceInController {
 
   /** Download the speech model (the pill's Download). */
   async downloadModel(): Promise<void> {
-    useVoiceIn.setState({ needsModel: false, error: null });
+    useVoiceIn.setState({ needsModel: false, error: null, failure: null });
     await this.askModel(() => this.d.bridge.invoke('voice.downloadModel', undefined));
   }
 
@@ -352,7 +361,7 @@ export class VoiceInController {
   /** Open or close the wake word's always-open session to match settings (on settings change). */
   async syncWake({ keepError = false }: { keepError?: boolean } = {}): Promise<void> {
     const o = this.d.settings();
-    if (o?.enabled && useVoiceIn.getState().error === VOICE_PRESS_LINES.off) useVoiceIn.setState({ error: null });
+    if (o?.enabled && useVoiceIn.getState().error === VOICE_PRESS_LINES.off) useVoiceIn.setState({ error: null, failure: null });
     // The wake word is spotted on the device in every voice mode (with a cloud voice, only what follows it is sent).
     const want = !!o && o.enabled && o.wakeWord && useVoiceIn.getState().model?.installed === true && !this.d.needsHttps?.() && !this.away;
     this.wakeWanted = want;
@@ -370,7 +379,8 @@ export class VoiceInController {
     try {
       await this.ensureMic();
     } catch (err) {
-      useVoiceIn.setState({ error: this.startError(err).line });
+      const { line, outcome } = this.startError(err);
+      useVoiceIn.setState({ error: line, failure: outcome });
     }
   }
 
@@ -558,12 +568,12 @@ export class VoiceInController {
     if (!o?.enabled) {
       if (!press) return;
       const why = o ? 'off' : 'failed';
-      useVoiceIn.setState({ needsModel: false, error: VOICE_PRESS_LINES[why] });
+      useVoiceIn.setState({ needsModel: false, error: VOICE_PRESS_LINES[why], failure: why });
       return this.report(press, why);
     }
     if (this.d.needsHttps?.()) {
       if (!press) return;
-      useVoiceIn.setState({ needsModel: false, error: this.line('mic-needs-https') });
+      useVoiceIn.setState({ needsModel: false, error: this.line('mic-needs-https'), failure: 'mic-needs-https' });
       return this.report(press, 'mic-needs-https');
     }
     const model = useVoiceIn.getState().model;
@@ -585,7 +595,7 @@ export class VoiceInController {
     const s: Session = { id: undefined, trigger, press, queued: [], queuedSamples: 0, ended: false, transcribing: false, cancelled: false };
     this.session = s;
     this.wakeAgain = false;
-    useVoiceIn.setState({ opening: !!press, pressed: !!press, partial: '', spoken: 0, pressSends: trigger === 'toggle' && this.pressSends(), needsModel: false, ...(keepError ? {} : { error: null, notices: [] }) });
+    useVoiceIn.setState({ opening: !!press, pressed: !!press, partial: '', spoken: 0, tapped: trigger === 'toggle', pressSends: trigger === 'toggle' && this.pressSends(), needsModel: false, ...(keepError ? {} : { error: null, failure: null, notices: [] }) });
     try {
       await this.ensureMic();
       // Ended while the microphone was opening: `openMic` kept the stream only if another session uses it.
@@ -628,7 +638,7 @@ export class VoiceInController {
         // Web mode: the wake word listens in another tab, which is as it should be; and with no connection the line about
         // it stays, or the banner says so.
         const quiet = trigger === 'wake' && (otherTabListens(err) || !!connectionLostLine(err));
-        if (!quiet) useVoiceIn.setState({ error: why.line });
+        if (!quiet) useVoiceIn.setState({ error: why.line, failure: why.outcome });
       }
       this.settle(s, outcome);
       this.closeMic();
@@ -640,11 +650,11 @@ export class VoiceInController {
   private offerModel(): 'needs-model' | 'not-set-up' {
     const { declined, model } = useVoiceIn.getState();
     if (declined) {
-      useVoiceIn.setState({ error: VOICE_NOT_SET_UP });
+      useVoiceIn.setState({ error: VOICE_NOT_SET_UP, failure: 'not-set-up' });
       return 'not-set-up';
     }
     // The offer states the model and its size: before the status is known, only the line can show.
-    useVoiceIn.setState(model ? { needsModel: true, error: null } : { error: VOICE_PRESS_LINES['needs-model'] });
+    useVoiceIn.setState({ failure: 'needs-model', ...(model ? { needsModel: true, error: null } : { error: VOICE_PRESS_LINES['needs-model'] }) });
     return 'needs-model';
   }
 
@@ -736,6 +746,8 @@ export class VoiceInController {
   }
 
   private useMic({ mic, choice, fallback, save }: ChoiceOpened): void {
+    // It opened without a press (the wake word), so a refusal said before no longer holds.
+    if (useVoiceIn.getState().failure === 'mic-blocked') useVoiceIn.setState({ error: null, failure: null });
     // It replaces the one that was open (another choice, or the chosen one is back).
     if (this.mic) this.closeMic();
     this.micFor = save ? [choice.id, save.id] : [choice.id];

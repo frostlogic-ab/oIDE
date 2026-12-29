@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, parse, resolve } from 'node:path';
+import { SetupStep } from '@oide/protocol';
 import { isInside } from './browse.js';
 import { findChromium } from './chromium.js';
 
@@ -46,6 +47,8 @@ export interface WebConfig {
    * server that runs from the source checkout on loopback, never by the Docker image.
    */
   scriptedStt?: string;
+  /** E2E only (`OIDE_E2E_SETUP`, `Platform.openSetup`), read as `scriptedStt` is: the step of first-run setup every tab starts on. */
+  openSetup?: SetupStep;
   /** E2E only (`OIDE_E2E_CPU_LOAD`, 0..1), read as `scriptedStt` is: the CPU load the checks' capacity check sees, as on the desktop. */
   cpuLoad?: number;
   /**
@@ -87,6 +90,7 @@ export function readWebConfig(env: NodeJS.ProcessEnv, serverDir: string): WebCon
   const loopback = ['127.0.0.1', 'localhost', '::1'].includes(host);
   const allowedHosts = hosts.length ? hosts : loopback ? [`localhost:${port}`, `127.0.0.1:${port}`, `[::1]:${port}`] : null;
   const cpuLoad = checkout && loopback && env.OIDE_E2E_CPU_LOAD ? Number(env.OIDE_E2E_CPU_LOAD) : NaN;
+  const openSetup = checkout && loopback ? SetupStep.safeParse(env.OIDE_E2E_SETUP).data : undefined;
   const chromiumPath = findChromium(env.OIDE_WEB_CHROMIUM, process.platform);
   const lsp = env.OIDE_WEB_LANGUAGE_SERVERS ? env.OIDE_WEB_LANGUAGE_SERVERS.split(delimiter).filter(Boolean) : [join(root, 'node_modules')];
   return {
@@ -109,6 +113,7 @@ export function readWebConfig(env: NodeJS.ProcessEnv, serverDir: string): WebCon
     ...(env.OIDE_AGY_PATH ? { agyPath: env.OIDE_AGY_PATH } : {}),
     ...(env.OIDE_CODEX_PATH ? { codexPath: env.OIDE_CODEX_PATH } : {}),
     ...(checkout && loopback && env.OIDE_E2E_STT ? { scriptedStt: env.OIDE_E2E_STT } : {}),
+    ...(openSetup ? { openSetup } : {}),
     ...(cpuLoad >= 0 && cpuLoad <= 1 ? { cpuLoad } : {}),
     ...(env.OIDE_LOG_LEVEL ? { logLevel: env.OIDE_LOG_LEVEL } : {}),
     ...(chromiumPath ? { chromiumPath } : {}),

@@ -21,6 +21,7 @@ export function registerAppHandlers(router: IpcRouter, services: Services, ctx: 
     version: ctx.appVersion,
     platform: ctx.platform,
     userData: ctx.userDataDir,
+    ...(services.platform.openSetup ? { openSetup: services.platform.openSetup } : {}),
   }));
 
   // What's new after an update (services/whats-new.ts): the same answer for every window until closed.
