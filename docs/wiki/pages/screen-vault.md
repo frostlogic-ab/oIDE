@@ -64,6 +64,9 @@ with this part of the screen.
 
 `EntryForm.tsx`, one form for the four kinds. Its fields (`fields.tsx`) and rules (`draft.ts`) are shared with Edit and Replace. After saving, the panel shows the new entry.
 
+**From another screen**: `navigate('vault', { add: true })` opens the screen with the form, as [setup's Vault step](setup.md#vault) does. `Unlocked.tsx` takes `add`
+out of the route when it opens the form, so Back, Forward and a later visit show the list. While the Vault is locked it stays in the route, and the form opens after the unlock.
+
 | Kind | Its value | Where it may be used |
 | --- | --- | --- |
 | Token | one hidden field | addresses, commands or both; the switch counts what is in the list that does not show |
@@ -199,7 +202,7 @@ event does not replace it. `refused` comes only from this page's own `vault.stat
 
 - Enter sends a form. A problem is at its field: `aria-invalid`, a linked text with `role="alert"`, and the focus in the field. What is
   about no field (no connection) is an alert below. Typing takes the error away.
-- When the state changes and what had the focus is gone, the words that say the state get it ("Unlocked since 08:31").
+- When the state changes and what had the focus is gone, the words that say the state get it ("Unlocked since 08:31"; `useStateFocus` in `stateFocus.ts`).
 - The form opens with the focus on Kind (arrow keys choose). After saving, the words that say so get it. When the panel closes, the
   focus goes back to the entry's row or to Add entry. Edit starts at Name (on a phone at the form, so no keyboard opens), and Cancel goes
   back to Edit.
@@ -218,5 +221,5 @@ The page view `/vault`, `vault_log_checked` when a log is opened, and `vault_cre
 says which kinds go in and whether oIDE made the key, and `vault_entry_managed` what is done with them later. `vault_access_given` and `vault_access_revoked` say whether people give access in advance and take it back. `vault_system_moved` says whether the offers to move the model keys and the MCP tokens are taken. They answer whether people make a Vault, fill it and go on using it, so the
 screen has no event of its own.
 
-Tests: `screens/Vault/Vault.test.tsx`, `screens/Vault/Entries.test.tsx` (each kind; looks for a marker value in the page after saving), `screens/Vault/Manage.test.tsx` (each action, and when a shown value hides), `screens/Vault/Access.test.tsx` (both kinds of access, giving and revoking), `screens/Vault/Log.test.tsx` (both logs: each decision, filters, pages, damage), `screens/Vault/UsedByOide.test.tsx` (the offer, its rows, log and removal), `components/frame/Rail.test.tsx`, `e2e/vault.spec.ts` (keyboard only, with a restart; an agent uses an entry its project was given, and asks once that is revoked) and
+Tests: `screens/Vault/Vault.test.tsx`, `screens/Vault/Entries.test.tsx` (each kind, and the form opened through the route; looks for a marker value in the page after saving), `screens/Vault/Manage.test.tsx` (each action, and when a shown value hides), `screens/Vault/Access.test.tsx` (both kinds of access, giving and revoking), `screens/Vault/Log.test.tsx` (both logs: each decision, filters, pages, damage), `screens/Vault/UsedByOide.test.tsx` (the offer, its rows, log and removal), `components/frame/Rail.test.tsx`, `e2e/vault.spec.ts` (keyboard only, with a restart; an agent uses an entry its project was given, and asks once that is revoked) and
 `e2e/phone-vault.spec.ts` (touch, and a page over plain HTTP).

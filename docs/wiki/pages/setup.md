@@ -4,10 +4,10 @@ Setup leads a new person through six steps they can each skip: How you work, Age
 project. Decisions: [ADR 0070](../../adr/0070-first-run-setup.md). Design: the artifact "First-run setup wizard".
 Related: [what's new](whats-new.md), [telemetry](telemetry.md), [protocol](protocol.md), [storage](storage.md).
 
-**Built so far:** what setup remembers, its commands, the window's store, the screen with its step list, Skip and Back, and each
-project's setup list in Settings › Projects. Each step has only its heading and intro. The steps' contents, the status bar tab and
-Settings › Setup follow on their own cards. **Nothing opens the screen yet**, the orchestrator included (`UI_SCREENS` leaves it out),
-and nothing calls `claimOpen`.
+**Built so far:** what setup remembers, its commands, the window's store, the screen with its step list, Skip and Back, the step
+[Vault](#vault), and each project's setup list in Settings › Projects. The other steps have only their heading and intro. Their contents,
+the status bar tab and Settings › Setup follow on their own cards. **Nothing opens the screen yet**, the orchestrator included
+(`UI_SCREENS` leaves it out), and nothing calls `claimOpen`.
 
 ## What is remembered
 
@@ -76,6 +76,25 @@ Skip setup is in the frame's top bar (`SetupHeader.tsx`), so there is a way out 
 
 `openSetup(from)` (`lib/setup/open.ts`) is what an entry point calls: it opens the first step that is not done, or Ready, and sends `setup_opened`.
 
+## Vault
+
+`steps/VaultStep.tsx`, step 5, says what the [Vault](vault.md) is for and offers the one next thing to do. It follows `useVault`; the dialogs are those of
+the [Vault screen](screen-vault.md#the-dialogs).
+
+| The Vault | On the step |
+| --- | --- |
+| None | "No vault yet", Create vault… (`openVaultDialog('create')`, which goes on to the recovery code), and that agents work without one |
+| Unlocked | "Your vault is ready", Add entry |
+| Locked, so made earlier | "Your vault is locked", Unlock |
+| Refused: a server without HTTPS | `NeedsHttps` in place of the button |
+| Main has not answered | nothing about it |
+
+- **The example request** has the frame and button styles of the real card (`askFrame.ts`, `VaultCard.tsx`), so Deny is not red as in the design. It is a
+  picture: spans under `aria-hidden`, without focus or clicks, and one sentence for a screen reader. When the real card's buttons change, change `ANSWERS` too.
+- **Add entry** leaves setup for the Vault screen with the form open (`navigate('vault', { add: true })`). The step is then visited and setup left, as with
+  any other screen, and Back returns to the step.
+- When the state changes, its words take the focus (`useStateFocus`, shared with the Vault screen).
+
 ## When a step is done
 
 `stepDone` in `apps/desktop/src/renderer/src/lib/setup/steps.ts`, pure; `facts.ts` reads the stores. What was set elsewhere in oIDE counts.
@@ -95,7 +114,7 @@ While main has not answered, a step is `undefined`: not done, not called skipped
 
 `apps/desktop/src/renderer/src/stores/setup.ts` (`useSetup`): `state` (null until main answered), `update`, `claimOpen`.
 In `pnpm dev:web` the mock is an existing profile; `?setup=fresh` makes it a new one, and `?setup=<step>`
-(`how` … `project`, `finish`) opens the screen there.
+(`how` … `project`, `finish`) opens the screen there. `&vault=locked|unlocked|insecure` (`lib/mock/vault.ts`) shows the Vault in another state than none.
 
 ## A project's setup list
 
@@ -124,5 +143,5 @@ is done, also when that happened on another screen (a board). Never an answer.
 
 `lib/setup/projectParts.test.ts` and `screens/Settings/ProjectSetupList.test.tsx` (renderer): the five parts and the list.
 `apps/desktop/src/main/services/setup.test.ts`: the real handlers, router and `ui_state` table, with oIDE started again on the same profile.
-In the renderer: `lib/setup/steps.test.ts` (each step's rule), `screens/Setup/Setup.test.tsx` (the screen) and
+In the renderer: `lib/setup/steps.test.ts` (each step's rule), `screens/Setup/steps/VaultStep.test.tsx` (the Vault step), `screens/Setup/Setup.test.tsx` (the screen) and
 `components/frame/AppFrame.test.tsx` (the frame around it).

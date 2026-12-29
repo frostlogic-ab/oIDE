@@ -17,7 +17,8 @@ export interface ScreenParams {
    */
   spawn: { projectId?: string; goal?: string; context?: ContextChip[]; card?: { boardId: string; cardId: string } };
   'source-control': Record<string, never>;
-  vault: Record<string, never>;
+  /** `add`: the form for a new entry is open (setup's Vault step), once the Vault is unlocked. Consumed on arrival. */
+  vault: { add?: true };
   /**
    * The Autopilot line as a graph: `node` the selected stage (the inspector shows it), `edge` a selected send-back
    * edge (`checks-build`) instead of a stage, `tab` the inspector's tab, `range` past runs' range (7 days when
