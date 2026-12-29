@@ -11,7 +11,7 @@ import { toast } from '../../stores/ui';
 import { OnceTip } from '../OnceTip';
 import { DockTab, TAB_NARROW_HIDDEN } from './DockTab';
 
-/** The first tip, whichever of the two it is, waits this long, so the window settles from when the privacy question is over. */
+/** The first tip, whichever of the two it is, waits this long once the privacy question is over, so the window settles. */
 export const SETTINGS_TIP_DELAY_MS = 1500;
 
 const useTipSeen = (id: 'settings.intro' | 'setup.resume') => useSettings((s) => s.settings?.ui.tipsSeen.includes(id) ?? false);
