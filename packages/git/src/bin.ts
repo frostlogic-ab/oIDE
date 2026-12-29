@@ -65,27 +65,44 @@ export function resolveTool(name: 'git' | 'gh' | 'node' | string, env: Record<st
   return found ?? name;
 }
 
+/** The folder of each tool's Windows installer, under Program Files or the person's Programs folder. */
+const WINDOWS_FOLDERS = { git: ['Git', 'cmd'], gh: ['GitHub CLI'] } as const;
+export type InstallableTool = keyof typeof WINDOWS_FOLDERS;
+
 /**
- * Where git's installers put it when this process's PATH may not say so. Windows: Git for Windows
- * adds itself to PATH, but a running program keeps the PATH it started with. macOS: Homebrew and
+ * Where a tool's installers put it when this process's PATH may not say so. Windows: the installer
+ * adds its folder to PATH, but a running program keeps the PATH it started with. macOS: Homebrew and
  * MacPorts folders come from the shell's startup files. Linux packages install into folders already on PATH.
  */
-export function gitInstallDirs(env: Record<string, string | undefined> = process.env, platform: NodeJS.Platform = process.platform): string[] {
+export function toolInstallDirs(tool: InstallableTool, env: Record<string, string | undefined> = process.env, platform: NodeJS.Platform = process.platform): string[] {
   if (platform === 'darwin') return ['/opt/homebrew/bin', '/usr/local/bin', '/opt/local/bin'];
   if (platform !== 'win32') return [];
   const roots = [env.ProgramW6432, env.ProgramFiles, env['ProgramFiles(x86)'], env.LOCALAPPDATA && win32.join(env.LOCALAPPDATA, 'Programs')];
-  return [...new Set(roots.filter((r): r is string => !!r && isAbsoluteWin(r)).map((r) => win32.join(r, 'Git', 'cmd')))];
+  return [...new Set(roots.filter((r): r is string => !!r && isAbsoluteWin(r)).map((r) => win32.join(r, ...WINDOWS_FOLDERS[tool])))];
+}
+
+/** The first of `dirs` that has the tool, or undefined. */
+export function installedToolDir(tool: InstallableTool, dirs: readonly string[] = toolInstallDirs(tool)): string | undefined {
+  return dirs.find((d) => findExecutable(tool, { env: { PATH: d } }));
+}
+
+/**
+ * Put `dir` on `env.PATH`, so oIDE, its terminals and its agents all find the tool in it. git's folder goes
+ * first, because macOS's placeholder `/usr/bin/git` or an older git would win otherwise; gh's goes last, so that
+ * nothing else on PATH changes. False when it is there already.
+ */
+export function adoptToolDir(tool: InstallableTool, dir: string, env: Record<string, string | undefined> = process.env): boolean {
+  const dirs = (env.PATH ?? '').split(delimiter).filter(Boolean);
+  if (tool === 'git' ? dirs[0] === dir : dirs.includes(dir)) return false;
+  env.PATH = (tool === 'git' ? [dir, ...dirs] : [...dirs, dir]).join(delimiter);
+  return true;
 }
 
 /**
  * git was not found: look in `dirs` for one installed since this process started, and put its folder
- * first on `env.PATH`, so oIDE, its terminals and its agents all find it. First, because macOS's
- * placeholder `/usr/bin/git` would win otherwise. False when there is none, or PATH already starts with it.
+ * first on `env.PATH`. False when there is none, or PATH already starts with it.
  */
-export function adoptInstalledGit(dirs: readonly string[] = gitInstallDirs(), env: Record<string, string | undefined> = process.env): boolean {
-  const path = env.PATH ?? '';
-  const dir = dirs.find((d) => findExecutable('git', { env: { PATH: d } }));
-  if (!dir || path.split(delimiter)[0] === dir) return false;
-  env.PATH = path ? `${dir}${delimiter}${path}` : dir;
-  return true;
+export function adoptInstalledGit(dirs?: readonly string[], env: Record<string, string | undefined> = process.env): boolean {
+  const dir = installedToolDir('git', dirs);
+  return dir !== undefined && adoptToolDir('git', dir, env);
 }
