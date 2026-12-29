@@ -85,6 +85,9 @@ export function ipcErrorMessage(err: unknown): string {
   return message.replace(/^\[[a-z_]+\]\s*/, '');
 }
 
+/** The person said no in main's confirmation (Cancel): their own choice, so nothing is shown as an error. */
+export const isDeclined = (err: unknown): boolean => ipcErrorCode(err) === 'declined';
+
 export function isNotImplemented(err: unknown): boolean {
   const code = ipcErrorCode(err);
   return code === 'not_implemented' || code === 'unavailable';
