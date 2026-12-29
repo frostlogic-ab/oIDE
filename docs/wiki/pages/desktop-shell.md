@@ -330,7 +330,7 @@ fixed-interval polling. `connectKeybindings` (`lib/keybindings.ts`) loads keyboa
 status icon and matching border per level (info accent, success green, warning amber, error red; [ADR 0022](../../adr/0022-dark-toasts.md)),
 kit buttons and a close icon button (`Dismiss: <message>`). Bottom-left, right of the rail and 12px above the
 status bar, so they never cover a screen's action column (the line's answer cards, and on a phone Focus's message box and the Artifacts selection bar, lift them with `--toast-lift`). Info and success leave after 5 s, warnings after
-10 s, errors stay until dismissed (`TOAST_DURATION`); hover or focus holds one. A repeat of the same toast
+10 s, errors stay until dismissed (`TOAST_DURATION`); hover or focus holds one. They lie under an open dialog, except one with `overDialog` (a project added from Spawn), not on a phone. A repeat of the same toast
 (same `key`, or level + agent + message) refreshes it and shows ×N. At most 3 (`MAX_TOASTS`); the oldest
 non-error goes first. `notify` carries an optional `kind` (`needs-permission`, `ready-for-review`,
 `agent-error`, `has-question`, `turn-ended`) and `requestId`: one toast per agent and kind, and `retireStaleToasts` (subscribed to the

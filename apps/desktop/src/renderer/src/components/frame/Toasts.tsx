@@ -33,7 +33,10 @@ export function Toasts() {
   const release = useUi((s) => s.releaseToast);
   return (
     <div
-      className="fixed left-[calc(var(--spacing-rail)+16px)] bottom-[calc(var(--spacing-status)+12px+var(--toast-lift,0px))] z-40 flex flex-col items-start gap-2 pointer-events-none phone:z-[46] phone:relative phone:left-0 phone:bottom-0 phone:w-full phone:min-h-0 phone:shrink-[1000] phone:items-stretch phone:overflow-y-auto"
+      className={cn(
+        'fixed left-[calc(var(--spacing-rail)+16px)] bottom-[calc(var(--spacing-status)+12px+var(--toast-lift,0px))] flex flex-col items-start gap-2 pointer-events-none phone:z-[46] phone:relative phone:left-0 phone:bottom-0 phone:w-full phone:min-h-0 phone:shrink-[1000] phone:items-stretch phone:overflow-y-auto',
+        toasts.some((t) => t.overDialog) ? 'z-[51]' : 'z-40',
+      )}
       aria-live="polite"
       aria-label="Notifications"
       role="region"

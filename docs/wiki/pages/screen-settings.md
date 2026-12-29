@@ -103,6 +103,13 @@ block once it is drawn, then drops the anchor (Autopilot readiness' actions, [au
 `human-paths` (Permissions, with `projectId` picking the project in "Rules for"). `settingsAnchorId` in
 `stores/router.ts` makes the DOM ids.
 
+<a id="the-way-back"></a>**The way back.** The route's optional `from` says where the person came from: `'setup'`, or a board as
+`{ boardId }` (`openProjectSettings(projectId, block, from)`). The head of Projects then shows **Go on with setup**, which opens setup's
+Ready page (`goOnWithSetup`), or **Back to the board** (`backToBoard`: a step Back when the board is the step before, else it opens the
+board). `from` stays when the anchor is dropped, and goes when another section opens or, on a phone, with Back to the list. While it is
+there the head sticks to the top, since a link opens on a block further down; `scroll-pt` keeps that block below it.
+A project added [in the New project dialog](new-project.md#after-it-is-added) during setup passes `'setup'`. No link passes a board yet.
+
 ## Project panels
 
 ![Settings › Projects: oide and docs-site collapsed, billing-api expanded with its Checks, Landing and Branches and worktrees groups](img/settings-projects.png)
@@ -341,7 +348,7 @@ First-run setup suggests settings with their real rows, so a row is written once
 - `autopilotRows.tsx` (above): Agent CLI for new agents, Ask an independent reviewer, Accounts Autopilot uses, Keep waiting branches
   current, Run the project's checks, Fix pull requests on their own, Triage approved cards.
 - `setupRows.tsx`: **Max agents running at once** (`MaxRunningSetting`), **Default focus** (`DefaultFocusSetting`) and **Allow Bypass
-  permissions** (`AllowBypassSetting`; off also moves a Bypass default mode to Auto), which Agents, Claude Code › Models and Claude Code draw.
+  permissions** (`AllowBypassSetting`, its patch from `allowBypassPatch` in `lib/setup/suggestions.ts`; off also moves a Bypass default mode to Auto), which Agents, Claude Code › Models and Claude Code draw.
 
 `OrchestratorAnnounceSwitch` (`OrchestratorSection.tsx`) is one of them too. Each takes two optional props (`SuggestedRowProps`):
 `desc` replaces the usual description, the warning in Allow Bypass included, with the person's own reason, and `badge` stands beside

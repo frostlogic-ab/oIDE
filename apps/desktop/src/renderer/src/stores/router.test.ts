@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
+import { backToBoard, openProjectSettings } from '../lib/projectSettings';
 import { closeArtifactViewer, historyStepsFor, useRouter, type Route } from './router';
 
 const wall: Route = { screen: 'wall', params: {} };
@@ -133,5 +134,38 @@ describe('folders (screen-artifacts.md › Folders)', () => {
     expect(historyStepsFor({ screen: 'artifacts', params: { artifactId: 'a' } }, { screen: 'artifacts', params: { artifactId: 'a', open: true, folderId: 'acme' } })).toEqual([
       { screen: 'artifacts', params: { artifactId: 'a', folderId: 'acme' } },
     ]);
+  });
+});
+
+describe("the way back from a project's settings (`from`)", () => {
+  const settled: Route = { screen: 'settings', params: { section: 'projects', from: { boardId: 'b' } } };
+
+  it('openProjectSettings puts it in the route only when given', () => {
+    openProjectSettings('p', 'project-setup', 'setup');
+    expect(r().route).toEqual({ screen: 'settings', params: { section: 'projects', anchor: 'project-setup', projectId: 'p', from: 'setup' } });
+    openProjectSettings('p', 'checks');
+    expect(r().route).toEqual({ screen: 'settings', params: { section: 'projects', anchor: 'checks', projectId: 'p' } });
+  });
+
+  it('Back and Forward keep it', () => {
+    useRouter.setState({ route: settled, back: [], forward: [] });
+    r().navigate('usage', {});
+    r().goBack();
+    expect(r().route).toEqual(settled);
+  });
+
+  it('backToBoard is a step Back to the board as it was left', () => {
+    r().navigate('artifacts', { artifactId: 'b', open: true, cardId: 'c1' });
+    openProjectSettings('p', 'project-setup', { boardId: 'b' });
+    backToBoard('b');
+    expect(r().route).toEqual(open('b', 'c1'));
+    expect(r().forward).toHaveLength(1);
+  });
+
+  it('backToBoard opens the board when another screen came before', () => {
+    useRouter.setState({ route: settled, back: [open('other')], forward: [] });
+    backToBoard('b');
+    expect(r().route).toEqual(open('b'));
+    expect(r().back).toEqual([open('other'), settled, grid('b')]);
   });
 });

@@ -5,7 +5,7 @@ import { BUILTIN_HUMAN_PATHS, CustomModel, Settings, type CliInfo, type OideBrid
 import { PHONE_QUERY } from '@oide/ui';
 import { installFallbackBridge } from '../../lib/bridge';
 import { builtInPresets, builtInTechniques, seedLibrarySettings } from '../../lib/mock/library';
-import { useRouter, type ScreenParams } from '../../stores/router';
+import { useRouter, type Route, type ScreenParams, type SettingsFrom } from '../../stores/router';
 import { useSettings } from '../../stores/settings';
 import { useVault } from '../../stores/vault';
 import { useProjects } from '../../stores/projects';
@@ -462,6 +462,52 @@ describe('Settings screen', () => {
     expect(updates()).toContainEqual({ ui: { panelWidths: null } });
     expect(current.ui.panelWidths).toEqual({});
     await waitFor(() => expect((screen.getByRole('button', { name: 'Reset sidebar widths' }) as HTMLButtonElement).disabled).toBe(true));
+  });
+});
+
+describe('Settings › Projects, the way back', () => {
+  const project = { id: 'p1', name: 'shop', path: '/code/shop', trusted: false, createdAt: 0 };
+  const route = () => useRouter.getState().route;
+  const nav = (name: string) => within(screen.getByRole('navigation', { name: 'Settings' })).getByRole('button', { name });
+  /** Opens the project's setup list, and waits until the route has dropped its anchor. */
+  const arrive = async (from: SettingsFrom | undefined, back: Route[] = []) => {
+    Element.prototype.scrollIntoView = () => undefined;
+    useProjects.setState({ list: [project], loaded: true });
+    act(() => useRouter.setState({ route: { screen: 'settings', params: { section: 'projects', anchor: 'project-setup', projectId: 'p1', ...(from ? { from } : {}) } }, back, forward: [] }));
+    render(<SettingsScreen />);
+    await waitFor(() => expect(document.activeElement?.id).toBe('settings-project-setup-p1'));
+    expect(route()).toEqual({ screen: 'settings', params: { section: 'projects', ...(from ? { from } : {}) } });
+  };
+
+  it('Go on with setup is still there once the anchor is gone, and opens Ready', async () => {
+    await arrive('setup');
+    expect(screen.queryByRole('button', { name: 'Back to the board' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Go on with setup' }));
+    expect(route()).toEqual({ screen: 'setup', params: { step: 'finish' } });
+  });
+
+  it('Back to the board is still there once the anchor is gone, and returns to that board', async () => {
+    const board: Route = { screen: 'artifacts', params: { artifactId: 'b1', open: true } };
+    await arrive({ boardId: 'b1' }, [board]);
+    expect(screen.queryByRole('button', { name: 'Go on with setup' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Back to the board' }));
+    expect(route()).toEqual(board);
+  });
+
+  it('another section drops it; Projects itself keeps it', async () => {
+    await arrive('setup');
+    fireEvent.click(nav('Projects'));
+    expect(screen.getByRole('button', { name: 'Go on with setup' })).toBeTruthy();
+    fireEvent.click(nav('Privacy'));
+    expect(route()).toEqual({ screen: 'settings', params: { section: 'privacy' } });
+    fireEvent.click(nav('Projects'));
+    expect(screen.queryByRole('button', { name: 'Go on with setup' })).toBeNull();
+  });
+
+  it('without it there is no button', async () => {
+    await arrive(undefined);
+    expect(screen.getByRole('heading', { level: 1, name: 'Projects' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Go on with setup|Back to the board/ })).toBeNull();
   });
 });
 

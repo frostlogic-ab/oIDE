@@ -5,9 +5,10 @@ project. Decisions: [ADR 0070](../../adr/0070-first-run-setup.md). Design: the a
 Related: [what's new](whats-new.md), [telemetry](telemetry.md), [protocol](protocol.md), [storage](storage.md).
 
 **Built so far:** what setup remembers, its commands, the window's store, the screen with its step list, Skip and Back, the steps
-[How you work](#how-you-work), [Agents](#the-agents-step) and [Vault](#vault), and each project's setup list in Settings › Projects.
-The other steps have only their heading and intro. Their contents, the status bar tab and Settings › Setup follow on their own cards.
-**Nothing opens the screen yet**, the orchestrator included (`UI_SCREENS` leaves it out), and nothing calls `claimOpen`.
+[How you work](#how-you-work), [Agents](#the-agents-step), [Suggested settings](#suggested-settings) and [Vault](#vault), and each
+project's setup list in Settings › Projects. The other steps have only their heading and intro. Their contents, the status bar tab and
+Settings › Setup follow on their own cards. **Nothing opens the screen yet**, the orchestrator included (`UI_SCREENS` leaves it out),
+and nothing calls `claimOpen`.
 
 ## What is remembered
 
@@ -111,6 +112,31 @@ Skip setup is in the frame's top bar (`SetupHeader.tsx`), so there is a way out 
   otherwise trusts a "no" of gh for 15 seconds.
 - **In web mode** every text says that the CLIs, git and gh are on the computer oIDE's server runs on.
 
+## Suggested settings
+
+`suggestions` in `apps/desktop/src/renderer/src/lib/setup/suggestions.ts` is the pure function from the answers and the current settings to
+what this step suggests. There are no settings of its own, and nothing changes until the person uses a suggestion.
+
+| Answer | Suggestion | Setting |
+| --- | --- | --- |
+| Subscriptions without Claude | Agent CLI for new agents: the first one chosen | `spawn.defaultProvider` |
+| On their own, or several side by side; not "making my plan last" | Ask an independent reviewer: on | `agents.verification.reviewer` |
+| On their own; not "making my plan last" | Max agents running at once: 4 | `agents.maxRunning` |
+| On their own, with two or more sign-ins | Accounts Autopilot uses: Least usage | `agents.autopilot.pick` and `pool` |
+| Pull request or Merge into main | Keep waiting branches current with main: on | `agents.landing.keepCurrent` |
+| Catching mistakes | Default focus: Quality, and Allow Bypass permissions: off | `models.defaultPresetId`, `claude.allowBypass` |
+| Making my plan last | Default focus: Cheap | `models.defaultPresetId` |
+
+- **No answer on how agents work** counts as "on their own". The page says so, with a link to the questions.
+- **In use** is a setting that is there already or goes further: Max running 6 stays, and so does a default CLI among their subscriptions.
+- **Least usage comes with its pool**, as without one Autopilot uses Spawn's default. The pool is every sign-in that is not known to be signed
+  out or missing its CLI, unless the person saved a pool of two or more before: that one stays. It is suggested once every CLI has answered.
+- **Allow Bypass off** also moves a Bypass default mode to Auto, as in Settings (`allowBypassPatch`).
+
+`steps/Suggested.tsx` draws [the settings' own rows](screen-settings.md#the-rows-setup-suggests) with the reason and a "Suggested: …" badge. A row
+saves its own setting at once. **Use all N** sends one `settings.update` with every open suggestion (`patchOf`). Then it says All in use, and
+with nothing to suggest "Your answers match oIDE's defaults". **Already on** has the switches for what oIDE does by itself.
+
 ## Vault
 
 `steps/VaultStep.tsx`, step 5, says what the [Vault](vault.md) is for and offers the one next thing to do. It follows `useVault`; the dialogs are those of
@@ -149,9 +175,10 @@ While main has not answered, a step is `undefined`: not done, not called skipped
 
 `apps/desktop/src/renderer/src/stores/setup.ts` (`useSetup`): `state` (null until main answered), `update`, `claimOpen`.
 In `pnpm dev:web` the mock is an existing profile; `?setup=fresh` makes it a new one, and `?setup=<step>`
-(`how` … `project`, `finish`) opens the screen there. With a step, `?clis=missing`, `unchecked`, `signed-out` or `all` shows the
-states of the Agents step, with the answers the design has beside them. `&vault=locked|unlocked|insecure` (`lib/mock/vault.ts`) shows
-the Vault in another state than none.
+(`how` … `project`, `finish`) opens the screen there. `&subs=claude,codex&work=auto&land=pull_request&care=mistakes` answers the
+questions, and `&clis=all` adds the other two CLIs. `?setup=agents` with `&clis=missing`, `unchecked`, `signed-out` or `all` shows the
+states of the Agents step, with the answers the design has beside them.
+`&vault=locked|unlocked|insecure` (`lib/mock/vault.ts`) shows the Vault in another state than none.
 
 ## A project's setup list
 
@@ -173,14 +200,17 @@ Hide. The anchor `setup` is the Setup command.
 ## Telemetry
 
 The events are in `events/setup.ts` ([telemetry](telemetry.md#setup-eventssetupts)); the screen sends `setup_left` and
-`setup_step_done`, `openSetup` sends `setup_opened`. A project's setup list sends `project_setup_part` when a part it saw not done
-is done, also when that happened on another screen (a board). Never an answer.
+`setup_step_done`, `openSetup` and `goOnWithSetup` (Go on with setup in a [project's settings](screen-settings.md#the-way-back), which
+opens Ready) send `setup_opened`. Suggested settings sends `setup_suggestion_used` per suggestion that goes from open to in
+use, by its row or by Use all. A project's setup list sends `project_setup_part` when a part it saw not done is done, also when that
+happened on another screen (a board). Never an answer.
 
 ## Tests
 
 `lib/setup/projectParts.test.ts` and `screens/Settings/ProjectSetupList.test.tsx` (renderer): the five parts and the list.
 `apps/desktop/src/main/services/setup.test.ts`: the real handlers, router and `ui_state` table, with oIDE started again on the same profile.
-In the renderer: `lib/setup/steps.test.ts` (each step's rule), `screens/Setup/Setup.test.tsx` (the screen),
-`screens/Setup/steps/HowYouWork.test.tsx` (the questions), `screens/Setup/steps/Agents.test.tsx` (the Agents step: the design's five
-states, git, gh, web mode), `screens/Setup/steps/VaultStep.test.tsx` (the Vault step) and
+In the renderer: `lib/setup/suggestions.test.ts` (each line of the table) and `screens/Setup/steps/Suggested.test.tsx` (its page),
+`lib/setup/steps.test.ts` (each step's rule), `screens/Setup/steps/HowYouWork.test.tsx` (the questions),
+`screens/Setup/steps/Agents.test.tsx` (the Agents step: the design's five states, git, gh, web mode),
+`screens/Setup/steps/VaultStep.test.tsx` (the Vault step), `screens/Setup/Setup.test.tsx` (the screen) and
 `components/frame/AppFrame.test.tsx` (the frame around it).

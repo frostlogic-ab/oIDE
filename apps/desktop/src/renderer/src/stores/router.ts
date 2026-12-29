@@ -44,9 +44,10 @@ export interface ScreenParams {
   /**
    * `anchor`: a block of the section to scroll to and focus (`settingsAnchorId`), with `projectId` for a
    * project's own block (Settings › Projects, Permissions' project picker). `extension`: the same for one extension's
-   * block of Settings › Extensions, by package name. Consumed on arrival.
+   * block of Settings › Extensions, by package name. Consumed on arrival. `from`: where Settings › Projects offers to go
+   * back to; it stays after arrival, until another section opens.
    */
-  settings: { section?: string; anchor?: SettingsAnchor; projectId?: string; extension?: string };
+  settings: { section?: string; anchor?: SettingsAnchor; projectId?: string; extension?: string; from?: SettingsFrom };
   /** Usage stats (status bar › Tokens today); `range` defaults to 7 days. */
   usage: { range?: UsageRange };
   /** A full-screen extension panel (`contributes.panels` with `location: "screen"`). */
@@ -56,6 +57,9 @@ export interface ScreenParams {
 }
 
 export type ScreenId = keyof ScreenParams;
+
+/** Where a person came to a project's settings from: first-run setup, or a board. */
+export type SettingsFrom = 'setup' | { boardId: string };
 
 /** Blocks of Settings another screen can open on (the Autopilot readiness panel's actions, the orchestrator panel's "Bypass on", a queued agent's and an Autopilot hold's "Change the limit"). */
 export type SettingsAnchor = 'project' | 'project-setup' | 'checks' | 'setup' | 'landing' | 'keep-both' | 'leftovers' | 'verify' | 'autopilot' | 'human-paths' | 'agent-landing' | 'max-running' | 'usage-ceiling' | 'starts-per-day' | 'review-wip' | 'gate-reserve' | 'orchestrator-approvals';

@@ -8,6 +8,8 @@ interface ProjectsState {
   load(): Promise<void>;
   /** Opens a folder (picker when `path` is omitted). Returns the project, or null if cancelled. */
   open(path?: string): Promise<Project | null>;
+  /** Lists a project main just added, when its `projects.changed` is still on the way. */
+  add(project: Project): void;
   /** Remove from oIDE only (the folder stays). */
   remove(projectId: string): Promise<void>;
   /** Remove & delete: removes the project and moves its folder to the trash. `confirmName` is the typed name. */
@@ -15,7 +17,7 @@ interface ProjectsState {
   set(list: Project[]): void;
 }
 
-export const useProjects = create<ProjectsState>()((set) => ({
+export const useProjects = create<ProjectsState>()((set, get) => ({
   list: [],
   loaded: false,
   load: async () => {
@@ -24,9 +26,10 @@ export const useProjects = create<ProjectsState>()((set) => ({
   },
   open: async (path) => {
     const project = await oide.invoke('projects.open', path ? { path } : {});
-    if (project) set((s) => ({ list: s.list.some((p) => p.id === project.id) ? s.list : [...s.list, project] }));
+    if (project) get().add(project);
     return project;
   },
+  add: (project) => set((s) => (s.list.some((p) => p.id === project.id) ? s : { list: [...s.list, project] })),
   remove: async (projectId) => {
     await oide.invoke('projects.remove', { projectId });
     set((s) => ({ list: s.list.filter((p) => p.id !== projectId) }));

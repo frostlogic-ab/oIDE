@@ -267,16 +267,17 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
   const emitSchedules = () => emit('schedules.changed', schedules);
   // First-run setup: a profile someone already uses; `?setup=fresh` is a new one, where the first window opens it.
   const freshSetup = typeof location !== 'undefined' && new URLSearchParams(location.search).get('setup') === 'fresh';
-  // On a step (`?setup=agents`), `?clis=` also gives the answers the design shows with it: which subscriptions, and several accounts.
-  const setupParam = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('setup') : null;
-  const setupAnswers: SetupState['answers'] =
-    !setupParam || freshSetup || !clisParam
+  // `&subs=claude,codex&work=auto&land=pull_request&care=mistakes`: the questions answered that way (`?setup=suggested` shows what follows).
+  const setupParams = Object.fromEntries(typeof location !== 'undefined' ? new URLSearchParams(location.search) : []);
+  // `?setup=agents&clis=…` also has the answers the design shows with it: which subscriptions, and several accounts.
+  const agentsAnswers: SetupState['answers'] =
+    setupParams.setup !== 'agents' || !clisParam
       ? {}
       : clisParam === 'all'
         ? { subs: ['claude', 'codex'], multi: true, work: 'auto', land: 'pull_request', care: 'balance' }
         : { subs: clisParam === 'signed-out' ? ['claude', 'codex'] : ['claude'], multi: false };
-  if (setupAnswers.multi) settings = { ...settings, accounts: { ...settings.accounts, list: [{ id: SETUP_WORK_ACCOUNT, label: 'Work' }] } };
-  let setup = SetupState.parse({ origin: freshSetup ? 'fresh' : 'existing', tabShown: freshSetup, answers: setupAnswers });
+  if (agentsAnswers.multi) settings = { ...settings, accounts: { ...settings.accounts, list: [{ id: SETUP_WORK_ACCOUNT, label: 'Work' }] } };
+  let setup = SetupState.parse({ origin: freshSetup ? 'fresh' : 'existing', tabShown: freshSetup, answers: { ...agentsAnswers, ...setupParams, subs: setupParams.subs?.split(',') ?? agentsAnswers.subs } });
   const setSetup = (next: SetupState): SetupState => {
     setup = next;
     emit('setup.changed', setup);
