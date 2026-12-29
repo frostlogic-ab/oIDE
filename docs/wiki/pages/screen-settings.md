@@ -220,6 +220,18 @@ setting looks like it belongs to the neighbouring project.
   matters now (the default) or Everything; disabled, with the reason, while the first is off
   ([orchestrator](orchestrator.md#told-now-or-kept)).
 
+**Parts another screen can draw** (setup's Voice step), each in a file of its own beside `OrchestratorSection.tsx`, which draws them too:
+
+| File | What it gives |
+| --- | --- |
+| `useOrchestratorSwitch.ts` | The on/off switch: saves `enabled`, then starts or stops. Returns `{ ok: true }`, or what failed: `start` / `stop` with the `reason` for the caller to show (Settings: a toast), or `save` (already a toast; nothing was started). A CLI that fails after the start was accepted shows in the orchestrator's status (`error`), not here. |
+| `VoiceMode.tsx` | `VoiceModeRadios`, and `useVoiceMode(saved)`: the mode to show, and the rule that a cloud mode is saved only once its key is stored. |
+| `CloudVoice.tsx` | A cloud mode's notice, key, model and voice. The key goes only to `orchestrator.setRealtimeKey` and leaves the field once it is stored; a failed save keeps it there to try again. |
+| `PushToTalkRow.tsx`, `WakeWordRow.tsx` | The two Listening rows. |
+| `orchestratorPatch.ts` | `saveOrchestrator`: one `orchestrator.*` patch, a failed save as a toast. |
+
+`useSamplePlayer` (`screens/Artifacts/VoicePicker.tsx`) plays the bundled sample of one voice.
+
 ## Agent branches and worktrees
 
 Settings › Projects, per project, collapsed until **Show** (the list asks git, and gh for pull requests, so
@@ -360,6 +372,9 @@ fail with a clear error until another model is picked. For a technique it names 
 microphone list and System default, the chosen microphone under a new id, missing, sharing its name or not listed yet, an out-of-range countdown is refused, Bypass all permissions saves only its key and disables the countdown, the switch starts and stops the service,
 a cloud mode without a key shows the key field and switches only after Save key, a stored key switches at once,
 Remove deletes the key and goes back to local, and the announce switch on its own.
+
+`OrchestratorParts.test.tsx`: each part above drawn without the Settings screen, with the patch or command it sends; a failed start gives its
+reason to the caller; a typed key is not in the page after saving, and a key that could not be stored saves no voice mode.
 
 `KeysSection.test.tsx`: records and saves a rebind, resets it, warns on a conflict and takes the combo from the
 other action, Esc cancels, Tab is not recorded (Shift+Tab is), Esc on Save still cancels, focus returns to Change after Save / Cancel / Esc, follows `settings.changed`, moves old browser-storage rebinds into Settings once. By touch: what the recorder says, leaving it by a tap, a hardware keyboard, and Reset.
