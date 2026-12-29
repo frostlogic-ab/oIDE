@@ -14,24 +14,28 @@
  * is open or closed on this screen only, and its states come from the person's local settings, trust and
  * the checks they accepted.
  *
+ * Above the stations, while a part of the project's setup list is not done, a note opens that list (`ProjectSetupNote`).
+ *
  * It stays open while Settings is visited (Back returns to the board with the panel open) and refreshes
  * when settings, trust, the board or the window's focus change, so each fix shows without reopening it.
  */
 import { useCallback, useEffect, useId, useMemo, useState, type ReactNode } from 'react';
-import { landingModeOf, type AgentProvider, type ArtifactMeta, type KanbanBoard } from '@oide/protocol';
+import { landingModeOf, type AgentProvider, type ArtifactMeta, type KanbanBoard, type Project } from '@oide/protocol';
 import { AutopilotPoolPicker } from '../../../components/AutopilotPoolPicker';
-import { Icon, IconButton, cn } from '@oide/ui';
+import { Button, Icon, IconButton, cn } from '@oide/ui';
 import { ResizableAside } from '../../../components/ResizableAside';
 import { invokeOr } from '../../../lib/bridge';
 import { usePoolInfo } from '../../../lib/autopilotPool';
 import { PANELS } from '../../../lib/panels';
 import { useReadyWorktrees } from '../../../lib/readyWorktrees';
-import { returnToBoard } from '../../../lib/projectSettings';
+import { openProjectSettings, returnToBoard } from '../../../lib/projectSettings';
+import { PROJECT_PARTS, projectParts } from '../../../lib/setup/projectParts';
 import { trackReadinessAction } from '../../../lib/telemetry';
 import { useProjects } from '../../../stores/projects';
 import { navigate, type SettingsAnchor } from '../../../stores/router';
 import { useSettings } from '../../../stores/settings';
 import { useTerminals } from '../../../stores/terminals';
+import { useQueueBoards } from '../../Autopilot/ProjectSettings';
 import { useAcceptChecks } from '../../Review/ProjectChecks';
 import { readinessStations, readyCount, type AutoMergeGuard, type ChecksInfo, type HumanPathsInfo, type MainCiInfo, type PrAvailable, type ReadinessAction, type Station, type StationAction, type StationState } from './readiness';
 
@@ -109,7 +113,7 @@ export function useReadiness(meta: Pick<ArtifactMeta, 'projectId'>, board: Kanba
     () => (board ? readinessStations({ board, project, settings, projectId, checks, humanPaths, pr, guard, mainCi, pool, readyWorktrees }) : []),
     [board, project, settings, projectId, checks, humanPaths, pr, guard, mainCi, pool, readyWorktrees],
   );
-  return { stations, refresh };
+  return { stations, checks, refresh };
 }
 
 /** Runs one read and stores its answer (null on failure) unless a newer read replaced it. Returns the cleanup. */
@@ -172,18 +176,48 @@ const SETTINGS_FOR: Partial<Record<ReadinessAction['kind'], { section: string; a
 /** Each agent CLI's own Settings section (how to install it, its path, its sign-in). */
 const CLI_SECTION: Record<AgentProvider, string> = { claude: 'cli', codex: 'codex', antigravity: 'antigravity' };
 
-/** Opens Settings on a block; Back returns to this board with the panel still open (its open state lives in `useReadinessPanel`). */
+/**
+ * Opens Settings on a block; Back, and Back to the board in Settings › Projects, return to this board with the panel
+ * still open (its open state lives in `useReadinessPanel`).
+ */
 export function openSettingsFor(boardId: string, projectId: string | undefined, kind: ReadinessAction['kind']): boolean {
   const target = SETTINGS_FOR[kind];
   if (!target) return false;
   returnToBoard(boardId);
-  navigate('settings', { section: target.section, anchor: target.anchor, ...(target.withProject && projectId ? { projectId } : {}) });
+  navigate('settings', { section: target.section, anchor: target.anchor, ...(target.withProject && projectId ? { projectId } : {}), from: { boardId } });
   return true;
+}
+
+/**
+ * While one of the project's five parts (its setup list, setup.md) is known not to be done: the way to that list,
+ * where they are together. It reads what the list reads, so the two agree; nothing while a part is still read.
+ */
+function ProjectSetupNote({ project, boardId, checks }: { project: Project; boardId: string; checks: ChecksInfo | null | undefined }) {
+  const settings = useSettings((s) => s.settings);
+  const { boards, error } = useQueueBoards(project.id);
+  const parts = projectParts({ project, checks: checks ?? null, settings, queueBoards: error ? undefined : boards });
+  if (!PROJECT_PARTS.some((p) => parts[p] === false)) return null;
+  return (
+    <div className="px-3.5 py-3 rounded-[10px] border border-line-2 bg-card text-[12.5px] leading-[1.45] text-ink-2" data-testid="project-setup-note">
+      <strong className="font-semibold text-ink [overflow-wrap:anywhere]">{project.name} is not fully set up</strong>
+      <p className="m-0 mt-1 text-ink-3">Its setup list has what is left in one place.</p>
+      <Button
+        className="mt-2"
+        onClick={() => {
+          trackReadinessAction('project-setup');
+          openProjectSettings(project.id, 'project-setup', { boardId });
+        }}
+      >
+        Go on with project setup
+      </Button>
+    </div>
+  );
 }
 
 export function ReadinessPanel({
   meta,
   stations,
+  checks,
   onRefresh,
   onClose,
   onOpenRoles,
@@ -191,12 +225,15 @@ export function ReadinessPanel({
 }: {
   meta: Pick<ArtifactMeta, 'id' | 'projectId'>;
   stations: readonly Station[];
+  /** The project's checks as `useReadiness` read them. */
+  checks: ChecksInfo | null | undefined;
   onRefresh: () => void;
   onClose: () => void;
   onOpenRoles: () => void;
   onOpenCard: (cardId: string) => void;
 }) {
   const headingId = useId();
+  const project = useBoardProject(meta.projectId);
   // Accepted, declined or changed on disk meanwhile: the stations are read again.
   const { busy, accept } = useAcceptChecks(meta.projectId ?? '', onRefresh);
   // Accounts' Choose… opens the pool picker on the station itself, not in Settings.
@@ -213,7 +250,7 @@ export function ReadinessPanel({
     if (a.kind === 'sign-in') return void useTerminals.getState().openSignIn(a.account, a.label, a.provider === 'claude' ? undefined : a.provider);
     if (a.kind === 'cli') {
       returnToBoard(meta.id);
-      return navigate('settings', { section: CLI_SECTION[a.provider] });
+      return navigate('settings', { section: CLI_SECTION[a.provider], from: { boardId: meta.id } });
     }
     if (a.kind === 'accept-checks') {
       if (meta.projectId) await accept(a.hash);
@@ -240,6 +277,7 @@ export function ReadinessPanel({
           </strong>
           {ready === total ? '. Every station is set.' : '. Each station below says what is missing and opens the place that fixes it.'}
         </p>
+        {project && <ProjectSetupNote project={project} boardId={meta.id} checks={checks} />}
         <ol className="list-none m-0 p-0 flex flex-col" aria-label="Stations">
           {stations.map((s, i) => {
             const st = STATE_STYLE[s.state];

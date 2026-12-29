@@ -789,6 +789,12 @@ declined the dialog and Autopilot stayed off: the board's switch on the
 sees what is missing. Its `ui_open { target: 'readiness', id }` opens the panel at any time. Open or closed is per screen
 (`useReadinessPanel`, a renderer store), so a trip to Settings keeps it.
 
+**The project's setup list.** Between the count and the stations a note says "<project> is not fully set up", with **Go on with
+project setup**, while one of the project's [five parts](setup.md#a-projects-setup-list) (`projectParts`: trust, dependencies, checks, how work lands, a
+board with a queue) is known not to be done. It opens the [setup list](screen-settings.md#project-setup-list) (`project-setup`), also
+when that list was hidden. A part that is still read, or can't be, shows no note; neither does a board without a project. The note is no
+station: the 11 stations and the count do not change with it, and like a missing station it does not stop Autopilot.
+
 ### Accounts: can a sign-in start an agent
 
 Each sign-in has a state (`PoolCandidate.state`, from `PoolInfo`: `usePoolInfo` in the window, `poolInfo` in
@@ -832,8 +838,11 @@ its hash); every action is a person's click that opens the place they already ch
 
 **Settings anchors.** The Settings route takes `anchor` and `projectId` (`settingsAnchorId`): Settings
 waits up to 60 frames for the block, scrolls to it, focuses it, then drops the anchor. Before leaving, the
-board's route is replaced with `open: true`, so Back reopens the board's viewer with the panel. Anchors:
-`project`, `checks`, `landing` (How work lands; per project), `verify`, `autopilot`, `human-paths`.
+board's route is replaced with `open: true`, so Back reopens the board's viewer with the panel. Every action of the panel
+that opens Settings also passes the board as `from`, so Settings › Projects shows **Back to the board**
+([the way back](screen-settings.md#the-way-back)), which returns to it with the panel open. "Trust this project…" beside the
+Autopilot switch and the landing hold's links to Settings on the board (`LandingHoldBar`) do the same; in Review, which has no board,
+the landing hold's links pass none. Anchors: `project`, `project-setup`, `checks`, `landing` (How work lands; per project), `verify`, `autopilot`, `human-paths`.
 
 ## Main stays green
 
@@ -933,7 +942,7 @@ workflow), setting keys `agents.autopilot.*`; from the renderer
 `autopilot_hold_action { reason }` (the link beside the board's line was used, by hold),
 `autopilot_waiting_list { action: opened | open_agent, wait? }` (Show them, and what the agent opened from it waits for),
 `autopilot_readiness_opened { from, ready }` and `autopilot_readiness_action { station }` (`accounts` for the
-Accounts station's Choose…); from main `pool_saved { pick, size }` when the account pool or its strategy is
+Accounts station's Choose…, `project-setup` for Go on with project setup); from main `pool_saved { pick, size }` when the account pool or its strategy is
 saved (a count bucket, never which accounts or CLIs) ([telemetry](telemetry.md)).
 Builders' proposals count in `card_proposed { by, outcome }`.
 
