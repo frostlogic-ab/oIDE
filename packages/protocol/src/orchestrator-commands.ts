@@ -159,8 +159,8 @@ export function patchesNotificationsPause(input: unknown): boolean {
 
 /**
  * Commands left out only for some input: the call that just opens a native picker (no path given; with a path they
- * run, under the command's own rules: a folder the person picked this session or one already open in oIDE), and the
- * settings change that would switch the orchestrator's own approvals off (or on again): the person's alone.
+ * run, under the command's own rules: a folder the person picked this session or one already open in oIDE), trusting a
+ * project with the window's own question on top of the countdown, and the settings change that would switch the orchestrator's own approvals off (or on again): the person's alone.
  */
 export const ORCHESTRATOR_LEFT_OUT_WHEN: Readonly<Record<string, { when: (input: Record<string, unknown>) => boolean; reason: string }>> = {
   'projects.open': {
@@ -170,6 +170,11 @@ export const ORCHESTRATOR_LEFT_OUT_WHEN: Readonly<Record<string, { when: (input:
   'extensions.addFromFolder': {
     when: (i) => typeof i.path !== 'string' || !i.path.trim(),
     reason: 'Without a path it only opens a folder picker for the person to click. Ask them to add the extension in Settings › Extensions.',
+  },
+  // Its countdown is the question: with `ask` the person would be asked twice about one step.
+  'projects.trust': {
+    when: (i) => i.trusted === true && i.ask === true,
+    reason: 'Leave ask out: your countdown already asks the person. Send projectId and trusted only.',
   },
   'settings.update': {
     when: patchesBypassApprovals,

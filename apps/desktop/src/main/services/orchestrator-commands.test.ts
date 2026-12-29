@@ -578,6 +578,33 @@ describe('oide_invoke: the same router as the window', () => {
     expect(dispatched).toEqual(['projects.trust']);
   });
 
+  it("trusting a project is asked once: one countdown, and never main's native question on top", async () => {
+    const pills: string[] = [];
+    const dispatched: unknown[] = [];
+    const svc = new OrchestratorCommandsService({
+      isOrchestrator: () => true,
+      turnFromPerson: () => true,
+      dispatch: async (r) => {
+        dispatched.push(r);
+        return { ok: true, value: {} };
+      },
+      confirm: async (label) => {
+        pills.push(label);
+        return 'allowed';
+      },
+      opensOwnDialog: (command, input) => opensOwnDialog({} as Services, command, input),
+    });
+    // `ask` is the window's: refused before the countdown, saying to leave it out.
+    expect(await svc.invoke(ORCH, { command: 'projects.trust', input: { projectId: 'p1', trusted: true, ask: true } })).toMatchObject({
+      ok: false,
+      error: { code: 'forbidden', message: expect.stringContaining('Leave ask out') },
+    });
+    expect([pills, dispatched]).toEqual([[], []]);
+    expect(await svc.invoke(ORCH, { command: 'projects.trust', input: { projectId: 'p1', trusted: true } })).toMatchObject({ ok: true });
+    expect(pills).toEqual(['Trust a project: its setup, allow rules and MCP servers will run']);
+    expect(dispatched).toEqual([{ command: 'projects.trust', input: { projectId: 'p1', trusted: true } }]);
+  });
+
   it('a call that would only open a native picker is refused; the same command with a path reaches the router', async () => {
     const dispatched: unknown[] = [];
     const svc = new OrchestratorCommandsService({

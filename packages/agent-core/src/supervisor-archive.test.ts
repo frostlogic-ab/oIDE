@@ -1,14 +1,20 @@
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { OideMcpServer } from '@oide/mcp-server';
-import { AgentSpec, type AgentEvent, type AgentEventDraft, type AgentSpecInput, type AgentSummary, type MessageAttachment } from '@oide/protocol';
-import { fakeCli, stamp, tempDir, testSettings, waitFor } from '../test/helpers.js';
+import { AgentSpec, CliInfo, type AgentEvent, type AgentEventDraft, type AgentSpecInput, type AgentSummary, type MessageAttachment } from '@oide/protocol';
+import { REPO, fakeCli, stamp, tempDir, testSettings, waitFor } from '../test/helpers.js';
 import type { EventSink, SettingsProvider, WorktreeProvider } from './ports.js';
 import { AgentReducer, createSummary } from './reducer.js';
 import { Supervisor, WORKTREE_GONE } from './supervisor.js';
 
 /** Archive, unarchive and "Interrupted" on restore, against fake-claude and the real MCP server. */
+
+/** The replayers of real codex and agy recordings (ADR 0040, ADR 0030). */
+const replayCli = {
+  codex: CliInfo.parse({ provider: 'codex', found: true, path: join(REPO, 'tools', 'codex-fixtures', 'bin', 'codex-replay.mjs'), version: '0.172.0', inTestedRange: true, signedIn: 'yes' }),
+  antigravity: CliInfo.parse({ provider: 'antigravity', found: true, path: join(REPO, 'tools', 'agy-fixtures', 'bin', 'agy-replay.mjs'), version: '1.5.20', inTestedRange: true }),
+};
 
 const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => {
@@ -33,7 +39,7 @@ async function harness(extraFlags: string, maxRunning = 3, runSetup?: WorktreePr
     ...(runSetup ? { runSetup } : {}),
   };
   const sink: EventSink = { append: (e) => void events.push(e), saveSummary: (s) => void saved.set(s.id, structuredClone(s)), saveFirstAttachments: (id, list) => void (list.length ? savedFirst.set(id, structuredClone([...list])) : savedFirst.delete(id)) };
-  const provider: SettingsProvider = { get: () => settings, cli: () => fakeCli, project: () => ({ path: '/repo', trusted: true, rules: { allow: [], deny: [] } }) };
+  const provider: SettingsProvider = { get: () => settings, cli: () => fakeCli, providerCli: (p) => replayCli[p], project: () => ({ path: '/repo', trusted: true, rules: { allow: [], deny: [] } }) };
   const sup = new Supervisor({ worktrees, sink, settings: provider, broker: mcp });
   cleanups.push(async () => {
     await sup.shutdown();
@@ -156,6 +162,34 @@ describe('Supervisor.archive / unarchive', () => {
     h2.sup.send(id, { kind: 'text', text: 'carry on' });
     await waitFor(() => h2.get(id).lastMessage === `Resumed session ${a!.sessionId}.`, 10_000, 'resumed after unarchive');
     expect(goals()).toBe(1);
+  }, 30_000);
+
+  it.each(['codex', 'antigravity'] as const)('unarchive of a %s agent that never started (no session yet): Resume starts it with its goal', async (provider) => {
+    const s = spec({ provider, strategy: { kind: 'single', lead: { model: 'default' } } });
+    const h = await harness('');
+    h.settings.agents.maxRunning = 0; // no free slot: it stays queued
+    const [a] = await h.sup.spawn(s);
+    const id = a!.id;
+    await h.sup.archive(id, { reason: 'archived-by-user' });
+    const saved = h.saved.get(id)!;
+    expect(saved).toMatchObject({ started: false });
+    expect(saved.sessionId).toBeUndefined();
+
+    const h2 = await harness('');
+    const log = join(tempDir('oide-replay-log-'), 'replay.log');
+    h2.settings.codex.extraFlags = `--enable=replay-fixture:basic --enable=replay-log:${JSON.stringify(log)}`;
+    h2.settings.antigravity.extraFlags = `--replay-fixture=basic --replay-log=${JSON.stringify(log)}`;
+    expect(h2.sup.unarchive({ spec: s, summary: saved, lastSeq: 10 })).toMatchObject({ status: 'stopped', started: false });
+    await h2.sup.resume(id);
+    const worked = await waitFor(() => h2.events.some((e) => e.type === 'result') && h2.get(id), 15_000, 'its first turn');
+    expect(worked).toMatchObject({ started: true, sessionId: expect.any(String) });
+    expect(h2.events.filter((e) => e.type === 'user-text')).toMatchObject([{ text: 'Make the tests pass.' }]);
+    // What the CLI got: a new session, and the goal as its first turn.
+    const sent = readFileSync(log, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as { in?: string }).flatMap((x) => (x.in ? [JSON.parse(x.in) as { method?: string; params?: unknown }] : []));
+    expect(sent.some((m) => m.method === 'thread/resume' || m.method === 'session/resume' || m.method === 'session/load')).toBe(false);
+    const turns = sent.filter((m) => m.method === (provider === 'codex' ? 'turn/start' : 'session/prompt'));
+    expect(turns).toHaveLength(1);
+    expect(JSON.stringify(turns[0]!.params)).toContain('Make the tests pass.');
   }, 30_000);
 
   it('a worktree Unarchive made again from its branch runs the setup before the next turn, also after a restart', async () => {

@@ -200,7 +200,11 @@ Injected interfaces (`ports.ts`):
   launch on, because a Claude Code agent has its `sessionId` before the CLI knows the session. One that was stopped, paused or
   failed (its setup, a missing model key) before that launch is started with `--session-id` and its goal at Resume, and its
   setup runs first when it has a worktree already, since it may be what failed. A row from before the mark (unset) counts as started unless it is
-  `queued`. Tests: "an agent that never started, after a restart" in `supervisor.test.ts`, `supervisor-archive.test.ts`.
+  `queued`. A Codex or Antigravity agent has no `sessionId` until its CLI reports one, so `AgentsService.unarchive` reads the
+  mark as well: without a session and with `started: false` it comes back with Resume free (unless its worktree is gone for
+  good) and starts with its goal; without a session and without the mark it stays blocked ("This agent never started a
+  session, so there is nothing to resume."). Tests: "an agent that never started, after a restart" in `supervisor.test.ts`,
+  `supervisor-archive.test.ts`, `unarchive-worktree.test.ts`.
 - Held messages over a restart: what `send` holds (`AgentRecord.held`: queued, paused or starting) is saved on every change
   (`EventSink.saveHeld`, table `held_messages`, [storage](storage.md)) and given back in `RestoreEntry.held`. A queued agent gets
   them when it starts: after its goal, in the order they were sent, with their kind and attachments. One that was paused or

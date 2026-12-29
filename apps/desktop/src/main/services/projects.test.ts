@@ -76,6 +76,47 @@ describe('ProjectsService.remove / delete', () => {
   });
 });
 
+describe('ProjectsService.trust', () => {
+  it('with ask, shows the question an open shows, and Trust project trusts it', async () => {
+    const confirmTrust = vi.fn(async () => true);
+    const { svc, store, project, folder } = setup({ confirmTrust });
+    const changed = vi.fn();
+    svc.onTrustChanged(changed);
+    expect(await svc.trust(project.id, true, { ask: true })).toMatchObject({ id: project.id, trusted: true });
+    expect(confirmTrust.mock.calls).toEqual([[{ name: 'acme', path: folder }]]);
+    expect(store.projects.get(project.id)?.trusted).toBe(true);
+    expect(changed).toHaveBeenCalledTimes(1);
+  });
+
+  it('with ask, Not now is declined and leaves it untrusted', async () => {
+    const { svc, store, project, emit } = setup({ confirmTrust: async () => false });
+    const changed = vi.fn();
+    svc.onTrustChanged(changed);
+    await expect(svc.trust(project.id, true, { ask: true })).rejects.toMatchObject({ code: 'declined' });
+    expect(store.projects.get(project.id)?.trusted).toBe(false);
+    expect(changed).not.toHaveBeenCalled();
+    expect(emit).not.toHaveBeenCalled();
+  });
+
+  it('asks nothing without ask, nor when trust goes off', async () => {
+    const confirmTrust = vi.fn(async () => false);
+    const { svc, project } = setup({ confirmTrust });
+    expect((await svc.trust(project.id, true)).trusted).toBe(true);
+    expect((await svc.trust(project.id, false, { ask: true })).trusted).toBe(false);
+    expect(confirmTrust).not.toHaveBeenCalled();
+  });
+
+  it('a project removed while the question is open is not found', async () => {
+    const s = setup({
+      confirmTrust: async () => {
+        await s.svc.remove(s.project.id);
+        return true;
+      },
+    });
+    await expect(s.svc.trust(s.project.id, true, { ask: true })).rejects.toMatchObject({ code: 'not_found' });
+  });
+});
+
 describe('ProjectsService without git', () => {
   const git = findExecutable('git')!;
   const noGit = () => vi.stubEnv('PATH', tmpdir());

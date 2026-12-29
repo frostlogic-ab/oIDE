@@ -3,6 +3,7 @@ import type { Cipher } from '@oide/store';
 import type { ForkDeleteHelper } from '../reliability/tree-deleter.js';
 import type { ForkSttHelper } from '../voice/stt-engine.js';
 import type { ForkTtsHelper } from '../voice/tts-engine.js';
+import type { ForkWatcherHelper } from '../watcher/watcher-process.js';
 import type { SnapshotPage } from './artifact-thumbnails.js';
 import type { CapturePageFn } from './page-capture.js';
 import type { ExportRenderFn } from './artifact-export.js';
@@ -36,8 +37,8 @@ export interface Platform {
   /** Native multi-file picker (Attach file, Files › Open file…); [] when cancelled. Without it, `pickFile` picks one. */
   pickFiles?(title: string | undefined, filters?: Array<{ name: string; extensions: string[] }>): Promise<string[]>;
   /**
-   * First open of a project: ask whether to trust it (native dialog). Resolves true/false; the
-   * project is stored untrusted on false and the user can trust it later (`projects.trust`).
+   * First open of a project, or its Trusted switch going on (`projects.trust` with `ask`): ask whether to trust
+   * it (native dialog). Resolves true/false; on false the project is, or stays, untrusted.
    */
   confirmTrust(project: { name: string; path: string }): Promise<boolean>;
   /** Desktop notification (Electron `Notification`); `onClick` focuses the window. */
@@ -64,6 +65,11 @@ export interface Platform {
    * folders are deleted there, not in main (reliability/tree-deleter.ts). None = delete in this process.
    */
   forkTreeDelete?: ForkDeleteHelper;
+  /**
+   * Starts the file watcher process (`watch-worker.js` in a `utilityProcess`, or a Node child process in web mode; ADR 0071): the
+   * native watcher runs only there, because it can block its thread forever. None = checkouts are not watched.
+   */
+  forkWatcher?: ForkWatcherHelper;
   /**
    * Starts the speech helper (`stt-worker.js` in a `utilityProcess`, or a Node child process in web mode; ADR 0060): the on-device Whisper
    * model loads and decodes there, never in main. None = it loads in this process (plain-Node tests).

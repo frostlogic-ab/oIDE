@@ -558,7 +558,14 @@ the user's plan without a click, so:
 
 - First open of a repo shows a native dialog in main ("Trust project" / "Not now", default Not now).
   "Not now" stores the project untrusted; `projects.trust` changes it later. The renderer never needs
-  its own trust prompt. E2E tests answer it with `OIDE_E2E_TRUST`, honoured only by unpackaged builds.
+  its own trust prompt.
+- Trusting later asks the same question: the window's Trusted switch (Settings › Projects) sends `projects.trust` with
+  `ask`, and main shows the dialog of a first open (`ProjectsService.askTrust`, one text for both; in web mode the
+  browser's own, [web-mode](web-mode.md)). "Not now" answers `declined` and changes nothing. Untrusting asks nothing.
+  `ask` is the window being honest, not a guard: `projects.trust` without it trusts at once. The orchestrator is
+  the caller that leaves it out, because its countdown already asks; with `ask` its call is refused, so a step is never
+  asked about twice ([orchestrator](orchestrator.md#every-command-oide_commands-and-oide_invoke)).
+- E2E tests answer the dialog with `OIDE_E2E_TRUST`, honoured only by unpackaged builds.
 - Untrusted projects: `.oide/setup` never runs, nor the lockfile install used without one (checked in the WorktreeProvider's `runSetup`, and before and during [pre-warming](git-worktrees.md#pre-warming)), allow
   rules in `.oide/permissions.json` are dropped (ask/deny still apply), `.oide/config.json` cannot set
   the default mode, project MCP servers (`.mcp.json` custom servers) are skipped, `.oide/extensions.json`

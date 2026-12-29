@@ -2,12 +2,10 @@ import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, onTestFinished, type TestContext, vi } from 'vitest';
 import { isRunning } from '../voice/node-helper.testing.js';
 import type { WatchReply, WatchRequest } from './watch-messages.js';
 import {
-  type ForkWatcherHelper,
   nodeWatcherHelper,
   utilityProcessWatcherHelper,
   type WatcherHelper,
@@ -16,13 +14,12 @@ import {
   type WatcherProcessOptions,
   type WatcherUtilityProcessLike,
 } from './watcher-process.js';
+import { sourceWatcherHelper, TS_ARGV, WORKER } from './watcher-process.testing.js';
 
 /** The file watcher process (ADR 0071): the real watch-worker.ts in a real Node process, and a fake child for what cannot be provoked. */
 
 const file = (rel: string) => new URL(rel, import.meta.url);
-const TS_ARGV = ['--import', file('../../../../../test/setup/ts-resolve.mjs').href];
 const FAKE_ARGV = [...TS_ARGV, '--import', file('./fixtures/fake-parcel-watcher.mjs').href];
-const WORKER = fileURLToPath(file('./watch-worker.ts'));
 const WAIT = { timeout: 20_000, interval: 20 };
 const PING_MS = 100;
 /** The default. A child gets it to start in: on a loaded machine Node alone can take seconds. */
@@ -38,13 +35,7 @@ const folder = (name = 'repo') => {
 
 /** A watcher process on the real worker, and the pid of every child it started. */
 function realWatcher(t: TestContext, o: Partial<WatcherProcessOptions> & { argv?: string[] } = {}) {
-  const pids: number[] = [];
-  const start = nodeWatcherHelper(WORKER, { execArgv: o.argv ?? TS_ARGV });
-  const fork: ForkWatcherHelper = () => {
-    const helper = start();
-    pids.push((helper as WatcherHelper & { pid: number }).pid);
-    return helper;
-  };
+  const { fork, pids } = sourceWatcherHelper(o.argv);
   const options: WatcherProcessOptions = { fork, pingMs: PING_MS, timeoutMs: LONG_MS, ...o };
   const watcher = new WatcherProcess(options);
   t.onTestFinished(() => watcher.dispose());
@@ -289,6 +280,7 @@ function fakeWatcher(o: Partial<WatcherProcessOptions> = {}) {
       postMessage: (m) => void c.sent.push(m),
       onMessage: (cb) => (onMsg = cb),
       onExit: (cb) => (onExit = cb),
+      onPid: (cb) => cb(99 + children.length),
       kill: () => {
         c.killed++;
         queueMicrotask(() => onExit(null, 'signal SIGKILL'));
@@ -371,6 +363,32 @@ describe('WatcherProcess with a fake child', () => {
     expect(children[1]!.killed).toBe(0);
   });
 
+  it('logs each child with its pid, and tells why one was lost with a fixed value; the quit is not a loss', async () => {
+    vi.useFakeTimers();
+    try {
+      const onLost = vi.fn();
+      const log = { info: vi.fn(), warn: vi.fn() };
+      const { watcher, children, running } = fakeWatcher({ onLost, log });
+      await running('/a');
+      children[0]!.exit(1);
+      const { id } = await running('/a');
+      children[1]!.say({ type: 'failed', id, error: 'Unable to poll: Interrupted system call' });
+      await running('/a');
+      await vi.advanceTimersByTimeAsync(25_001);
+      await running('/a');
+      await watcher.dispose();
+      expect(onLost.mock.calls).toEqual([['exited'], ['backend-error'], ['not-answering']]);
+      expect(log.info.mock.calls).toEqual([100, 101, 102, 103].map((pid) => ['file watcher process started', { pid }]));
+      expect(log.warn.mock.calls.map(([, detail]) => detail as unknown)).toEqual([
+        expect.objectContaining({ reason: 'exited', pid: 100 }),
+        expect.objectContaining({ reason: 'backend-error', pid: 101 }),
+        expect.objectContaining({ reason: 'not-answering', pid: 102 }),
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('a subscribe made from onError starts one new child for all', async () => {
     const { watcher, children, running } = fakeWatcher();
     const again = vi.fn(() => void watcher.watch('/again', () => {}, () => {}).catch(() => {}));
@@ -431,6 +449,16 @@ describe('utilityProcessWatcherHelper', () => {
     const [entry, , options] = fork.mock.calls[0] as unknown as [string, string[], { env: Record<string, string> }];
     expect(entry).toBe('/out/watch-worker.js');
     expect(options.env).not.toHaveProperty('OIDE_TEST_SECRET');
+  });
+
+  it('says the pid once the process has one', () => {
+    const { up, child, spawned } = fakeUtilityProcess(undefined);
+    const onPid = vi.fn();
+    utilityProcessWatcherHelper(up, '/out/watch-worker.js')().onPid(onPid);
+    expect(onPid).not.toHaveBeenCalled();
+    child.pid = 4242;
+    spawned();
+    expect(onPid.mock.calls).toEqual([[4242]]);
   });
 
   it('a kill before the process has a pid happens once it has', () => {

@@ -265,8 +265,12 @@ export const Commands = {
    * user). `deleted: false` + `error`: removed, but the folder could not be moved to the trash.
    */
   'projects.delete': cmd(z.object({ projectId: Id, confirmName: z.string().max(512) }), z.object({ deleted: z.boolean(), error: z.string().optional() })),
-  /** Trusts or untrusts a project: untrusted projects ignore `.oide/setup`, allow rules and project MCP servers. */
-  'projects.trust': cmd(z.object({ projectId: Id, trusted: z.boolean() }), Project),
+  /**
+   * Trusts or untrusts a project: untrusted projects ignore `.oide/setup`, allow rules and project MCP servers.
+   * `ask` (the window's Trusted switch): trusting first shows the native question an open shows; "Not now" is
+   * `declined` and changes nothing. Ignored when `trusted` is false.
+   */
+  'projects.trust': cmd(z.object({ projectId: Id, trusted: z.boolean(), ask: z.literal(true).optional() }), Project),
   /**
    * Initialise git in a folder that is not a repository yet (Open folder › "Initialize git"), with
    * a first commit so agents have a base: the folder's files (`commitFiles`) or an empty commit.

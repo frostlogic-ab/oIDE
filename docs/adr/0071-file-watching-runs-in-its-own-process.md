@@ -1,6 +1,6 @@
 # ADR 0071: File watching runs in its own process
 
-- Status: accepted (built and tested; `GitService` moves over to it in the next change)
+- Status: accepted
 - Date: 2026-12-29
 - Departs from: the build brief, where main watches the checkouts itself. Same pattern as ADR 0045 (folder deletes) and
   ADR 0060 (speech): native work in a helper process, under Electron and in web mode (ADR 0025)

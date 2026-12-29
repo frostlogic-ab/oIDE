@@ -95,7 +95,8 @@ export type ErrorSource =
   | 'window'
   | 'boundary'
   | 'agent'
-  | 'extension-host';
+  | 'extension-host'
+  | 'file-watcher';
 
 export interface ErrorInput {
   name?: unknown;

@@ -175,6 +175,12 @@ describe('ORCHESTRATOR_LEFT_OUT', () => {
     for (const patch of [{ orchestrator: { confirmSeconds: 9 } }, { ui: {} }, { orchestrator: null }, {}]) expect(orchestratorLeftOut('settings.update', { patch })).toBeUndefined();
   });
 
+  it("leaves out the window's own trust question, not trusting or untrusting", () => {
+    expect(orchestratorLeftOut('projects.trust', { projectId: 'p1', trusted: true, ask: true })).toMatch(/Leave ask out/);
+    expect(orchestratorLeftOut('projects.trust', { projectId: 'p1', trusted: true })).toBeUndefined();
+    expect(orchestratorLeftOut('projects.trust', { projectId: 'p1', trusted: false })).toBeUndefined();
+  });
+
   it('tells a settings change that sets or resets the pause of notifications, and does not leave it out', () => {
     const pausing = [
       { agents: { notifications: { snoozedUntil: 9_999_999_999_999 } } },

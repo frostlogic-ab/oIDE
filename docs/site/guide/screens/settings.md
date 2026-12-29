@@ -56,6 +56,7 @@ or block). **Rules for** a project: always allowed and always denied rules, save
 ## Projects
 
 Open projects with their path and a **Trusted** checkbox, plus problems in their `.oide/` files.
+Turning **Trusted** on asks first, with the same question as opening a folder.
 
 For each trusted project, **How work lands** says what oIDE does once an agent's work is Verified:
 

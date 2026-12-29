@@ -12,7 +12,9 @@ import { setConfirmOverride, type ConfirmOptions } from '../security/confirm.js'
 import { McpTokens } from '../security/mcp-tokens.js';
 import { AllowedRoots } from '../security/roots.js';
 import { ExtensionsService, FILES_BATCH_MS, MAX_CHANGED_PATHS, runProjectMenuCommand, type ProjectMenuCommandDeps } from './extensions.js';
-import { GitService, parcelWatch, type WatchFn } from './git.js';
+import { WatcherProcess } from '../watcher/watcher-process.js';
+import { sourceWatcherHelper } from '../watcher/watcher-process.testing.js';
+import { GitService, type WatchFn } from './git.js';
 import { RESTART_HOST } from './extension-status.js';
 import type { Platform } from './platform.js';
 import { ProjectsService } from './projects.js';
@@ -659,6 +661,19 @@ describe('ExtensionsService: host code follows projects', () => {
     return { root, svc, projects, agents, git, project, of, change: (dir: string, paths: string[] | null) => watchers.get(dir)!(paths) };
   }
   const until = (fn: () => void) => vi.waitFor(fn, { timeout: 10_000, interval: 20 });
+  /** The real file watcher process; `started()` counts the subscriptions that came up. */
+  function realWatch() {
+    const { fork, pids } = sourceWatcherHelper();
+    const watcher = new WatcherProcess({ fork });
+    closers.push(() => watcher.dispose());
+    let started = 0;
+    const watch: WatchFn = async (...a) => {
+      const sub = await watcher.watch(...a);
+      started++;
+      return sub;
+    };
+    return { watch, pids, started: () => started };
+  }
 
   it('turning an extension on starts its onStartup host code without a restart of oIDE, once', async () => {
     const { svc, projects, project, of } = await setup(['one']);
@@ -720,12 +735,8 @@ describe('ExtensionsService: host code follows projects', () => {
 
   // What spannercg's sync depends on: git writes these files, not an editor.
   it('a landed branch and a pull in the main checkout arrive as file changes; the work in the worktree before that does not', { timeout: 60_000 }, async () => {
-    let watching = 0;
-    const { root, svc, agents, git, project, of } = await setup(['one'], async (...a) => {
-      const sub = await parcelWatch(...a);
-      watching++;
-      return sub;
-    });
+    const { watch, started } = realWatch();
+    const { root, svc, agents, git, project, of } = await setup(['one'], watch);
     const run = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@oide.invalid', '-c', 'commit.gpgsign=false', ...args], { cwd, stdio: 'pipe' });
     const commit = (cwd: string, file: string) => {
       writeFileSync(join(cwd, file), `export const ${file.replace('.ts', '')} = 1;\n`);
@@ -745,7 +756,7 @@ describe('ExtensionsService: host code follows projects', () => {
     agents.push({ id: 'a1', projectId: p.id, worktreePath: worktree } as AgentSummary);
     git.watch(worktree, p.id);
     await svc.setEnabled('@t/one', true, p.id);
-    await until(() => expect([svc.host?.state('@t/one'), watching]).toEqual(['running', 2]));
+    await until(() => expect([svc.host?.state('@t/one'), started()]).toEqual(['running', 2]));
     const changed = () => (of('files') as Array<{ paths: string[] | null }>).flatMap((c) => c.paths ?? ['?']);
 
     commit(worktree, 'landed.ts');
@@ -758,6 +769,24 @@ describe('ExtensionsService: host code follows projects', () => {
     run(colleague, 'push', '-q');
     run(main, 'pull', '-q', '--no-rebase', '--no-edit', 'origin', 'main');
     await until(() => expect(changed()).toContain('pulled.ts'));
+  });
+
+  it('after the watcher process is killed: a change with unknown paths, then the path of a file written later', { timeout: 60_000 }, async () => {
+    const { watch, pids, started } = realWatch();
+    const { svc, git, project, of } = await setup(['one'], watch);
+    const p = project('main');
+    await svc.setEnabled('@t/one', true, p.id);
+    await until(() => expect([svc.host?.state('@t/one'), started()]).toEqual(['running', 1]));
+
+    process.kill(pids[0]!, 'SIGKILL');
+    // The loss and the restart report one each, in batches of their own: the wait between them is longer than a batch.
+    const unknown = { projectId: p.id, paths: null };
+    await until(() => expect(of('files')).toEqual([unknown, unknown]));
+    expect(git.isWatching(p.path)).toBe(true);
+    expect(pids).toHaveLength(2);
+
+    writeFileSync(join(p.path, 'later.ts'), '');
+    await until(() => expect(of('files')).toEqual([unknown, unknown, { projectId: p.id, paths: ['later.ts'] }]));
   });
 
   it('gives each extension its own storage folder', async () => {
