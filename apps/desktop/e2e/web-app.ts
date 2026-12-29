@@ -26,6 +26,8 @@ export interface LaunchedWebApp {
   /** The tab. `restart` replaces it, so read it from here each time. */
   page: Page;
   url: string;
+  /** The server's own process, to find its children by. `restart` starts another one. */
+  serverPid: number;
   userData: string;
   /** Every console error and uncaught exception of every page so far, across restarts. */
   consoleErrors: string[];
@@ -92,6 +94,7 @@ export async function launchWebApp(
     const launched: LaunchedWebApp = {
       page: await openPage(server.url),
       url: server.url,
+      serverPid: server.pid,
       userData,
       consoleErrors,
       openTab: (url) => openPage(url ?? launched.url, launched.page),
@@ -100,6 +103,7 @@ export async function launchWebApp(
         if (!keepTab) await launched.page.close();
         await server!.stop();
         server = await startServer(env, hosts, keepTab ? Number(new URL(launched.url).port) : undefined);
+        launched.serverPid = server.pid;
         if (keepTab) return;
         launched.url = server.url;
         launched.page = await openPage(server.url);
@@ -139,6 +143,7 @@ function serverEnv(userData: string, extra: Record<string, string>): Record<stri
 
 interface WebServer {
   url: string;
+  pid: number;
   stop(): Promise<void>;
 }
 
@@ -174,7 +179,7 @@ async function startServer(env: Record<string, string>, hosts: string[], samePor
   while (isRunning(child) && Date.now() < deadline) {
     const healthy = await fetch(`${url}_oide/health`, { signal: AbortSignal.timeout(2_000) }).then((r) => r.ok, () => false);
     // Still running: the answer came from this server, not from another program that took the port first.
-    if (healthy && isRunning(child)) return { url, stop };
+    if (healthy && isRunning(child)) return { url, pid: child.pid!, stop };
     await new Promise((r) => setTimeout(r, 100));
   }
   const why = isRunning(child) ? `did not answer within ${START_MS / 1000} s` : `ended (${child.exitCode ?? child.signalCode ?? 'not started'})`;

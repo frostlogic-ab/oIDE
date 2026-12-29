@@ -1,7 +1,7 @@
 import { navigate, useRouter, type SettingsAnchor } from '../stores/router';
 
-/** The blocks of one project's panel in Settings › Projects; `project` is the panel itself, whose header has Trusted. */
-export type ProjectSettingsBlock = Extract<SettingsAnchor, 'project' | 'checks' | 'setup' | 'landing' | 'keep-both' | 'leftovers'>;
+/** The blocks of one project's panel in Settings › Projects; `project` is the panel itself, whose header has Trusted, and `project-setup` its setup list. */
+export type ProjectSettingsBlock = Extract<SettingsAnchor, 'project' | 'project-setup' | 'checks' | 'setup' | 'landing' | 'keep-both' | 'leftovers'>;
 
 /**
  * Opens Settings › Projects on one project's block. Every link that knows its project uses it, so nobody has to find
