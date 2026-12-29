@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { cloneUrlProblem, folderNameProblem, normalizeCloneInput, repoNameFromUrl, type CloneProgress, type GithubRepo, type Project } from '@oide/protocol';
 import { Badge, Button, Checkbox, Dialog, Icon, Spinner, Tabs, TextField, cn, isTouch, tabPanelProps } from '@oide/ui';
 import { ipcErrorCode, ipcErrorMessage, oide } from '../lib/bridge';
+import { openGitDownload } from '../lib/gitDownload';
 import { openProjectSettings } from '../lib/projectSettings';
 import { recheckPrAvailability } from '../stores/prAvailability';
 import { useProjects } from '../stores/projects';
@@ -126,19 +127,16 @@ function ErrorLine({ children }: { children?: string }) {
   );
 }
 
-const GIT_DOWNLOAD_URL = 'https://git-scm.com/downloads';
 const isGitMissing = (err: unknown) => ipcErrorCode(err) === 'git_missing';
 
 /** Main could not start git at all (`git_missing`), so it cannot tell what the folder is or initialize it. */
 function GitMissing() {
-  const download = () =>
-    void oide.invoke('shell.openExternal', { url: GIT_DOWNLOAD_URL }).catch((err: unknown) => toast(`Could not open ${GIT_DOWNLOAD_URL}: ${ipcErrorMessage(err)}`, 'error'));
   return (
     <div ref={show} role="alert" className="flex items-start gap-2 phone:scroll-mb-28 p-3.5 rounded-[10px] border border-warn-line bg-warn-bg text-[12.5px] text-ink-2 leading-[1.45]">
       <Icon name="warning" className="text-warn shrink-0 mt-px" />
       <span className="min-w-0">
         <span className="text-ink">oIDE needs git, and it is not installed on this computer.</span>{' '}
-        <button type="button" onClick={download} className="bg-transparent border-0 p-0 text-link hover:text-link-hover hover:underline cursor-pointer text-[12.5px]">
+        <button type="button" onClick={openGitDownload} className="bg-transparent border-0 p-0 text-link hover:text-link-hover hover:underline cursor-pointer text-[12.5px]">
           Download git
         </button>
         , install it, then try again. You do not need to restart oIDE.

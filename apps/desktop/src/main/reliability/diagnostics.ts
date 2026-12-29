@@ -1,8 +1,8 @@
 import { execFile } from 'node:child_process';
 import { realpathSync, statSync } from 'node:fs';
 import { arch, platform, release } from 'node:os';
-import { findExecutable } from '@oide/git';
-import { TESTED_CLI_RANGE, type CliInfo, type DiagnosticCheck, type Diagnostics } from '@oide/protocol';
+import { adoptToolDir, findExecutable, installedToolDir, toolInstallDirs, type InstallableTool } from '@oide/git';
+import { MIN_GIT, TESTED_CLI_RANGE, type CliInfo, type DiagnosticCheck, type Diagnostics } from '@oide/protocol';
 import { SHELL_PATH_TIMEOUT_MS, type ShellPathResult } from '../shell-path.js';
 import { Redactor } from './redact.js';
 
@@ -11,9 +11,6 @@ import { Redactor } from './redact.js';
  * `<userData>`, no tokens), so the copyable report can go into a bug report as is. Tools are
  * resolved to absolute paths from PATH (never the cwd, SEC-01) and only asked for `--version`.
  */
-
-/** `git merge-tree --write-tree` (overlap detection, local merge preview) needs git 2.38. */
-export const MIN_GIT = [2, 38, 0] as const;
 
 export function parseVersion(s: string | undefined): [number, number, number] | null {
   const m = /(\d+)\.(\d+)(?:\.(\d+))?/.exec(s ?? '');
@@ -31,9 +28,8 @@ export function versionAtLeast(v: readonly number[], min: readonly number[]): bo
 
 export type RunVersion = (tool: string) => Promise<{ path: string; output: string } | null>;
 
-/** `<tool> --version` from an absolute PATH entry, 5 s timeout; null when not installed. */
-export const runVersion: RunVersion = async (tool) => {
-  const path = findExecutable(tool);
+/** `<path> --version`, 5 s timeout; empty when it cannot run. */
+async function askVersion(path: string | undefined): Promise<{ path: string; output: string } | null> {
   if (!path) return null;
   const output = await new Promise<string>((resolve) => {
     execFile(path, ['--version'], { timeout: 5000, windowsHide: true, encoding: 'utf8' }, (err, stdout, stderr) => {
@@ -41,7 +37,29 @@ export const runVersion: RunVersion = async (tool) => {
     });
   });
   return { path, output };
-};
+}
+
+/** 0: not there or cannot run. 1: runs, but too old for oIDE. 2: usable. */
+function usable(tool: InstallableTool, found: { output: string } | null): 0 | 1 | 2 {
+  const v = parseVersion(found?.output);
+  if (!v) return 0;
+  return tool === 'git' && !versionAtLeast(v, MIN_GIT) ? 1 : 2;
+}
+
+/**
+ * `<tool> --version` from an absolute PATH entry; null when not installed. A git or gh that is not usable may have
+ * been installed since oIDE started, and this process's PATH does not say so: a better one where the installers put
+ * it (`dirs`) is taken, and its folder goes on PATH for the rest of oIDE.
+ */
+export async function runVersion(tool: string, dirs?: readonly string[]): Promise<{ path: string; output: string } | null> {
+  const found = await askVersion(findExecutable(tool));
+  if ((tool !== 'git' && tool !== 'gh') || usable(tool, found) === 2) return found;
+  const dir = installedToolDir(tool, dirs ?? toolInstallDirs(tool));
+  const installed = dir ? await askVersion(findExecutable(tool, { env: { PATH: dir } })) : null;
+  if (!dir || usable(tool, installed) <= usable(tool, found)) return found;
+  adoptToolDir(tool, dir);
+  return installed;
+}
 
 export interface DiagnosticsDeps {
   appVersion: string;
@@ -128,7 +146,7 @@ export function shellPathCheck(sp: ShellPathResult): DiagnosticCheck {
 
 export async function collectDiagnostics(d: DiagnosticsDeps): Promise<Diagnostics> {
   const r = (s: string) => d.redactor.string(s);
-  const run = d.runVersion ?? runVersion;
+  const run: RunVersion = d.runVersion ?? ((tool) => runVersion(tool));
   const checks: DiagnosticCheck[] = [];
   const add = (c: DiagnosticCheck) => checks.push(c.detail === undefined ? { ...c, value: r(c.value) } : { ...c, value: r(c.value), detail: r(c.detail) });
 

@@ -36,7 +36,7 @@ test.beforeAll(async () => {
   }
   const invoke = invoker(ctx.page);
   await invoke('settings.update', { patch: { orchestrator: { enabled: true, speakReplies: false, presentation: 'background' } } });
-  await invoke('orchestrator.start');
+  await invoke('orchestrator.start', undefined);
   await ctx.page.reload();
   await expect(card(ctx.page)).toBeVisible({ timeout: 60_000 });
 });
@@ -47,7 +47,7 @@ test.afterAll(async () => {
 
 test('held by pointer it hears the person, and the answer proves the sign-in', async () => {
   const { page } = ctx;
-  expect(await invoker(page)('projects.list')).toEqual([]);
+  expect(await invoker(page)('projects.list', undefined)).toEqual([]);
   await expect(card(page)).toContainText('Hold Ctrl Space and talk');
   await shot(page, 'ready');
   await circle(page).hover();

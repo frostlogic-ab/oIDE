@@ -5,7 +5,6 @@ import { PhoneSheet } from '../../components/frame/PhoneSheet';
 import { usePhone } from '../../lib/phone';
 import { onResize } from '../../lib/roomAbove';
 import { useSetupFacts } from '../../lib/setup/facts';
-import { leaveSetup } from '../../lib/setup/open';
 import { SETUP_PAGES, SETUP_STEPS, firstOpenPage, goesOn, stepsDone, type SetupFacts, type SetupPage } from '../../lib/setup/steps';
 import { useKeyboardOpen } from '../../lib/viewport';
 import { navigate, useRouter } from '../../stores/router';
@@ -14,7 +13,7 @@ import { useSetupVisit } from './useSetupVisit';
 import Agents from './steps/Agents';
 import FirstProject from './steps/FirstProject';
 import HowYouWork from './steps/HowYouWork';
-import Ready from './steps/Ready';
+import Ready, { ReadyActions } from './steps/Ready';
 import Suggested from './steps/Suggested';
 import VaultStep from './steps/VaultStep';
 import Voice from './steps/Voice';
@@ -113,7 +112,8 @@ function BottomBar({ page, facts }: { page: SetupPage; facts: SetupFacts }) {
       )}
       {!keyboard && (
         <div className="border-t border-line px-8 phone:px-2 pb-[env(safe-area-inset-bottom,0px)]">
-          <div className="h-[60px] turned:h-12 max-w-[740px] mx-auto flex items-center justify-between gap-2">
+          {/* On a phone Ready's two buttons go under the others. */}
+          <div className="min-h-[60px] turned:min-h-12 py-2 turned:py-1 max-w-[740px] mx-auto flex flex-wrap items-center justify-between gap-2">
             {previous ? (
               <Button variant="ghost" size={36} onClick={() => open(previous)}>
                 Back
@@ -127,9 +127,7 @@ function BottomBar({ page, facts }: { page: SetupPage; facts: SetupFacts }) {
               </Button>
             )}
             {page === 'finish' || !next ? (
-              <Button variant="primary" size={36} onClick={leaveSetup}>
-                Go to Agents
-              </Button>
+              <ReadyActions />
             ) : goesOn(page, facts) ? (
               <Button variant="primary" size={36} onClick={() => open(next)}>
                 Continue

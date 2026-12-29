@@ -41,7 +41,7 @@ export class ProjectsService {
       picked?: Set<string>;
       /** The user's GitHub CLI (Clone › From GitHub); a getter because GitService owns it. */
       gh?: () => GhCli | undefined;
-      /** Where to look for a git installed since oIDE started (default `gitInstallDirs()`). */
+      /** Where to look for a git installed since oIDE started (default `toolInstallDirs('git')`). */
       gitDirs?: readonly string[];
     },
   ) {}

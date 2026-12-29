@@ -100,6 +100,16 @@ export const stepsDone = (f: SetupFacts): StepsDone => Object.fromEntries(SETUP_
 
 export const doneCount = (done: StepsDone): number => SETUP_STEPS.filter((step) => done[step]).length;
 
+/** The CLIs an agent can start on now, Claude Code first. */
+export const readyClis = (f: SetupFacts): AgentProvider[] => agentClis(f).ready;
+
+/** Where voice runs when a person talks now: the cloud voice in use when it has its key, else the local models; null when neither is ready. */
+export function voiceRuns({ orchestrator, realtimeKeys, voice }: Pick<SetupFacts, 'orchestrator' | 'realtimeKeys' | 'voice'>): OrchestratorSettings['voiceMode'] | null {
+  const mode = orchestrator?.voiceMode ?? 'local';
+  if (mode !== 'local' && realtimeKeys?.[mode]) return mode;
+  return voice && localVoiceReady(voice) ? 'local' : null;
+}
+
 /** Where setup opens: the first step that is not done, else Ready. */
 export const firstOpenPage = (done: StepsDone): SetupPage => SETUP_STEPS.find((step) => !done[step]) ?? 'finish';
 

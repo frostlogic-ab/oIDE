@@ -5,6 +5,7 @@ import { openCliPath } from '../../components/CliNotReady';
 import { useAgy } from '../../stores/agy';
 import { agyHealth, cliHealth, codexHealth, useCli, type CliHealth } from '../../stores/cli';
 import { useCodex } from '../../stores/codex';
+import { isWebMode } from '../../lib/web/bridge';
 import { useTerminals } from '../../stores/terminals';
 import { CliInstallHelp } from './CliInstallHelp';
 
@@ -81,6 +82,9 @@ const COPY: Record<AgentProvider, CliCopy> = {
   },
 };
 
+/** Beside the cards of other CLIs, "CLI found" has to say which. */
+const NAMED_CLAUDE: Pick<CliCopy, 'found' | 'checking'> = { found: 'Claude Code CLI', checking: 'Looking for the Claude Code CLI…' };
+
 function titleOf(health: CliHealth, copy: CliCopy): string {
   switch (health) {
     case 'missing':
@@ -124,50 +128,70 @@ function openSignIn(provider: AgentProvider): void {
  * install it. Settings › Agent CLIs draws it for each CLI.
  *
  * `place`: `settings` has the CLI path field below the card; anywhere else is `notice`, where a missing CLI gets a
- * Set path button that opens that field. `children`: lines only this CLI has, such as its plan usage; they take the
- * card's quiet text colour.
+ * Set path button that opens that field. There the card is neutral with only its dot coloured, the title names the CLI, a
+ * sign-in nobody confirmed is explained, and Sign in is there until the CLI is signed in. `children`: lines only this CLI has, such as its plan usage; they take the card's quiet text colour.
+ * `accounts`: Claude Code's `AccountsList`, drawn inside the card; each account then has its own Sign in, so the card has none.
  */
-export function CliStatusCard({ provider, settings, place = 'settings', className, children }: { provider: AgentProvider; settings: Settings; place?: 'settings' | 'notice'; className?: string; children?: ReactNode }) {
+export function CliStatusCard({ provider, settings, place = 'settings', className, children, accounts }: { provider: AgentProvider; settings: Settings; place?: 'settings' | 'notice'; className?: string; children?: ReactNode; accounts?: ReactNode }) {
   const { info, checking, health, check } = useCliStatus(provider);
-  const copy = COPY[provider];
+  const notice = place === 'notice';
+  const copy = notice && provider === 'claude' ? { ...COPY.claude, ...NAMED_CLAUDE } : COPY[provider];
   const tone = TONE[health];
+  const look = notice ? 'idle' : tone;
   const missing = health === 'missing';
   const signedOut = health === 'sign-in';
+  const unproven = notice && Boolean(info?.found) && info?.signedIn === 'unknown';
+  const box = cn('rounded-xl border', CARD[look], className);
 
-  return (
-    <div role="status" className={cn('flex items-center gap-3 p-3.5 rounded-xl border flex-wrap', CARD[tone], className)}>
+  const status = (
+    <div role="status" className={cn('flex items-center gap-3 p-3.5 flex-wrap', !accounts && box)}>
       <span aria-hidden="true" className={cn('w-[9px] h-[9px] rounded-full', DOT[tone])} />
-      <div className={cn('flex-1 min-w-[240px] flex flex-col gap-0.5', tone === 'ok' ? 'text-[#A8C9BA]' : 'text-ink-3')}>
-        <span className={cn('font-semibold', TITLE[tone])}>{titleOf(health, copy)}</span>
+      <div className={cn('flex-1 min-w-[240px] flex flex-col gap-0.5', look === 'ok' ? 'text-[#A8C9BA]' : 'text-ink-3')}>
+        <span className={cn('font-semibold', TITLE[look])}>{titleOf(health, copy)}</span>
         {info?.found && <span className="font-mono text-[12px]">{`${info.path ?? copy.command} · ${info.version ?? 'unknown version'}`}</span>}
         {missing && <CliInstallHelp provider={provider} cliPath={settings[provider].cliPath} place={place} />}
-        <span className="text-[11.5px]">
-          Tested with {copy.tested.min} – {copy.tested.max}
-          {copy.signInHint(info, tone) ? ' · Signed-in state is known once an agent starts' : ''}
-          {info?.planName ? ` · Plan: ${info.planName}` : ''}
-        </span>
+        {(!notice || health === 'untested') && (
+          <span className="text-[11.5px]">
+            Tested with {copy.tested.min} – {copy.tested.max}
+            {!notice && copy.signInHint(info, tone) ? ' · Signed-in state is known once an agent starts' : ''}
+            {info?.planName ? ` · Plan: ${info.planName}` : ''}
+          </span>
+        )}
+        {unproven && (
+          <span className="mt-1 text-[12.5px] leading-[1.45]">
+            If <span className="font-mono text-[12px] text-ink-2">{copy.command}</span> already works in {isWebMode() ? 'a terminal on the computer oIDE’s server runs on' : 'your terminal'}, you are signed in and can go on. oIDE knows for sure once an agent starts.
+          </span>
+        )}
         {children}
       </div>
-      {(signedOut || (copy.signInWhenFound && info?.found)) && (
+      {!accounts && (signedOut || (info?.found && (notice ? info.signedIn !== 'yes' : copy.signInWhenFound))) && (
         <button
           type="button"
           onClick={() => openSignIn(provider)}
           className={cn(
             'h-[30px] touch:min-h-11 px-3 rounded-[7px] font-semibold text-[12.5px]',
-            signedOut ? 'border-0 bg-accent text-on-accent' : tone === 'idle' ? 'border border-line-3 bg-transparent text-ink-2' : 'border border-ok-line bg-transparent text-[#C9E9DA]',
+            signedOut ? 'border-0 bg-accent text-on-accent' : look === 'idle' ? 'border border-line-3 bg-transparent text-ink-2' : 'border border-ok-line bg-transparent text-[#C9E9DA]',
           )}
         >
           Sign in
         </button>
       )}
-      {missing && place === 'notice' && (
-        <button type="button" onClick={() => openCliPath(provider)} className={cn(button, BUTTON[tone])}>
+      {missing && notice && (
+        <button type="button" onClick={() => openCliPath(provider)} className={cn(button, BUTTON[look])}>
           Set path
         </button>
       )}
-      <button type="button" onClick={check} disabled={checking} className={cn(button, BUTTON[tone])}>
+      <button type="button" onClick={check} disabled={checking} className={cn(button, BUTTON[look])}>
         {checking ? 'Checking…' : 'Check again'}
       </button>
+    </div>
+  );
+  if (!accounts) return status;
+  // Outside the status: a screen reader would read out every change in the list.
+  return (
+    <div className={box}>
+      {status}
+      <div className="flex flex-col px-3.5 pb-3.5 -mt-3">{accounts}</div>
     </div>
   );
 }
