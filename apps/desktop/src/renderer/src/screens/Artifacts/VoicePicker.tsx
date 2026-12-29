@@ -17,8 +17,8 @@ export const VOICE_SAMPLES: Readonly<Partial<Record<VideoVoiceId, string>>> = Ob
 
 const PACE_LABEL: Record<VideoVoiceSpeed, string> = { 0.9: 'Slower', 1: 'Normal', 1.1: 'Faster' };
 
-/** One sample at a time; stops when the component that uses it unmounts. */
-function useSamplePlayer() {
+/** Plays the bundled samples, one at a time; stops when the component that uses it unmounts. Setup's Voice step uses it for one voice. */
+export function useSamplePlayer() {
   const audio = useRef<HTMLAudioElement | null>(null);
   const [playing, setPlaying] = useState<VideoVoiceId | null>(null);
   const stop = () => {
