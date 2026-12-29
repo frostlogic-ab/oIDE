@@ -6,15 +6,15 @@
  *
  * Only oIDE's MCP tools make action lines, and only those that change or show something (reads such as `board_read`,
  * `oide_commands` or `artifacts.list` are left out). Lines oIDE wrote itself (its hello, the restart note, what changed
- * since its last message, the routine events kept for it, the handover note, notices) are not the person's and are left out too, and so is
- * a reply that is only the quiet reply (`ORCHESTRATOR_QUIET_REPLY`).
+ * since its last message, the routine events kept for it, the handover note, notices) and the CLI's own line about
+ * an interruption (`CLI_INTERRUPT_NOTE`) are not the person's and are left out too, and so is a reply that is only the quiet reply (`ORCHESTRATOR_QUIET_REPLY`).
  * The events can be those of several orchestrator agents, one after the other.
  *
  * Shared by the panel (renderer) and `thread_search` / `thread_read` (main, orchestrator-thread.ts), so both show the
  * same lines.
  */
 import { lineSettingsChangeText, LINE_NODE_TITLES } from './autopilot-line.js';
-import { permissionExpiredText, type AgentEvent } from './events.js';
+import { CLI_INTERRUPT_NOTE, permissionExpiredText, type AgentEvent } from './events.js';
 import { CARDS_APPROVE_TOOL, CardsApproveAnswer } from './orchestrator-approvals.js';
 import { ORCHESTRATOR_THREAD_TOOLS } from './orchestrator-thread.js';
 import { TOPIC_SET_TOOL } from './orchestrator-topics.js';
@@ -132,7 +132,7 @@ function collectTitles(v: unknown, into: Map<string, string>, depth = 0): void {
 
 /** The person's words, without what oIDE put around them. */
 function personText(e: Extract<AgentEvent, { type: 'user-text' }>): string | undefined {
-  if (e.origin === 'oide' || e.notice) return undefined;
+  if (e.origin === 'oide' || e.notice || CLI_INTERRUPT_NOTE.test(e.text)) return undefined;
   let text = e.text;
   if (text.startsWith(ORCHESTRATOR_RESTART_NOTE)) text = text.slice(ORCHESTRATOR_RESTART_NOTE.length);
   // The restart note comes first, then the handover note, what changed and the routine events kept for this message.
