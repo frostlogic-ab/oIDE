@@ -27,7 +27,7 @@ function setup(platform: Partial<Platform> = {}, gitDirs: string[] = []) {
   const roots = new AllowedRoots();
   roots.add(folder, 'project');
   const emit = vi.fn();
-  const ctx = { roots, emit, log: { warn: vi.fn(), debug: vi.fn(), info: vi.fn(), error: vi.fn() } } as unknown as MainContext;
+  const ctx = { userDataDir: join(parent, 'oide-data'), roots, emit, log: { warn: vi.fn(), debug: vi.fn(), info: vi.fn(), error: vi.fn() } } as unknown as MainContext;
   const svc = new ProjectsService({ ctx, store, platform: platform as Platform, picked: new Set([pathKey(parent)]), gitDirs });
   const removed = vi.fn();
   svc.onRemoved(removed);
