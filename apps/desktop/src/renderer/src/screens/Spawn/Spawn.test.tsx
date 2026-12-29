@@ -706,6 +706,8 @@ describe('Spawn › a project added from it', () => {
     expect(useRouter.getState().route).toEqual({ screen: 'spawn', params: {} });
     expect(goal().value).toBe('Half a goal');
     expect(screen.getByRole('button', { name: /Spawn 2 agents/ })).toBeTruthy();
+    // Over the Spawn dialog (z-50), or its button could not be pressed.
+    expect(screen.getByTestId('toasts').className.split(' ')).toContain('z-[51]');
 
     fireEvent.click(screen.getByRole('button', { name: 'Set it up' }));
     expect(useRouter.getState().route).toMatchObject({ screen: 'settings', params: { anchor: 'project-setup', projectId: 'shop' } });

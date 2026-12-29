@@ -136,7 +136,7 @@ Hide. The anchor `setup` is the Setup command.
 ## Telemetry
 
 The events are in `events/setup.ts` ([telemetry](telemetry.md#setup-eventssetupts)); the screen sends `setup_left` and
-`setup_step_done`, `openSetup` sends `setup_opened`. A project's setup list sends `project_setup_part` when a part it saw not done
+`setup_step_done`, `openSetup` and `goOnWithSetup` (Go on with setup in a [project's settings](screen-settings.md#the-way-back), which opens Ready) send `setup_opened`. A project's setup list sends `project_setup_part` when a part it saw not done
 is done, also when that happened on another screen (a board). Never an answer.
 
 ## Tests

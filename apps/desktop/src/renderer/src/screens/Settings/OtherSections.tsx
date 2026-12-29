@@ -33,7 +33,7 @@ export function ProjectsSection({ projects, errors, settings, from }: { projects
     <>
       {from ? (
         // Stays in view: a link opens on one project's block, further down. Settings scrolls blocks to below it (`scroll-pt`).
-        <div className="sticky top-0 z-10 -mt-2 mb-1.5 py-2 flex items-center justify-between gap-3 bg-ground [&>h1]:mb-0">
+        <div className="sticky -top-[22px] phone:-top-4 z-10 -mt-2 mb-1.5 py-2 flex items-center justify-between gap-3 bg-ground [&>h1]:mb-0">
           <H1>Projects</H1>
           {from === 'setup' ? (
             <Button size={32} onClick={goOnWithSetup}>
