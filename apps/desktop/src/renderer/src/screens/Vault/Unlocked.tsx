@@ -4,6 +4,7 @@ import { Button, Dialog, EmptyState, Icon, IconButton, SectionLabel, Spinner, Ta
 import { ResizableAside } from '../../components/ResizableAside';
 import { ipcErrorMessage } from '../../lib/bridge';
 import { PANELS } from '../../lib/panels';
+import { useRouter } from '../../stores/router';
 import { toast } from '../../stores/ui';
 import { lockVault, openVaultDialog } from '../../stores/vault';
 import type { FormState } from './draft';
@@ -63,6 +64,17 @@ export function Unlocked({ since, stateRef }: { since: number; stateRef: Ref<HTM
   };
   const close = () => leave(() => setPanel(undefined));
   const lock = () => void lockVault().catch((err: unknown) => toast(`Could not lock the vault: ${ipcErrorMessage(err)}`, 'error'));
+  // Opened to add an entry (`add` in the route), which a later visit is not.
+  const add = useRouter((s) => s.route.screen === 'vault' && s.route.params.add === true);
+  useEffect(() => {
+    if (!add) return;
+    useRouter.getState().replace('vault', {});
+    if (panel?.show === 'add') return;
+    leave(() => {
+      setView('entries');
+      setPanel({ show: 'add' });
+    });
+  });
   const onForm = useCallback((state: FormState) => void (form.current = state), []);
 
   // Closing the panel took the focus with it: back to what opened it. On a phone the sheet did that already.
