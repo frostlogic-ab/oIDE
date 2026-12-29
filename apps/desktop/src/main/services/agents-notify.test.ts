@@ -110,6 +110,14 @@ describe('AgentsService: notices of agents that wait for the Vault', () => {
     expect(t.bodies.slice(1)).toEqual(['It asks to use an entry of the Vault.', 'It asks to use an entry of the Vault.']);
   });
 
+  it('two requests of one agent: the first is not told again once the second is answered', () => {
+    const t = setup();
+    t.see({ id: 'a', status: 'running' });
+    t.svc.vaultChanged(false);
+    for (const id of ['r1', 'r2', 'r1']) t.see(asked('a', id));
+    expect(t.desktop).toEqual(['Agent a waits for the Vault', 'Agent a waits for the Vault']);
+  });
+
   it('never as "needs permission"', () => {
     const t = setup();
     t.see({ id: 'a', status: 'running' });
