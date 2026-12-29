@@ -2,13 +2,14 @@
  * Vault (rail, under Source control; ADR 0068, docs/wiki/pages/screen-vault.md): make the Vault, unlock it, and what
  * it holds once it is unlocked (Unlocked.tsx). The dialogs are in VaultDialogs.tsx, which App renders over every screen.
  */
-import { useEffect, useId, useRef, type Ref } from 'react';
+import { useId, type Ref } from 'react';
 import type { VaultStatus } from '@oide/protocol';
 import { Button, EmptyState, Icon, Spinner } from '@oide/ui';
 import { openVaultDialog, useVault } from '../../stores/vault';
 import { NeedsHttps, StateText, VaultPage } from './parts';
 import { Unlocked } from './Unlocked';
 import { UnlockForm } from './UnlockForm';
+import { useStateFocus } from './stateFocus';
 import { atTime } from './time';
 import { WaitingForVault } from './Waiting';
 
@@ -40,31 +41,6 @@ function Body({ status, stateRef }: { status: VaultStatus | null; stateRef: Ref<
       </p>
     </>
   );
-}
-
-function useStateFocus(state: VaultStatus['state'] | undefined): Ref<HTMLElement> {
-  const ref = useRef<HTMLElement>(null);
-  const shown = useRef(state);
-  /** The state changed, but a dialog still has the focus: it goes when that closes. */
-  const due = useRef(false);
-  useEffect(() => {
-    if (shown.current && shown.current !== state) due.current = true;
-    shown.current = state;
-    const settle = () => {
-      if (!due.current || document.querySelector('[role="dialog"][aria-modal="true"]')) return;
-      due.current = false;
-      if (!document.activeElement || document.activeElement === document.body) ref.current?.focus();
-    };
-    // After the browser took the focus from what was removed, here and with each dialog that closes.
-    const watch = new MutationObserver(settle);
-    if (due.current) watch.observe(document.body, { childList: true, subtree: true });
-    const timer = setTimeout(settle, 0);
-    return () => {
-      clearTimeout(timer);
-      watch.disconnect();
-    };
-  }, [state]);
-  return ref;
 }
 
 function NoVault({ stateRef }: { stateRef: Ref<HTMLElement> }) {
