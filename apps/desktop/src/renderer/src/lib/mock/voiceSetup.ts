@@ -1,5 +1,11 @@
 import { KOKORO_MODEL, STT_MODELS, type OrchestratorSttModel, type VoiceSetupStatus } from '@oide/protocol';
 
+/** `?voice=…` shows the orchestrator switched on, but `?setup=voice&voice=setup` is setup's Voice step before its button is pressed. */
+export function voiceMockTurnsOn(search: string): boolean {
+  const q = new URLSearchParams(search);
+  return q.has('voice') && !(q.has('setup') && q.get('voice') === 'setup');
+}
+
 /**
  * dev:web's voice setup (wiki voice-in.md › Setting up voice): `?voice=setup` (both models missing: the offer),
  * `downloading` (the setup under way), `ready` (both in, "Voice is ready") or `downloaded` (both in). Without it,
@@ -13,6 +19,7 @@ export function voiceSetupMock(search: string) {
   };
   let dismissed = false;
   let ready = mode === 'ready';
+  let downloading = mode === 'downloading';
   const status = (sttModel: OrchestratorSttModel): VoiceSetupStatus => {
     const m = STT_MODELS[sttModel];
     const sttIn = have.stt.has(sttModel);
@@ -20,7 +27,7 @@ export function voiceSetupMock(search: string) {
     const total = m.bytes + KOKORO_MODEL.bytes;
     return {
       available: true,
-      offer: bytes > 0 && mode !== 'downloading' && !dismissed && !ready,
+      offer: bytes > 0 && !downloading && !dismissed && !ready,
       stt: { model: sttModel, label: m.label, bytes: m.bytes, installed: sttIn },
       tts: {
         model: KOKORO_MODEL.id,
@@ -29,7 +36,7 @@ export function voiceSetupMock(search: string) {
         installed: have.tts,
       },
       bytes,
-      ...(mode === 'downloading'
+      ...(downloading
         ? { download: { received: Math.round(total * 0.42), total, part: 'stt' as const } }
         : {}),
       ready,
@@ -41,6 +48,10 @@ export function voiceSetupMock(search: string) {
       have.stt.add(sttModel);
       have.tts = true;
       ready = true;
+      return status(sttModel);
+    },
+    cancel: (sttModel: OrchestratorSttModel) => {
+      downloading = false;
       return status(sttModel);
     },
     dismiss: (sttModel: OrchestratorSttModel, what: 'offer' | 'ready' | 'error') => {
