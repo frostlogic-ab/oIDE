@@ -2,9 +2,12 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { cloneUrlProblem, folderNameProblem, normalizeCloneInput, repoNameFromUrl, type CloneProgress, type GithubRepo, type Project } from '@oide/protocol';
 import { Badge, Button, Checkbox, Dialog, Icon, Spinner, Tabs, TextField, cn, isTouch, tabPanelProps } from '@oide/ui';
 import { ipcErrorCode, ipcErrorMessage, oide } from '../lib/bridge';
+import { openProjectSettings } from '../lib/projectSettings';
 import { recheckPrAvailability } from '../stores/prAvailability';
 import { useProjects } from '../stores/projects';
 import { defaultParent, joinPath, rememberParent, useNewProject, type NewProjectTab } from '../stores/newProject';
+import { useRouter } from '../stores/router';
+import { useSpawnDock } from '../stores/spawnDock';
 import { toast } from '../stores/ui';
 
 const TABS: ReadonlyArray<{ id: NewProjectTab; label: string }> = [
@@ -15,6 +18,27 @@ const TABS: ReadonlyArray<{ id: NewProjectTab; label: string }> = [
 const ID = 'new-project';
 
 /**
+ * A project was added: on to its settings, with the setup list on top. Not from Spawn, whose half-written goal would be
+ * lost: there the toast offers it, and the draft then waits in the status bar.
+ */
+function added(p: Project, message: string): void {
+  useProjects.getState().add(p);
+  const { route } = useRouter.getState();
+  if (route.screen !== 'spawn') {
+    toast(message, 'success');
+    const from = route.screen === 'setup' ? 'setup' : route.screen === 'settings' ? route.params.from : undefined;
+    openProjectSettings(p.id, 'project-setup', from);
+    return;
+  }
+  const setUp = () => {
+    const { dock } = useSpawnDock.getState();
+    if (useRouter.getState().route.screen === 'spawn' && dock && !dock()) return;
+    openProjectSettings(p.id, 'project-setup');
+  };
+  toast(message, 'success', { action: { label: 'Set it up', run: setUp }, duration: 10000, overDialog: true });
+}
+
+/**
  * New project: the ways a project starts. Open folder (a git repository, or a plain folder oIDE
  * initialises), Clone repository (a URL, `owner/repo`, or one of your GitHub repositories through
  * your own `gh`), New repository (git init with a first commit). Main does the git work and asks
@@ -23,13 +47,22 @@ const ID = 'new-project';
 export function NewProjectDialog() {
   const open = useNewProject((s) => s.open);
   const tab = useNewProject((s) => s.tab);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusyNow] = useState(false);
+  /** The projects from before the running command: `projects.changed` lists a new one before the command answers. */
+  const before = useRef<readonly Project[]>([]);
+  const setBusy = (b: boolean) => {
+    if (b) before.current = useProjects.getState().list;
+    setBusyNow(b);
+  };
   const hide = () => {
     if (!busy) useNewProject.getState().hide();
   };
   const done = (p: Project, verb: string) => {
-    toast(`${verb} ${p.name}`, 'success');
+    const message = `${verb} ${p.name}`;
     useNewProject.getState().hide();
+    // One that was open already is not new.
+    if (before.current.some((x) => x.id === p.id)) toast(message, 'success');
+    else added(p, message);
   };
   return (
     <Dialog

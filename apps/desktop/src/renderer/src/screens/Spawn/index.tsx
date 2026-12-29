@@ -447,6 +447,13 @@ export default function SpawnScreen() {
     });
     return true;
   };
+  // For what leaves Spawn from outside it: the toast of a project added here.
+  const dockRef = useRef(dock);
+  dockRef.current = dock;
+  useEffect(() => {
+    useSpawnDock.setState({ dock: () => dockRef.current() });
+    return () => useSpawnDock.setState({ dock: null });
+  }, []);
   /** Minimize: dock the draft and go back to the screen the user came from. */
   const minimize = () => {
     if (!dock()) return;

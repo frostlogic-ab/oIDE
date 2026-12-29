@@ -445,11 +445,11 @@ The [orchestrator](orchestrator.md) ([ADR 0059](../../adr/0059-an-orchestrator-a
 
 ### Setup (`events/setup.ts`)
 
-[First-run setup](setup.md) ([ADR 0070](../../adr/0070-first-run-setup.md)) and each project's setup list. Never an answer, a path or a project's name. The setup screen sends `setup_left` and `setup_step_done`; `openSetup` sends `setup_opened`, which nothing calls yet. The other two follow on their own cards. Like every event they need consent, and the privacy question waits until setup closes, so a person's first setup is mostly not counted.
+[First-run setup](setup.md) ([ADR 0070](../../adr/0070-first-run-setup.md)) and each project's setup list. Never an answer, a path or a project's name. The setup screen sends `setup_left` and `setup_step_done`; `openSetup`, which nothing calls yet, and Go on with setup in a project's settings send `setup_opened`; its Suggested settings step sends `setup_suggestion_used`. A project's setup list sends `project_setup_part`. Like every event they need consent, and the privacy question waits until setup closes, so a person's first setup is mostly not counted.
 
 | Event | From | Properties | Product question |
 | --- | --- | --- | --- |
-| `setup_opened` | renderer | `from` [first_start, status_bar, settings] (`first_start`: it opened by itself) | Do people come back to setup after the first start, and from where? One each time setup opens. |
+| `setup_opened` | renderer | `from` [first_start, status_bar, settings, project] (`first_start`: it opened by itself; `project`: Go on with setup in a project's settings) | Do people come back to setup after the first start, and from where? One each time setup opens. |
 | `setup_left` | renderer | `step` [how, agents, voice, suggested, vault, project, finish] (`finish`: the last screen), `done` (0 to 6: steps done by then) | At which step do people leave setup, and how much is done by then? One each time setup closes, whichever way (Skip setup, Back, another screen). |
 | `setup_step_done` | renderer | `step` [how, agents, voice, suggested, vault, project] | Which steps do people finish and which do they skip? One per step that becomes done while setup is open, not for one that was done before or whose state only loaded late. |
 | `setup_suggestion_used` | renderer | `setting` [provider, reviewer, max_running, autopilot_pick, keep_current, focus, bypass], `all` (true: the button that uses them all) | Which suggested settings do people take, one at a time or all at once? One per setting; never its value. |

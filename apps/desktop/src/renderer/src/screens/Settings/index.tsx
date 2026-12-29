@@ -118,7 +118,9 @@ export default function SettingsScreen() {
   const param = route.screen === 'settings' ? route.params.section : undefined;
   // The desktop app's notification switches are in Agents.
   const section: SectionId = param === 'notify' && !isWebMode() ? 'agents' : isSection(param) ? param : 'cli';
-  const go = (id: SectionId) => useRouter.getState().replace('settings', { section: id });
+  const from = route.screen === 'settings' ? route.params.from : undefined;
+  // The way back belongs to the section it was opened on.
+  const go = (id: SectionId) => useRouter.getState().replace('settings', { section: id, ...(from && id === section ? { from } : {}) });
   const anchor = route.screen === 'settings' ? route.params.anchor : undefined;
   const anchorProject = route.screen === 'settings' ? route.params.projectId : undefined;
   const extension = route.screen === 'settings' ? route.params.extension : undefined;
@@ -176,7 +178,7 @@ export default function SettingsScreen() {
 
   // Opened on a block (the Autopilot readiness panel's actions): scroll to it and focus it once the
   // section has drawn it (a block can wait for a load, so a few frames), then drop the anchor from the
-  // route so a later visit starts at the top.
+  // route so a later visit starts at the top. The way back (`from`) stays.
   useEffect(() => {
     const id = extension ? extensionSettingsId(extension) : anchor && settingsAnchorId(anchor, anchorProject);
     if (!id || !settings) return;
@@ -188,12 +190,12 @@ export default function SettingsScreen() {
         el.scrollIntoView({ block: 'start' });
         el.focus({ preventScroll: true });
       }
-      useRouter.getState().replace('settings', { section });
+      useRouter.getState().replace('settings', { section, ...(from ? { from } : {}) });
       return true;
     });
     // `settings` only gates the first look: a settings change must not look again.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [anchor, anchorProject, extension, !settings, section]);
+  }, [anchor, anchorProject, extension, from, !settings, section]);
 
   // Chosen from a search: scroll to the first row holding the words, open its Projects panel if it is in
   // a collapsed one, focus it and outline it for a moment. No such row: stay at the top.
@@ -324,7 +326,7 @@ export default function SettingsScreen() {
         )}
         {!listOnly && (
           // `relative`: it holds screen-reader-only text, which is absolute and would otherwise make the app itself scroll.
-          <main ref={mainRef} data-settings-section={section} className={cn('relative flex-1 overflow-y-auto px-8 py-[22px] phone:px-4 phone:py-4 box-border', MAIN_MIN_CLASS)}>
+          <main ref={mainRef} data-settings-section={section} className={cn('relative flex-1 overflow-y-auto px-8 py-[22px] phone:px-4 phone:py-4 box-border', section === 'projects' && from && 'scroll-pt-12 touch:scroll-pt-15', MAIN_MIN_CLASS)}>
             <div className="max-w-[760px] flex flex-col">
               {loadErrors.length > 0 && <LoadErrorsBanner errors={loadErrors} projects={projects.map((p) => ({ id: p.id, name: p.name }))} />}
               {!settings ? (
@@ -346,7 +348,7 @@ export default function SettingsScreen() {
               ) : section === 'perms' ? (
                 <PermissionsSection settings={settings} projects={projects} {...(anchorProject ? { initialProjectId: anchorProject } : {})} />
               ) : section === 'projects' ? (
-                <ProjectsSection projects={projects} errors={loadErrors} settings={settings} />
+                <ProjectsSection projects={projects} errors={loadErrors} settings={settings} from={from} />
               ) : section === 'artifacts' ? (
                 <ArtifactsSection settings={settings} />
               ) : section === 'ext' ? (

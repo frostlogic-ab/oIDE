@@ -49,6 +49,20 @@ long location path truncates with an ellipsis instead of pushing Folder name out
 Repository placeholder stays short (`https://github.com/owner/repo.git or owner/repo`); the hint names
 the SSH form.
 
+## After it is added
+
+- **On to its setup list.** The dialog closes, a toast names the project, and Settings › Projects opens on its
+  [setup list](setup.md#a-projects-setup-list), after all three tabs and Initialize git. Trusted or not: after "Not now" the list starts
+  with Trust.
+- **One that was open already is not new**: only the toast. The dialog compares with the projects listed when the command started,
+  because main's `projects.changed` lists a new one before the command answers.
+- **During setup** the settings get `from: 'setup'` and show **Go on with setup** ([screen-settings](screen-settings.md#the-way-back)).
+- **From Spawn the person stays in Spawn**, so a half-written goal is not lost. The toast has **Set it up** and stays 10 s, over the
+  Spawn dialog (`overDialog`; on a phone it lies under it, as the other toasts do). It docks the draft in the status bar
+  (`useSpawnDock.dock`), then opens the list; while an agent is being started it does nothing.
+- Only this dialog does it. The orchestrator's own `projects.*` commands do not move the window; drive mode has
+  [its own rules](orchestrator.md).
+
 ## On a phone
 
 Under 700px ([phone](phone.md)) and by touch; at 1280px with a mouse nothing differs. The folder picker and the trust question
@@ -100,6 +114,6 @@ the four commands ([telemetry](telemetry.md)). Never a path, URL, host or name.
 `main/services/projects.test.ts` (without git, and after it was installed), `packages/git/test/clone.test.ts` (progress parser, failure kinds, a real local clone, `parseRepoList`),
 `test/integration/new-project.test.ts` (the commands through the IPC router: picked locations, identity,
 `.gitignore`, cleanup, trust, refused URLs, the GitHub list), `components/NewProjectDialog.test.tsx`
-(the dialog), and the telemetry observer tests. On a phone: `e2e/phone-dialogs.spec.ts` (built web server, 390 and 360px, touch,
+(the dialog, and where each way ends), `screens/Spawn/Spawn.test.tsx` (the draft after a project is added from it), and the telemetry observer tests. On a phone: `e2e/phone-dialogs.spec.ts` (built web server, 390 and 360px, touch,
 and 420px high for the keyboard): a folder three levels deep opened and trusted, a repository picked and cloned, a clone cancelled,
-a repository created.
+a repository created, each ending on the project's setup list.
