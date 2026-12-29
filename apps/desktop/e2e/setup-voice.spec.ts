@@ -98,10 +98,18 @@ test('a refused microphone has both ways on', async () => {
   await page.keyboard.press('Escape');
   await expect(card(page)).toContainText('Hold Ctrl Space and talk');
 
+  // Held past the refusal, Enter repeats on Try again, which has the focus now: it is not pressed.
   await page.evaluate(() => {
-    navigator.mediaDevices.getUserMedia = () => Promise.reject(new DOMException('Permission denied', 'NotAllowedError'));
+    const w = window as unknown as { asked: number };
+    w.asked = 0;
+    navigator.mediaDevices.getUserMedia = () => (w.asked++, Promise.reject(new DOMException('Permission denied', 'NotAllowedError')));
   });
-  await circle(page).press('Enter');
+  await circle(page).focus();
+  await page.keyboard.down('Enter');
+  await expect(note.getByRole('button', { name: 'Try again' })).toBeFocused();
+  for (let i = 0; i < 5; i++) await page.keyboard.down('Enter');
+  await page.keyboard.up('Enter');
+  expect(await page.evaluate(() => (window as unknown as { asked: number }).asked)).toBe(1);
   await note.getByRole('button', { name: 'Type for now' }).click();
   await expect(page.getByRole('radio', { name: 'I’d rather type' })).toBeChecked();
   expect(ctx.consoleErrors).toEqual([]);

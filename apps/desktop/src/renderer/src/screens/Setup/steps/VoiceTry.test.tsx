@@ -22,6 +22,7 @@ import { useRouter } from '../../../stores/router';
 import { useSettings } from '../../../stores/settings';
 import { useSetup } from '../../../stores/setup';
 import { SIGN_IN_GROUP, useTerminals } from '../../../stores/terminals';
+import { defaultOrchestratorModel } from '../../Settings/orchestratorModels';
 import SetupScreen from '../index';
 import { useVoiceSwitch } from './voiceSwitch';
 import { replyTo } from './VoiceTry';
@@ -338,6 +339,35 @@ describe('when it stopped', () => {
     expect(useRouter.getState().route).toEqual({ screen: 'setup', params: { step: 'agents' } });
   });
 
+  it.each([
+    ['cli-missing', cli('unknown', false), 'The Claude Code CLI was not found. The orchestrator can run on Codex.'],
+    ['signed-out', cli('no'), 'The Claude Code CLI is signed out. Sign in, or start the orchestrator on Codex.'],
+  ] as const)('%s, and they come back with another CLI: it starts on that one', async (stopKind, claude, text) => {
+    useCli.setState(claude);
+    useOrchestrator.setState({ status: status('error', { stopKind }) });
+    await show();
+    expect(button('Start again')).toBeTruthy();
+    await act(async () => useCodex.setState(cli('yes')));
+    expect(within(card()).getByRole('alert').textContent).toBe(text);
+    expect(screen.queryByRole('button', { name: 'Start again' })).toBeNull();
+    invoke.mockClear();
+    await click('Start on Codex');
+    const changed = invoke.mock.calls.filter(([c]) => c === 'settings.update' || c === 'orchestrator.start');
+    expect(changed).toEqual([['settings.update', { patch: { orchestrator: { provider: 'codex', model: defaultOrchestratorModel('codex'), enabled: true } } }], ['orchestrator.start', undefined]]);
+  });
+
+  it('going over to another CLI keeps what was said on the page', async () => {
+    await stopped({ stopKind: 'signed-out' });
+    await act(async () => {
+      useCli.setState(cli('no'));
+      useCodex.setState(cli('yes'));
+    });
+    await click('Start on Codex');
+    await orchestrator('idle');
+    expect(said()).toContain(ASK);
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
   it('a plan limit: when it resets', async () => {
     expect(await stopped({ stopKind: 'plan-limit', limitResetAt: Date.now() + 3_600_000 })).toMatch(/^Your plan's limit is reached\. It resets at \d/);
   });
@@ -370,6 +400,16 @@ describe('a refused microphone', () => {
     expect(screen.queryByRole('alert')).toBeNull();
     expect(state()).toBe('Listening…Stop talking to send.');
     expect(document.activeElement).toBe(circle());
+  });
+
+  it('a key still held from the circle does not press Try again', async () => {
+    await show();
+    act(() => circle().focus());
+    await act(async () => void fireEvent.keyDown(circle(), { key: 'Enter' }));
+    expect(document.activeElement).toBe(button('Try again'));
+    // False: the browser makes no click of it.
+    expect(fireEvent.keyDown(button('Try again'), { key: 'Enter', repeat: true })).toBe(false);
+    expect(fireEvent.keyDown(button('Try again'), { key: 'Enter' })).toBe(true);
   });
 
   it('Type for now goes over to typing', async () => {

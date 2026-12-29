@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type 
 import { AGENT_PROVIDER_LABELS, type AgentProvider, type OrchestratorSettings } from '@oide/protocol';
 import { Badge, Button, Icon, cn } from '@oide/ui';
 import { OrchestratorOrb } from '../../../components/orchestrator/OrchestratorOrb';
-import { OrchestratorStopNotice, useOrchestratorCli } from '../../../components/orchestrator/OrchestratorStopNotice';
+import { OrchestratorStopNotice, useOrchestratorCli, type OtherCli } from '../../../components/orchestrator/OrchestratorStopNotice';
 import { useOrchestratorThread } from '../../../components/orchestrator/thread';
 import type { TranscriptLine } from '../../../components/orchestrator/transcript';
 import { useVoiceOnPage } from '../../../components/orchestrator/voiceOnPage';
@@ -24,7 +24,7 @@ const WARN = 'px-3.5 py-3 rounded-[10px] border border-warn-line bg-warn-bg text
  * Voice is ready: the person talks to the orchestrator on the page and sees what it heard and what it answers (wiki
  * setup.md › Trying it). While it shows, the pills at the bottom leave these words out (`useVoiceOnPage`).
  */
-export function VoiceTry({ o, web, onType }: { o: OrchestratorSettings; web: boolean; onType(): void }) {
+export function VoiceTry({ o, web, other, onType }: { o: OrchestratorSettings; web: boolean; other: OtherCli | undefined; onType(): void }) {
   const refused = useVoiceIn((s) => s.failure === 'mic-blocked');
   const talk = useTalk();
   /** Try again was pressed, and its button is gone: the keyboard goes on from the circle. */
@@ -51,7 +51,7 @@ export function VoiceTry({ o, web, onType }: { o: OrchestratorSettings; web: boo
     );
   return (
     <>
-      <TryCard keys={comboLabel(o.pushToTalk, keymap.mac)} web={web} talk={talk} focusCircle={again} />
+      <TryCard keys={comboLabel(o.pushToTalk, keymap.mac)} web={web} talk={talk} other={other} focusCircle={again} />
       <div className="mt-2">
         {o.voiceMode === 'local' && <WakeWordRow on={o.wakeWord} web={web} />}
         <PushToTalkRow value={o.pushToTalk} web={web} />
@@ -71,7 +71,8 @@ function Refused({ web, onAgain, onType }: { web: boolean; onAgain(): void; onTy
       <b className="font-semibold text-warn">oIDE may not use the microphone.</b>
       <p className="m-0 mt-1">Allow it {web ? 'for this site in your browser’s site settings' : 'in your system settings'}, then try again. Typing to the orchestrator works meanwhile.</p>
       <div className="mt-3 flex flex-wrap gap-2">
-        <Button ref={button} onClick={onAgain}>
+        {/* The key that held the circle may still be down: its repeats must not press this, or a refusal would ask in a loop. */}
+        <Button ref={button} onKeyDown={(e) => e.repeat && e.preventDefault()} onClick={onAgain}>
           Try again
         </Button>
         <Button onClick={onType}>Type for now</Button>
@@ -146,7 +147,7 @@ function stateLines(look: OrchestratorLook, voice: Pick<VoiceInView, 'opening' |
   }
 }
 
-function TryCard({ keys, web, talk, focusCircle }: { keys: string; web: boolean; talk: Talk; focusCircle: boolean }) {
+function TryCard({ keys, web, talk, other, focusCircle }: { keys: string; web: boolean; talk: Talk; other: OtherCli | undefined; focusCircle: boolean }) {
   const touch = useTouch();
   const voice = useVoiceIn();
   const status = useOrchestrator((s) => s.status);
@@ -196,7 +197,7 @@ function TryCard({ keys, web, talk, focusCircle }: { keys: string; web: boolean;
         </div>
         {status?.state === 'error' && (
           <div className="mt-3">
-            <OrchestratorStopNotice status={status} inSetup />
+            <OrchestratorStopNotice status={status} inSetup other={other} />
           </div>
         )}
       </section>

@@ -3,7 +3,7 @@
  * box while its state is `error`. A plan limit is told apart from a crash, with its reset time when known, and is never
  * retried by oIDE. A CLI that is missing or signed out links to its settings. What the CLI said is plain text: one short
  * line, the whole of it behind Show details. First-run setup shows it too, where the way on is a button: Sign in, or Add
- * an agent (`inSetup`).
+ * an agent (`inSetup`), and Start on another CLI when only that one can start here (`other`).
  */
 import { useEffect, useId, useRef, useState } from 'react';
 import { Button, cn } from '@oide/ui';
@@ -42,7 +42,13 @@ export function useOrchestratorCli(status: OrchestratorStatus | null): AgentProv
   return agent ?? chosen;
 }
 
-export function OrchestratorStopNotice({ status, inSetup = false, onStarted, onSettings }: { status: OrchestratorStatus; inSetup?: boolean; onStarted?(): void; onSettings?(): void }) {
+/** Another CLI that can start here when the orchestrator's own cannot, and how it starts on that one. */
+export interface OtherCli {
+  provider: AgentProvider;
+  start(): Promise<void>;
+}
+
+export function OrchestratorStopNotice({ status, inSetup = false, other, onStarted, onSettings }: { status: OrchestratorStatus; inSetup?: boolean; other?: OtherCli | undefined; onStarted?(): void; onSettings?(): void }) {
   const provider = useOrchestratorCli(status);
   const past = useIsPast(status.limitResetAt);
   const [starting, setStarting] = useState(false);
@@ -67,13 +73,14 @@ export function OrchestratorStopNotice({ status, inSetup = false, onStarted, onS
   const said = status.error?.trim() ?? '';
   const line = said.replace(/\s+/g, ' ');
   const short = line.length > STOP_REASON_MAX ? `${line.slice(0, STOP_REASON_MAX - 1).trimEnd()}…` : line;
+  const otherName = other && AGENT_PROVIDER_LABELS[other.provider];
   const text =
     kind === 'plan-limit'
       ? limitText(status.limitResetAt, past)
       : kind === 'cli-missing'
-        ? `The ${cli} was not found. Install it or set its path, then start again.`
+        ? `The ${cli} was not found. ${otherName ? `The orchestrator can run on ${otherName}.` : 'Install it or set its path, then start again.'}`
         : kind === 'signed-out'
-          ? `The ${cli} is signed out. Sign in, then start again.`
+          ? `The ${cli} is signed out. ${otherName ? `Sign in, or start the orchestrator on ${otherName}.` : 'Sign in, then start again.'}`
           : short
             ? `It stopped: ${short}`
             : 'It stopped, and its CLI gave no reason.';
@@ -83,7 +90,7 @@ export function OrchestratorStopNotice({ status, inSetup = false, onStarted, onS
   const start = async () => {
     pressed.current = true;
     setStarting(true);
-    await useOrchestrator.getState().startAgain();
+    await (other ? other.start() : useOrchestrator.getState().startAgain());
     setStarting(false);
   };
 
@@ -104,12 +111,12 @@ export function OrchestratorStopNotice({ status, inSetup = false, onStarted, onS
           </Button>
         )}
         {inSetup && kind === 'cli-missing' && (
-          <Button variant="primary" size={28} onClick={() => navigate('setup', { step: 'agents' })}>
+          <Button variant={other ? 'secondary' : 'primary'} size={28} onClick={() => navigate('setup', { step: 'agents' })}>
             Add an agent
           </Button>
         )}
-        <Button size={28} disabled={starting} onClick={() => void start()}>
-          Start again
+        <Button variant={other && kind !== 'signed-out' ? 'primary' : 'secondary'} size={28} disabled={starting} onClick={() => void start()}>
+          {otherName ? `Start on ${otherName}` : 'Start again'}
         </Button>
         {!inSetup && (kind === 'cli-missing' || kind === 'signed-out') && (
           <button

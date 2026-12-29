@@ -263,6 +263,22 @@ describe('on this computer', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
+  it('a failed start is over once it was started elsewhere, also when it stops later', async () => {
+    main = { ...main, stt: true, tts: true };
+    refuse = { 'orchestrator.start': '[internal] The CLI did not answer.' };
+    await show();
+    await press(/^Set up voice/);
+    expect(screen.getByRole('alert').textContent).toContain('did not start');
+    // They held the push to talk keys, or typed in its panel.
+    main.orchestrator = 'idle';
+    await act(async () => useOrchestrator.setState({ status: orchestrator() }));
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(button('Hold to talk to the orchestrator')).toBeTruthy();
+    await act(async () => useOrchestrator.setState({ status: { ...orchestrator(), state: 'error', error: 'exited with code 1' } }));
+    expect(screen.getByRole('alert').textContent).toBe('It stopped: exited with code 1');
+    expect(button('Hold to talk to the orchestrator')).toBeTruthy();
+  });
+
   it('a CLI that stops after the start says why', async () => {
     await show();
     await press(/^Set up voice/);

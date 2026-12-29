@@ -150,9 +150,10 @@ choices. Where voice runs is then changed in Settings › Orchestrator.
 - **Signed in**: "Claude Code is signed in: the orchestrator just ran on it." shows after a reply here, when that CLI reported its sign-in. It names the CLI the
   orchestrator's agent runs on.
 - **It stopped**: `OrchestratorStopNotice` with `inSetup`: Sign in opens the CLI's own sign-in, Add an agent opens the Agents step, a plan limit says when it
-  resets, an error gives its reason. Only the person's Start again, or their next words, start it.
+  resets, an error gives its reason. Only the person's Start again, or their next words, start it. When its CLI cannot start here and another can,
+  Start again is **Start on Codex** (the other's name): it saves the orchestrator on that one first (`startOnOther`), and what was said stays.
 - **Microphone refused** (`useVoiceIn.failure`, [voice in](voice-in.md#what-came-of-a-press)): Try again opens the microphone and listens until a pause; Type for now is I'd
-  rather type.
+  rather type. Try again takes the focus from the circle and ignores a key that is still held from there.
 - **Wake word** (local voice only) and **Push to talk** with Change are the rows of Settings › Orchestrator, with the warning when another app holds the keys.
 
 ## Suggested settings
