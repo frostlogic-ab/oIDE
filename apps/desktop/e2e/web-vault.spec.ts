@@ -106,7 +106,7 @@ test('agents whose call still waits when the server stops wait on after the rest
   const waits = (id: string) => expect.poll(() => wait(id), { timeout: 30_000 });
   const open = await askAs(invoke, projectId, 'Quit open', { command: 'npm publish --tag open' });
   const stopped = await askAs(invoke, projectId, 'Quit stopped', { command: 'npm publish --tag stopped' });
-  for (const id of [open, stopped]) await waits(id).toMatchObject({ requestId: expect.any(String) as string });
+  for (const id of [open, stopped]) await waits(id).toMatchObject({ requestId: expect.any(String) });
   const { requestId } = (await wait(open))!;
   await invoke('agents.stop', { agentId: stopped });
   await waits(stopped).toBeUndefined();
