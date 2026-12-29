@@ -1,25 +1,12 @@
-import { AGY_DEFAULT_MODEL, TESTED_AGY_RANGE, type CliInfo, type CliModel, type Settings } from '@oide/protocol';
-import { cn } from '@oide/ui';
+import { AGY_DEFAULT_MODEL, type CliModel, type Settings } from '@oide/protocol';
 import { useAgy } from '../../stores/agy';
 import { formatResetIn, formatResetTime } from '../../lib/format';
-import { useTerminals } from '../../stores/terminals';
 import { CliPathInput, ExtraFlagsInput, MODE_OPTIONS } from './ClaudeCodeSection';
-import { CliInstallHelp } from './CliInstallHelp';
+import { CliStatusCard } from './CliStatusCard';
 import { H1, Rd, Row, Sec, describedBy, inp, savePatch } from './ui';
 
 /** agy's own modes (recorded on agy 1.5.20): Manual, Edit automatically, Auto, Plan; Bypass is a launch flag. */
 const AGY_MODES = MODE_OPTIONS.map((m) => (m.value === 'auto' ? { ...m, label: 'Auto: approves edits and safe commands, asks before irreversible ones' } : m));
-
-export type AgyHealth = 'checking' | 'missing' | 'sign-in' | 'sign-in-checking' | 'sign-in-unknown' | 'untested' | 'connected';
-
-export function agyHealth(info: CliInfo | null, detected: boolean, checking = false): AgyHealth {
-  if (!info) return detected ? 'missing' : 'checking';
-  if (!info.found) return 'missing';
-  if (info.signedIn === 'no') return 'sign-in';
-  if (!info.inTestedRange) return 'untested';
-  if (info.signedIn !== 'yes') return checking ? 'sign-in-checking' : 'sign-in-unknown';
-  return 'connected';
-}
 
 /** `agy models` grouped by family for a select: Gemini 4 Hydrogen (High, Medium…), Gemini 3.8 Flash… */
 export function agyModelGroups(models: readonly CliModel[]): Array<{ family: string; models: CliModel[] }> {
@@ -39,29 +26,8 @@ export function agyModelGroups(models: readonly CliModel[]): Array<{ family: str
  */
 export function AntigravitySection({ settings }: { settings: Settings }) {
   const info = useAgy((s) => s.info);
-  const detected = useAgy((s) => s.detected);
-  const checking = useAgy((s) => s.checking);
-  const health = agyHealth(info, detected, checking);
   const ag = settings.antigravity;
 
-  const check = () => useAgy.getState().detect(true);
-  const signIn = () => useTerminals.getState().openSignIn(undefined, 'Antigravity', 'antigravity');
-
-  const tone = health === 'connected' || health === 'untested' ? 'ok' : health === 'missing' ? 'bad' : health === 'sign-in-checking' || health === 'sign-in-unknown' ? 'idle' : 'warn';
-  const title =
-    health === 'connected'
-      ? 'Antigravity CLI found and signed in'
-      : health === 'untested'
-        ? 'Antigravity CLI found, version not tested with oIDE'
-        : health === 'sign-in'
-          ? 'Antigravity CLI found, not signed in'
-          : health === 'missing'
-            ? 'Antigravity CLI not found'
-            : health === 'sign-in-checking'
-              ? 'Antigravity CLI found, checking sign-in…'
-              : health === 'sign-in-unknown'
-                ? 'Antigravity CLI found, sign-in not checked'
-                : 'Looking for the Antigravity CLI…';
   const models = info?.models ?? [];
   // agy says only when the quota is used up and when it resets, not how much is left.
   const quotaUntil = info?.rateLimitedUntil !== undefined && info.rateLimitedUntil > Date.now() ? info.rateLimitedUntil : undefined;
@@ -77,53 +43,13 @@ export function AntigravitySection({ settings }: { settings: Settings }) {
         Antigravity plan. Antigravity is a Google product.
       </Rd>
 
-      <div
-        role="status"
-        className={cn(
-          'flex items-center gap-3 mt-[18px] p-3.5 rounded-xl border flex-wrap',
-          tone === 'ok' && 'border-ok-line bg-ok-bg-2',
-          tone === 'warn' && 'border-warn-line bg-warn-bg',
-          tone === 'bad' && 'border-bad-line bg-bad-bg',
-          tone === 'idle' && 'border-line-2 bg-card',
-        )}
-      >
-        <span aria-hidden="true" className={cn('w-[9px] h-[9px] rounded-full', tone === 'ok' ? 'bg-ok' : tone === 'warn' ? 'bg-warn' : tone === 'idle' ? 'bg-ink-4' : 'bg-bad')} />
-        <div className="flex-1 min-w-[240px] flex flex-col gap-0.5">
-          <span className={cn('font-semibold', tone === 'ok' ? 'text-[#C9E9DA]' : tone === 'warn' ? 'text-warn' : tone === 'idle' ? 'text-ink' : 'text-bad-bright')}>{title}</span>
-          {info?.found && <span className={cn('font-mono text-[12px]', tone === 'ok' ? 'text-[#A8C9BA]' : 'text-ink-3')}>{`${info.path ?? 'agy'} · ${info.version ?? 'unknown version'}`}</span>}
-          {health === 'missing' && <CliInstallHelp provider="antigravity" cliPath={ag.cliPath} />}
-          <span className={cn('text-[11.5px]', tone === 'ok' ? 'text-[#A8C9BA]' : 'text-ink-3')}>
-            Tested with {TESTED_AGY_RANGE.min} – {TESTED_AGY_RANGE.max}
-            {info?.found && info.signedIn !== 'yes' ? ' · Signed-in state is known once an agent starts' : ''}
-            {info?.planName ? ` · Plan: ${info.planName}` : ''}
+      <CliStatusCard provider="antigravity" settings={settings} className="mt-[18px]">
+        {quotaUntil !== undefined && (
+          <span className="text-[11.5px] text-warn">
+            Quota used up · resets {formatResetIn(quotaUntil)} ({formatResetTime(quotaUntil)}). Antigravity agents wait until then; oIDE does not retry.
           </span>
-          {quotaUntil !== undefined && (
-            <span className="text-[11.5px] text-warn">
-              Quota used up · resets {formatResetIn(quotaUntil)} ({formatResetTime(quotaUntil)}). Antigravity agents wait until then; oIDE does not retry.
-            </span>
-          )}
-        </div>
-        {info?.found && (
-          <button
-            type="button"
-            onClick={signIn}
-            className={cn('h-[30px] touch:min-h-11 px-3 rounded-[7px] font-semibold text-[12.5px]', health === 'sign-in' ? 'border-0 bg-accent text-on-accent' : tone === 'idle' ? 'border border-line-3 bg-transparent text-ink-2' : 'border border-ok-line bg-transparent text-[#C9E9DA]')}
-          >
-            Sign in
-          </button>
         )}
-        <button
-          type="button"
-          onClick={() => void check()}
-          disabled={checking}
-          className={cn(
-            'h-[30px] touch:min-h-11 px-3 rounded-[7px] border bg-transparent text-[12.5px] disabled:opacity-50',
-            tone === 'ok' ? 'border-ok-line text-[#C9E9DA]' : tone === 'warn' ? 'border-warn-line text-warn' : tone === 'idle' ? 'border-line-3 text-ink-2' : 'border-bad-line text-bad-bright',
-          )}
-        >
-          {checking ? 'Checking…' : 'Check again'}
-        </button>
-      </div>
+      </CliStatusCard>
 
       <Sec>CLI</Sec>
       <Row title="CLI path" desc="Leave empty to find agy on your shell's PATH or where Google's installer puts it.">
