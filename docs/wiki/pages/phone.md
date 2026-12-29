@@ -369,7 +369,7 @@ Everything in `renderer/src/components` that opens, or stands over a screen.
 | `frame/Toasts`, `BottomLines` | `task-merge-4`, `frame/toast`, `frame/banner-and-toast` | Nothing | |
 | `frame/SpawnDockTab` | `spawn-draft` | Nothing | |
 | `frame/UpdateButton` | None: only the desktop app updates itself | | |
-| `orchestrator/OrchestratorPanel` | `orchestrator`, `orchestrator-off`, `orchestrator-question`, `orchestrator/permission`, `orchestrator/chat-all` | Can show "[Request interrupted by user]" as your words (c_rtke09zq32) | low |
+| `orchestrator/OrchestratorPanel` | `orchestrator`, `orchestrator-off`, `orchestrator-question`, `orchestrator/permission`, `orchestrator/chat-all` | Nothing | |
 | `orchestrator/PlanStepper` and its menu | `orchestrator-plan`, `orchestrator-plan-menu` | Nothing | |
 | `orchestrator/ApprovalPill` (the countdown) | `orchestrator-countdown`, `orchestrator/countdown-panel-closed` | Nothing | |
 | `orchestrator/DriveBanner` | `task-orchestrator-drive`, `orchestrator/banner` | Nothing | |

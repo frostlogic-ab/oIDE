@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import type { AgentEvent } from './events.js';
 import { HANDOVER_LIMITS, orchestratorHandover, type OrchestratorHandoverInput } from './orchestrator-handover.js';
 import { ORCHESTRATOR_CHANGES_END, ORCHESTRATOR_HANDOVER_START, withoutOrchestratorChanges } from './orchestrator.js';
-import type { TranscriptLine } from './orchestrator-transcript.js';
+import { transcriptLines, type TranscriptLine } from './orchestrator-transcript.js';
 import { WISH_LIMITS } from './orchestrator-wishes.js';
 
 const T0 = new Date('2026-12-23T14:00:00').getTime();
@@ -40,6 +41,15 @@ describe('orchestratorHandover', () => {
       '- w1: Call me Sam',
       ORCHESTRATOR_CHANGES_END.trim(),
     ]);
+  });
+
+  it("does not give the CLI's line about an interruption as the person's words", () => {
+    const said = ['Design a checkout page', '[Request interrupted by user]', '[Request interrupted by user for tool use]', 'Make it blue'];
+    const events = said.map((text, i): AgentEvent => ({ type: 'user-text', agentId: 'o', seq: i, ts: T0 + i * 60_000, text }));
+    const text = note({ lines: transcriptLines(events) });
+    expect(text).toContain('Person (already handled): Design a checkout page');
+    expect(text).toContain('Person (already handled): Make it blue');
+    expect(text).not.toContain('Request interrupted');
   });
 
   it('leaves out a part with nothing in it', () => {

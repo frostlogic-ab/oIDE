@@ -1389,7 +1389,7 @@ it can look up, it does not have to carry. Two read-only MCP tools, offered to t
   first). `earlier` and `later` say whether there is more.
 - **A line is what the panel shows.** Both use the panel's own builder (`transcriptEntries` in
   `packages/protocol/src/orchestrator-transcript.ts`): the person's words, its replies, and its actions as a short text.
-  Never a notice, a quiet reply, oIDE's own blocks, a raw tool result or thinking. The two tools are in its
+  Never a notice, a quiet reply, oIDE's own blocks, the CLI's `[Request interrupted…]` line, a raw tool result or thinking. The two tools are in its
   `READ_TOOLS`, so a look-up shows no line in the panel and is never found by the next one.
 - **Where it looks** (`main/services/orchestrator-thread.ts`, `OrchestratorThreadService`): the stored events of every
   orchestrator agent of this computer, archived ones too, newest first, 500 at a time with a pause in between (the store
@@ -1566,8 +1566,8 @@ Running counts (`onWall` in `stores/agents.ts`). It is reached only here and in 
   closes it. A press on the countdown pill or the drive banner does not: the pill stands left of the open panel, and closing
   it would move the pill away before the click lands on Cancel. Its pin makes it a right sidebar beside every screen (`AppFrame`, kept in `localStorage`).
 - **The transcript** is one continuous thread over every orchestrator agent this computer has had ([below](#one-continuous-thread);
-  lines by `packages/protocol/src/orchestrator-transcript.ts`, shared with [the thread tools](#looking-up-the-thread)): the person's lines (voice or typed; oIDE's hello and restart note are left
-  out), its replies (not the quiet reply `NOTHING_TO_SAY`), and each oIDE action as a short line ("Created design *Landing page*", "Moved *Fix header* to
+  lines by `packages/protocol/src/orchestrator-transcript.ts`, shared with [the thread tools](#looking-up-the-thread)): the person's lines (voice or typed; oIDE's hello and restart note, and the CLI's
+  own `[Request interrupted…]` line (`CLI_INTERRUPT_NOTE`, the rule Focus uses), are left out), its replies (not the quiet reply `NOTHING_TO_SAY`), and each oIDE action as a short line ("Created design *Landing page*", "Moved *Fix header* to
   Approved", "Opened *the Wall*", "Started agent *Fix it*", "Wrote to *Design chat*"). Reads (`board_read`,
   `oide_commands`, `artifacts.list`, `agent_read`, `result_read`, …) and the CLI's own tools make no line. Names come from ids and
   titles seen earlier in the same transcript. A line links to what it touched and routes as `ui_open` does

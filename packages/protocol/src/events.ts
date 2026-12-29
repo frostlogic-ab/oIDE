@@ -243,3 +243,9 @@ export type AgentEventDraft = DistributiveOmit<AgentEvent, 'seq' | 'ts' | 'agent
  * talking to the model, never the person, so it is never a user row.
  */
 export const CLI_IMAGE_NOTE = /^\[Image: (original|source)[^\]]*\]$/;
+
+/**
+ * The user line Claude Code writes when its turn is interrupted: `[Request interrupted by user]`, or
+ * `[Request interrupted by user for tool use]`. It is the CLI's, not the person's, so no transcript shows it as theirs.
+ */
+export const CLI_INTERRUPT_NOTE = /^\s*\[Request interrupted/;
