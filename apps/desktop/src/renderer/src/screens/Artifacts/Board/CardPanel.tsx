@@ -227,7 +227,7 @@ export function CardPanel({ meta, board, card, agents, approval, onApprove, tria
                   ) : (
                     <>
                       <StatusDot />
-                      <span className="flex-1 min-w-0 truncate text-ink-3">An agent that is no longer on the Wall</span>
+                      <span className="flex-1 min-w-0 truncate text-ink-3">An agent that is no longer on the Agents screen</span>
                       <Button size={28} variant="ghost" onClick={() => void apply([{ op: 'unlink_agent', cardId: card.id, agentId: id }])}>
                         Remove
                       </Button>

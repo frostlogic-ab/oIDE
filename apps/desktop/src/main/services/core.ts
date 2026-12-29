@@ -2424,7 +2424,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
         message: `oIDE will start an agent for "${safeDialogText(info.label, { max: 80 })}" ${safeDialogText(info.rule.toLowerCase(), { max: 60 })}, on its own, using your plan.`,
         detail: [
           `• Agents start in ${PERMISSION_MODE_LABELS[info.mode]} mode (never Bypass), in their own worktree, with nobody watching. They still ask you for permissions and questions.`,
-          '• The same limits as Autopilot: a free slot (Max running), not rate-limited, under the usage ceiling. A run that cannot start within 30 minutes is skipped, and one is skipped while the previous run is still on the Wall.',
+          '• The same limits as Autopilot: a free slot (Max running), not rate-limited, under the usage ceiling. A run that cannot start within 30 minutes is skipped, and one is skipped while the previous run is still on the Agents screen.',
           '• Schedules run only while oIDE is open. A time missed while oIDE was closed or the computer asleep is skipped, not caught up. For always-on, run oIDE in web mode on a server.',
         ].join('\n'),
         confirmLabel: 'Switch on',

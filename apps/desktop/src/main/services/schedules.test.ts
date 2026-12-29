@@ -502,7 +502,7 @@ describe('ScheduleService', () => {
       nextRunAt: at(2026, 3, 2, 2, 0),
       lastRun: { outcome: 'started', manual: true, agentId: 'agt-1' },
     });
-    await expect(o.svc.runNow(s.id)).rejects.toThrow(/still on the Wall/);
+    await expect(o.svc.runNow(s.id)).rejects.toThrow(/still on the Agents screen/);
     expect(o.events).toContainEqual({ name: 'schedule_run', props: { outcome: 'started', manual: true } });
     // And the timed run at 02:00 is skipped for the same reason.
     await o.clock.advance(61 * MIN);

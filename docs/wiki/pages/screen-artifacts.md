@@ -206,8 +206,8 @@ Artifacts" is found by boards and kanban too.
   so it works offline under `media-src 'self'`); one sample at a time, another Play or Stop stops it, and closing
   the dialog stops it. The last voice and pace are kept in localStorage (`videoVoicePrefs.ts`,
   `oide.design.videoVoice`) and preselected next time; the switch is not remembered. A note says an agent on the
-  Wall writes a Remotion project and renders it on this computer, that replies make new takes, to archive it when
-  done, that it installs Remotion with npm and may ask for permissions, and that Remotion's licence applies.
+  Agents screen writes a Remotion project and renders it on this computer, that replies make new takes, to archive it
+  when done, that it installs Remotion with npm and may ask for permissions, and that Remotion's licence applies.
   **Make video** (off until the goal has text) hands `{ goal, durationSec, voice: null | { id, speed }, aspect,
   page? }` to the Viewer: with unsaved edits it first asks "Export without your unsaved changes?" (Cancel keeps the
   form, **Export vN**, **Save and export**), then `exportVideo` (`exportDesign.ts`) sends `artifacts.exportVideo`.
