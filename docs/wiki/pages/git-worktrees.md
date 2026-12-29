@@ -351,7 +351,9 @@ the background too (`ReviewerService.recover`). Tests: `startup-cleanup.test.ts`
     branch's git state moved (one `git for-each-ref`: branch tip, upstream and ahead/behind, the branch
     on origin). Only for a checkout a live watcher covers; any other (untrusted project, or a watcher
     that failed to start or waits to restart) notifies on every refresh without reading the state.
-  - Checkouts are watched in the [file watcher process](reliability.md#the-file-watcher-process), never in main. A running
+  - Checkouts are watched in the [file watcher process](reliability.md#the-file-watcher-process), never in main: in a
+    trusted project its own folder, and each agent's worktree from when the agent gets it, again after a restart of oIDE
+    or Unarchive (`AgentsService.openWorktree`), until it is deleted. So a file anyone changes there moves the diff counts. A running
     watcher that reports an error (events lost, or that process was lost) is
     closed and started again for the same checkout (`GitService.watchLost`): after 1 s, doubling while
     errors repeat up to 5 min (`WATCH_RETRY_MS`, `WATCH_RETRY_MAX_MS`), from 1 s again once one ran for a

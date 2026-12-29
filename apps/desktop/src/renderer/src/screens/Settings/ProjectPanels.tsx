@@ -1,13 +1,14 @@
 /**
  * Settings › Projects › Open projects: one bordered, collapsible panel per project, so it is clear where
  * each project's settings start and end. The header (name, path, summary chips, Trusted) always shows;
- * Checks, Autopilot, Landing, Designs and Branches and worktrees sit in the body, collapsed by default. See
+ * the setup list, Checks, Autopilot, Landing, Designs and Branches and worktrees sit in the body, collapsed by default. See
  * docs/wiki/pages/screen-settings.md.
  */
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useState } from 'react';
 import { create } from 'zustand';
 import { landingModeOf, type Project, type Settings } from '@oide/protocol';
 import { Icon, Tooltip, cn } from '@oide/ui';
+import { readFlags, writeFlags } from '../../lib/localFlags';
 import { useSetTrust } from '../../lib/useSetTrust';
 import { useLanding } from '../../stores/landing';
 import { settingsAnchorId, useRouter, type SettingsAnchor } from '../../stores/router';
@@ -23,24 +24,13 @@ import { ProjectGateBatch } from './ProjectGateBatch';
 import { ProjectLanding } from './ProjectLanding';
 import { ProjectReadyWorktrees } from './ProjectReadyWorktrees';
 import { ProjectSetupCommandField } from './ProjectSetupCommandField';
+import { ProjectSetupList, useSetupListHidden } from './ProjectSetupList';
 import { ProjectDesignRules } from './ProjectDesignRules';
 import { GroupHeading, Rd, inp, outlineBtn } from './ui';
 
 /* ------------------------------------------------------------ expanded state */
 
 const STORAGE_KEY = 'oide.settings.projectPanels';
-
-function readExpanded(): Record<string, boolean> {
-  try {
-    const v: unknown = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}');
-    if (!v || typeof v !== 'object' || Array.isArray(v)) return {};
-    return Object.fromEntries(
-      Object.entries(v).filter((e): e is [string, boolean] => typeof e[1] === 'boolean'),
-    );
-  } catch {
-    return {};
-  }
-}
 
 /**
  * Which panels a person opened or closed, by project id: local UI state on this computer (not a
@@ -51,16 +41,12 @@ export const useProjectPanels = create<{
   expanded: Record<string, boolean>;
   setExpanded(ids: readonly string[], open: boolean): void;
 }>((set) => ({
-  expanded: readExpanded(),
+  expanded: readFlags(STORAGE_KEY),
   setExpanded: (ids, open) =>
     set((s) => {
       const expanded = { ...s.expanded };
       for (const id of ids) expanded[id] = open;
-      try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(expanded));
-      } catch {
-        // Storage full or unavailable: the panels still open and close for this session.
-      }
+      writeFlags(STORAGE_KEY, expanded);
       return { expanded };
     }),
 }));
@@ -68,6 +54,7 @@ export const useProjectPanels = create<{
 /** Settings anchors that point at one project's block: a link to one of them opens that project's panel. */
 const PROJECT_ANCHORS: ReadonlySet<SettingsAnchor> = new Set([
   'project',
+  'project-setup',
   'checks',
   'setup',
   'landing',
@@ -126,9 +113,13 @@ export function ProjectPanels({
 
   // A link to one project's block opens its panel, and keeps it open after the link is consumed.
   // A layout effect: the panel is open before Settings looks for the block to scroll to.
+  const toSetupList = route.screen === 'settings' && route.params.anchor === 'project-setup';
   useLayoutEffect(() => {
-    if (linked) setExpanded([linked], true);
-  }, [linked, setExpanded]);
+    if (!linked) return;
+    setExpanded([linked], true);
+    // A link to a setup list a person put away shows it again.
+    if (toSetupList) useSetupListHidden.getState().setHidden(linked, false);
+  }, [linked, toSetupList, setExpanded]);
 
   const onDirty = useCallback(
     (id: string, d: boolean) => setDirty((m) => (!!m[id] === d ? m : { ...m, [id]: d })),
@@ -238,6 +229,7 @@ function ProjectPanel({
   const hold = useLanding((s) => s.status.projects.find((x) => x.projectId === p.id)?.holding);
   const [checksDirty, setChecksDirty] = useState(false);
   const [setupDirty, setSetupDirty] = useState(false);
+  const listHidden = useSetupListHidden((s) => !!s.hidden[p.id]);
   useEffect(() => onDirty(p.id, checksDirty || setupDirty), [onDirty, p.id, checksDirty, setupDirty]);
 
   const toggle = () => {
@@ -258,6 +250,12 @@ function ProjectPanel({
       el.scrollIntoView({ block: 'start', behavior: 'smooth' });
       el.focus({ preventScroll: true });
     });
+  };
+
+  /** Puts the setup list away. Its button goes with it, so the panel takes the focus. */
+  const hideSetupList = () => {
+    useSetupListHidden.getState().setHidden(p.id, true);
+    document.getElementById(settingsAnchorId('project', p.id))?.focus({ preventScroll: true });
   };
 
   const { info, error } = checks;
@@ -382,6 +380,8 @@ function ProjectPanel({
         <Rd className="block px-3 pb-2.5 -mt-1">Trust this project to set checks and landing.</Rd>
       )}
       <div id={bodyId} hidden={!expanded} className="border-t border-line-6 px-3.5 pb-3.5">
+        {/* Only in an open panel: it reads the project's boards. It holds no edits, so closing the panel loses nothing. */}
+        {expanded && !listHidden && <ProjectSetupList project={p} settings={settings} checks={checks} onReveal={reveal} onHide={hideSetupList} />}
         {errors.length > 0 && (
           <div id={errorsId} tabIndex={-1} className="pt-3 flex flex-col gap-1 outline-none scroll-mt-4">
             {errors.map((e) => (

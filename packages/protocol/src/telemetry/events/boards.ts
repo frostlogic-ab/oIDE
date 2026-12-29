@@ -10,8 +10,8 @@ export const BOARD_EVENTS = {
   new_board_opened: def({
     from: 'renderer',
     question:
-      "Do people find their way to a first board: do they open New artifact with Board chosen from the Command bar (New board…) or from the Autopilot screen without one (Create a board…)? Compare with `artifact_created` of kind board. Never the project or the title.",
-    props: z.object({ from: z.enum(['command_bar', 'autopilot']) }),
+      "Do people find their way to a first board: do they open New artifact with Board chosen from the Command bar (New board…) from the Autopilot screen without one, or from a project's setup list (Create a board…)? Compare with `artifact_created` of kind board. Never the project or the title.",
+    props: z.object({ from: z.enum(['command_bar', 'autopilot', 'project_setup']) }),
   }),
   issues_synced: def({
     from: 'main',
