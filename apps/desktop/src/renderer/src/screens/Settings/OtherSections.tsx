@@ -13,9 +13,11 @@ import {
 } from '@oide/protocol';
 import { ACCENT_OPTIONS, Button, Dialog, Toggle, cn } from '@oide/ui';
 import { invokeOr } from '../../lib/bridge';
+import { backToBoard } from '../../lib/projectSettings';
+import { goOnWithSetup } from '../../lib/setup/open';
 import { INCLUDED, NEVER_SENT } from '../../components/TelemetryConsent';
 import { useSettings } from '../../stores/settings';
-import { navigate } from '../../stores/router';
+import { navigate, type SettingsFrom } from '../../stores/router';
 import { toast } from '../../stores/ui';
 import { trackTipsReset } from '../../lib/telemetry';
 import type { LoadError } from './index';
@@ -26,10 +28,26 @@ import { ProjectPanels } from './ProjectPanels';
 
 /* ---------------------------------------------------------------- Projects */
 
-export function ProjectsSection({ projects, errors, settings }: { projects: Project[]; errors: LoadError[]; settings: Settings | null }) {
+export function ProjectsSection({ projects, errors, settings, from }: { projects: Project[]; errors: LoadError[]; settings: Settings | null; from?: SettingsFrom | undefined }) {
   return (
     <>
-      <H1>Projects</H1>
+      {from ? (
+        // Stays in view: a link opens on one project's block, further down. Settings scrolls blocks to below it (`scroll-pt`).
+        <div className="sticky top-0 z-10 -mt-2 mb-1.5 py-2 flex items-center justify-between gap-3 bg-ground [&>h1]:mb-0">
+          <H1>Projects</H1>
+          {from === 'setup' ? (
+            <Button size={32} onClick={goOnWithSetup}>
+              Go on with setup
+            </Button>
+          ) : (
+            <Button size={32} icon="chevron-left" onClick={() => backToBoard(from.boardId)}>
+              Back to the board
+            </Button>
+          )}
+        </div>
+      ) : (
+        <H1>Projects</H1>
+      )}
       <Rd>
         Each open project can carry its own settings in a <span className="font-mono">.oide/</span> folder (config, permissions, techniques, extensions). Untrusted projects ignore its setup command, allow rules
         and project MCP servers. Checks (<span className="font-mono">.oide/checks.json</span>) run only in trusted projects, and only after you accept the list on this computer.

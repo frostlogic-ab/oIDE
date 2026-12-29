@@ -17,9 +17,11 @@ export interface DockedSpawn {
 
 interface SpawnDockState {
   docked: DockedSpawn | null;
+  /** Set while Spawn is mounted: docks its draft, so that leaving Spawn keeps it. False when Spawn must stay open. */
+  dock: (() => boolean) | null;
 }
 
-export const useSpawnDock = create<SpawnDockState>()(() => ({ docked: null }));
+export const useSpawnDock = create<SpawnDockState>()(() => ({ docked: null, dock: null }));
 
 export function setDockedSpawn(docked: DockedSpawn | null): void {
   useSpawnDock.setState({ docked });

@@ -17,6 +17,8 @@ import { useWall } from '../Wall/wallState';
 import { useSpawnDock } from '../../stores/spawnDock';
 import { SIGN_IN_GROUP, useTerminals } from '../../stores/terminals';
 import { useUi } from '../../stores/ui';
+import { NewProjectDialog } from '../../components/NewProjectDialog';
+import { Toasts } from '../../components/frame/Toasts';
 import { SpawnDockTab } from '../../components/frame/SpawnDockTab';
 import SpawnScreen, { dockLabel } from './index';
 
@@ -676,6 +678,40 @@ describe('Spawn › Minimize', () => {
     expect(dockLabel('  ')).toBe('New agent');
     expect(dockLabel('First line\r\nsecond')).toBe('First line');
     expect(dockLabel('x'.repeat(100))).toHaveLength(80);
+  });
+});
+
+describe('Spawn › a project added from it', () => {
+  it('leaves the draft as it was, also when the toast then opens the setup list', async () => {
+    const shop = { id: 'shop', name: 'shop', path: '/code/shop', trusted: false, createdAt: 0 };
+    useProjects.setState({ list: [], loaded: true });
+    useRouter.setState({ route: { screen: 'spawn', params: {} } });
+    useUi.setState({ toasts: [] });
+    render(
+      <>
+        <SpawnScreen />
+        <NewProjectDialog />
+        <Toasts />
+      </>,
+    );
+    const goal = () => screen.getByLabelText('Goal') as HTMLTextAreaElement;
+    fireEvent.change(goal(), { target: { value: 'Half a goal' } });
+    fireEvent.click(screen.getByRole('button', { name: 'More attempts' }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'New project' }));
+    invoke.mockImplementationOnce(async () => shop.path).mockImplementationOnce(async () => shop);
+    fireEvent.click(await screen.findByRole('button', { name: 'Choose folder…' }));
+    await screen.findByText('Opened shop');
+    expect(screen.queryByRole('dialog', { name: 'New project' })).toBeNull();
+    expect(useRouter.getState().route).toEqual({ screen: 'spawn', params: {} });
+    expect(goal().value).toBe('Half a goal');
+    expect(screen.getByRole('button', { name: /Spawn 2 agents/ })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Set it up' }));
+    expect(useRouter.getState().route).toMatchObject({ screen: 'settings', params: { anchor: 'project-setup', projectId: 'shop' } });
+    act(() => useSpawnDock.getState().docked!.restore());
+    expect(goal().value).toBe('Half a goal');
+    expect(screen.getByRole('button', { name: /Spawn 2 agents/ })).toBeTruthy();
   });
 });
 
