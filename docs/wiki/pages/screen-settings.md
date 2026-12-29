@@ -241,9 +241,9 @@ setting looks like it belongs to the neighbouring project.
 
 | File | What it gives |
 | --- | --- |
-| `useOrchestratorSwitch.ts` | The on/off switch: saves `enabled`, then starts or stops. Returns `{ ok: true }`, or what failed: `start` / `stop` with the `reason` for the caller to show (Settings: a toast), or `save` (already a toast; nothing was started). A CLI that fails after the start was accepted shows in the orchestrator's status (`error`), not here. |
+| `useOrchestratorSwitch.ts` | The on/off switch (`switchOrchestrator` outside a component): saves `enabled`, with other `orchestrator.*` keys in the same save when given, then starts or stops. Returns `{ ok: true }`, or what failed: `start` / `stop` with the `reason` for the caller to show (Settings: a toast), or `save` (already a toast; nothing was started). A CLI that fails after the start was accepted shows in the orchestrator's status (`error`), not here. |
 | `VoiceMode.tsx` | `VoiceModeRadios`, and `useVoiceMode(saved)`: the mode to show, and the rule that a cloud mode is saved only once its key is stored. |
-| `CloudVoice.tsx` | A cloud mode's notice, key, model and voice. The key goes only to `orchestrator.setRealtimeKey` and leaves the field once it is stored; a failed save keeps it there to try again. |
+| `CloudVoice.tsx` | A cloud mode's notice, key, model and voice; with `setup` ([first-run setup](setup.md#voice)) only the notice and the key, whose button also switches on. The key goes only to `orchestrator.setRealtimeKey` and leaves the field once it is stored; a failed save keeps it there to try again. |
 | `PushToTalkRow.tsx`, `WakeWordRow.tsx` | The two Listening rows. |
 | `orchestratorPatch.ts` | `saveOrchestrator`: one `orchestrator.*` patch, a failed save as a toast. |
 

@@ -27,6 +27,8 @@ const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> =
     updates.push(input as SetupUpdateInput);
     return applySetupUpdate(useSetup.getState().state!, input as SetupUpdateInput);
   }
+  // The Voice step asks again when it opens.
+  if (command === 'voiceSetup.status') return useVoiceSetup.getState().status;
   if (command === 'telemetry.track') events.push(input as (typeof events)[number]);
   return null;
 });
@@ -136,8 +138,8 @@ describe('Setup', () => {
 
   it('shows the voice download in percent while it runs, also after the step was skipped', async () => {
     useSetup.setState({ state: SetupState.parse({ origin: 'fresh', tabShown: true, visited: ['voice'] }) });
+    useVoiceSetup.setState({ status: { available: true, offer: false, stt: { installed: false }, tts: { installed: false }, bytes: 0, download: { received: 42, total: 100, part: 'stt' }, ready: false } as never });
     show('voice');
-    act(() => useVoiceSetup.setState({ status: { available: true, offer: false, stt: { installed: false }, tts: { installed: false }, bytes: 0, download: { received: 42, total: 100, part: 'stt' }, ready: false } as never }));
     expect(row('Voice').textContent).toContain('42%');
     await press('Continue');
     expect(row('Voice').textContent).toContain('42%');

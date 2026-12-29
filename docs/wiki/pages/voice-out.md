@@ -87,11 +87,11 @@ Kokoro-82M v1.0 (hexgrad, Apache-2.0) as sherpa-onnx's int8 export `csukuangfj/k
 (Apache-2.0), pinned to revision `57adb37f…`: `model.int8.onnx` (114 MB), `voices.bin` (28 MB, 54 voices),
 `tokens.txt`, `lexicon-us-en.txt` and `lexicon-gb-en.txt` (6 MB each): about 155 MB, downloaded once on the person's
 click: with the speech model by the one voice setup offer when the orchestrator is turned on
-([voice in › Setting up voice](voice-in.md#setting-up-voice)), from Settings › Orchestrator › Voice model on this computer
+([voice in › Setting up voice](voice-in.md#setting-up-voice)) or by Set up voice in [first-run setup](setup.md#voice), from Settings › Orchestrator › Voice model on this computer
 (Download, Remove), or by the offer on the first line that could not be spoken.
 **One offer at a time**: while the orchestrator's panel is open and has the setup offer, the pill's own is dropped
 (`usePanelOffersVoice`), also while the panel holds the setup offer back for the keyboard or a prompt. The next line that
-cannot be spoken without it offers again. A reply that comes while it downloads
+cannot be spoken without it offers again; not in the window where the person chose "I'd rather type" in setup. A reply that comes while it downloads
 is not offered again: it is held and its first two sentences are spoken once the model is in, unless a newer turn
 started (`turnStarted`, from the orchestrator service) or speech was stopped. A `say` line meanwhile is not spoken. The catalogue voices map to the model's own `speaker2id` (`af_heart` 3, `af_bella` 2, `af_nicole` 6,
 `am_michael` 16, `am_fenrir` 14, `am_puck` 18, `bf_emma` 21, `bf_isabella` 22, `bm_george` 26, `bm_fable` 25). An
