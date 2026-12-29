@@ -74,6 +74,8 @@ export default defineConfig({
           'host-process': resolve(root, '../../packages/extension-host/src/host-process.ts'),
           // Worktree folders are deleted in a utility process (out/main/tree-delete.js; src/main/reliability/tree-deleter.ts).
           'tree-delete': resolve(root, '../../packages/git/src/tree-delete-worker.ts'),
+          // Checkouts are watched in a utility process (out/main/watch-worker.js; src/main/watcher/watcher-process.ts).
+          'watch-worker': resolve(root, 'src/main/watcher/watch-worker.ts'),
           // On-device speech-to-text runs in its own utility process (out/main/stt-worker.js; src/main/voice/stt-engine.ts).
           'stt-worker': resolve(root, 'src/main/voice/stt-worker.ts'),
           // Voice out: Kokoro speaks in its own long-lived utility process (out/main/tts-worker.js; src/main/voice/tts-engine.ts).
