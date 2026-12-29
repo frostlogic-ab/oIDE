@@ -40,6 +40,7 @@ import { createScmHandlers } from './scm';
 import { mockSubscriptionUsage, mockUsageStats } from './usage';
 import { lineLanded, lineRuns, mockAgentsView, seedAgents, seedArchived, seedArtifactConversations, seedLiveArtifactConversations, seedProjects, seedVideoEvents, seedVideoSessions, wallHandlers, wallMockMode } from './wall';
 import { MOCK_EARLIER_ORCHESTRATOR_ID, MOCK_ORCHESTRATOR_ID, orchestratorMockPlans, orchestratorMockState, orchestratorMockStatus, orchestratorMockThread, seedEarlierOrchestrator, seedOrchestrator, shortcutMockStatus } from './orchestrator';
+import { newProjectMock } from './newProject';
 import { vaultMock } from './vault';
 import { voiceMockTurnsOn, voiceSetupMock } from './voiceSetup';
 
@@ -674,6 +675,11 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
     ...focusHandlers(emit),
     // Wall and Spawn: agents.spawn, projects.open (lib/mock/wall.ts).
     ...wallHandlers({ agents, emit, getSettings: () => settings }),
+    // New project with `?folder=git|plain` (./newProject.ts).
+    ...newProjectMock(typeof location !== 'undefined' ? location.search : '', emit, (p) => {
+      projectList = [p, ...projectList];
+      emit('projects.changed', projectList);
+    }),
     // Artifacts, Marketplace and Settings screens (lib/mock/library.ts). Spread last: overrides the
     // simpler artifacts.list / extensions.installed above.
     ...libraryHandlers({

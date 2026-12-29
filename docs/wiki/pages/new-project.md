@@ -1,8 +1,9 @@
 # New project
 
 How a project starts. One dialog, **New project**, replaces the bare folder picker that "Open project"
-used to be. Code: renderer `components/NewProjectDialog.tsx` (state in `stores/newProject.ts`,
-mounted once in `App.tsx`), main `services/projects.ts` (`ProjectsService`), git
+used to be; [first-run setup](setup.md#first-project) has the same ways in on its page. Code: renderer
+`components/NewProjectWays.tsx` (the tabs and their panes) and `components/NewProjectDialog.tsx` (state in
+`stores/newProject.ts`, mounted once in `App.tsx`), main `services/projects.ts` (`ProjectsService`), git
 `packages/git/src/clone.ts` and `GhCli.listRepos` (`gh.ts`), shared validation
 `packages/protocol/src/newProject.ts`. Every way in: the Projects sidebar +
 ([screen-wall](screen-wall.md)), the Wall's "Start a project" empty state (one button per tab),
@@ -49,18 +50,33 @@ long location path truncates with an ellipsis instead of pushing Folder name out
 Repository placeholder stays short (`https://github.com/owner/repo.git or owner/repo`); the hint names
 the SSH form.
 
+## One component, two places
+
+`NewProjectWays` is the tabs, the three panes and what follows a project that was added. The dialog and setup's First project step draw
+it; each keeps the open tab and `busy` itself. `onCancel` is the dialog's Cancel. Without it the panes stand on a page: the main button
+comes first, under the text, the buttons do not stick to the bottom on a phone, and no field takes the focus.
+
+### Leaving while a clone runs
+
+The dialog stays open while a command runs, but a page can be left. The clone then goes on, and nobody is moved when it ends:
+
+- On leaving: "Still cloning shop. oIDE tells you when it is done."
+- Done: the toast "Cloned shop" with **Set it up**. Cancelled or failed: a toast says so. An open or create that ends after leaving does the same.
+- The running clone is in `stores/cloning.ts` (`useCloning`), so the Clone tab, on the page or in the dialog, shows its progress and Cancel
+  clone again. Setup opens on that tab.
+
 ## After it is added
 
 - **On to its setup list.** The dialog closes, a toast names the project, and Settings › Projects opens on its
   [setup list](setup.md#a-projects-setup-list), after all three tabs and Initialize git. Trusted or not: after "Not now" the list starts
   with Trust.
-- **One that was open already is not new**: only the toast. The dialog compares with the projects listed when the command started,
+- **One that was open already is not new**: only the toast. `NewProjectWays` compares with the projects listed when the command started,
   because main's `projects.changed` lists a new one before the command answers.
 - **During setup** the settings get `from: 'setup'` and show **Go on with setup** ([screen-settings](screen-settings.md#the-way-back)).
 - **From Spawn the person stays in Spawn**, so a half-written goal is not lost. The toast has **Set it up** and stays 10 s, over the
   Spawn dialog (`overDialog`; on a phone it lies under it, as the other toasts do). It docks the draft in the status bar
   (`useSpawnDock.dock`), then opens the list; while an agent is being started it does nothing.
-- Only this dialog does it. The orchestrator's own `projects.*` commands do not move the window; drive mode has
+- Only the dialog and setup do it. The orchestrator's own `projects.*` commands do not move the window; drive mode has
   [its own rules](orchestrator.md).
 
 ## On a phone
@@ -114,6 +130,6 @@ the four commands ([telemetry](telemetry.md)). Never a path, URL, host or name.
 `main/services/projects.test.ts` (without git, and after it was installed), `packages/git/test/clone.test.ts` (progress parser, failure kinds, a real local clone, `parseRepoList`),
 `test/integration/new-project.test.ts` (the commands through the IPC router: picked locations, identity,
 `.gitignore`, cleanup, trust, refused URLs, the GitHub list), `components/NewProjectDialog.test.tsx`
-(the dialog, and where each way ends), `screens/Spawn/Spawn.test.tsx` (the draft after a project is added from it), and the telemetry observer tests. On a phone: `e2e/phone-dialogs.spec.ts` (built web server, 390 and 360px, touch,
+(the dialog, and where each way ends), `screens/Setup/steps/FirstProject.test.tsx` (the same on setup's page, and leaving during a clone), `screens/Spawn/Spawn.test.tsx` (the draft after a project is added from it), and the telemetry observer tests. On a phone: `e2e/phone-dialogs.spec.ts` (built web server, 390 and 360px, touch,
 and 420px high for the keyboard): a folder three levels deep opened and trusted, a repository picked and cloned, a clone cancelled,
 a repository created, each ending on the project's setup list.
