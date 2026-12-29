@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { Events, type Settings, type SetupState, type SetupStep, type SetupUpdateInput } from '@oide/protocol';
 import { defaultSettings, openDatabase, UiStateRepo, type Database } from '@oide/store';
-import type { BrowserTab } from '../context.js';
 import { registerSetupHandlers } from '../handlers/setup.js';
 import { IpcRouter } from '../ipc/router.js';
 import { profileUsedBefore, SETUP_KEY, SetupService } from './setup.js';
@@ -29,7 +28,7 @@ function profile(used: { projects?: number; privacy?: Partial<Settings['privacy'
     registerSetupHandlers(
       router,
       { setup, openFiles: { waiting: async () => used.file ?? false }, platform },
-      { windowOf: (id) => ({ id: undefined, emit: () => {}, onGone: (fn) => (close.set(id, fn), () => void close.delete(id)) }) as BrowserTab },
+      { windowOf: (id) => ({ id: undefined, emit: () => true, onGone: (fn) => (close.set(id, fn), () => void close.delete(id)) }) },
     );
     const run = async (command: string, input?: unknown, senderId = 1) => {
       const r = await router.dispatch({ command, input }, { senderId, frameUrl: 'file:///app/index.html' });
