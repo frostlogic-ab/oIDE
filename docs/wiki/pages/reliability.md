@@ -223,6 +223,7 @@ shows which one makes a start slow.
   an error is started again with growing waits),
   `watcher/watcher-process.test.ts` (the real worker in a real Node process: killed, stopped with SIGSTOP, blocked, orphaned; a fake
   child for the library's own errors),
+  `test/integration/worktree-watch.test.ts` (an agent's worktree is watched from its start and after a restart, never in an untrusted project),
   `components/ErrorBoundary.test.tsx`, `stores/reliability.test.ts` (event caps, extension host states).
 - E2E `apps/desktop/e2e/reliability.spec.ts`: an agent waits on a permission prompt, the renderer is
   killed (SIGKILL on its pid from main; not `forcefullyCrashRenderer()`, which on Linux makes the
@@ -235,4 +236,11 @@ shows which one makes a start slow.
   in the report" check covers both App data cases. The crash test waits for main to see
   `render-process-gone` and the next `did-finish-load` (a plain "not crashed, not loading" check can
   pass before the kill lands), and caps each `executeJavaScript` call at 3 s, since a call sent to the
-  dying frame never settles.
+  dying frame never settles. Before that test, the file watcher's utility process is killed (SIGKILL on the pid
+  `app.getAppMetrics()` gives): exactly one other starts, and two edits in an agent's worktree show in its tile's diff counts.
+  Two, because the first may be seen by the one look at every folder after a restart.
+- E2E `apps/desktop/e2e/web-watcher.spec.ts`, on the built web server ([web-mode](web-mode.md#end-to-end-tests)): the watcher
+  process is frozen (SIGSTOP) and killed (SIGKILL). `/_oide/health` answers 200 within 2 s all along, another process
+  replaces it without a restart of the server, the old one is gone, and diff counts and quick open follow file changes again.
+  What a stray signal to the library's own thread does was checked by hand, since it depends on timing
+  ([log, 2026-12-29](../log/2026-12-29-the-server-keeps-answering-without-its-file-watcher.md)).

@@ -9,7 +9,7 @@ import { invokeOr, oide } from '../lib/bridge';
  * view (`gh auth login` or `git remote add` in a terminal): when a button mounts, on `git.changed`, when the
  * window gets the focus back, and when the Clone tab found gh signed in.
  */
-type PrAvailability = CommandOutput<'git.prAvailable'>;
+export type PrAvailability = CommandOutput<'git.prAvailable'>;
 
 export const usePrAvailabilityStore = create<{ byProject: Record<string, PrAvailability> }>()(() => ({ byProject: {} }));
 

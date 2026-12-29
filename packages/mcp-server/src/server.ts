@@ -629,7 +629,7 @@ const TOOLS = {
         boardId: { type: 'string', description: 'target card only: the board the card is on.' },
         section: { type: 'string', enum: [...UI_SETTINGS_SECTIONS], description: 'target settings only: the Settings section.' },
         anchor: { type: 'string', enum: [...UI_SETTINGS_ANCHORS], description: 'target settings only: the block of the section to scroll to.' },
-        projectId: { type: 'string', description: 'target settings: the project whose own block (project, checks, landing, keep-both, leftovers) to open. target autopilot: the project the window scopes to.' },
+        projectId: { type: 'string', description: 'target settings: the project whose own block (project, project-setup, checks, setup, landing, keep-both, leftovers) to open. target autopilot: the project the window scopes to.' },
         node: { type: 'string', enum: [...LINE_NODES], description: 'target autopilot only: the stage of the line to select.' },
         edge: { type: 'string', enum: [...UiLineEdge.options], description: 'target autopilot only: a send-back edge to select instead of a stage (its setting is send back at most).' },
         runId: { type: 'string', description: 'target autopilot only: a past run (its agent id, from autopilot.runs) to trace on the line; opens the Runs tab.' },

@@ -18,7 +18,7 @@ interface NewArtifactState {
 }
 
 /**
- * New artifact opened from the Command bar (New board…) and the Autopilot screen (Create a board…). The Artifacts
+ * New artifact opened from the Command bar (New board…) the Autopilot screen and a project's setup list (Create a board…). The Artifacts
  * screen hosts it while it is on screen (so the new artifact opens once its list has it); `NewArtifactDialogHost`
  * in App.tsx hosts it on every other screen.
  */
@@ -37,7 +37,7 @@ function currentProjectId(): string | undefined {
 }
 
 /** New artifact with Board chosen, for `projectId` or else the current project. */
-export function openNewBoard(from: 'command_bar' | 'autopilot', projectId: string | undefined = currentProjectId()): void {
+export function openNewBoard(from: 'command_bar' | 'autopilot' | 'project_setup', projectId: string | undefined = currentProjectId()): void {
   trackNewBoardOpened(from);
   useNewArtifact.getState().open({ kind: 'board', projectId });
 }

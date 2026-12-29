@@ -99,7 +99,7 @@ A tablet's keyboard records as ever, and what it recorded stays until Save or Ca
 
 **Opening on a block.** The route `settings { section, anchor?, projectId? }` scrolls to and focuses one
 block once it is drawn, then drops the anchor (Autopilot readiness' actions, [autopilot › Setup](autopilot.md#setup-readiness)):
-`project-<id>`, `checks-<id>`, `setup-<id>` (Setup command), `landing-<id>` (How work lands), `keep-both-<id>`, `leftovers-<id>` (Projects, each opens its project's panel), `verify`, `autopilot`, `agent-landing`, `max-running` (the Max running row, opened from [queued agents](screen-wall.md#the-line)), `usage-ceiling`, `starts-per-day`, `review-wip`, `gate-reserve` (the rows of Autopilot's limits, opened from [the board's Autopilot line](autopilot.md#ui)) (Agents),
+`project-<id>`, `project-setup-<id>` (the [setup list](#project-setup-list), also when it was hidden), `checks-<id>`, `setup-<id>` (Setup command), `landing-<id>` (How work lands), `keep-both-<id>`, `leftovers-<id>` (Projects, each opens its project's panel), `verify`, `autopilot`, `agent-landing`, `max-running` (the Max running row, opened from [queued agents](screen-wall.md#the-line)), `usage-ceiling`, `starts-per-day`, `review-wip`, `gate-reserve` (the rows of Autopilot's limits, opened from [the board's Autopilot line](autopilot.md#ui)) (Agents),
 `human-paths` (Permissions, with `projectId` picking the project in "Rules for"). `settingsAnchorId` in
 `stores/router.ts` makes the DOM ids.
 
@@ -143,13 +143,19 @@ setting looks like it belongs to the neighbouring project.
   depend on a switch (Merge method, Merge even without required checks, Hold while main is red, And push
   main) are indented under it and hidden while it is off. The body stays mounted while hidden, so collapsing
   never drops the editor's drafts and the chips stay current.
+- <a id="project-setup-list"></a>**Setup list** (`ProjectSetupList.tsx`), on top of the body: "Set up <project>", how many of the five parts are done, and
+  Trust, Dependencies, Checks, How work lands and Board, each with its state and the button that does it. With all five done it says
+  "<project> is ready for Autopilot". The parts and their rules: [setup › A project's setup list](setup.md#a-projects-setup-list). It is drawn
+  only while the panel is open, because it reads the project's boards. **Hide** puts it away for the project, on this computer
+  (localStorage `oide.settings.projectSetupHidden`); a link to the `project-setup` anchor shows it again.
 - <a id="suggested-checks"></a>**Suggested checks** (`ProjectChecksEditor.tsx`, `suggestChecks` in `Review/checks.ts`, from `scripts.list`): typecheck, lint, test
   and build scripts found at the project's root. While a trusted project declares no checks they show without a click under
   "oIDE found these in your project", each with its name, full command and **Add**, plus **Add all**. Adding only fills the
   editor: nothing is written, accepted or run until Save checks and main's native dialog, which lists every command. One already
   in the list (same name or command) is not suggested. With no such script the box says so and shows one example
   (`EXAMPLE_CHECK`: Tests, `npm test`). A project that has checks, or a `checks.json` with errors, gets the same list from
-  **Suggest from scripts** instead. An untrusted project suggests nothing and says to trust it first. Add and Add all send
+  **Suggest from scripts** instead. **Add all N…** in the setup list saves and accepts them at once. When a list lands on disk while the
+  editor has unsaved edits, the edits stay and the new checks join them, so Save checks drops none. An untrusted project suggests nothing and says to trust it first. Add and Add all send
   `checks_suggestion_added` ([telemetry](telemetry.md)).
 - <a id="setup-command"></a>**Setup command** (`ProjectSetupCommandField.tsx`): what oIDE runs once in each new worktree, for example
   `npm install`, saved as `setup` in the project's `.oide/config.json`; every other key of the file stays as it is. It reads
@@ -161,7 +167,7 @@ setting looks like it belongs to the neighbouring project.
   instead of a field. The readiness panel's Checks station and the Autopilot screen's Setup stage open it (`setup` anchor).
   Telemetry `project_setup_saved` ([telemetry](telemetry.md)).
 - **Opens expanded** when it is the only project, or when Settings is opened on one of its blocks
-  (`project`, `checks`, `setup`, `landing`, `keep-both`, `leftovers` anchors); Settings waits for the panel to open before it scrolls (it skips blocks inside `[hidden]`).
+  (`project`, `project-setup`, `checks`, `setup`, `landing`, `keep-both`, `leftovers` anchors); Settings waits for the panel to open before it scrolls (it skips blocks inside `[hidden]`).
 - **Links from other screens** go through `openProjectSettings(projectId, block)` (`lib/projectSettings.ts`), so they open on the
   project they are about. A link about trust opens `project`, the panel with **Trusted** in its header: "Trust this project…" on a
   board, in Review › Verification and on the Autopilot screen, and the untrusted note of Review's checks. A link about checks

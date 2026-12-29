@@ -62,6 +62,7 @@ import { oide, setInvokeTimer } from './bridge';
 import { isBenignWindowError } from './benignErrors';
 import type { CliProblem } from './cliReady';
 import type { ChipMark } from './line';
+import type { ProjectPart } from './setup/projectParts';
 import type { SuggestionId } from './setup/suggestions';
 
 const usageOn = (): boolean => !!useSettings.getState().settings?.privacy?.usageAnalytics;
@@ -151,6 +152,11 @@ export function trackCliInstallHelp(provider: AgentProvider, action: 'copy_comma
 /** Suggested checks were added to the editor (Settings › Projects › Checks), not saved yet. Never a name or command. */
 export function trackChecksSuggestion(how: 'one' | 'all', count: number, first: boolean): void {
   if (usageOn()) send({ type: 'event', name: 'checks_suggestion_added', props: { how, count: countBucket(count), first } });
+}
+
+/** A part of a project's setup list became done (Settings › Projects). Never which project. */
+export function trackProjectSetupPart(part: ProjectPart): void {
+  if (usageOn()) send({ type: 'event', name: 'project_setup_part', props: { part } });
 }
 
 /** The notice that a CLI cannot run agents (`components/CliNotReady.tsx`): its buttons, or a Spawn it stopped. */
@@ -398,8 +404,8 @@ export function trackLineSetting(node: LineSettingPart, setting: LineSettingKey)
   send({ type: 'event', name: 'autopilot_line_setting_changed', props: { node, setting } });
 }
 
-/** New artifact opened with Board chosen, from the Command bar's New board… or the Autopilot screen's Create a board…. */
-export function trackNewBoardOpened(from: 'command_bar' | 'autopilot'): void {
+/** New artifact opened with Board chosen, from the Command bar's New board… or Create a board… on the Autopilot screen or in a project's setup list. */
+export function trackNewBoardOpened(from: 'command_bar' | 'autopilot' | 'project_setup'): void {
   if (!usageOn()) return;
   send({ type: 'event', name: 'new_board_opened', props: { from } });
 }
