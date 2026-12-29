@@ -21,6 +21,7 @@ import { registerOrchestratorHandlers } from './orchestrator.js';
 import { registerVoiceHandlers } from './voice.js';
 import { registerVaultHandlers } from './vault.js';
 import { registerSettingsHandlers } from './settings.js';
+import { registerSetupHandlers } from './setup.js';
 import { registerTelemetryHandlers } from './telemetry.js';
 import { registerTerminalHandlers } from './terminal.js';
 import { registerUpdateHandlers } from './updates.js';
@@ -42,6 +43,7 @@ export function registerDomainHandlers(router: IpcRouter, services: Services, ct
   registerLspHandlers(router, services, ctx);
   registerDepsHandlers(router, services, ctx);
   registerSettingsHandlers(router, services, ctx);
+  registerSetupHandlers(router, services);
   registerExtensionHandlers(router, services, ctx);
   registerArtifactHandlers(router, services, ctx);
   registerAutopilotHandlers(router, services, ctx);

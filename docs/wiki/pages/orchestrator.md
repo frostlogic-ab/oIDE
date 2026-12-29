@@ -1130,7 +1130,7 @@ command without one).
   spoken. No event of their own: `orchestrator_invoke` already records the command name and whether it worked.
 - **Left out** (`ORCHESTRATOR_LEFT_OUT`, each refused `forbidden` with what to do instead): the native pickers that
   exist only for a click (`dialog.*`, `files.openDialog`), the window reporting itself (`telemetry.track`,
-  `app.reportError`), every sign-in (`cli.openSignIn`, `accounts.openSignIn`, `providers.openSignIn`: hard rule 2,
+  `app.reportError`), a window's claim to open first-run setup (`setup.claimOpen`), every sign-in (`cli.openSignIn`, `accounts.openSignIn`, `providers.openSignIn`: hard rule 2,
   the person signs in in the CLI's own terminal; the orchestrator shows them the CLI's own section, Settings › Claude
   Code, Antigravity or Codex, with `ui_open`; a test checks that each section a refusal names exists), the
   countdown's own buttons (`orchestrator.confirmAnswer`), the person's own channel and key (`orchestrator.send`,
