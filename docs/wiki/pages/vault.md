@@ -313,6 +313,7 @@ Two tools of [oIDE's MCP server](mcp-server.md); a third, [`vault_fetch`](#web-r
 - **One for a locked Vault**, however many agents wait: "Vault locked", "3 agents wait until you unlock it." The next one comes only after it was unlocked and locked again. After a restart it waits
   for `vaultRestored()`, so all that still wait are in one.
 - **One for each new request**: "*agent* waits for the Vault", "It asks to use an entry of the Vault." The same request again, or its call ending without an answer, is no news.
+  A summary names only one of its agent's requests, so a told one is remembered until it is over (`VaultAccess.isOpen`, asked only while the Vault is open), not until the summary names another.
 - **They never name the entry**: a notification stays on the desktop and in its history.
 - Settings › Agents › Notifications › Needs permission switches both off. Do not disturb keeps them off the desktop; the toast still shows.
 - The orchestrator hears of a locked Vault once, as `vault-locked` ([what it hears](orchestrator.md#what-the-orchestrator-hears-mainservicesorchestrator-heardts)). It may say so and open the screen. It cannot unlock or answer.
@@ -376,7 +377,10 @@ agent that goes on. An agent that could not be woken is in neither.
 #### After a restart
 
 The Vault is locked at every start. Requests made while it was unlocked are encrypted in `vault_requests` and open again after the unlock. What was asked while it was locked was only in
-memory: that agent is told to ask again. The supervisor keeps `vaultWait` for both.
+memory: that agent is told to ask again. The supervisor keeps `vaultWait` for both, with `noAnswer`, since the call ended with the last run.
+
+A call that still waits when oIDE quits ends then (`VaultAsks.dispose`), just before the agents are stopped, and leaves its `vaultWait` in the saved summary. Later it could not be told
+from a call of an agent the person stopped, which waits for nothing any more, before or after a restart. After a crash the summary still has the wait of the call itself.
 
 **For a tool that uses an entry**, as `vault_fetch` and `vault_run`: wait with `VaultAsks.ask`, and call `VaultAccess.request` after its yes. A tool that waits on `onClosed` by itself is not known as a
 waiting call, so the agent would get a message as well.

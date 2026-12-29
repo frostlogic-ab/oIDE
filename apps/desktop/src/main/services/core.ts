@@ -1368,7 +1368,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     },
     log: ctx.log,
   });
-  const agents = new AgentsService({ ctx, store, settings, modelKeys, worktrees, pool, mcp, projects, cli, agy, codex, accounts, platform, cleanup, ...(findHolders ? { findHolders } : {}), picked, mcpReady: () => mcpPort !== undefined, designRules: (id) => designRulesRef({ metaOf: (x) => artifacts.metaOf(x), project: (p) => projects.get(p) }, id), ...(opts.driver ? { driver: opts.driver } : {}), ...(opts.agyDriver ? { agyDriver: opts.agyDriver } : {}), ...(opts.codexDriver ? { codexDriver: opts.codexDriver } : {}) });
+  const agents = new AgentsService({ ctx, store, settings, modelKeys, worktrees, pool, mcp, projects, cli, agy, codex, accounts, platform, cleanup, ...(findHolders ? { findHolders } : {}), picked, mcpReady: () => mcpPort !== undefined, designRules: (id) => designRulesRef({ metaOf: (x) => artifacts.metaOf(x), project: (p) => projects.get(p) }, id), vaultRequestOpen: (id) => vaultAccess.isOpen(id), ...(opts.driver ? { driver: opts.driver } : {}), ...(opts.agyDriver ? { agyDriver: opts.agyDriver } : {}), ...(opts.codexDriver ? { codexDriver: opts.codexDriver } : {}) });
   const cleanupScheduler = new CleanupScheduler({
     queue: cleanup,
     afterRemove: async (e) => {
@@ -2424,7 +2424,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
         message: `oIDE will start an agent for "${safeDialogText(info.label, { max: 80 })}" ${safeDialogText(info.rule.toLowerCase(), { max: 60 })}, on its own, using your plan.`,
         detail: [
           `• Agents start in ${PERMISSION_MODE_LABELS[info.mode]} mode (never Bypass), in their own worktree, with nobody watching. They still ask you for permissions and questions.`,
-          '• The same limits as Autopilot: a free slot (Max running), not rate-limited, under the usage ceiling. A run that cannot start within 30 minutes is skipped, and one is skipped while the previous run is still on the Wall.',
+          '• The same limits as Autopilot: a free slot (Max running), not rate-limited, under the usage ceiling. A run that cannot start within 30 minutes is skipped, and one is skipped while the previous run is still on the Agents screen.',
           '• Schedules run only while oIDE is open. A time missed while oIDE was closed or the computer asleep is skipped, not caught up. For always-on, run oIDE in web mode on a server.',
         ].join('\n'),
         confirmLabel: 'Switch on',
@@ -3314,6 +3314,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       await landingChecks.dispose().catch(() => undefined);
       await gateBatchChecks.dispose().catch(() => undefined);
       await prewarmStopped.catch(() => undefined);
+      // In one step with the shutdown, which closes the agents' connections first: no CLI gets an answer and goes on.
+      vaultAsks.dispose();
       await agents.shutdown().catch((err) => ctx.log.warn('agent shutdown failed', err));
       // After agents: closes watchers and waits for in-flight git work, so nothing holds files
       // in a worktree when the process exits or the caller deletes it.

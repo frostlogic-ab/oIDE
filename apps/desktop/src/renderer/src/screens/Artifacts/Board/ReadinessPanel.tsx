@@ -22,7 +22,7 @@ import { landingModeOf, type AgentProvider, type ArtifactMeta, type KanbanBoard 
 import { AutopilotPoolPicker } from '../../../components/AutopilotPoolPicker';
 import { Icon, IconButton, cn } from '@oide/ui';
 import { ResizableAside } from '../../../components/ResizableAside';
-import { invokeOr, ipcErrorMessage, oide } from '../../../lib/bridge';
+import { invokeOr } from '../../../lib/bridge';
 import { usePoolInfo } from '../../../lib/autopilotPool';
 import { PANELS } from '../../../lib/panels';
 import { useReadyWorktrees } from '../../../lib/readyWorktrees';
@@ -32,7 +32,7 @@ import { useProjects } from '../../../stores/projects';
 import { navigate, type SettingsAnchor } from '../../../stores/router';
 import { useSettings } from '../../../stores/settings';
 import { useTerminals } from '../../../stores/terminals';
-import { toast } from '../../../stores/ui';
+import { useAcceptChecks } from '../../Review/ProjectChecks';
 import { readinessStations, readyCount, type AutoMergeGuard, type ChecksInfo, type HumanPathsInfo, type MainCiInfo, type PrAvailable, type ReadinessAction, type Station, type StationAction, type StationState } from './readiness';
 
 /** Which board's readiness panel is open. Kept outside the board view so a trip to Settings and Back finds it open. */
@@ -202,7 +202,8 @@ export function ReadinessPanel({
   onOpenCard: (cardId: string) => void;
 }) {
   const headingId = useId();
-  const [busy, setBusy] = useState(false);
+  // Accepted, declined or changed on disk meanwhile: the stations are read again.
+  const { busy, accept } = useAcceptChecks(meta.projectId ?? '', onRefresh);
   // Accounts' Choose… opens the pool picker on the station itself, not in Settings.
   const [poolOpen, setPoolOpen] = useState(false);
   const settings = useSettings((s) => s.settings);
@@ -220,17 +221,7 @@ export function ReadinessPanel({
       return navigate('settings', { section: CLI_SECTION[a.provider] });
     }
     if (a.kind === 'accept-checks') {
-      if (!meta.projectId) return;
-      setBusy(true);
-      try {
-        await oide.invoke('checks.accept', { projectId: meta.projectId, hash: a.hash });
-      } catch (err) {
-        toast(`Couldn't accept the checks: ${ipcErrorMessage(err)}`, 'error');
-      } finally {
-        setBusy(false);
-        // Accepted, declined or changed on disk meanwhile: show the list as it is now.
-        onRefresh();
-      }
+      if (meta.projectId) await accept(a.hash);
       return;
     }
     openSettingsFor(meta.id, meta.projectId, a.kind);

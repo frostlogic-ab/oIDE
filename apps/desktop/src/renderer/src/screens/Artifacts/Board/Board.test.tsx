@@ -60,6 +60,8 @@ const issueCalls: Array<[string, unknown]> = [];
 /** The board project's checks (`checks.forProject`); null: not answered. */
 let checksInfo: CommandOutput<'checks.forProject'> | null;
 const acceptCalls: unknown[] = [];
+/** Why main does not accept the checks (its error); undefined: it does. */
+let acceptRefusal: string | undefined;
 /** What main says the next apply closed while a linked agent is live (`closed` in the boardApply answer). */
 let closedNext: CommandOutput<'artifacts.boardApply'>['closed'] | undefined;
 const stopCalls: unknown[] = [];
@@ -134,6 +136,7 @@ const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> =
   }
   if (command === 'checks.accept') {
     acceptCalls.push(input);
+    if (acceptRefusal) throw new Error(acceptRefusal);
     if (checksInfo) checksInfo = { ...checksInfo, accepted: true };
     return { ok: true };
   }
@@ -229,6 +232,7 @@ beforeEach(() => {
   issueCalls.length = 0;
   checksInfo = null;
   acceptCalls.length = 0;
+  acceptRefusal = undefined;
   useReadinessPanel.setState({ boardId: null });
   closedNext = undefined;
   stopCalls.length = 0;
@@ -2051,6 +2055,28 @@ describe('Autopilot readiness (autopilot.md › Setup)', () => {
     await waitFor(() => expect(station('accounts').getAttribute('data-state')).toBe('ready'));
     expect(settingsPatches.at(-1)).toEqual({ agents: { autopilot: { pool: [{ provider: 'claude', account: 'default' }], pick: 'spawn_default' } } });
     expect(station('accounts').textContent).toContain('Claude Code · Default: the only sign-in');
+  });
+
+  it.each([
+    ['Cancel in main: no error', '[declined] The checks were not accepted.', []],
+    ['an untrusted project: the error says so', '[forbidden] Trust the project first.', ["Couldn't accept the checks: Trust the project first."]],
+  ])('checks not accepted stay missing, and Accept can be pressed again. %s', async (_name, refusal, errors) => {
+    useUi.setState({ toasts: [] });
+    useSettings.setState({ settings: Settings.parse(fxSettings) });
+    trusted();
+    acceptRefusal = refusal;
+    checksInfo = { checks: [{ id: 'test', name: 'Tests', command: 'pnpm test', timeoutSec: 600 }], trusted: true, accepted: false, hash: 'a'.repeat(64), exists: true, errors: [] };
+    render(<Harness />);
+    fireEvent.click(await screen.findByTestId('readiness-link'));
+    await screen.findByTestId('readiness-panel');
+    const accept = () => within(station('checks')).getByRole('button', { name: 'Accept' }) as HTMLButtonElement;
+    await waitFor(() => expect(accept()).toBeTruthy());
+    fireEvent.click(accept());
+    expect(accept().disabled).toBe(true);
+    await waitFor(() => expect(accept().disabled).toBe(false));
+    expect(acceptCalls).toHaveLength(1);
+    expect(station('checks').getAttribute('data-state')).toBe('missing');
+    expect(useUi.getState().toasts.map((t) => [t.level, t.message])).toEqual(errors.map((e) => ['error', e]));
   });
 
   it('checks accepted but no setup and no lockfile: the Checks station is missing and says why', async () => {

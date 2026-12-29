@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CommandOutput } from '@oide/protocol';
 import { Button, Icon } from '@oide/ui';
-import { invokeOr, ipcErrorMessage, oide } from '../../lib/bridge';
+import { invokeOr, ipcErrorMessage, isDeclined, oide } from '../../lib/bridge';
 import { toast } from '../../stores/ui';
 
 /** `checks.forProject`: the project's checks as its main checkout declares them, and whether they are accepted here. */
@@ -45,7 +45,7 @@ export function useProjectChecks(projectId: string | undefined, trusted?: boolea
 /**
  * Accepts the list as shown (`checks.accept`): main confirms in a native dialog that lists every command, and refuses
  * when the file changed meanwhile. Accepted, declined or changed, `reload` then reads the list as it is now.
- * Resolves true only when it was accepted.
+ * Resolves true only when it was accepted. Cancel in the dialog is not an error; any other refusal shows one.
  */
 export function useAcceptChecks(projectId: string, reload: () => void | Promise<void>) {
   const [busy, setBusy] = useState(false);
@@ -56,7 +56,7 @@ export function useAcceptChecks(projectId: string, reload: () => void | Promise<
       await oide.invoke('checks.accept', { projectId, hash });
       accepted = true;
     } catch (err) {
-      toast(`Couldn't accept the checks: ${ipcErrorMessage(err)}`, 'error');
+      if (!isDeclined(err)) toast(`Couldn't accept the checks: ${ipcErrorMessage(err)}`, 'error');
     }
     try {
       await reload();

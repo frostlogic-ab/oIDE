@@ -585,6 +585,8 @@ true by touch, where nothing hovers, and in a window under 480px. With a mouse f
 - **The river's chips** are not on the river but in a row under it (`RiverChips` in `River.tsx`), all of them, Running and Checking's too,
   each with its mark and full words. The row scrolls sideways and fades out at the right edge, so it shows that it goes on.
 - **Answer cards** are 84% of the row wide under 480px, so the edge of the next one shows; a card alone has the whole row.
+  The row shows its first card, also when others come in before it, until the person swipes to another card; then it stays on that one
+  until they swipe back. Scroll snapping alone would follow the card that was first (`away` in `AnswerStrip.tsx`).
 - **An alarm's** button stands under its text (`phone:flex-wrap` in `LineAlarms.tsx`).
 - **A new agent stays in view** by touch. Spawn scrolls to its row in Queued; a moment later it starts and has a new row at the end of
   Working, often below the window, so the page scrolls to that one too (`Wall/index.tsx`). It goes to the middle of the page

@@ -403,8 +403,8 @@ async function execSettingsPlan(s: Services, patch: Record<string, unknown>): Pr
 
 /**
  * `settings.update` asks about this whole patch in its own dialogs: at least one opens, and every value the patch changes
- * is told in one of them. One change no dialog names (another setting in the same patch, "Merge into main" in a project
- * where it was confirmed before) makes it false. Throws for a patch that is refused.
+ * is told in one of them. One change no dialog names (another setting in the same patch, "Merge into main" with push off in
+ * a project where it was confirmed before) makes it false. Throws for a patch that is refused.
  */
 export async function settingsUpdateAsks(s: Services, { patch }: { patch: Record<string, unknown> }): Promise<boolean> {
   const plan = await execSettingsPlan(s, patch);
@@ -438,7 +438,8 @@ const oldLandingSwitch = (key: string, mode: LandingMode) =>
  * refused, so nothing turns a mode on around these rules. Any mode but Manual needs a trusted project;
  * "Merge into main" also needs the project's declared checks, and the first time it is chosen for a
  * project a native confirmation in main says that oIDE merges Verified work into main (and pushes it) with
- * no pull request; when its checks are not accepted yet, `askChecksForMergeMain` asks that right after the save. "And push" turning on later asks every time. Manual, or turning push off, needs nothing.
+ * no pull request; when its checks are not accepted yet, `askChecksForMergeMain` asks that right after the save. After that first time, every patch that makes "And push" take effect asks: push turned on, or
+ * "Merge into main" chosen again with push on (in the patch, or saved before). Manual, or turning push off, needs nothing.
  * Adds the projects confirmed and the modes that change (for telemetry), both used once the patch is saved.
  */
 async function planLanding(s: Services, agents: unknown, plan: SettingsPlan): Promise<void> {
@@ -467,6 +468,13 @@ async function planLanding(s: Services, agents: unknown, plan: SettingsPlan): Pr
       nextModes[projectId] = parsed.data;
     }
   }
+  /** "And push" as this patch leaves it (`null` puts it back to its default, off). */
+  const pushAfter = (projectId: string): boolean => {
+    if (landing.localMerge === null || pushPatch[projectId] === null) return false;
+    const pv = pushPatch[projectId];
+    if (isObj(pv) && pv.push !== undefined) return pv.push === true;
+    return current.agents.landing.localMerge[projectId]?.push === true;
+  };
   const coveredPush = new Set<string>();
   for (const [projectId, mode] of Object.entries(nextModes)) {
     if (mode === landingModeOf(current, projectId)) continue;
@@ -477,8 +485,7 @@ async function planLanding(s: Services, agents: unknown, plan: SettingsPlan): Pr
     if (mode !== 'merge_main') continue;
     const checks = await s.checks.forProject(projectId).catch(() => undefined);
     if (!checks?.checks.length) throw new IpcError(NO_CHECKS_FOR_MERGE_MAIN, 'forbidden');
-    const pv = pushPatch[projectId];
-    const push = isObj(pv) && typeof pv.push === 'boolean' ? pv.push : current.agents.landing.localMerge[projectId]?.push === true;
+    const push = pushAfter(projectId);
     if (s.store.ui.kv.get(LOCALMERGE_CONFIRMED_KEY(projectId))) continue;
     const name = safeDialogText(p.name);
     plan.questions.push({
@@ -514,22 +521,27 @@ async function planLanding(s: Services, agents: unknown, plan: SettingsPlan): Pr
     plan.confirmed.push(LOCALMERGE_CONFIRMED_KEY(projectId));
     if (push) coveredPush.add(projectId);
   }
-  for (const [projectId, v] of Object.entries(pushPatch)) {
-    if (!isObj(v) || v.push !== true || current.agents.landing.localMerge[projectId]?.push === true || coveredPush.has(projectId)) continue;
-    // Only for a project that merges into main (now, or with this patch); elsewhere "and push" waits unused.
-    if ((nextModes[projectId] ?? landingModeOf(current, projectId)) !== 'merge_main') continue;
+  for (const projectId of new Set([...Object.keys(nextModes), ...Object.keys(pushPatch)])) {
+    // Asked when push takes effect with this patch: on, in a project that merges into main. Elsewhere "and push" waits
+    // unused, and is asked about once the mode makes it count.
+    const modeBefore = landingModeOf(current, projectId);
+    if ((nextModes[projectId] ?? modeBefore) !== 'merge_main' || !pushAfter(projectId) || coveredPush.has(projectId)) continue;
+    const modeChanges = modeBefore !== 'merge_main';
+    if (!modeChanges && current.agents.landing.localMerge[projectId]?.push === true) continue;
     const p = s.projects.get(projectId);
     if (!p?.trusted) throw new IpcError('How work lands can only be set for a trusted project.', 'forbidden');
     plan.questions.push({
       ask: {
         title: `Also push main in ${safeDialogText(p.name)} after each merge?`,
-        message: 'After each merge, oIDE pushes the merge to main on its upstream with your own git sign-in.',
+        message: modeChanges
+          ? 'This turns Merge into main on: oIDE merges Verified work into main with no pull request. After each merge, it pushes the merge to main on its upstream with your own git sign-in.'
+          : 'After each merge, oIDE pushes the merge to main on its upstream with your own git sign-in.',
         detail: 'Only as a fast-forward of the upstream’s main, never a force-push, and never from your project folder, so nothing of yours there is published. If the upstream moved, its new main is merged into the work and checked again first. A push the remote refuses for another reason lands nothing and stops the queue until the upstream’s main moves, you turn push off, or you resume landing.',
         confirmLabel: 'Push after each merge',
         danger: true,
       },
-      refused: '“And push” was not turned on.',
-      covers: [`agents.landing.localMerge.${projectId}.push`],
+      refused: modeChanges ? 'How work lands was not changed.' : '“And push” was not turned on.',
+      covers: [...(modeChanges ? [`agents.landing.mode.${projectId}`] : []), `agents.landing.localMerge.${projectId}.push`],
     });
   }
 }
@@ -552,7 +564,7 @@ async function askChecksForMergeMain(s: Services, ctx: MainContext, projectIds: 
       await askToAcceptChecks(s, ctx, p, list);
     } catch (err) {
       const code = err instanceof IpcError ? err.code : undefined;
-      outcome = code === 'conflict' ? 'changed' : code === 'forbidden' ? 'declined' : 'failed';
+      outcome = code === 'conflict' ? 'changed' : code === 'declined' ? 'declined' : 'failed';
       if (outcome === 'failed') ctx.log.warn('checks: could not ask to accept them after Merge into main', err);
       const why = { changed: 'its checks changed while the question was open, so they were not accepted', declined: 'its checks were not accepted', failed: 'its checks could not be accepted' }[outcome];
       held.push(`Nothing lands yet in ${safeDialogText(p.name, { max: 60 })}: ${why}.`);

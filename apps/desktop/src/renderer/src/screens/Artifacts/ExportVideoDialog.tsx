@@ -32,7 +32,7 @@ export const VOICE_HINT =
   'A natural voice made on this computer with the open-source Kokoro model. The first export downloads the voice model (about 90 MB).';
 
 export const VIDEO_NOTE =
-  "An agent on the Wall writes a Remotion project and renders it on this computer. Reply to it to change the video; each change is saved as a new take. Archive it when you're done. It installs Remotion with npm and may ask for permissions. Remotion's licence applies.";
+  "An agent on the Agents screen writes a Remotion project and renders it on this computer. Reply to it to change the video; each change is saved as a new take. Archive it when you're done. It installs Remotion with npm and may ask for permissions. Remotion's licence applies.";
 
 export const VIDEO_PROJECT_HINT = "This design has no project. The video agent runs with the settings of the project you pick; it works in a scratch folder, not in the project's files.";
 
