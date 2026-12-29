@@ -264,9 +264,9 @@ pnpm exec playwright test e2e/web-watcher.spec.ts
 - **Stopping**: SIGTERM, and an error if the server has not ended after 20 s. Windows cannot send it, so there the
   server and its children are ended at once: a restart there also covers a crash.
 - **Options**: extra environment for the server, `phone` (390 × 844 with touch, [phone](phone.md#testing-at-phone-size)), `browserArgs`, `hosts` (more names the server answers to) and `openTab()` (a second tab).
-- Of the desktop app's `OIDE_E2E_*` switches only `OIDE_E2E_STT` (the scripted transcript) and `OIDE_E2E_CPU_LOAD` work here,
+- Of the desktop app's `OIDE_E2E_*` switches only `OIDE_E2E_STT` (the scripted transcript), `OIDE_E2E_SETUP` ([testing](testing.md)) and `OIDE_E2E_CPU_LOAD` work here,
   read only from a source checkout and on loopback (`server/config.ts`). `launchWebApp` sets the load to 0, as `launchApp`
-  does, so a check run never sits in "waiting for the machine" on a busy one. The teaching tips are marked seen through
+  does, so a check run never sits in "waiting for the machine" on a busy one, and `OIDE_E2E_SETUP=left`, so a tab opens on Agents. The teaching tips are marked seen through
   `settings.update` before the tab opens, and a test answers the server's dialogs in the page. To open a project, set
   `OIDE_WEB_BROWSE_ROOT` and `OIDE_WEB_START_PATH` to its folder, call `projects.open` and click through the folder
   picker and "Trust project".
@@ -282,6 +282,9 @@ SIGSTOP (not on Windows) and killed with SIGKILL: every `/_oide/health` request 
 agent's new diff counts and finds a new file in quick open.
 
 `server/realtime-tabs.test.ts` covers [the cloud voice](#the-cloud-voice) with two tabs and a fake provider.
+
+`setup.spec.ts` covers [setup opening by itself](setup.md#opening-by-itself): on a new profile one browser tab gets it, another starts on Agents, and
+a reload does not open it again. A tab whose event stream ends counts as having left setup.
 
 `setup-voice.spec.ts` covers [trying voice in first-run setup](setup.md#trying-it), with the same fake microphone.
 

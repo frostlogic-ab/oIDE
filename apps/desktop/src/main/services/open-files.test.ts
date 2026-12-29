@@ -67,6 +67,17 @@ describe('filesFromArgv', () => {
 });
 
 describe('OpenFiles', () => {
+  it('waiting: true once a path given just now turned out to be a file, until a window takes it', async () => {
+    const { open } = make();
+    expect(await open.waiting()).toBe(false);
+    void open.enqueue([join(base, 'missing.md')], 'shell');
+    expect(await open.waiting()).toBe(false);
+    void open.enqueue([join(loose, 'notes.md')], 'shell');
+    expect(await open.waiting()).toBe(true);
+    open.take();
+    expect(await open.waiting()).toBe(false);
+  });
+
   it('opens a project file in its project, an agent worktree file in its worktree, and anything else alone', async () => {
     const { open, track } = make();
     const reqs = await open.resolve([join(project, 'src', 'app.ts'), join(worktree, 'feature.js'), join(loose, 'notes.md')], 'shell');

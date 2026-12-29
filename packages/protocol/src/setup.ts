@@ -53,7 +53,7 @@ export const SetupState = z.object({
   origin: SetupOrigin,
   /** Setup opened by itself (`setup.claimOpen`); opening it from Settings or the status bar does not count. */
   opened: z.boolean().catch(false).default(false),
-  /** They left setup, or oIDE quit while it was open. */
+  /** They left setup, or its window or oIDE closed while it was open, or something else was opened instead. */
   left: z.boolean().catch(false).default(false),
   /** Unfinished setup shows in the status bar. */
   tabShown: z.boolean(),
@@ -82,6 +82,10 @@ export const SetupUpdateInput = z
   })
   .strict();
 export type SetupUpdateInput = z.infer<typeof SetupUpdateInput>;
+
+/** `setup.claimOpen`. `taken`: the page was opened for something else (a tap on a notification), so setup waits in the status bar instead. */
+export const SetupClaimInput = z.object({ taken: z.boolean().optional() }).strict();
+export type SetupClaimInput = z.infer<typeof SetupClaimInput>;
 
 /** The state after an update. */
 export function applySetupUpdate(state: SetupState, { answers, voice, visited, ...flags }: SetupUpdateInput): SetupState {

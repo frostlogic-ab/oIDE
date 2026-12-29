@@ -48,6 +48,7 @@ export interface LaunchedWebApp {
  * `hosts` are more names the server answers to, on its own port (the browser finds them with `--host-resolver-rules`).
  * `phone` opens the page as a phone does: 390 × 844, a finger as the pointer, the mobile viewport (helpers in phone.ts).
  * `deviceScaleFactor: 1` with it draws frames of another origin (a design, the browser preview) at their real size (wiki phone.md).
+ * `OIDE_E2E_SETUP: ''` in `extraEnv` is a first start, which opens setup; it starts as left otherwise.
  * `OIDE_E2E_HEADED=1` shows the browser.
  */
 export async function launchWebApp(
@@ -131,6 +132,8 @@ function serverEnv(userData: string, extra: Record<string, string>): Record<stri
     OIDE_TELEMETRY: '0',
     // As launchApp: a check run never waits on the load of the machine the tests run on.
     OIDE_E2E_CPU_LOAD: '0',
+    // As launchApp: a fresh profile opens on Agents, not on setup.
+    OIDE_E2E_SETUP: 'left',
     OIDE_NPM_REGISTRY: 'off',
     OIDE_WEB_HOST: '127.0.0.1',
     // The pickers never leave the profile, and no design export starts a second browser.

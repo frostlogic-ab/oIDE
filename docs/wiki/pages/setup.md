@@ -8,8 +8,8 @@ Related: [what's new](whats-new.md), [telemetry](telemetry.md), [protocol](proto
 [How you work](#how-you-work), [Agents](#the-agents-step), [Voice](#voice), [Suggested settings](#suggested-settings), [Vault](#vault) and
 [First project](#first-project), the last page [Ready](#ready), each project's setup list in Settings › Projects, and
 [Settings › Setup](#settings--setup). The ways in are that section, [the tab in the status bar](#the-tab-in-the-status-bar), the command
-**Set up oIDE** (`oide.setup`) in the command bar, and the orchestrator (`ui_open`, screen `setup`). **Setup never opens by itself yet**: nothing calls `claimOpen`. The e2e also has `OIDE_E2E_SETUP=<step>`
-([testing](testing.md)), which opens every window on that step; packaged builds and the Docker image never read it.
+**Set up oIDE** (`oide.setup`) in the command bar, and the orchestrator (`ui_open`, screen `setup`). On the very first start it
+[opens by itself](#opening-by-itself). The e2e has `OIDE_E2E_SETUP` ([testing](testing.md)): `left`, a step that every window opens on, or empty for a first start; packaged builds and the Docker image never read it.
 
 ## What is remembered
 
@@ -26,7 +26,7 @@ Related: [what's new](whats-new.md), [telemetry](telemetry.md), [protocol](proto
 | `visited` | Steps they have left once: `how`, `agents`, `voice`, `suggested`, `vault`, `project` |
 | `origin` | `fresh` or `existing` profile |
 | `opened` | Setup opened by itself. Opening it from Settings or the status bar does not count |
-| `left` | They left setup, or oIDE quit while it was open |
+| `left` | They left setup, its page or oIDE closed while it was open, or something else opened oIDE |
 | `tabShown` | Unfinished setup shows in the status bar. Starts true for `fresh`, false for `existing` |
 
 An answer is absent until it is given. Answers only make suggestions: no setting changes with them. Whether a step is
@@ -46,6 +46,21 @@ window asked in earlier runs and the profile is used by the next start, it answe
 
 When oIDE starts and setup was opened but never left, `left` becomes true, so setup does not count as open.
 
+## Opening by itself
+
+Once, on the very first start of a new profile, in one window or browser tab. `beforeFirstPaint` (`lib/boot.ts`) asks `setup.claimOpen` before
+React draws anything, so the empty Agents screen never shows first, and puts the window on How you work with nothing to go
+back to. A main that does not answer holds the window up for 2 s at most (`FIRST_SETUP_WAIT_MS`); a late yes still opens setup, unless the person went to another screen.
+
+- **Something else opened oIDE**: a file waits to be opened (`OpenFiles.waiting`, which first looks at every path given so far), or the page is
+  that of a tapped notification (`taken`, web only). That uses the one time up: `opened` and `left` are set together, and setup waits in the status bar.
+- **Left without leaving it**: a reload, a crash of the page, its window or tab closed. Main keeps which window has setup (`openedIn`) and sets
+  `left` when the same window asks again, when it closes (`MainContext.windowOf`) or when the tab's event stream ends (`onTab`). A lost network ends that too; the page is then still on
+  setup and nothing changes on it.
+- **What follows**: while `opened` is set and `left` is not, the [privacy question](telemetry.md) waits in every window. After it come the tab
+  and its tip, in that order. What's new has nothing to show on a new profile, and never shows over setup.
+- No `setup_opened` goes with it: nobody has answered the privacy question by then, so only the bare screen view `/setup` is sent.
+
 ## IPC
 
 Handlers: `apps/desktop/src/main/handlers/setup.ts`, registered in `domain.ts` with the other handlers of desktop and web.
@@ -53,7 +68,7 @@ Handlers: `apps/desktop/src/main/handlers/setup.ts`, registered in `domain.ts` w
 - `setup.get` → `SetupState`.
 - `setup.update { answers?, voice?, visited?, left?, tabShown? }` → `SetupState`. Only what is given changes; `visited` adds
   steps; `voice: null` goes back to talking. `origin` and `opened` are refused.
-- `setup.claimOpen` → boolean.
+- `setup.claimOpen { taken? }` → boolean ([opening by itself](#opening-by-itself)).
 - Event `setup.changed` (`SetupState`), to every window, only when something changed.
 
 The orchestrator may call `setup.get` and `setup.update` without a countdown, as they change no setting. `setup.claimOpen` is in
@@ -265,7 +280,8 @@ bottom bar ([phone](phone.md#the-frame)). `setupTab` (`lib/setup/steps.ts`, pure
 - **The ×** saves `tabShown: false`, so it goes in every window, and says "Setup stays in Settings › Setup". The reminder there brings it back.
 - **It goes by itself** once all six steps are done, wherever they were set.
 - **Its tip**, `setup.resume` "Finish setup any time", takes the place of `settings.intro` for who has the tab. Who saw one of the two never gets the
-  other (`useSettingsTipDue`), until Show tips again. While it is not known whether there is a tab, neither shows.
+  other (`useSettingsTipDue`), until Show tips again. While it is not known whether there is a tab, neither shows. Both, and the command bar's tip after them, wait
+  until the privacy question is over in this window (`stores/privacyQuestion.ts`).
 
 ## When a step is done
 
@@ -285,7 +301,7 @@ While main has not answered, a step is `undefined`: not done, not called skipped
 ## In the window
 
 `apps/desktop/src/renderer/src/stores/setup.ts` (`useSetup`): `state` (null until main answered), `update`, `claimOpen`.
-In `pnpm dev:web` the mock is an existing profile; `?setup=fresh` makes it a new one, and `?setup=<step>`
+In `pnpm dev:web` the mock is an existing profile; `?setup=fresh` makes it a new one, on which setup opens by itself, and `?setup=<step>`
 (`how` … `project`, `finish`) opens the screen there. `&subs=claude,codex&work=auto&land=pull_request&care=mistakes` answers the
 questions, and `&clis=all` adds the other two CLIs. `?setup=agents` with `&clis=missing`, `unchecked`, `signed-out` or `all` shows the
 states of the Agents step, with the answers the design has beside them.
@@ -337,5 +353,7 @@ In the renderer: `lib/setup/suggestions.test.ts` (each line of the table) and `s
 `components/frame/SetupTab.test.tsx` (the tab, and which of the two first tips shows),
 `screens/Setup/Setup.test.tsx` (the screen) and
 `components/frame/AppFrame.test.tsx` (the frame around it).
+`lib/boot.test.ts` (opening by itself), `components/TelemetryConsent.test.tsx` (the privacy question waits).
+`apps/desktop/e2e/setup.spec.ts`: the first start, up to the tip and a restart; quitting in the middle; a file that opened oIDE; two tabs and a reload in the web app; profiles that were used before.
 `apps/desktop/e2e/setup-voice.spec.ts`: trying voice in a real browser on the built web server, on a profile without a project.
 `apps/desktop/e2e/tips.spec.ts`: leaving setup, the tab's tip and its ×, and oIDE started again.

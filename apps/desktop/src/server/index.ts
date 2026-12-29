@@ -146,7 +146,11 @@ async function start(): Promise<void> {
     previewDrafts: () => services.previewDrafts,
     extensionUi: (origin) => services.extensions.uiSite(origin),
     openDialogs: () => broker.open(),
-    onTab: (id, connected) => services.vaultPerson.tab(id, connected),
+    onTab: (id, connected) => {
+      services.vaultPerson.tab(id, connected);
+      // A lost network too: the page still open on setup only counts as left early.
+      if (!connected) services.setup.windowGone(id);
+    },
     platform: process.platform,
     allowedHosts: config.allowedHosts,
     designExport: !!exportArtifactPage,

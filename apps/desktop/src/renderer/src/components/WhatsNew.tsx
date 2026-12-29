@@ -4,6 +4,7 @@ import { Button, Dialog, Logo } from '@oide/ui';
 import { invokeOr, ipcErrorMessage, oide } from '../lib/bridge';
 import { copySwatchOnClick } from '../lib/colourSwatches';
 import { renderMarkdown } from '../lib/markdown';
+import { useRouter } from '../stores/router';
 import { useSettings } from '../stores/settings';
 import { toast } from '../stores/ui';
 import { CONSENT_DELAY_MS } from './TelemetryConsent';
@@ -27,12 +28,14 @@ function openLink(url: string): void {
  * What's new after an update (docs/wiki/pages/whats-new.md). Main says what to show (`app.whatsNew`:
  * the bundled changelog since the version the user last ran); closing it in any way (Got it, Esc,
  * the scrim, the full-changelog link) records the version so it does not come back. When the
- * first-run privacy question is showing, it waits for the next launch instead of stacking on top.
+ * first-run privacy question is showing, it waits for the next launch instead of stacking on top. Over first-run setup
+ * (someone who used oIDE before may open it) it waits until the person leaves that screen.
  */
 export function WhatsNew() {
   const [data, setData] = useState<WhatsNewData | null>(null);
   const primary = useRef<HTMLButtonElement>(null);
   const loaded = useSettings((s) => !!s.settings);
+  const inSetup = useRouter((s) => s.route.screen === 'setup');
 
   useEffect(() => {
     if (!loaded) return;
@@ -71,7 +74,7 @@ export function WhatsNew() {
   const single = html.length === 1;
   return (
     <Dialog
-      open={!!data}
+      open={!!data && !inSetup}
       onClose={() => close('dismissed')}
       title={`What’s new in oIDE ${data?.version ?? ''}`}
       description={

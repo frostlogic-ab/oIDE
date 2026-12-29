@@ -43,7 +43,7 @@ export function registerDomainHandlers(router: IpcRouter, services: Services, ct
   registerLspHandlers(router, services, ctx);
   registerDepsHandlers(router, services, ctx);
   registerSettingsHandlers(router, services, ctx);
-  registerSetupHandlers(router, services);
+  registerSetupHandlers(router, services, ctx);
   registerExtensionHandlers(router, services, ctx);
   registerArtifactHandlers(router, services, ctx);
   registerAutopilotHandlers(router, services, ctx);

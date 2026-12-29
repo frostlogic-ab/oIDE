@@ -45,7 +45,7 @@ import { VoiceOutEvent, VoiceOutPlayedInput, VoiceOutStatus } from './voice-out.
 import { VoiceModelDownloadInput, VoiceSetupDismissInput, VoiceSetupEvent, VoiceSetupStatus } from './voice-setup.js';
 import { ProjectScript } from './scripts.js';
 // First-run setup (ADR 0070). Its own line, so the lists above merge cleanly.
-import { SetupState, SetupStep, SetupUpdateInput } from './setup.js';
+import { SetupClaimInput, SetupState, SetupStep, SetupUpdateInput } from './setup.js';
 // The Vault (ADR 0068). Its own line, so the lists above merge cleanly.
 import { VaultRemoved, VaultRemoveInput } from './vault.js';
 import { VaultConfirmTabInput, VaultCreated, VaultCreateInput, VaultRecoverInput, VaultRecoveryCodeReplaced, VaultReplaceRecoveryCodeInput, VaultStatus, VaultTabConfirmed, VaultUnlocked, VaultUnlockInput } from './vault.js';
@@ -218,8 +218,11 @@ export const Commands = {
    * given changes; `visited` adds steps. Answers only make suggestions: no setting changes with them.
    */
   'setup.update': cmd(SetupUpdateInput, SetupState),
-  /** A window asks whether it should open setup by itself: true once per profile, for the first window that asks on a new one. */
-  'setup.claimOpen': cmd(Void, z.boolean()),
+  /**
+   * A window asks, before it draws anything, whether it should open setup by itself: true once per profile, for the first
+   * window that asks on a new one. A file waiting to be opened, or `taken`, uses that one time up: setup then counts as left.
+   */
+  'setup.claimOpen': cmd(SetupClaimInput, z.boolean()),
   /** A screen's error boundary caught an error; main writes it (redacted) to the main log. No props, state, prompts or code. */
   'app.reportError': cmd(z.object({ screen: z.string().max(60), name: z.string().max(120), message: z.string().max(2000), stack: z.string().max(8000).optional(), componentStack: z.string().max(8000).optional() }), Ok),
   /**

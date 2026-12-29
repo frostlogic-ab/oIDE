@@ -346,9 +346,10 @@ lines at the bottom (`BottomLines`). In a window under 700 px a bar at the botto
 More › Status ([phone](phone.md#the-frame)).
 The rail's top group is `RAIL_TOP` in `screens/registry.tsx`: Agents, Artifacts, Files, Source control, [Vault](screen-vault.md), Autopilot. More
 on a phone has those of them that are not on its bar.
-On first launch (and only then) the rail's Settings button gets a one-time teaching tip, `OnceTip`
+The first window of a new profile opens on [setup](setup.md#opening-by-itself), decided before the first paint (`beforeFirstPaint` in `lib/boot.ts`, awaited by `main.tsx`).
+Who has no Setup tab gets, once, a tip on the rail's Settings button, `OnceTip`
 `settings.intro` ("Make oIDE yours": go to Settings to configure your coding CLI and customize oIDE),
-1.5 s after the window settles, after any first-run dialog, never while Settings is open (on a phone it points at More). Who has the
+1.5 s after the privacy question is over in this window (answered, closed, or none to ask), never while Settings is open (on a phone it points at More). Who has the
 [Setup tab](setup.md#the-tab-in-the-status-bar) gets `setup.resume` ("Finish setup any time") on that tab instead, never both; see
 [design-system](design-system.md#teaching-tips).
 `screens/registry.tsx` describes each screen: `title`, which `rail` item is current, the header kind
@@ -502,4 +503,4 @@ arrow key pressed before file results arrive cannot leave the selection at -1 an
 
 ## One-time teaching tips
 
-The first time they matter, one-time teaching tips ([design-system › Teaching tips](design-system.md#teaching-tips)) point at: `commandbar.intro` (the header's command bar trigger, 3 s after launch so the first tip, on Settings or on the Setup tab, comes before it), `setup.resume` (the [Setup tab](setup.md#the-tab-in-the-status-bar)) and, in the status bar, `status.plan-meter`, `status.rate-limited`, `status.usage` (Tokens today; it waits while a narrow bar hides Tokens today) and `status.notifications` (the bell).
+The first time they matter, one-time teaching tips ([design-system › Teaching tips](design-system.md#teaching-tips)) point at: `commandbar.intro` (the header's command bar trigger, 3 s after the privacy question is over, so the first tip, on Settings or on the Setup tab, comes before it), `setup.resume` (the [Setup tab](setup.md#the-tab-in-the-status-bar)) and, in the status bar, `status.plan-meter`, `status.rate-limited`, `status.usage` (Tokens today; it waits while a narrow bar hides Tokens today) and `status.notifications` (the bell).

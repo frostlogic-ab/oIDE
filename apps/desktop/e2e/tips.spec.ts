@@ -3,17 +3,23 @@ import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
-import { launchApp, type LaunchedApp } from './app';
+import { forgetSetup, launchApp, type LaunchedApp } from './app';
 
 let ctx: LaunchedApp;
+let profile: string;
 
 test.beforeAll(async () => {
+  // Someone who used oIDE before setup existed: no Setup tab, so the first tip is the one on Settings.
+  profile = mkdtempSync(join(tmpdir(), 'oide-e2e-tips-'));
+  await (await launchApp({ OIDE_E2E_TIPS: '' }, { userData: profile })).close();
+  forgetSetup(profile);
   // Opt in: every other e2e launch starts with the tips already seen (OIDE_E2E_TIPS=off).
-  ctx = await launchApp({ OIDE_E2E_TIPS: '' });
+  ctx = await launchApp({ OIDE_E2E_TIPS: '' }, { userData: profile });
 });
 
 test.afterAll(async () => {
   await ctx?.close();
+  await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
 });
 
 const tipsSeen = (page: Page = ctx.page) =>
@@ -26,7 +32,7 @@ const tipsSeen = (page: Page = ctx.page) =>
     return (await oide.invoke('settings.get', undefined)).ui.tipsSeen;
   });
 
-test('first launch, setup never left: it points at Settings once; it is remembered and does not come back', async () => {
+test('someone who used oIDE before: the first tip points at Settings once; it is remembered and does not come back', async () => {
   const { page } = ctx;
   const tip = page.getByRole('dialog', { name: 'Make oIDE yours' });
   await expect(tip).toBeVisible({ timeout: 10_000 });

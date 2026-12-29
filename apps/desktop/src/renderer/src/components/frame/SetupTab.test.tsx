@@ -12,6 +12,7 @@ import { useCodex } from '../../stores/codex';
 import { useOrchestrator } from '../../stores/orchestrator';
 import { useProjects } from '../../stores/projects';
 import { useRouter } from '../../stores/router';
+import { usePrivacyQuestion } from '../../stores/privacyQuestion';
 import { useSettings } from '../../stores/settings';
 import { connectSetup, useSetup } from '../../stores/setup';
 import { TIP_GAP_MS, resetTips } from '../../stores/tips';
@@ -71,6 +72,7 @@ beforeEach(() => {
   });
   disconnect = connectSetup();
   resetTips();
+  usePrivacyQuestion.setState({ over: true });
   seedSettings();
   // Left on the second step: only How you work is done.
   seedSetup({ answers: { work: 'auto', subs: ['claude'] }, visited: ['how', 'agents'] });
@@ -228,6 +230,16 @@ describe('the first tip', () => {
     await wait(TIP_GAP_MS + SETTINGS_TIP_DELAY_MS * 3);
     expect(tips()).toEqual([]);
     expect(seen()).toEqual(['settings.intro']);
+  });
+
+  it('on the tab it comes after the privacy question, however long that takes', async () => {
+    usePrivacyQuestion.setState({ over: false });
+    frame();
+    await wait(SETTINGS_TIP_DELAY_MS * 3);
+    expect(tips()).toEqual([]);
+    act(() => usePrivacyQuestion.setState({ over: true }));
+    await wait(SETTINGS_TIP_DELAY_MS);
+    expect(tips()).toEqual(['Finish setup any time']);
   });
 
   it('on a phone, the same choice', async () => {

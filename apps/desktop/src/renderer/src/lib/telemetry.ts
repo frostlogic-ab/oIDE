@@ -598,7 +598,7 @@ export function trackTerminalBar(action: TerminalBarAction, direct?: boolean): v
 }
 
 /** From where setup opens (`setup_opened`). */
-export type SetupOpenedFrom = 'first_start' | 'status_bar' | 'command_bar' | 'settings' | 'project' | 'orchestrator';
+export type SetupOpenedFrom = 'status_bar' | 'command_bar' | 'settings' | 'project' | 'orchestrator';
 
 /** First-run setup opened (lib/setup/open.ts): from where only. */
 export function trackSetupOpened(from: SetupOpenedFrom): void {

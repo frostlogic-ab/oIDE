@@ -89,6 +89,8 @@ export interface OpenFilesDeps {
 
 export class OpenFiles {
   private queue: OpenFileRequest[] = [];
+  /** `enqueue` calls still looking at their paths. */
+  private readonly looking = new Set<Promise<OpenFileRequest[]>>();
 
   constructor(private readonly deps: OpenFilesDeps) {}
 
@@ -125,12 +127,25 @@ export class OpenFiles {
 
   /** Resolve `paths` and queue them for the next window that asks (`take`). Returns how many were queued. */
   async enqueue(paths: readonly string[], source: OpenSource): Promise<number> {
-    const reqs = await this.resolve(paths, source);
+    const look = this.resolve(paths, source);
+    this.looking.add(look);
+    let reqs: OpenFileRequest[];
+    try {
+      reqs = await look;
+      this.queue.push(...reqs);
+    } finally {
+      this.looking.delete(look);
+    }
     if (!reqs.length) return 0;
-    this.queue.push(...reqs);
     if (this.queue.length > MAX_QUEUE) this.queue.splice(0, this.queue.length - MAX_QUEUE);
     this.deps.notify(reqs.length);
     return reqs.length;
+  }
+
+  /** Whether a file waits for a window, once every path given so far was looked at. */
+  async waiting(): Promise<boolean> {
+    while (this.looking.size) await Promise.allSettled(this.looking);
+    return this.queue.length > 0;
   }
 
   /** The queued requests, oldest first; the queue is emptied. */
