@@ -8,4 +8,4 @@ microphone has Try again and Type for now.
   a button: Space held on the circle ended as a tap of Ctrl+Space ([voice in](../pages/voice-in.md#what-came-of-a-press)).
 - The pills leave out what the page shows (`useVoiceOnPage`).
 - `OIDE_E2E_SETUP=<step>` opens setup in the e2e only ([testing](../pages/testing.md)).
-- No new telemetry: `voice.pressed`, `setup_step_done` and the push to talk event already count it.
+- No new telemetry: `voice_press`, `setup_step_done` and `orchestrator_panel` already count it.
