@@ -43,6 +43,8 @@ export type IpcErrorCode =
   | 'forbidden_path'
   | 'not_found'
   | 'conflict'
+  /** The person said no in the confirmation the command opened: their choice, not a failure to report. */
+  | 'declined'
   | 'unavailable'
   | 'internal'
   | (string & {});

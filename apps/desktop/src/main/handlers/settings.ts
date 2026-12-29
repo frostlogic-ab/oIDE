@@ -564,7 +564,7 @@ async function askChecksForMergeMain(s: Services, ctx: MainContext, projectIds: 
       await askToAcceptChecks(s, ctx, p, list);
     } catch (err) {
       const code = err instanceof IpcError ? err.code : undefined;
-      outcome = code === 'conflict' ? 'changed' : code === 'forbidden' ? 'declined' : 'failed';
+      outcome = code === 'conflict' ? 'changed' : code === 'declined' ? 'declined' : 'failed';
       if (outcome === 'failed') ctx.log.warn('checks: could not ask to accept them after Merge into main', err);
       const why = { changed: 'its checks changed while the question was open, so they were not accepted', declined: 'its checks were not accepted', failed: 'its checks could not be accepted' }[outcome];
       held.push(`Nothing lands yet in ${safeDialogText(p.name, { max: 60 })}: ${why}.`);

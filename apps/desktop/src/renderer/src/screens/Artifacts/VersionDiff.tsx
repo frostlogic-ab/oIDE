@@ -7,6 +7,7 @@
  */
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { Spinner, cn } from '@oide/ui';
+import { useTouch } from '../../lib/phone';
 import { PHONE_EDGES } from './phoneClasses';
 import type { SourceLanguage } from './model';
 
@@ -60,11 +61,14 @@ export function nextChange(current: number | null, count: number, dir: 1 | -1): 
 const VersionDiff = forwardRef<VersionDiffHandle, VersionDiffProps>(function VersionDiff({ original, modified, language, label, inline = false, onStats, onCurrent }, ref) {
   const host = useRef<HTMLDivElement>(null);
   const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading');
-  const editorRef = useRef<{ monaco: Monaco; editor: DiffEditor } | null>(null);
+  const editorRef = useRef<{ monaco: Monaco; editor: DiffEditor; textSize: MonacoModule['textSize'] } | null>(null);
   const statsRef = useRef(onStats);
   statsRef.current = onStats;
   const currentRef = useRef(onCurrent);
   currentRef.current = onCurrent;
+  const touch = useTouch();
+  const touchRef = useRef(touch);
+  touchRef.current = touch;
   const changes = useRef<LineChange[]>([]);
   const current = useRef<number | null>(null);
 
@@ -88,10 +92,11 @@ const VersionDiff = forwardRef<VersionDiffHandle, VersionDiffProps>(function Ver
     let disposed = false;
     let cleanup = () => {};
     (import('../Files/monaco/setup') as Promise<MonacoModule>)
-      .then(({ monaco, BASE_OPTIONS }) => {
+      .then(({ monaco, BASE_OPTIONS, textSize }) => {
         if (disposed || !host.current) return;
         const editor = monaco.editor.createDiffEditor(host.current, {
           ...BASE_OPTIONS,
+          ...textSize(touchRef.current),
           readOnly: true,
           originalEditable: false,
           renderSideBySide: !inline,
@@ -108,7 +113,7 @@ const VersionDiff = forwardRef<VersionDiffHandle, VersionDiffProps>(function Ver
           currentRef.current?.(null);
           statsRef.current?.(diffStats(changes.current));
         });
-        editorRef.current = { monaco, editor };
+        editorRef.current = { monaco, editor, textSize };
         setState('ready');
         cleanup = () => {
           sub.dispose();
@@ -134,6 +139,12 @@ const VersionDiff = forwardRef<VersionDiffHandle, VersionDiffProps>(function Ver
   useEffect(() => {
     editorRef.current?.editor.updateOptions({ renderSideBySide: !inline });
   }, [inline, state]);
+
+  // A trackpad came or went.
+  useEffect(() => {
+    const r = editorRef.current;
+    r?.editor.updateOptions(r.textSize(touch));
+  }, [touch]);
 
   useEffect(() => {
     const r = editorRef.current;

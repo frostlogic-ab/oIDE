@@ -135,9 +135,8 @@ test('with checks nobody accepted, the river and the first answer card are in th
     await question().getByRole('button', { name: 'Cancel' }).tap();
     await expect(question()).toHaveCount(0);
     await expect(accept).toBeEnabled();
-    // The error that says so stays until it is closed.
-    await page.getByRole('button', { name: /^Dismiss/ }).tap();
-    await toastsGone();
+    // Cancel is the person's own choice: no error says so. The answer is in, as Accept is enabled again.
+    await expect(page.getByRole('button', { name: /^Dismiss/ })).toHaveCount(0);
   }
 });
 

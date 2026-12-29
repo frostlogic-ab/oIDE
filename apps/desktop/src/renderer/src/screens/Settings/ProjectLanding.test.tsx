@@ -9,6 +9,7 @@ import { useLanding } from '../../stores/landing';
 import { usePrAvailabilityStore } from '../../stores/prAvailability';
 import { useProjects } from '../../stores/projects';
 import { useSettings } from '../../stores/settings';
+import { useUi } from '../../stores/ui';
 import SettingsScreen from './index';
 import { ADD_REMOTE_COMMAND, CHECKS_NOT_ACCEPTED_FOR_MERGE_MAIN, NO_CHECKS_FOR_MERGE_MAIN, NO_REMOTE_FOR_PULL_REQUEST, ProjectLanding } from './ProjectLanding';
 
@@ -147,9 +148,10 @@ describe('Settings › Projects › How work lands', () => {
       await waitFor(() => expect(screen.queryByText(CHECKS_NOT_ACCEPTED_FOR_MERGE_MAIN)).toBeNull());
     });
 
-    it('cancelling the confirmation leaves the message and accepts nothing', async () => {
+    it('cancelling the confirmation leaves the message, accepts nothing and shows no error', async () => {
+      useUi.setState({ toasts: [] });
       const { onSaved, reads } = await notAccepted(() => {
-        throw new Error('[forbidden] The checks were not accepted.');
+        throw new Error('[declined] The checks were not accepted.');
       });
       const button = await screen.findByRole('button', { name: 'Review and accept' });
       const before = reads();
@@ -159,6 +161,7 @@ describe('Settings › Projects › How work lands', () => {
       await waitFor(() => expect((screen.getByRole('button', { name: 'Review and accept' }) as HTMLButtonElement).disabled).toBe(false));
       expect(screen.getByText(CHECKS_NOT_ACCEPTED_FOR_MERGE_MAIN)).toBeTruthy();
       expect(onSaved).not.toHaveBeenCalled();
+      expect(useUi.getState().toasts).toEqual([]);
     });
 
     it('is not said under Manual', async () => {
