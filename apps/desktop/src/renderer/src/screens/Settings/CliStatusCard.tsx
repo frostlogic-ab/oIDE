@@ -157,7 +157,7 @@ export function CliStatusCard({ provider, settings, place = 'settings', classNam
             {info?.planName ? ` · Plan: ${info.planName}` : ''}
           </span>
         )}
-        {unproven && !accounts && (
+        {unproven && (
           <span className="mt-1 text-[12.5px] leading-[1.45]">
             If <span className="font-mono text-[12px] text-ink-2">{copy.command}</span> already works in {isWebMode() ? 'a terminal on the computer oIDE’s server runs on' : 'your terminal'}, you are signed in and can go on. oIDE knows for sure once an agent starts.
           </span>

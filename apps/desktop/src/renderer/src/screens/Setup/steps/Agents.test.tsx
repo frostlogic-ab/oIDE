@@ -158,6 +158,8 @@ describe('CLIs and accounts', () => {
     const name = card('Claude Code').getByLabelText('Name');
     expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1 }));
     expect(card('Claude Code').queryByRole('button', { name: 'Sign in' })).toBeNull();
+    expect(card('Claude Code').getByText(/already works in your terminal, you are signed in and can go on/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Continue' })).toBeTruthy();
     fireEvent.change(name, { target: { value: 'Work' } });
     expect((card('Claude Code').getByRole('button', { name: 'Add and sign in' }) as HTMLButtonElement).disabled).toBe(false);
   });
@@ -243,6 +245,8 @@ describe('git and the GitHub CLI', () => {
     await press(gh().getByRole('button', { name: 'Check again (gh)' }));
     expect(gh().text()).toContain('Signed in. oIDE opens pull requests with it.');
     expect(gh().queryByRole('button')).toBeNull();
+    // Main finds a gh installed since oIDE started while it looks for it, so its sign-in is asked after that.
+    expect(invoke.mock.calls.map(([c]) => c).filter((c) => c === 'app.diagnostics' || c === 'git.prAvailable')).toEqual(['app.diagnostics', 'git.prAvailable', 'app.diagnostics', 'git.prAvailable']);
     // Main keeps a no for a while: only `refresh` asks gh itself.
     expect(calls('git.prAvailable').every((i) => (i as { refresh?: boolean }).refresh)).toBe(true);
   });
@@ -279,6 +283,16 @@ describe('in web mode', () => {
     expect(screen.getByRole('heading', { name: 'Also on the server’s computer' })).toBeTruthy();
     expect(git().text()).toContain('not installed on the computer oIDE’s server runs on');
     expect(gh().text()).toContain('gh auth login in a terminal on the computer oIDE’s server runs on.');
+    expect(document.body.textContent).not.toMatch(/this computer|your terminal/);
+  });
+
+  it('with several accounts: the card, and removing one, name the server’s computer', async () => {
+    useSettings.setState((s) => ({ settings: { ...s.settings!, accounts: { defaultLabel: 'Default', list: [{ id: 'acc-work0001', label: 'Work' }] } } }));
+    await show({ subs: ['claude'], multi: true });
+    const claude = card('Claude Code');
+    expect(claude.getByText(/already works in a terminal on the computer oIDE’s server runs on, you are signed in and can go on/)).toBeTruthy();
+    await press(claude.getByRole('button', { name: 'Remove Work' }));
+    expect(within(screen.getByRole('dialog', { name: 'Remove Work?' })).getByText(/sign-in folder stays on the computer oIDE’s server runs on/)).toBeTruthy();
     expect(document.body.textContent).not.toMatch(/this computer|your terminal/);
   });
 

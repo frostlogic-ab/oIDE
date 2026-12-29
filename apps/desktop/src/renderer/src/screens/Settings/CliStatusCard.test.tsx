@@ -236,6 +236,11 @@ describe.each(CLIS)('CliStatusCard: $provider', (cli) => {
     expect(card().className).not.toContain('border');
     expect(button('Sign in')).toBeNull();
     expect(button('Check again')).toBeTruthy();
+    expect(card().textContent).not.toContain('you are signed in');
+    // Not checked is explained here too.
+    set({ info: info({ signedIn: 'unknown' }) });
+    expect(card().textContent).toMatch(/already works in your terminal, you are signed in and can go on/);
+    expect(button('Sign in')).toBeNull();
   });
 
   it('draws its children inside the card', () => {

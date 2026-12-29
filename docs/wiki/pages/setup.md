@@ -108,9 +108,10 @@ Skip setup is in the frame's top bar (`SetupHeader.tsx`), so there is a way out 
 - **Sign in** opens the sign-in dialog of the frame; closing it checks again ([claude-accounts](claude-accounts.md)).
 - **Also on this computer** (`steps/ComputerTools.tsx`). git comes from `app.diagnostics`: found, older than `MIN_GIT`, or missing, with git's
   download page. gh needs two answers: `app.diagnostics` finds it, `git.prAvailable` without a project knows its sign-in. It is not found, found
-  but not signed in, or ready; needed when the person chose pull requests, else optional. Check again asks for both, with `refresh`, as main
-  otherwise trusts a "no" of gh for 15 seconds.
-- **In web mode** every text says that the CLIs, git and gh are on the computer oIDE's server runs on.
+  but not signed in, or ready; needed when the person chose pull requests, else optional. Check again asks for both, gh's sign-in second and with `refresh`,
+  as main otherwise trusts a "no" of gh for 15 seconds. It also finds a git or gh installed while oIDE runs
+  ([reliability](reliability.md#startup-diagnostics)).
+- **In web mode** every text says that the CLIs, their sign-in folders, git and gh are on the computer oIDE's server runs on.
 
 ## Voice
 

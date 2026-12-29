@@ -62,14 +62,12 @@ export function ComputerTools({ pullRequests }: { pullRequests: boolean }) {
   const check = useCallback(async () => {
     setChecking(true);
     try {
-      const [{ checks }, signedIn] = await Promise.all([
-        oide.invoke('app.diagnostics', undefined),
-        // Diagnostics only finds gh; this also asks it for its sign-in.
-        oide.invoke('git.prAvailable', { refresh: true }).then(
-          (r) => r.available,
-          () => undefined,
-        ),
-      ]);
+      const { checks } = await oide.invoke('app.diagnostics', undefined);
+      // Diagnostics finds gh, also one installed while oIDE runs; only then can it be asked for its sign-in.
+      const signedIn = await oide.invoke('git.prAvailable', { refresh: true }).then(
+        (r) => r.available,
+        () => undefined,
+      );
       setFound({ git: checks.find((c) => c.id === 'git'), gh: checks.find((c) => c.id === 'gh'), signedIn });
       setError(null);
     } catch (err) {

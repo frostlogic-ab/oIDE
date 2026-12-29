@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { ACCOUNT_LABEL_MAX, DEFAULT_ACCOUNT, accountKeys, accountLabel, spawnDefaultAccount, type AccountKey, type AccountUsage, type Settings } from '@oide/protocol';
 import { Button, Dialog, cn } from '@oide/ui';
 import { ipcErrorMessage } from '../../lib/bridge';
+import { isWebMode } from '../../lib/web/bridge';
 import { useAccounts } from '../../stores/accounts';
 import { useCli } from '../../stores/cli';
 import { useTerminals } from '../../stores/terminals';
@@ -25,6 +26,7 @@ export function AccountsList({ settings, startAdding = false }: { settings: Sett
   const [asked, setAsked] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState<{ id: string; label: string } | null>(null);
   const accounts = settings.accounts;
+  const computer = isWebMode() ? 'the computer oIDE’s server runs on' : 'this computer';
   const keys = accountKeys(accounts);
   const spawnDefault = spawnDefaultAccount(accounts);
   const byKey = new Map(usage.map((u) => [u.accountId, u]));
@@ -37,7 +39,7 @@ export function AccountsList({ settings, startAdding = false }: { settings: Sett
     setConfirmRemove(null);
     try {
       await useAccounts.getState().remove(id);
-      toast(`Removed ${label} from oIDE. Its sign-in folder stays on this computer.`, 'info');
+      toast(`Removed ${label} from oIDE. Its sign-in folder stays on ${computer}.`, 'info');
     } catch (err) {
       toast(`Could not remove ${label}: ${ipcErrorMessage(err)}`, 'error');
     }
@@ -104,7 +106,7 @@ export function AccountsList({ settings, startAdding = false }: { settings: Sett
         open={Boolean(confirmRemove)}
         onClose={() => setConfirmRemove(null)}
         title={`Remove ${confirmRemove?.label ?? ''}?`}
-        description="oIDE forgets this account. Its sign-in folder stays on this computer, so you can sign out first with /logout in its sign-in terminal. Agents still using it must be archived first."
+        description={`oIDE forgets this account. Its sign-in folder stays on ${computer}, so you can sign out first with /logout in its sign-in terminal. Agents still using it must be archived first.`}
         footer={
           <>
             <Button size={32} onClick={() => setConfirmRemove(null)}>
