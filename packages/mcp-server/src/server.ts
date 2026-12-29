@@ -620,12 +620,12 @@ const TOOLS = {
   ui_open: {
     name: UI_OPEN_TOOL,
     description:
-      "Show the person something by moving the oIDE window there (drive mode, or when they ask to see it). target: screen, artifact, card (its board opens on it), agent (in Focus, or an artifact agent in its artifact's Agent panel), settings (a section, or a block of it) or autopilot (the Autopilot line: a stage, a send-back edge or a past run). Answers { ok: true }, or { ok: false, reason } when an id is unknown or no oIDE window is open: say so, never claim it is shown.",
+      "Show the person something by moving the oIDE window there (drive mode, or when they ask to see it). target: screen, artifact, card (its board opens on it), agent (in Focus, or an artifact agent in its artifact's Agent panel), settings (a section, or a block of it), autopilot (the Autopilot line: a stage, a send-back edge or a past run) or readiness (what Autopilot still lacks on a board: its Autopilot readiness panel, when they ask what is missing). Answers { ok: true }, or { ok: false, reason } when an id is unknown or no oIDE window is open: say so, never claim it is shown.",
     inputSchema: {
       type: 'object',
       properties: {
         target: { type: 'string', enum: [...UI_OPEN_TARGETS] },
-        id: { type: 'string', description: `The screen (${UI_SCREENS.join(', ')}), artifact, card or agent id. Not for settings or autopilot.` },
+        id: { type: 'string', description: `The screen (${UI_SCREENS.join(', ')}), artifact, card or agent id; for readiness the board's artifact id. Not for settings or autopilot.` },
         boardId: { type: 'string', description: 'target card only: the board the card is on.' },
         section: { type: 'string', enum: [...UI_SETTINGS_SECTIONS], description: 'target settings only: the Settings section.' },
         anchor: { type: 'string', enum: [...UI_SETTINGS_ANCHORS], description: 'target settings only: the block of the section to scroll to.' },

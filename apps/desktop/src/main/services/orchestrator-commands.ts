@@ -1,5 +1,6 @@
 import type { ArtifactContext, OrchestratorCommandsBackend } from '@oide/mcp-server';
 import {
+  autopilotSwitchedOn,
   BOARD_APPLY_APPROVES,
   boardApplyApproval,
   boardApprovalLine,
@@ -8,6 +9,7 @@ import {
   driveDialogLabel,
   driveHighlightAfter,
   drivePlanFor,
+  driveRouteAfter,
   exportOpensDialog,
   hasShortAnswer,
   listOrchestratorCommands,
@@ -26,6 +28,7 @@ import {
   type OideCommandsInput,
   type OideInvokeInput,
   type Settings,
+  type Station,
 } from '@oide/protocol';
 // The source of the command registry, bundled as text: each command's JSDoc is its description for `oide_commands`.
 import IPC_SOURCE from '../../../../../packages/protocol/src/ipc.ts?raw';
@@ -51,6 +54,8 @@ import { EXPORT_BACKGROUND_REFUSAL, PICKER_WINDOW_TAKEN_REFUSAL, type Orchestrat
  *   countdown and also with Bypass all permissions on, as `cards_approve` is (ADR 0037). So are `notifications.pause`
  *   and `notifications.resume` (`PERSON_ONLY_PAUSE`), and a `settings.update` whose patch sets or resets the same
  *   setting (`patchesNotificationsPause`; the whole patch): text from an agent or a card must not hide prompts that wait.
+ * - Autopilot switched on while a readiness station is missing: the answer names the stations (`missing`), and in drive
+ *   mode the window goes on to the board with its readiness panel (`driveRouteAfter`).
  * - A command in `ORCHESTRATOR_SHORT_ANSWERS` answers in short (`answer`), once the drive has read its whole output;
  *   `full: true` answers it all, and `path` one part of `settings.get`. The window's own calls are never shortened.
  * - Telemetry `orchestrator_invoke`: the registered command name, whether it succeeded and whether `full` was asked for,
@@ -83,6 +88,8 @@ export interface OrchestratorCommandsDeps {
   docs?(): Readonly<Record<string, string>>;
   /** A command started or wrote to this agent: the orchestrator hears every event of it (OrchestratorHandedOff). */
   handedOff?(agentId: string): void;
+  /** The board's readiness stations that need the person (`OrchestratorGuideService.missingStations`). Unset: not read. */
+  missingStations?(boardId: string): Promise<Station[]>;
   track?(props: { command: CommandName; ok: boolean; mode?: 'drive' | 'background'; full?: true }): void;
   /**
    * A board as it is now and the cards that hold a person's approval, for `boardApplyApproval`. Unset: every
@@ -93,7 +100,7 @@ export interface OrchestratorCommandsDeps {
    * Drive or background (wiki orchestrator.md › Drive or background): in drive mode the window goes where the person
    * would run the command first and what changed pulses after. Unset: every call runs in the background.
    */
-  drive?: Pick<OrchestratorDriveService, 'modeFor' | 'personHasWindow' | 'before' | 'after' | 'dialog'>;
+  drive?: Pick<OrchestratorDriveService, 'modeFor' | 'personHasWindow' | 'before' | 'goOn' | 'after' | 'dialog'>;
 }
 
 /** Board operations that can put a card into the queue column or change an approved one. */
@@ -156,6 +163,14 @@ function handedOffBy(command: CommandName, input: unknown, output: unknown): str
 function saysDeclined(command: CommandName, output: unknown): boolean {
   if (command === 'agents.deletePermanently') return !(output as CommandOutput<'agents.deletePermanently'>).deleted;
   return command === 'shell.openLink' && !(output as CommandOutput<'shell.openLink'>).opened;
+}
+
+/** What the answer of `autopilot.setEnabled` adds while stations are missing. */
+function missingAnswer(missing: readonly Station[]) {
+  return {
+    missing: missing.map((s) => ({ id: s.id, name: s.name, text: s.text })),
+    note: 'Autopilot is on, but these readiness stations are missing: say which in your reply.',
+  };
 }
 
 function isCommand(name: string): name is CommandName {
@@ -234,8 +249,17 @@ export class OrchestratorCommandsService implements OrchestratorCommandsBackend 
     const result = await this.run(command, input.input, ownDialog);
     if (result.ok) for (const id of handedOffBy(command, parsed.data, result.value)) this.d.handedOff?.(id);
     if (result.ok && plan) await this.d.drive?.after(mode, driveHighlightAfter(plan, command, result.value));
-    const answer: IpcResult<unknown> = result.ok ? { ok: true, value: await this.answer(command, input, parsed.data, result.value) } : result;
+    const missing = result.ok ? await this.missingAfter(command, parsed.data, result.value) : [];
+    if (result.ok) await this.d.drive?.goOn(mode, driveRouteAfter(command, parsed.data, result.value, missing.length));
+    const value = result.ok ? await this.answer(command, input, parsed.data, result.value) : undefined;
+    const answer: IpcResult<unknown> = result.ok ? { ok: true, value: missing.length ? { ...(value as object), ...missingAnswer(missing) } : value } : result;
     return this.done(command, answer, this.d.drive ? mode : undefined, input.full === true && hasShortAnswer(command));
+  }
+
+  /** The stations Autopilot still lacks on the board this command switched it on for; none when they can't be read (it is on all the same). */
+  private async missingAfter(command: CommandName, input: unknown, output: unknown): Promise<Station[]> {
+    const boardId = autopilotSwitchedOn(command, input, output);
+    return boardId ? ((await this.d.missingStations?.(boardId).catch(() => [])) ?? []) : [];
   }
 
   /** Runs it through the router, and reports a no in a native dialog it opened as refused. `owed`: no countdown ran, so it must ask. */

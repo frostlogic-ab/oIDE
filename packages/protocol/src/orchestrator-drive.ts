@@ -240,6 +240,27 @@ export function drivePlanFor(command: string, input: unknown): DrivePlan | undef
 }
 
 /**
+ * Where drive mode takes the window once `command` ran, when its answer calls for another place than `drivePlanFor`
+ * picked before it: Autopilot that went on while a station is missing (`missing`, how many) opens the board with its
+ * readiness panel, as the board's own switch does. Undefined: the window stays. That is also so when Autopilot is not
+ * on in the answer (`output`, undefined when the person declined the question), and when it was switched off.
+ */
+export function driveRouteAfter(command: string, input: unknown, output: unknown, missing: number): UiOpenRequest | undefined {
+  const boardId = autopilotSwitchedOn(command, input, output);
+  return boardId && missing > 0 ? { to: 'artifact', artifactId: boardId, readiness: true } : undefined;
+}
+
+/** The board `autopilot.setEnabled` switched on, as its answer says; undefined for anything else. */
+export function autopilotSwitchedOn(command: string, input: unknown, output: unknown): string | undefined {
+  if (command !== 'autopilot.setEnabled') return undefined;
+  const i = obj(input);
+  const boardId = str(i.boardId);
+  const boards = obj(output).boards;
+  const on = i.enabled === true && Array.isArray(boards) && boards.map(obj).some((b) => b.boardId === boardId && b.enabled === true);
+  return on ? boardId : undefined;
+}
+
+/**
  * What pulses after the command ran: the plan's own highlight, else what the output names (the card a board batch
  * added, which had no id before).
  */

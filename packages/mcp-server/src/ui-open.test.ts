@@ -62,6 +62,7 @@ describe('ui_open (orchestrator only)', () => {
       { target: 'settings', section: 'projects', anchor: 'checks', projectId: 'p1' },
       { target: 'autopilot', node: 'review', range: '30d' },
       { target: 'autopilot', runId: 'agt-run', projectId: 'p1' },
+      { target: 'readiness', id: 'art-b' },
     ];
     for (const input of inputs) {
       const res = await clients['agt-orch'].callTool({ name: 'ui_open', arguments: input });
@@ -111,6 +112,7 @@ describe('ui_open (orchestrator only)', () => {
     const tool = (await clients['agt-orch'].listTools()).tools.find((t) => t.name === 'ui_open')!;
     const props = tool.inputSchema.properties as Record<string, { enum?: string[] }>;
     expect(props.target!.enum).toContain('autopilot');
+    expect(props.target!.enum).toContain('readiness');
     expect(props.node!.enum).toContain('review');
     expect(props.edge!.enum).toEqual(['checks-build', 'review-build']);
     expect(props.range!.enum).toEqual(['7d', '30d', '1y']);
