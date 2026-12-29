@@ -4,8 +4,8 @@ Setup leads a new person through six steps they can each skip: How you work, Age
 project. Decisions: [ADR 0070](../../adr/0070-first-run-setup.md). Design: the artifact "First-run setup wizard".
 Related: [what's new](whats-new.md), [telemetry](telemetry.md), [protocol](protocol.md), [storage](storage.md).
 
-**Built so far:** what setup remembers, its commands, the window's store, and the screen with its step list, Skip and Back. Each
-step has only its heading and intro. The steps' contents, the status bar tab, Settings › Setup and the project's setup list follow
+**Built so far:** what setup remembers, its commands, the window's store, and the screen with its step list, Skip and Back. Voice
+has its [content](#voice); the other steps have only their heading and intro. Their contents, the status bar tab, Settings › Setup and the project's setup list follow
 on their own cards. **Nothing opens the screen yet**, the orchestrator included (`UI_SCREENS` leaves it out), and nothing calls `claimOpen`.
 
 ## What is remembered
@@ -75,6 +75,26 @@ Skip setup is in the frame's top bar (`SetupHeader.tsx`), so there is a way out 
 
 `openSetup(from)` (`lib/setup/open.ts`) is what an entry point calls: it opens the first step that is not done, or Ready, and sends `setup_opened`.
 
+## Voice
+
+`steps/Voice.tsx` draws the step; `steps/voiceSwitch.ts` (`useVoiceSwitch`) switches things on and off, outside the step, because the
+download outlives it. "Where should voice run?" has the voice modes of [Settings › Orchestrator](voice-in.md#setting-up-voice) and
+"I'd rather type".
+
+- **On this computer** (On the server in web mode): **Set up voice**, with the size of what is missing (`voiceSetup.status.bytes`), saves
+  `orchestrator.enabled`, starts the orchestrator, then starts the one download of [voice setup](voice-in.md#setting-up-voice). A start
+  that fails shows its reason on the page and downloads nothing. The four parts under it show their state; Microphone has none, because
+  oIDE cannot read that permission.
+- **Cancel** stops the download, and turns the orchestrator off when Set up voice had turned it on. That is forgotten once voice is
+  ready, when the orchestrator was turned off elsewhere, and when the window is loaded again: Cancel then leaves it on.
+- **A cloud voice**: `CloudVoice` from Settings, without its model and voice rows. The mode and the switch are saved together, only once the
+  key is stored. A key that was already there gets **Switch on**.
+- **I'd rather type** acts when picked: it stores `voice: 'type'`, stops a download under way, takes back the voice offers for this session
+  (`voiceSetup.dismiss`, and the one for spoken replies) and turns the orchestrator on. Picking a voice again stores `voice: null`.
+- **The CLI**: when the one in Settings cannot start an agent here and another can, the orchestrator is saved on that one with its default
+  model (`orchestratorCli` in `lib/setup/steps.ts`). With none, a note leads to Agents and every way to switch it on is off.
+- On plain HTTP in web mode a note says that the microphone needs HTTPS.
+
 ## When a step is done
 
 `stepDone` in `apps/desktop/src/renderer/src/lib/setup/steps.ts`, pure; `facts.ts` reads the stores. What was set elsewhere in oIDE counts.
@@ -94,7 +114,8 @@ While main has not answered, a step is `undefined`: not done, not called skipped
 
 `apps/desktop/src/renderer/src/stores/setup.ts` (`useSetup`): `state` (null until main answered), `update`, `claimOpen`.
 In `pnpm dev:web` the mock is an existing profile; `?setup=fresh` makes it a new one, and `?setup=<step>`
-(`how` … `project`, `finish`) opens the screen there.
+(`how` … `project`, `finish`) opens the screen there. `?setup=voice&voice=setup` is the Voice step before its button is pressed;
+`&voice=downloading&orchestrator=idle` while it downloads.
 
 ## Telemetry
 
@@ -104,5 +125,6 @@ The events are in `events/setup.ts` ([telemetry](telemetry.md#setup-eventssetupt
 ## Tests
 
 `apps/desktop/src/main/services/setup.test.ts`: the real handlers, router and `ui_state` table, with oIDE started again on the same profile.
-In the renderer: `lib/setup/steps.test.ts` (each step's rule), `screens/Setup/Setup.test.tsx` (the screen) and
+In the renderer: `lib/setup/steps.test.ts` (each step's rule), `screens/Setup/Setup.test.tsx` (the screen),
+`screens/Setup/steps/Voice.test.tsx` (the Voice step) and
 `components/frame/AppFrame.test.tsx` (the frame around it).
