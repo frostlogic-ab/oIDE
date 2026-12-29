@@ -10,7 +10,8 @@ import { FAKE_CLAUDE, launchApp, openTiles, type LaunchedApp } from './app';
  * Crash isolation, end to end: an agent waits on a permission prompt, the renderer process is
  * killed, the window reloads by itself, the agent is still the same live process (its prompt is
  * still pending and answering it finishes the run), and the crash is in the main log. The
- * userData and project folders have spaces and non-ASCII characters on purpose.
+ * userData and project folders have spaces and non-ASCII characters on purpose. Before that, the file
+ * watcher process is killed: another one takes over and file changes still reach the agent's tile.
  */
 
 let ctx: LaunchedApp;
@@ -58,6 +59,41 @@ test('Settings › Diagnostics reports checks without raw paths, and an error bo
   await page.getByRole('navigation', { name: 'Settings' }).getByRole('button', { name: 'Diagnostics' }).click();
   await expect(page.getByRole('button', { name: 'Open logs folder' })).toBeVisible();
   await expect(page.getByText('oIDE MCP server')).toBeVisible();
+});
+
+test('a killed file watcher process is replaced, and the diff counts follow file changes again', async () => {
+  const { page, app } = ctx;
+  const invoke = invokeIn(page);
+  const project = (await invoke('projects.open', { path: repo })) as { id: string };
+  await openTiles(page);
+  const [agent] = (await invoke('agents.spawn', {
+    projectId: project.id,
+    title: 'Watched worktree',
+    goal: 'Add feature.txt [fake-scenario:review]',
+    mode: 'acceptEdits',
+    strategy: { kind: 'single', lead: { model: 'sonnet' } },
+  })) as Array<{ id: string }>;
+  const tile = page.locator(`article[data-agent-id="${agent!.id}"]`);
+  // Submitted, so its tile shows the diff counts and it changes nothing any more: feature.txt is its one line.
+  await tile.getByRole('button', { name: /Allow once/ }).click({ timeout: 30_000 });
+  await expect(tile).toContainText('Ready for review', { timeout: 30_000 });
+  await expect(tile).toContainText('1 file · +1 −0');
+  const { worktreePath } = ((await invoke('agents.list', undefined)) as Array<{ id: string; worktreePath: string }>).find((a) => a.id === agent!.id)!;
+
+  const watchers = () => app.evaluate(({ app: a }) => a.getAppMetrics().filter((m) => m.type === 'Utility' && m.name === 'oIDE file watcher').map((m) => m.pid));
+  await expect.poll(async () => (await watchers()).length).toBe(1);
+  const [old] = await watchers();
+  process.kill(old!, 'SIGKILL');
+  // Exactly one again, and not the killed one: main waits a second before it watches again.
+  await expect.poll(async () => (await watchers()).map((pid) => pid !== old), { timeout: 20_000 }).toEqual([true]);
+
+  // Two changes: the first may be seen by the one look at every folder after a restart, the second only by the new process.
+  const file = join(worktreePath, 'watched.txt');
+  writeFileSync(file, 'one\n');
+  await expect(tile).toContainText('2 files · +2 −0', { timeout: 15_000 });
+  writeFileSync(file, 'one\ntwo\n');
+  await expect(tile).toContainText('2 files · +3 −0', { timeout: 15_000 });
+  await expect.poll(() => readFileSync(join(ctx.userData, 'logs', 'main.log'), 'utf8'), { timeout: 5000 }).toContain('file watcher process lost');
 });
 
 test('killing the renderer never kills agents; the window reloads and rehydrates', async () => {
