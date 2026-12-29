@@ -63,6 +63,7 @@ import { isBenignWindowError } from './benignErrors';
 import type { CliProblem } from './cliReady';
 import type { ChipMark } from './line';
 import type { ProjectPart } from './setup/projectParts';
+import type { SuggestionId } from './setup/suggestions';
 
 const usageOn = (): boolean => !!useSettings.getState().settings?.privacy?.usageAnalytics;
 const errorsOn = (): boolean => !!useSettings.getState().settings?.privacy?.errorReports;
@@ -615,6 +616,12 @@ export function trackSetupLeft(step: SetupStep | 'finish', done: number): void {
 export function trackSetupStepDone(step: SetupStep): void {
   if (!usageOn()) return;
   send({ type: 'event', name: 'setup_step_done', props: { step } });
+}
+
+/** A suggested setting of first-run setup taken: which one, and whether with the button for all. Never its value. */
+export function trackSetupSuggestionUsed(setting: SuggestionId, all: boolean): void {
+  if (!usageOn()) return;
+  send({ type: 'event', name: 'setup_suggestion_used', props: { setting, all } });
 }
 
 /** Spawn › Minimize, and the status bar dock tab: restore or discard. Never the goal. */

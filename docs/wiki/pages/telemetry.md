@@ -445,7 +445,7 @@ The [orchestrator](orchestrator.md) ([ADR 0059](../../adr/0059-an-orchestrator-a
 
 ### Setup (`events/setup.ts`)
 
-[First-run setup](setup.md) ([ADR 0070](../../adr/0070-first-run-setup.md)) and each project's setup list. Never an answer, a path or a project's name. The setup screen sends `setup_left` and `setup_step_done`; `openSetup`, which nothing calls yet, and Go on with setup in a project's settings send `setup_opened`. The other two follow on their own cards. Like every event they need consent, and the privacy question waits until setup closes, so a person's first setup is mostly not counted.
+[First-run setup](setup.md) ([ADR 0070](../../adr/0070-first-run-setup.md)) and each project's setup list. Never an answer, a path or a project's name. The setup screen sends `setup_left` and `setup_step_done`; `openSetup`, which nothing calls yet, and Go on with setup in a project's settings send `setup_opened`; its Suggested settings step sends `setup_suggestion_used`. A project's setup list sends `project_setup_part`. Like every event they need consent, and the privacy question waits until setup closes, so a person's first setup is mostly not counted.
 
 | Event | From | Properties | Product question |
 | --- | --- | --- | --- |

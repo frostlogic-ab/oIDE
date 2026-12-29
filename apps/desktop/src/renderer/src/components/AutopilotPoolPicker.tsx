@@ -21,9 +21,10 @@ import { ipcErrorMessage } from '../lib/bridge';
 import { useSettings } from '../stores/settings';
 import { toast } from '../stores/ui';
 
-async function save(patch: { pool: ReturnType<typeof poolFor>; pick: AutopilotPick }): Promise<void> {
+async function save(patch: { pool: ReturnType<typeof poolFor>; pick: AutopilotPick }, onSaved?: () => void): Promise<void> {
   try {
     await useSettings.getState().update({ agents: { autopilot: patch } });
+    onSaved?.();
   } catch (err) {
     toast(`Could not save: ${ipcErrorMessage(err)}`, 'error');
   }
@@ -36,7 +37,19 @@ function memberNote(c: PoolCandidate): string {
   return c.cli;
 }
 
-export function AutopilotPoolPicker({ settings, info, labelledBy }: { settings: Settings; info: PoolInfo; /** The visible title outside (Settings' row); without it the picker shows its own. */ labelledBy?: string }) {
+export function AutopilotPoolPicker({
+  settings,
+  info,
+  labelledBy,
+  onSaved,
+}: {
+  settings: Settings;
+  info: PoolInfo;
+  /** The visible title outside (Settings' row); without it the picker shows its own. */
+  labelledBy?: string;
+  /** Runs once a change is saved. */
+  onSaved?: (() => void) | undefined;
+}) {
   const base = useId();
   const found = poolFound(info);
   const candidates = poolCandidates(settings, info);
@@ -51,9 +64,9 @@ export function AutopilotPoolPicker({ settings, info, labelledBy }: { settings: 
   const toggle = (key: string, on: boolean) => {
     if (!on && checked.length === 1 && checked[0] === key) return; // the last member stays
     const keys = on ? [...checked, key] : checked.filter((k) => k !== key);
-    void save({ pool: poolFor(candidates, keys), pick: keys.length < 2 ? 'spawn_default' : pick });
+    void save({ pool: poolFor(candidates, keys), pick: keys.length < 2 ? 'spawn_default' : pick }, onSaved);
   };
-  const choose = (p: AutopilotPick) => void save({ pool: poolFor(candidates, checked), pick: p });
+  const choose = (p: AutopilotPick) => void save({ pool: poolFor(candidates, checked), pick: p }, onSaved);
 
   const desc: Record<AutopilotPick, string> = {
     spawn_default: `Every start uses ${spawnDefault ? candidateName(spawnDefault) : "Spawn's default"}, as Spawn would.`,

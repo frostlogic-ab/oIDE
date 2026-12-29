@@ -262,7 +262,9 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
   const emitSchedules = () => emit('schedules.changed', schedules);
   // First-run setup: a profile someone already uses; `?setup=fresh` is a new one, where the first window opens it.
   const freshSetup = typeof location !== 'undefined' && new URLSearchParams(location.search).get('setup') === 'fresh';
-  let setup = SetupState.parse({ origin: freshSetup ? 'fresh' : 'existing', tabShown: freshSetup });
+  // `&subs=claude,codex&work=auto&land=pull_request&care=mistakes`: the questions answered that way (`?setup=suggested` shows what follows).
+  const setupParams = Object.fromEntries(typeof location !== 'undefined' ? new URLSearchParams(location.search) : []);
+  let setup = SetupState.parse({ origin: freshSetup ? 'fresh' : 'existing', tabShown: freshSetup, answers: { ...setupParams, subs: setupParams.subs?.split(',') } });
   const setSetup = (next: SetupState): SetupState => {
     setup = next;
     emit('setup.changed', setup);
