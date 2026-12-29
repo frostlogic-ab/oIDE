@@ -166,6 +166,8 @@ function uiOpenLine(input: unknown, titles: Map<string, string>): Described {
       const stage = t.node ? LINE_NODE_TITLES[t.node] : t.edge ? 'Send back' : undefined;
       return stage ? { kind: 'action', verb: 'Opened', name: stage, rest: 'on the Autopilot line', open } : { kind: 'action', verb: 'Opened', name: 'the Autopilot line', open };
     }
+    case 'readiness':
+      return { kind: 'action', verb: 'Opened', name: 'Autopilot readiness', ...(titles.has(t.id) ? { rest: `of ${titles.get(t.id)}` } : {}), open: { to: 'artifact', artifactId: t.id, readiness: true } };
   }
 }
 

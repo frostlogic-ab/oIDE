@@ -225,7 +225,7 @@ to main; the blocks take an optional `onSaved`, only for telemetry.
 
 | Stage | This project |
 | --- | --- |
-| Approved | The project's boards that have a queue column (`artifacts.list`, each read with `artifacts.get`), each with its Autopilot switch (`autopilot.setEnabled`: main's first-time native confirmation as from the board header; when it can't go on, the board header's reason and fix, `autopilotBlocker`) and Open board. A project with no board shows what a board is for and **Create a board…** instead; one whose boards have no queue column says so, with Open Artifacts |
+| Approved | The project's boards that have a queue column (`artifacts.list`, each read with `artifacts.get`), each with its Autopilot switch (`autopilot.setEnabled`: main's first-time native confirmation as from the board header; when it can't go on, the board header's reason and fix, `autopilotBlocker`; switched on while a readiness station is missing, the board opens with its [readiness panel](autopilot.md#setup-readiness)) and Open board. A project with no board shows what a board is for and **Create a board…** instead; one whose boards have no queue column says so, with Open Artifacts |
 | Setup | Keep up to N ready worktrees (`ProjectReadyWorktrees`) and the setup line in the readiness panel's words (its Checks station, from `checks.forProject`), once the project declares checks; Set a setup command… or Change setup command… (Settings › Projects, `setup` anchor) |
 | Build | Model Autopilot's agents start with (`ProjectAutopilotModels`, `agents.autopilot.models`): a preset or one model for Claude Code, a model for Codex and Antigravity ([the model a start uses](autopilot.md#the-model-a-start-uses)); Extensions Autopilot's agents may use (`ProjectAutopilotExtensions`, `agents.autopilot.extensions`): every one on for the project, or only the ticked ones ([the extensions a start may use](autopilot.md#the-extensions-a-start-may-use)) |
 | Checks | The declared checks, names and commands, read only; Accept when they are not accepted on this computer (`checks.accept`, main confirms natively); Edit checks… (Settings › Projects, `checks` anchor); Check submitted work together (`ProjectGateBatch`) |
@@ -319,7 +319,8 @@ recorded, no split on another stage.
 `screens/Autopilot/ProjectSettings.test.tsx` (A project's settings): with a project in scope, Pull request on Landing
 saves `{ agents: { landing: { mode: { <project id>: 'pull_request' } } } }` and the Landing chip reads Pull request;
 Merge into main is disabled without declared checks, with Settings' reason; Fix main on its own saves the project's
-switch; a board's Autopilot switch calls `autopilot.setEnabled { boardId, enabled: true }` and Open board opens it;
+switch; a board's Autopilot switch calls `autopilot.setEnabled { boardId, enabled: true }` and Open board opens it; with a
+station missing it opens the board with its readiness panel, and declined it does not;
 Checks lists the commands read only and Accept calls `checks.accept`; Setup words the lockfile install as the
 readiness panel does; with All projects Landing asks to pick a project; an untrusted project's Approved, Checks and
 Landing show Trust this project… and no switch, radio or select.

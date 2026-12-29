@@ -234,7 +234,10 @@ interface AgentRecord {
    * when it is needed (`AgentReducer.settledStatus`, a cut-short turn may still write).
    */
   idleStatus: AgentStatus | undefined;
-  /** Spawn's attachments for the first message. Kept in memory only (never in the stored spec), dropped once sent. */
+  /**
+   * Spawn's attachments for the first message, dropped once sent (`dropFirstAttachments`). Never in the stored spec:
+   * saved on their own (`EventSink.saveFirstAttachments`), also over Stop and Archive, since Resume then sends the goal.
+   */
   firstAttachments?: MessageAttachment[];
   /** Mode changes run one at a time, so a slow fallback cannot overtake a later pick. */
   modeChain?: Promise<void>;
@@ -279,6 +282,8 @@ export interface RestoreEntry {
   interruption?: AgentInterruption['reason'];
   /** Messages that still waited for it (`EventSink.saveHeld`): they go out once it starts, after its goal. */
   held?: UserMessage[];
+  /** What was attached to its goal, not sent yet (`EventSink.saveFirstAttachments`): its first launch sends them with the goal. */
+  firstAttachments?: MessageAttachment[];
 }
 
 /**
@@ -540,6 +545,7 @@ export class Supervisor {
       // The summary is born with that status, so the status event above changes nothing and would not publish:
       // publish it here so every spawn (IPC, extensions) shows up on the Wall while it waits.
       this.publishSummary(rec);
+      if (rec.firstAttachments) this.saveFirstAttachments(rec);
       if (!this.startUnqueued(rec, false)) this.queue.push({ id, resume: false });
       out.push(rec.reducer.summary);
     }
@@ -934,7 +940,7 @@ export class Supervisor {
         // `renewSession` waits until the session is up, then hands over what is held.
       } else if (plan.firstMessage) {
         // Such an agent keeps them until its CLI reports the session (init), for a relaunch that sends the goal again.
-        if (!rpc) delete rec.firstAttachments;
+        if (!rpc) this.dropFirstAttachments(rec);
         if (!rec.goalShown) this.emitDraft(rec, { type: 'user-text', text: messageText(plan.firstMessage), ...(firstAttachments?.length ? { attachments: firstAttachments } : {}) });
         rec.goalShown = true;
         this.emitDraft(rec, { type: 'status', status: 'running' });
@@ -1022,7 +1028,7 @@ export class Supervisor {
     if (e.type === 'init' && e.sessionId) {
       rec.sessionId = e.sessionId;
       this.markStarted(rec);
-      delete rec.firstAttachments;
+      this.dropFirstAttachments(rec);
       rec.renewal?.settle(true);
     }
     // The CLI changes mode on its own (plan → manual after the plan is approved). Keep the spec in
@@ -1512,6 +1518,22 @@ export class Supervisor {
       if (p && typeof (p as Promise<void>).catch === 'function') (p as Promise<void>).catch((err) => this.deps.log?.('saveHeld failed', err));
     } catch (err) {
       this.deps.log?.('saveHeld failed', err);
+    }
+  }
+
+  /** The goal was sent: a restart must not send its attachments again. */
+  private dropFirstAttachments(rec: AgentRecord): void {
+    if (!rec.firstAttachments) return;
+    delete rec.firstAttachments;
+    this.saveFirstAttachments(rec);
+  }
+
+  private saveFirstAttachments(rec: AgentRecord): void {
+    try {
+      const p = this.deps.sink.saveFirstAttachments?.(rec.id, rec.firstAttachments ?? []);
+      if (p && typeof (p as Promise<void>).catch === 'function') (p as Promise<void>).catch((err) => this.deps.log?.('saveFirstAttachments failed', err));
+    } catch (err) {
+      this.deps.log?.('saveFirstAttachments failed', err);
     }
   }
 
@@ -2300,6 +2322,7 @@ export class Supervisor {
     const parsed = specFromSaved(entry.spec, s);
     s.workIn = parsed.workIn;
     const rec = this.newRecord(parsed, s, (entry.lastSeq ?? -1) + 1, hasStarted(s));
+    if (entry.firstAttachments?.length) rec.firstAttachments = [...entry.firstAttachments];
     this.agents.set(rec.id, rec);
     this.publishSummary(rec);
     return rec.reducer.summary;
@@ -2332,7 +2355,7 @@ export class Supervisor {
    */
   restore(entries: RestoreEntry[]): AgentSummary[] {
     const now = Date.now();
-    for (const { spec, summary, lastSeq, interruption, held } of entries) {
+    for (const { spec, summary, lastSeq, interruption, held, firstAttachments } of entries) {
       if (this.agents.has(summary.id) || summary.archived) continue;
       const wasQueued = summary.status === 'queued';
       const started = hasStarted(summary);
@@ -2357,6 +2380,7 @@ export class Supervisor {
       s.workIn = parsed.workIn;
       const rec = this.newRecord(parsed, s, (lastSeq ?? -1) + 1, started);
       if (held) rec.held = [...held];
+      if (firstAttachments?.length) rec.firstAttachments = [...firstAttachments];
       if (askWait) rec.askWait = askWait;
       if (keyWait) Object.assign(rec, { keyWait, needsKey: keyWait.modelKey === true });
       this.agents.set(rec.id, rec);

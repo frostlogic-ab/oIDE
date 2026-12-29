@@ -124,9 +124,9 @@ export type OrchestratorPlansFile = z.infer<typeof OrchestratorPlansFile>;
 const stepKey = (name: string) => name.trim().toLowerCase().replace(/\s+/g, ' ');
 const OPEN: ReadonlySet<PlanStepState> = new Set(['todo', 'doing']);
 
-/** The artifact a step's `produced` names: the artifact itself, or a card's board. */
+/** The artifact a step's `produced` names: the artifact itself, or the board of a card or a readiness panel. */
 function producedArtifact(p: UiOpenInput | undefined): string | undefined {
-  return p?.target === 'artifact' ? p.id : p?.target === 'card' ? p.boardId : undefined;
+  return p?.target === 'artifact' || p?.target === 'readiness' ? p.id : p?.target === 'card' ? p.boardId : undefined;
 }
 
 /** The artifacts the plan itself names: those `plan_update` recorded and those its steps produced. */

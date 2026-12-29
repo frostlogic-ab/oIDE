@@ -1,5 +1,6 @@
 import type { UiOpenRequest } from '@oide/protocol';
 import { openArtifactAgent } from '../screens/Artifacts/openArtifactAgent';
+import { openBoardReadiness } from '../screens/Artifacts/Board/openReadiness';
 import { useWall } from '../screens/Wall/wallState';
 import { useOrchestrator } from '../stores/orchestrator';
 import { navigate, type ScreenId } from '../stores/router';
@@ -8,10 +9,10 @@ import { oide } from './bridge';
 
 /**
  * Open what the orchestrator's `ui_open` names (ADR 0059, wiki orchestrator.md › Showing the person something).
- * Main has checked every id; this only routes, as a click would: a screen, an artifact's view, a card on its board,
- * an agent in Focus (an artifact agent in its artifact's Agent panel), Review on an agent's branch (drive mode), a
- * Settings section and block, or the Autopilot screen on a stage, an edge or a run (its `projectId` switches the
- * window's scope first, as the header's scope switcher does).
+ * Main has checked every id; this only routes, as a click would: a screen, an artifact's view, a card on its board, a
+ * board with its readiness panel, an agent in Focus (an artifact agent in its artifact's Agent panel), Review on an
+ * agent's branch (drive mode), a Settings section and block, or the Autopilot screen on a stage, an edge or a run (its
+ * `projectId` switches the window's scope first, as the header's scope switcher does).
  */
 export function openUiRequest(r: UiOpenRequest): void {
   switch (r.to) {
@@ -22,6 +23,7 @@ export function openUiRequest(r: UiOpenRequest): void {
       (navigate as (screen: ScreenId, params: Record<string, never>) => void)(r.screen, {});
       return;
     case 'artifact':
+      if (r.readiness) return openBoardReadiness(r.artifactId, 'orchestrator');
       navigate('artifacts', { artifactId: r.artifactId, open: true, ...(r.cardId ? { cardId: r.cardId } : {}) });
       return;
     case 'agent':

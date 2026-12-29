@@ -183,6 +183,14 @@ describe('project_status', () => {
     expect(answer.status!.checks).toEqual({ declared: 1, accepted: true });
   });
 
+  it("missingStations: what a board's panel shows as missing; none once the checks are accepted", async () => {
+    const bare = setup({ trusted: true });
+    const board = await bare.create('Todo backlog', 'board', serializeBoard(defaultBoard()));
+    expect((await bare.svc.missingStations(board.id)).map((s) => s.id)).toEqual(['checks']);
+    const ready = setup({ trusted: true, checks: 'accepted' });
+    expect(await ready.svc.missingStations((await ready.create('Todo backlog', 'board', serializeBoard(defaultBoard()))).id)).toEqual([]);
+  });
+
   it("says the accounts are not ready when Claude Code's CLI is not found", async () => {
     const { svc, create, fakes } = setup({ trusted: true, checks: 'accepted' });
     await create('Todo backlog', 'board', serializeBoard(defaultBoard()));

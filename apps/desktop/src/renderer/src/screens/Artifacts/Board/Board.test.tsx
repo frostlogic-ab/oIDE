@@ -1964,6 +1964,18 @@ describe('Autopilot readiness (autopilot.md › Setup)', () => {
     expect(screen.getByTestId('readiness-panel')).toBeTruthy();
   });
 
+  it('opened from outside the board (the orchestrator, the Autopilot screen), the panel shows and is counted once', async () => {
+    useSettings.setState({ settings: Settings.parse({ ...fxSettings, privacy: { usageAnalytics: true } }) });
+    trusted();
+    act(() => useReadinessPanel.getState().open('art-b', 'orchestrator'));
+    render(<Harness />);
+    expect(await screen.findByTestId('readiness-panel')).toBeTruthy();
+    const opened = () => invoke.mock.calls.filter(([c, i]) => c === 'telemetry.track' && (i as { name?: string }).name === 'autopilot_readiness_opened').map(([, i]) => (i as { props: unknown }).props);
+    await waitFor(() => expect(opened()).toEqual([{ from: 'orchestrator', ready: expect.any(Number) }]));
+    act(() => useReadinessPanel.getState().open('art-b', 'orchestrator'));
+    expect(opened()).toHaveLength(1);
+  });
+
   it('Accounts: Choose… opens the pool picker inline; two accounts and Least usage save the pool, and the last member stays', async () => {
     const s = Settings.parse({ ...fxSettings, accounts: { defaultLabel: 'Default', list: [{ id: 'acc-work01', label: 'Work' }, { id: 'acc-home01', label: 'Personal' }], spawnDefault: 'acc-work01' } });
     useSettings.setState({ settings: s });

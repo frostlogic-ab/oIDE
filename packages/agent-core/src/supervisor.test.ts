@@ -2,7 +2,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { OideMcpServer, type AgentsBackend } from '@oide/mcp-server';
-import type { AgentEvent, AgentSpecInput, AgentSummary, CustomModel, Settings, UserMessage } from '@oide/protocol';
+import type { AgentEvent, AgentSpecInput, AgentSummary, CustomModel, MessageAttachment, Settings, UserMessage } from '@oide/protocol';
 import { KEEP_PLANNING_MESSAGE } from '@oide/protocol';
 import { fakeCli, tempDir, testSettings, waitFor } from '../test/helpers.js';
 import { ClaudeCliDriver, type AgentHandle, type DriverStartOptions } from './driver.js';
@@ -21,6 +21,8 @@ interface Harness {
   saved: Map<string, AgentSummary>;
   /** Held messages as the store has them (JSON per agent). */
   savedHeld: Map<string, string>;
+  /** The goal's attachments as the store has them (JSON per agent). */
+  savedFirst: Map<string, string>;
   get: (id: string) => AgentSummary;
 }
 
@@ -38,6 +40,7 @@ async function harness(opts: { extraFlags: string; maxRunning?: number; sshAgent
   const rules: Array<[string, string]> = [];
   const saved = new Map<string, AgentSummary>();
   const savedHeld = new Map<string, string>();
+  const savedFirst = new Map<string, string>();
   const worktrees: WorktreeProvider = {
     create: async ({ slug }) => {
       await opts.beforeCreate?.();
@@ -55,9 +58,11 @@ async function harness(opts: { extraFlags: string; maxRunning?: number; sshAgent
     },
     saveSummary: (s) => void saved.set(s.id, s),
     saveHeld: (id, msgs) => void (msgs.length ? savedHeld.set(id, JSON.stringify(msgs)) : savedHeld.delete(id)),
+    saveFirstAttachments: (id, list) => void (list.length ? savedFirst.set(id, JSON.stringify(list)) : savedFirst.delete(id)),
     removeAgent: (id) => {
       saved.delete(id);
       savedHeld.delete(id);
+      savedFirst.delete(id);
     },
   };
   const provider: SettingsProvider = {
@@ -91,7 +96,7 @@ async function harness(opts: { extraFlags: string; maxRunning?: number; sshAgent
     await sup.shutdown();
     await mcp.close();
   });
-  return { sup, mcp, settings, events, raw, rules, saved, savedHeld, get: (id) => sup.get(id)! };
+  return { sup, mcp, settings, events, raw, rules, saved, savedHeld, savedFirst, get: (id) => sup.get(id)! };
 }
 
 const spec = (patch: Partial<AgentSpecInput> = {}): AgentSpecInput => ({
@@ -1301,6 +1306,93 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
       expect(stopped.launches[0]!.args[stopped.launches[0]!.args.indexOf('--resume') + 1]).toBe(b!.sessionId);
       expect(stopped.launches[0]!.firstMessage).toBeNull();
       expect(goals(stopped.h)).toBe(0);
+    }, 30_000);
+  });
+
+  describe("the goal's attachments of an agent that has not started, over a restart", () => {
+    const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==';
+    const attached: MessageAttachment[] = [
+      { kind: 'image', mediaType: 'image/png', dataBase64: PNG, name: 'shot.png' },
+      { kind: 'file', path: '/picked/notes.txt', name: 'notes.txt', size: 5 },
+    ];
+    const copied = '.oide/attachments/20261125T000000-notes.txt';
+    const materialize: AttachmentProvider['materialize'] = async ({ attachments }) => attachments.map((a) => (a.kind === 'file' ? { ...a, path: copied } : a));
+    const start = async (maxRunning: number, copy = materialize) => {
+      const launches: Array<DriverStartOptions['launch']> = [];
+      const h = await harness({ extraFlags: '--fake-scenario basic', attachments: { materialize: copy }, onLaunch: (l) => launches.push(l) });
+      h.settings.agents.maxRunning = maxRunning;
+      return { h, launches };
+    };
+    /** oIDE starts again with what `from` saved for this agent. */
+    const restart = async (from: Harness, id: string, maxRunning = 1) => {
+      const next = await start(maxRunning);
+      const first = from.savedFirst.get(id);
+      if (first) next.h.savedFirst.set(id, first);
+      next.h.sup.restore([{ spec: from.sup.spec(id)!, summary: JSON.parse(JSON.stringify(from.saved.get(id))) as AgentSummary, lastSeq: 100, ...(first ? { firstAttachments: JSON.parse(first) as MessageAttachment[] } : {}) }]);
+      return next;
+    };
+    const users = (h: Harness) => h.events.filter((e) => e.type === 'user-text');
+    const sentWithGoal = (h: Harness, launches: Array<DriverStartOptions['launch']>) => {
+      expect(users(h)).toMatchObject([{ text: expect.stringContaining('Make the tests pass.'), attachments: [attached[0], { ...attached[1], path: copied }] }]);
+      expect(JSON.stringify(launches[0]!.firstMessage)).toContain(PNG);
+      expect(JSON.stringify(launches[0]!.firstMessage)).toContain(copied);
+    };
+
+    it('a queued one starts with them, also after two restarts, and never sends them again once the goal was sent', async () => {
+      const { h } = await start(0);
+      const [a] = await h.sup.spawn(spec({ attachments: attached }));
+      const id = a!.id;
+      expect(JSON.parse(h.savedFirst.get(id)!)).toEqual(attached);
+      expect(JSON.stringify([h.sup.spec(id), h.saved.get(id)])).not.toContain('notes.txt');
+
+      const waiting = await restart(h, id, 0);
+      expect(waiting.h.get(id).status).toBe('queued');
+      const second = await restart({ ...waiting.h, saved: h.saved }, id);
+      await status(second.h, id, 'turn-ended');
+      sentWithGoal(second.h, second.launches);
+      expect(second.h.savedFirst.has(id)).toBe(false);
+
+      const third = await restart(second.h, id);
+      await third.h.sup.resume(id);
+      await status(third.h, id, 'turn-ended');
+      expect(third.launches).toHaveLength(1);
+      expect(third.launches[0]!.firstMessage).toBeNull();
+      expect(users(third.h)).toEqual([]);
+    }, 30_000);
+
+    it.each(['stop', 'pause'] as const)('%s before its first launch keeps them: Resume sends them with the goal', async (how) => {
+      const { h } = await start(0);
+      const [a] = await h.sup.spawn(spec({ attachments: attached }));
+      await h.sup[how](a!.id);
+      const second = await restart(h, a!.id);
+      expect(second.h.get(a!.id).status).toBe('stopped');
+      await second.h.sup.resume(a!.id);
+      await status(second.h, a!.id, 'turn-ended');
+      sentWithGoal(second.h, second.launches);
+    }, 30_000);
+
+    it('each attempt has its own', async () => {
+      const { h } = await start(0);
+      const [a, b] = await h.sup.spawn(spec({ attachments: attached, attempts: 2 }));
+      await h.sup.remove(a!.id);
+      expect([...h.savedFirst.keys()]).toEqual([b!.id]);
+    });
+
+    it('a file that cannot be copied fails the start with its reason; they are kept, and Resume tries again', async () => {
+      let gone = true;
+      const { h, launches } = await start(1, async (input) => {
+        if (gone) throw new Error('notes.txt: the attached file is gone or cannot be read.');
+        return materialize(input);
+      });
+      const [a] = await h.sup.spawn(spec({ attachments: attached }));
+      await status(h, a!.id, 'error');
+      expect(h.events.find((e) => e.type === 'error')).toMatchObject({ message: expect.stringContaining('notes.txt') });
+      expect(launches).toEqual([]);
+      expect(h.savedFirst.has(a!.id)).toBe(true);
+      gone = false;
+      await h.sup.resume(a!.id);
+      await status(h, a!.id, 'turn-ended');
+      sentWithGoal(h, launches);
     }, 30_000);
   });
 

@@ -597,6 +597,11 @@ function mergeStation(guard: AutoMergeGuard | null, withoutRequiredChecks: boole
   return { ...base, state: 'missing', text: `${names} has no required checks, so oIDE does not ask GitHub to merge.`, action: OPEN_AUTO_MERGE };
 }
 
+/** The stations that need the person, in the panel's order: what opens the panel when Autopilot is switched on. */
+export function missingStations(stations: readonly Station[]): Station[] {
+  return stations.filter((s) => s.state === 'missing');
+}
+
 /** How many stations are ready (an optional one that is off counts), of how many. */
 export function readyCount(stations: readonly Station[]): { ready: number; total: number } {
   return { ready: stations.filter((s) => s.state === 'ready' || s.state === 'off').length, total: stations.length };

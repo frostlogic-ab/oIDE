@@ -18,6 +18,7 @@ vi.mock('./bridge', () => ({
 const { connectUiOpenRequests, openUiRequest } = await import('./uiOpen');
 const { useRouter } = await import('../stores/router');
 const { useArtifactFeedback } = await import('../screens/Artifacts/feedbackStore');
+const { useReadinessPanel } = await import('../screens/Artifacts/Board/openReadiness');
 const { useScope } = await import('../stores/scope');
 const { useOrchestrator } = await import('../stores/orchestrator');
 const { driveSelector } = await import('./drive');
@@ -53,6 +54,16 @@ describe("the orchestrator's ui_open in the window (ADR 0059)", () => {
   it('opens a card on its board', () => {
     openUiRequest({ to: 'artifact', artifactId: 'board-1', cardId: 'c_1' });
     expect(useRouter.getState().route).toEqual({ screen: 'artifacts', params: { artifactId: 'board-1', open: true, cardId: 'c_1' } });
+  });
+
+  it('opens a board with its Autopilot readiness panel', () => {
+    useReadinessPanel.getState().close();
+    openUiRequest({ to: 'artifact', artifactId: 'board-1' });
+    expect(useReadinessPanel.getState().boardId).toBeNull();
+    openUiRequest({ to: 'artifact', artifactId: 'board-1', readiness: true });
+    expect(useRouter.getState().route).toEqual({ screen: 'artifacts', params: { artifactId: 'board-1', open: true } });
+    expect(useReadinessPanel.getState()).toMatchObject({ boardId: 'board-1', from: 'orchestrator' });
+    useReadinessPanel.getState().close();
   });
 
   it("opens Review on an agent's branch (drive mode, before a review or merge command)", () => {

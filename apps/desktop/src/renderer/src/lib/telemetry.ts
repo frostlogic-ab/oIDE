@@ -360,7 +360,7 @@ export function trackBoardColumnCollapsed(role: 'queue' | 'in_progress' | 'in_re
 }
 
 /** Autopilot readiness opened on a board: from where, and how many of its stations were ready. Never the board. */
-export function trackReadinessOpened(from: 'header' | 'switch' | 'board_settings' | 'menu', ready: number): void {
+export function trackReadinessOpened(from: 'header' | 'switch' | 'board_settings' | 'menu' | 'autopilot_screen' | 'orchestrator', ready: number): void {
   if (!usageOn()) return;
   send({ type: 'event', name: 'autopilot_readiness_opened', props: { from, ready: Math.max(0, Math.min(11, Math.round(ready))) } });
 }
