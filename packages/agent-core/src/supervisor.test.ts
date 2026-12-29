@@ -2,7 +2,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { OideMcpServer, type AgentsBackend } from '@oide/mcp-server';
-import type { AgentEvent, AgentSpecInput, AgentSummary, CustomModel, Settings } from '@oide/protocol';
+import type { AgentEvent, AgentSpecInput, AgentSummary, CustomModel, Settings, UserMessage } from '@oide/protocol';
 import { KEEP_PLANNING_MESSAGE } from '@oide/protocol';
 import { fakeCli, tempDir, testSettings, waitFor } from '../test/helpers.js';
 import { ClaudeCliDriver, type AgentHandle, type DriverStartOptions } from './driver.js';
@@ -19,6 +19,8 @@ interface Harness {
   raw: string[];
   rules: Array<[string, string]>;
   saved: Map<string, AgentSummary>;
+  /** Held messages as the store has them (JSON per agent). */
+  savedHeld: Map<string, string>;
   get: (id: string) => AgentSummary;
 }
 
@@ -35,6 +37,7 @@ async function harness(opts: { extraFlags: string; maxRunning?: number; sshAgent
   const raw: string[] = [];
   const rules: Array<[string, string]> = [];
   const saved = new Map<string, AgentSummary>();
+  const savedHeld = new Map<string, string>();
   const worktrees: WorktreeProvider = {
     create: async ({ slug }) => {
       await opts.beforeCreate?.();
@@ -51,6 +54,11 @@ async function harness(opts: { extraFlags: string; maxRunning?: number; sshAgent
       if (r) raw.push(r);
     },
     saveSummary: (s) => void saved.set(s.id, s),
+    saveHeld: (id, msgs) => void (msgs.length ? savedHeld.set(id, JSON.stringify(msgs)) : savedHeld.delete(id)),
+    removeAgent: (id) => {
+      saved.delete(id);
+      savedHeld.delete(id);
+    },
   };
   const provider: SettingsProvider = {
     get: () => settings,
@@ -83,7 +91,7 @@ async function harness(opts: { extraFlags: string; maxRunning?: number; sshAgent
     await sup.shutdown();
     await mcp.close();
   });
-  return { sup, mcp, settings, events, raw, rules, saved, get: (id) => sup.get(id)! };
+  return { sup, mcp, settings, events, raw, rules, saved, savedHeld, get: (id) => sup.get(id)! };
 }
 
 const spec = (patch: Partial<AgentSpecInput> = {}): AgentSpecInput => ({
@@ -1100,6 +1108,108 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
     h2.sup.restore([{ spec: h.sup.spec(a!.id)!, summary: queued, lastSeq: 3 }]);
     await status(h2, a!.id, 'turn-ended');
     expect(h2.events.some((e) => e.type === 'user-text' && e.text === 'Queued goal.')).toBe(true);
+  });
+
+  describe('messages held for a queued agent over a restart', () => {
+    const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+    /** Max running 1: the first agent waits on a prompt, so the second one stays queued. */
+    const queuedBehind = async () => {
+      const h = await harness({ extraFlags: '--fake-scenario permission', maxRunning: 1 });
+      const [first] = await h.sup.spawn(spec());
+      await status(h, first!.id, 'needs-permission');
+      const [a] = await h.sup.spawn(spec({ goal: 'Queued goal.' }));
+      expect(h.get(a!.id).status).toBe('queued');
+      return { h, id: a!.id };
+    };
+    /** No slot at all: it stays queued, and no process runs. */
+    const queued = async () => {
+      const h = await harness({ extraFlags: '--fake-scenario basic' });
+      h.settings.agents.maxRunning = 0;
+      const [a] = await h.sup.spawn(spec({ goal: 'Queued goal.' }));
+      expect(h.get(a!.id).status).toBe('queued');
+      return { h, id: a!.id };
+    };
+    /** oIDE starts again with what `from` saved for this agent. */
+    const restart = async (from: Harness, id: string, maxRunning = 1) => {
+      const next = await harness({ extraFlags: '--fake-scenario basic' });
+      next.settings.agents.maxRunning = maxRunning;
+      const held = from.savedHeld.get(id);
+      if (held) next.savedHeld.set(id, held);
+      const lastSeq = Math.max(...from.events.filter((e) => e.agentId === id).map((e) => e.seq));
+      next.sup.restore([{ spec: from.sup.spec(id)!, summary: structuredClone(from.saved.get(id)!), lastSeq, ...(held ? { held: JSON.parse(held) as UserMessage[] } : {}) }]);
+      return next;
+    };
+    const users = (h: Harness, id: string) => h.events.flatMap((e) => (e.agentId === id && e.type === 'user-text' ? [e] : []));
+    const texts = (h: Harness, id: string) => users(h, id).map((e) => e.text);
+
+    it('goes out after the goal, once: not again after a second restart', async () => {
+      const { h, id } = await queuedBehind();
+      h.sup.send(id, { kind: 'text', text: 'HELD TEXT' });
+      const second = await restart(h, id);
+      await waitFor(() => texts(second, id).includes('HELD TEXT'), 10_000, 'the held message');
+      await status(second, id, 'turn-ended');
+      expect(texts(second, id)).toEqual(['Queued goal.', 'HELD TEXT']);
+      expect(second.savedHeld.has(id)).toBe(false);
+
+      const third = await restart(second, id);
+      third.sup.send(id, { kind: 'text', text: 'go on' });
+      await waitFor(() => texts(third, id).length > 0, 10_000, 'the next message');
+      await status(third, id, 'turn-ended');
+      expect(texts(third, id)).toEqual(['go on']);
+    }, 30_000);
+
+    it('keeps the order, the kinds and the attachments, also over a restart before the start', async () => {
+      const { h, id } = await queued();
+      const image = { kind: 'image' as const, mediaType: 'image/png' as const, dataBase64: PNG, name: 'shot.png' };
+      h.sup.send(id, { kind: 'text', text: 'look at this', attachments: [image] });
+      h.sup.send(id, { kind: 'review-feedback', comments: [{ path: 'a.ts', line: 3, body: 'Rename it.' }] });
+      const second = await restart(h, id, 0);
+      expect(second.get(id).status).toBe('queued');
+      second.sup.send(id, { kind: 'text', text: 'and this' });
+      const third = await restart({ ...second, events: h.events, saved: h.saved }, id);
+      await waitFor(() => users(third, id).length === 4, 10_000, 'the messages');
+      expect(texts(third, id)).toEqual(['Queued goal.', 'look at this', 'Review feedback (1 comments)', 'and this']);
+      expect(users(third, id)[1]!.attachments).toEqual([image]);
+    }, 30_000);
+
+    it('one paused before it ever started gets its goal first, then the message, when it is resumed', async () => {
+      const { h, id } = await queued();
+      h.sup.send(id, { kind: 'text', text: 'HELD TEXT' });
+      await h.sup.pause(id);
+      const second = await restart(h, id);
+      expect(second.get(id).status).toBe('stopped');
+      await second.sup.resume(id);
+      await waitFor(() => texts(second, id).length === 2, 10_000, 'the goal and the held message');
+      expect(texts(second, id)).toEqual(['Queued goal.', 'HELD TEXT']);
+    }, 30_000);
+
+    it('one paused after a turn comes back stopped, and gets them when it is resumed', async () => {
+      const h = await harness({ extraFlags: '--fake-scenario basic' });
+      const [a] = await h.sup.spawn(spec());
+      const id = a!.id;
+      await status(h, id, 'turn-ended');
+      await h.sup.pause(id);
+      h.sup.send(id, { kind: 'text', text: 'HELD TEXT' });
+      const second = await restart(h, id);
+      expect(second.get(id).status).toBe('stopped');
+      expect(texts(second, id)).toEqual([]);
+      await second.sup.resume(id);
+      await waitFor(() => texts(second, id).length > 0, 10_000, 'the held message');
+      await status(second, id, 'turn-ended');
+      expect(texts(second, id)).toEqual(['HELD TEXT']);
+    }, 30_000);
+
+    it.each<[string, (h: Harness, id: string) => Promise<unknown>]>([
+      ['Remove', (h, id) => h.sup.remove(id)],
+      ['Stop', (h, id) => h.sup.stop(id)],
+      ['Archive', (h, id) => h.sup.archive(id, { reason: 'archived-by-user' })],
+    ])('%s drops the saved ones too', async (_how, end) => {
+      const { h, id } = await queued();
+      h.sup.send(id, { kind: 'text', text: 'HELD TEXT' });
+      expect(h.savedHeld.has(id)).toBe(true);
+      await end(h, id);
+      expect(h.savedHeld.has(id)).toBe(false);
+    });
   });
 
   describe('an agent that never started, after a restart', () => {

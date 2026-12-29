@@ -595,4 +595,16 @@ CREATE TABLE vault_system (
 );
 `,
   },
+  {
+    version: 25,
+    name: 'held messages',
+    // Messages that wait for an agent to start (in the queue, paused), kept over a restart: a JSON array, oldest first.
+    // Not a column of `agents`: attached images make it large, and every summary save would write it again.
+    up: `
+CREATE TABLE held_messages (
+  agent_id TEXT PRIMARY KEY REFERENCES agents(id) ON DELETE CASCADE,
+  data TEXT NOT NULL
+);
+`,
+  },
 ];

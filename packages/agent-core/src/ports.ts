@@ -13,6 +13,7 @@ import type {
   ReviewEvidence,
   Settings,
   Technique,
+  UserMessage,
 } from '@oide/protocol';
 import type { ExtensionInstructions, ExtensionToolRef, GateCheck, SshAgentRef } from './args.js';
 import type { ArtifactResolver, DesignRulesRef } from './messages.js';
@@ -56,6 +57,12 @@ export interface EventSink {
   appendRaw?(agentId: string, line: string): void | Promise<void>;
   /** Persist the latest summary and spec so agents can be restored after an app restart. */
   saveSummary?(summary: AgentSummary, spec: AgentSpec): void | Promise<void>;
+  /**
+   * Persist the messages that wait for the agent (in the queue, paused, starting), oldest first, in place of those
+   * saved before; an empty list: none wait any more. `RestoreEntry.held` gives them back after an app restart.
+   */
+  saveHeld?(agentId: string, messages: readonly UserMessage[]): void | Promise<void>;
+  /** Forget the agent, its saved held messages included. */
   removeAgent?(agentId: string): void | Promise<void>;
 }
 

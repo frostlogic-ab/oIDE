@@ -756,6 +756,9 @@ export class AgentsService {
         if (!this.ensureRow(summary.id)) return;
         o.store.agents.writeSummary(summary);
       },
+      saveHeld: (agentId, messages) => {
+        if (this.ensureRow(agentId)) o.store.agents.saveHeld(agentId, messages);
+      },
       removeAgent: (agentId) => {
         this.rows.delete(agentId);
         o.store.agents.remove(agentId);
@@ -1983,7 +1986,9 @@ export class AgentsService {
         const s = r.summary!;
         const working = ACTIVE.has(s.status) || marked.has(s.id);
         const interruption = !working ? undefined : mcpDown ? ('mcp-down' as const) : marked.has(s.id) ? ('restart' as const) : ('crash' as const);
-        return { spec: r.spec, summary: s, lastSeq: this.o.store.events.lastSeq(r.id), ...(interruption ? { interruption } : {}) };
+        const held = this.o.store.agents.held(r.id);
+        if (held.unreadable) this.o.ctx.log.error('held messages unreadable at restore; left out', { agent: r.id, count: held.unreadable });
+        return { spec: r.spec, summary: s, lastSeq: this.o.store.events.lastSeq(r.id), ...(interruption ? { interruption } : {}), ...(held.messages.length ? { held: held.messages } : {}) };
       });
     // A reviewer is not resumed: its review ended with the last run (ReviewerService.recover archives it).
     const wasActive = entries.filter((e) => e.interruption && e.spec.reviewOf === undefined).map((e) => e.summary.id);

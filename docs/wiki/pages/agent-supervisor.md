@@ -83,7 +83,7 @@ await sup.stop / pause / resume(agentId); sup.compact(agentId); await sup.remove
 sup.stopSubagent(agentId, subagentId)
 await sup.stopBackgroundCommand(agentId, commandId, { waitMs? })  // one background command, not the agent (ADR 0054); undefined = not found
 sup.setVerification(agentId, verification | undefined)  // the verification gate's state on AgentSummary (main only; publishes on a change)
-sup.restore([{ spec, summary, lastSeq }])    // after an app restart
+sup.restore([{ spec, summary, lastSeq, held }]) // after an app restart; held: messages that still waited for it
 sup.limitsChanged()              // Max running changed in Settings: pump the queue now (main calls it on settings change)
 sup.list(), get(id), spec(id), subagentTranscript(id, subId), subagentTokenShare(id), runningCount()
 await sup.shutdown()
@@ -201,6 +201,11 @@ Injected interfaces (`ports.ts`):
   failed (its setup, a missing model key) before that launch is started with `--session-id` and its goal at Resume, and its
   setup runs first when it has a worktree already, since it may be what failed. A row from before the mark (unset) counts as started unless it is
   `queued`. Tests: "an agent that never started, after a restart" in `supervisor.test.ts`, `supervisor-archive.test.ts`.
+- Held messages over a restart: what `send` holds (`AgentRecord.held`: queued, paused or starting) is saved on every change
+  (`EventSink.saveHeld`, table `held_messages`, [storage](storage.md)) and given back in `RestoreEntry.held`. A queued agent gets
+  them when it starts: after its goal, in the order they were sent, with their kind and attachments. One that was paused or
+  starting comes back stopped and gets them at its next start. The saved ones are deleted just before delivery, so none is sent
+  twice, and with Stop, Archive and Remove, which drop held messages. Notes from other agents (`riders`, `sendOrHold`) are not saved.
 - Archive: `archive(agentId, { reason, mergeCommit?, deleteWorktree? })` denies pending prompts, ends
   the process, optionally removes the worktree, stamps `summary.archived`, saves it and drops the
   agent (event `archived`). `unarchive({ spec, summary, lastSeq, resumeBlocked? })` brings it back

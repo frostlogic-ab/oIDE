@@ -211,7 +211,7 @@ interface AgentRecord {
   sessionId: string;
   worktree?: WorktreeResult;
   mcpConfigPath?: string;
-  /** Messages held while paused or while the process is (re)starting. */
+  /** Messages held while queued, paused or while the process is (re)starting. Saved on every change: `hold`, `takeHeld`. */
   held: UserMessage[];
   /**
    * Peer notes (`message_agent`) for an idle agent: they never wake it or take a Max running slot, and go
@@ -277,6 +277,8 @@ export interface RestoreEntry {
   lastSeq?: number;
   /** Set when the agent was working at quit or crash: why its process is gone (default `restart` for a live status). */
   interruption?: AgentInterruption['reason'];
+  /** Messages that still waited for it (`EventSink.saveHeld`): they go out once it starts, after its goal. */
+  held?: UserMessage[];
 }
 
 /**
@@ -1281,12 +1283,12 @@ export class Supervisor {
     const status = rec.reducer.summary.status;
     if (rec.reducer.summary.resumeBlocked && !rec.handle?.alive) throw new LaunchError(rec.reducer.summary.resumeBlocked);
     if (status === 'paused' || status === 'queued' || rec.launching || rec.waking || rec.restarting) {
-      rec.held.push(msg);
+      this.hold(rec, msg);
       return;
     }
     if (rec.handle?.alive && rec.relaunch && !ACTIVE.has(status)) {
       // A model or effort change is waiting for this idle process: restart it, then deliver.
-      rec.held.push(msg);
+      this.hold(rec, msg);
       rec.relaunch = false;
       void this.restartProcess(rec);
       return;
@@ -1295,7 +1297,7 @@ export class Supervisor {
       this.deliver(rec, msg);
       return;
     }
-    rec.held.push(msg);
+    this.hold(rec, msg);
     // An idle process (has a question, turn ended, waiting on a job, ready for review) starts working again: that takes a slot.
     if (rec.handle?.alive) void this.wake(rec);
     else this.enqueueResume(rec);
@@ -1492,8 +1494,29 @@ export class Supervisor {
     void this.pump();
   }
 
-  private flushHeld(rec: AgentRecord): void {
+  private hold(rec: AgentRecord, msg: UserMessage): void {
+    rec.held.push(msg);
+    this.saveHeld(rec);
+  }
+
+  /** Empty `held`. The saved ones go first, before any is delivered: a restart never sends one again. */
+  private takeHeld(rec: AgentRecord): UserMessage[] {
     const msgs = rec.held.splice(0);
+    if (msgs.length) this.saveHeld(rec);
+    return msgs;
+  }
+
+  private saveHeld(rec: AgentRecord): void {
+    try {
+      const p = this.deps.sink.saveHeld?.(rec.id, rec.held);
+      if (p && typeof (p as Promise<void>).catch === 'function') (p as Promise<void>).catch((err) => this.deps.log?.('saveHeld failed', err));
+    } catch (err) {
+      this.deps.log?.('saveHeld failed', err);
+    }
+  }
+
+  private flushHeld(rec: AgentRecord): void {
+    const msgs = this.takeHeld(rec);
     for (const m of msgs) this.deliver(rec, m, false);
     if (!msgs.length && rec.handle?.hasHeld?.()) {
       rec.handle.releaseHeld?.();
@@ -1806,7 +1829,7 @@ export class Supervisor {
     const rec = this.require(agentId);
     this.dropFromQueue(agentId);
     rec.launchToken++; // a launch in progress stops at its next step
-    rec.held = [];
+    this.takeHeld(rec);
     this.emitDraft(rec, { type: 'status', status: 'stopped' });
     for (const [id] of rec.pendingPermissions) this.deps.broker.answer(id, { requestId: id, behavior: 'deny', message: 'Stopped by user' });
     await this.killProcess(rec);
@@ -2214,7 +2237,7 @@ export class Supervisor {
   async archive(agentId: string, opts: ArchiveOptions): Promise<AgentSummary> {
     const rec = this.require(agentId);
     this.dropFromQueue(agentId);
-    rec.held = [];
+    this.takeHeld(rec);
     for (const [id] of rec.pendingPermissions) this.deps.broker.answer(id, { requestId: id, behavior: 'deny', message: 'The agent was archived' });
     const status = rec.reducer.summary.status;
     if (ACTIVE.has(status) || status === 'queued' || status === 'paused') this.emitDraft(rec, { type: 'status', status: 'stopped' });
@@ -2304,11 +2327,12 @@ export class Supervisor {
   /**
    * Register agents persisted before an app restart. Live statuses become `stopped` (their process is
    * gone; Resume respawns with `--resume <sessionId>`, or starts one that never started with its goal); queued agents go
-   * back into the queue, and one that had worked before goes on with its session.
+   * back into the queue, and one that had worked before goes on with its session. Messages that were held go out at the
+   * agent's next start.
    */
   restore(entries: RestoreEntry[]): AgentSummary[] {
     const now = Date.now();
-    for (const { spec, summary, lastSeq, interruption } of entries) {
+    for (const { spec, summary, lastSeq, interruption, held } of entries) {
       if (this.agents.has(summary.id) || summary.archived) continue;
       const wasQueued = summary.status === 'queued';
       const started = hasStarted(summary);
@@ -2332,6 +2356,7 @@ export class Supervisor {
       const parsed = specFromSaved(spec, s);
       s.workIn = parsed.workIn;
       const rec = this.newRecord(parsed, s, (lastSeq ?? -1) + 1, started);
+      if (held) rec.held = [...held];
       if (askWait) rec.askWait = askWait;
       if (keyWait) Object.assign(rec, { keyWait, needsKey: keyWait.modelKey === true });
       this.agents.set(rec.id, rec);
