@@ -30,6 +30,11 @@ export interface ScreenDef {
   customTitle?: boolean;
   /** Rendered as a modal over the Wall (Spawn). */
   overlay?: boolean;
+  /**
+   * It has the whole window (first-run setup): no rail, no status bar and no bar of a phone, and its own top bar
+   * (SetupHeader.tsx) instead of `header`. `rail` then says nothing.
+   */
+  fillsWindow?: boolean;
   component: ComponentType | LazyExoticComponent<ComponentType>;
 }
 
@@ -54,6 +59,7 @@ export const SCREENS: Record<ScreenId, ScreenDef> = {
   settings: { id: 'settings', title: 'Settings', rail: 'settings', header: 'title', component: lazy(() => import('./Settings')) },
   usage: { id: 'usage', title: 'Usage', rail: 'usage', header: 'title', component: lazy(() => import('./Usage')) },
   extension: { id: 'extension', title: 'Extension', rail: 'extension', header: 'title', customTitle: true, component: lazy(() => import('./Extension')) },
+  setup: { id: 'setup', title: 'Set up oIDE', rail: 'agents', header: 'title', fillsWindow: true, component: lazy(() => import('./Setup')) },
 };
 
 export interface RailItem {
