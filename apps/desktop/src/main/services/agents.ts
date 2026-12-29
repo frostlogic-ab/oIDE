@@ -5,7 +5,7 @@ import { LaunchError, Supervisor, WORKTREE_GONE, type AgentDriver, type DesignRu
 import { BranchGoneError, Git, WorktreePathTakenError, isInside, pathKey, readPrConventions, samePath, type CreatedWorktree, type CreateWorktreeOptions, type WorktreeManager } from '@oide/git';
 import type { OideMcpServer } from '@oide/mcp-server';
 import { ENTRY_FILES, entryFileOf, readOideFile, type PlanUsageRepo, type SettingsService, type Store } from '@oide/store';
-import { askedQuestions, bareModelFamily, budgetHeld, landingModeOf, notificationsPausedUntil, cleanAgentTitle, DEFAULT_ACCOUNT, isArtifactConversation, isEmptyOideBoard, isOverBudget, overBudgetText, providerOf, waitsAfterAutoBlock, isImportStubContent, modelFamilyOf, needsPerson, restsOnVault, isSafeArtifactPath, LEGACY_IMPORT_STUB_MAX_BYTES, repairAgentSummary, type AgentEvent, type AgentSpec, type AgentSpecInput, type AgentStatus, type AgentSummary, type ArchiveReason, type ArtifactKind, type AutoBlocked, type Effort, type ModelFamily, type FlowDispatch, type FlowEventKind, type FlowGateBatch, type PermissionAnswer, type PermissionMode, type Project, type Settings, type UserMessage, type VaultNotice, type VaultNotWoken } from '@oide/protocol';
+import { askedQuestions, bareModelFamily, budgetHeld, landingModeOf, notificationsPausedUntil, cleanAgentTitle, DEFAULT_ACCOUNT, isArtifactConversation, isEmptyOideBoard, isOverBudget, overBudgetText, providerOf, waitsAfterAutoBlock, isImportStubContent, modelFamilyOf, needsPerson, restsOnVault, isSafeArtifactPath, LEGACY_IMPORT_STUB_MAX_BYTES, repairAgentSummary, type AgentEvent, type AgentSpec, type AgentSpecInput, type AgentStatus, type AgentSummary, type ArchiveReason, type ArtifactKind, type AutoBlocked, type Effort, type ModelFamily, type FlowDispatch, type FlowEventKind, type FlowGateBatch, type MessageAttachment, type PermissionAnswer, type PermissionMode, type Project, type Settings, type UserMessage, type VaultNotice, type VaultNotWoken } from '@oide/protocol';
 import type { MainContext } from '../context.js';
 import { IpcError } from '../ipc/router.js';
 import type { ModelKeys } from '../security/model-keys.js';
@@ -17,7 +17,7 @@ import { runAgentSetup, type AgentSetupDeps } from './agent-setup.js';
 import { noteAgentSetup } from './setup-times.js';
 import { titleFromGoal } from './agent-starter.js';
 import { assertArtifactConversationRoom, liveArtifactAgents } from './artifact-agent.js';
-import { copyAttachments, validateAttachments } from './attachments.js';
+import { copyAttachments, pickedFiles, validateAttachments } from './attachments.js';
 import { setupKeyAt } from './default-setup.js';
 import { noteSetupRecord } from './setup-record.js';
 import type { AccountsService } from './accounts.js';
@@ -411,7 +411,8 @@ export class AgentsService {
       settings: this.settingsProvider(),
       secrets: this.secretProvider(),
       // Files attached to a message are copied into the agent's folder (`.oide/attachments/`) before they reach the CLI.
-      attachments: { materialize: ({ cwd, attachments }) => copyAttachments(cwd, attachments, this.o.picked ?? new Set()) },
+      // Those of a goal may have been picked before a restart: the ones saved for this agent count for its copy only.
+      attachments: { materialize: ({ agentId, cwd, attachments }) => copyAttachments(cwd, attachments, new Set([...(this.o.picked ?? []), ...o.store.agents.goalAttachments(agentId).picked])) },
       broker: guardedBroker(o.mcp, { ...(o.mcpReady ? { mcpReady: o.mcpReady } : {}), ...(o.ctx.reliability ? { redactor: o.ctx.reliability.logs.redactor } : {}) }),
       ...(o.driver ? { driver: o.driver } : {}),
       ...(o.agyDriver || o.codexDriver ? { drivers: { ...(o.agyDriver ? { antigravity: o.agyDriver } : {}), ...(o.codexDriver ? { codex: o.codexDriver } : {}) } } : {}),
@@ -758,6 +759,9 @@ export class AgentsService {
       },
       saveHeld: (agentId, messages) => {
         if (this.ensureRow(agentId)) o.store.agents.saveHeld(agentId, messages);
+      },
+      saveFirstAttachments: (agentId, attachments) => {
+        if (this.ensureRow(agentId)) o.store.agents.saveGoalAttachments(agentId, attachments, pickedFiles(attachments, o.picked ?? new Set()));
       },
       removeAgent: (agentId) => {
         this.rows.delete(agentId);
@@ -1782,6 +1786,7 @@ export class AgentsService {
       spec: r.spec,
       summary,
       lastSeq: this.o.store.events.lastSeq(agentId),
+      firstAttachments: this.goalAttachments(agentId),
       ...(gone ? { resumeBlocked: goneWhy } : noSession ? { resumeBlocked: 'This agent never started a session, so there is nothing to resume.' } : {}),
     });
     this.lastStatus.set(agentId, back.status);
@@ -1968,6 +1973,13 @@ export class AgentsService {
     return this.o.store.events.list(agentId, { ...(beforeSeq !== undefined ? { beforeSeq } : {}), limit });
   }
 
+  /** What was attached to the goal of an agent that has not started yet, for the supervisor's record of it. */
+  private goalAttachments(agentId: string): MessageAttachment[] {
+    const { attachments, unreadable } = this.o.store.agents.goalAttachments(agentId);
+    if (unreadable) this.o.ctx.log.error('goal attachments unreadable; left out', { agent: agentId, count: unreadable });
+    return attachments;
+  }
+
   /** Restore agents from the last run. Those that were working are resumed with `--resume`. */
   async restore(): Promise<AgentSummary[]> {
     // Archived agents stay in the database (Archived view); only the Wall's come back to the supervisor.
@@ -1988,7 +2000,7 @@ export class AgentsService {
         const interruption = !working ? undefined : mcpDown ? ('mcp-down' as const) : marked.has(s.id) ? ('restart' as const) : ('crash' as const);
         const held = this.o.store.agents.held(r.id);
         if (held.unreadable) this.o.ctx.log.error('held messages unreadable at restore; left out', { agent: r.id, count: held.unreadable });
-        return { spec: r.spec, summary: s, lastSeq: this.o.store.events.lastSeq(r.id), ...(interruption ? { interruption } : {}), ...(held.messages.length ? { held: held.messages } : {}) };
+        return { spec: r.spec, summary: s, lastSeq: this.o.store.events.lastSeq(r.id), ...(interruption ? { interruption } : {}), ...(held.messages.length ? { held: held.messages } : {}), firstAttachments: this.goalAttachments(r.id) };
       });
     // A reviewer is not resumed: its review ended with the last run (ReviewerService.recover archives it).
     const wasActive = entries.filter((e) => e.interruption && e.spec.reviewOf === undefined).map((e) => e.summary.id);
