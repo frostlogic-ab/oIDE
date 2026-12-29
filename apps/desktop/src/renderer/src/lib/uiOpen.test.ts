@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { UI_SCREENS, type UiOpenRequest, type UiSettingsAnchor, type UiSettingsSection } from '@oide/protocol';
+import { SetupState, UI_SCREENS, type UiOpenRequest, type UiSettingsAnchor, type UiSettingsSection } from '@oide/protocol';
 import type { SectionId } from '../screens/Settings';
 import { useWall } from '../screens/Wall/wallState';
 import type { SettingsAnchor } from '../stores/router';
@@ -21,6 +21,7 @@ const { useArtifactFeedback } = await import('../screens/Artifacts/feedbackStore
 const { useReadinessPanel } = await import('../screens/Artifacts/Board/openReadiness');
 const { useScope } = await import('../stores/scope');
 const { useOrchestrator } = await import('../stores/orchestrator');
+const { useSetup } = await import('../stores/setup');
 const { driveSelector } = await import('./drive');
 
 /** The protocol's lists of Settings sections and blocks are the Settings screen's own (a compile-time check). */
@@ -41,9 +42,24 @@ describe("the orchestrator's ui_open in the window (ADR 0059)", () => {
   it('opens every screen it may name, with a history step', () => {
     for (const screen of UI_SCREENS) {
       openUiRequest({ to: 'screen', screen });
-      expect(useRouter.getState().route).toEqual({ screen, params: {} });
+      expect(useRouter.getState().route).toEqual({ screen, params: screen === 'setup' ? { step: 'how' } : {} });
     }
     expect(useRouter.getState().back.length).toBeGreaterThan(0);
+  });
+
+  it('opens setup on the first step that is not done, and leaves someone who is in it on their step', () => {
+    useSetup.setState({ state: SetupState.parse({ origin: 'existing', tabShown: false, answers: { work: 'many', subs: ['claude'] } }) });
+    openUiRequest({ to: 'screen', screen: 'setup' });
+    expect(useRouter.getState().route).toEqual({ screen: 'setup', params: { step: 'agents' } });
+    useRouter.getState().navigate('setup', { step: 'vault' });
+    openUiRequest({ to: 'screen', screen: 'setup' });
+    expect(useRouter.getState().route).toEqual({ screen: 'setup', params: { step: 'vault' } });
+    useSetup.setState({ state: null });
+  });
+
+  it('opens Settings › Setup', () => {
+    openUiRequest({ to: 'settings', section: 'first-run' });
+    expect(useRouter.getState().route).toEqual({ screen: 'settings', params: { section: 'first-run' } });
   });
 
   it("opens an artifact's view", () => {

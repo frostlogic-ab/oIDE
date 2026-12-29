@@ -78,6 +78,19 @@ describe('ui_open in main', () => {
     expect(tracked.every(([, outcome]) => outcome === 'opened')).toBe(true);
   });
 
+  it('opens the setup screen and Settings › Setup, which is not the anchor of a project’s setup command', async () => {
+    const { open, shown } = setup();
+    expect(await open({ target: 'screen', id: 'setup' })).toEqual({ ok: true });
+    expect(await open({ target: 'settings', section: 'first-run' })).toEqual({ ok: true });
+    expect(await open({ target: 'settings', anchor: 'setup', projectId: 'p1' })).toEqual({ ok: true });
+    expect(await open({ target: 'settings', section: 'first-run', anchor: 'setup', projectId: 'p1' })).toMatchObject({ ok: false, reason: expect.stringMatching(/in the projects section, not first-run/) });
+    expect(shown).toEqual([
+      { to: 'screen', screen: 'setup' },
+      { to: 'settings', section: 'first-run' },
+      { to: 'settings', section: 'projects', anchor: 'setup', projectId: 'p1' },
+    ]);
+  });
+
   it('refuses an unknown id with a reason and shows nothing', async () => {
     const { open, shown, tracked } = setup();
     const cases: Array<[unknown, RegExp]> = [

@@ -7,19 +7,20 @@ the frame on [desktop-shell.md](desktop-shell.md).
 ## Layout
 
 A 230px section list (`aside`, "Search settings" input, section buttons with `aria-current="page"`,
-the `.oide/` footer note), grouped under three headings ([ADR 0030](../../adr/0030-agent-cli-providers-and-antigravity-over-acp.md)):
+the `.oide/` footer note). **Setup** stands first, above the groups, with how many of its steps are done ("4 of 6"; the count describes the button and is
+not part of its name). The others are grouped under three headings ([ADR 0030](../../adr/0030-agent-cli-providers-and-antigravity-over-acp.md)):
 **Agent CLIs** (Claude Code, Antigravity, Codex; later Cursor), **Work** (Agents, Techniques, Permissions,
 Projects, Artifacts) and **App** (Extensions, Keyboard shortcuts, Appearance, Editor, Privacy, Updates,
 Diagnostics). Each group is a `role="group"` named by its heading, and a scrolling main column (padding 22px 32px, content max 760px) built from
 the design's `.row` / `.rl` / `.rt` / `.rd` / `.sec` / `.inp` styles (`ui.tsx`: `Row`, `Rd`, `Sec`,
 `inp`). In a window too low for the list its column scrolls and the search field stays 34px high (`shrink-0`). The section is the route param: `navigate('settings', { section: 'models' })`; clicking a
-section calls `replace('settings', { section })`. Ids: `cli`, `models`, `antigravity`, `codex`, `agents`, `tech`, `perms`,
+section calls `replace('settings', { section })`. Without a section Settings opens on Claude Code. Ids: `first-run` (Setup), `cli`, `models`, `antigravity`, `codex`, `agents`, `tech`, `perms`,
 `projects`, `artifacts`, `ext`, `keys`, `look`, `editor`, `notify`, `privacy`, `updates`, `diag`. `notify` is in web mode only (`web: true`; on the desktop its route opens Agents). `models` is a tab of Claude Code
 (`parent: 'cli'`): the nav marks Claude Code current for it, and only a search lists it (as "Claude Code ›
 Models"). Search filters the list by section label plus the words of its rows (`SECTIONS[].keywords`):
 every word of the query must appear, in any order, case-insensitive, with `-` and `_` read as spaces
 (`lib/search.ts`, shared with the Wall, board cards and the Marketplace), so "reviewer rounds" finds Agents
-and "auto merge" finds Projects. Enter opens the first match; a click opens that one. With a search, the
+and "auto merge" finds Projects. "wizard", "get started" and "onboarding" find Setup; Appearance, which has the teaching tips, no longer answers to "onboarding". Enter opens the first match; a click opens that one. With a search, the
 section then lands on the first row (`Row` in `ui.tsx`, marked `data-settings-row`) whose title or
 description holds every word (`findSettingsRow`): it opens the collapsed Settings › Projects panel the row
 sits in (`data-project-panel`, `useProjectPanels`), scrolls it to the middle (smoothly unless
@@ -78,6 +79,7 @@ A tablet's keyboard records as ever, and what it recorded stays until Save or Ca
 
 | Section | Controls | IPC |
 | --- | --- | --- |
+| Setup (`first-run`, `SetupSection.tsx`; [setup](setup.md#settings--setup)) | the six steps of first-run setup with done, skipped or not done and Set up / Change, Go on with setup, each project's "N of 5 parts set up" with Go on / Open, and Show unfinished setup in the status bar | `setup.update({ tabShown })` |
 | Claude Code (tabs "CLI & accounts" = `cli`, "Models" = `models`) | status card (found and signed in / checking sign-in / sign-in not checked / not signed in / not found / untested version), `path · version`, tested range from `TESTED_CLI_RANGE`, [how to install it](#a-cli-that-is-not-installed) when not found, Check again; Accounts list ([claude-accounts](claude-accounts.md): default first, rename, sign-in state, Default for new agents, Sign in, Remove, + Add account); CLI path; Open Models (the tab); Default mode (Bypass only listed when allowed); Allow Bypass (on by default, [ADR 0031](../../adr/0031-allow-bypass-on-by-default.md); warning when on; turning it off moves a Bypass default back to Auto); Extra CLI flags | `cli.detect` (store), `cli.openSignIn`, `accounts.*`, `settings.update` |
 | Claude Code › Models | Default focus (presets + "Custom (last used)" = `custom`), preset pill tabs with "edited", strategy cards (One model / Separate subagent model / Routed by orchestrator), model pills + effort per slot, summary, Reset to default; Model versions per family (pinned: "uses …" via `resolveModel`; Latest: [what the CLI really ran](#latest-names-what-the-cli-ran)); Your models cards (provider, status, "Key stored", env preview), Test connection, Edit, Remove, Add model form | `settings.update` (`models.presets` sent whole, arrays replace; `models.versions.<family>`; `models.defaultPresetId`), `settings.builtIns`, `settings.saveCustomModel`, `settings.testCustomModel`, `settings.deleteCustomModel` |
 | Antigravity ([antigravity](antigravity.md)) | status card for `agy` (found and signed in / checking sign-in / sign-in not checked / not signed in / not found / untested version, `path · version`, `TESTED_AGY_RANGE`, [how to install it](#a-cli-that-is-not-installed) when not found), Sign in (a terminal running the user's own `agy`), Check again; CLI path with Browse; Extra CLI flags (oIDE's own flags dropped); Defaults for new Antigravity agents: Model (`agy models`, grouped by family; "Antigravity's default" clears it; a saved model agy no longer lists stays selectable), Default mode, Allow Bypass (turning it off moves a Bypass default back to Auto); How Antigravity agents differ | `providers.detect` (`useAgy` store, `providers.cliChanged`), `providers.openSignIn`, `dialog.pickCli { provider }`, `settings.update({ antigravity })` |
@@ -441,6 +443,8 @@ other action, Esc cancels, Tab is not recorded (Shift+Tab is), Esc on Save still
 to `settings.saveCustomModel`, then "Key stored" shows and the key is nowhere in the DOM; an empty form
 does not save. On a phone: the list alone, a section and Back (the button and the browser's), a link to one setting, a search result,
 a saved change, a field in use saved by Back, and turning the phone both ways. `AgentsSection.test.tsx` taps a help text open and closed.
+
+`SetupSection.test.tsx` (jsdom): see [setup › Tests](setup.md#tests).
 
 `SetupRows.test.tsx` (jsdom): each [row setup suggests](#the-rows-setup-suggests) with a given reason and badge, without them, and the patch it saves; Allow Bypass off with a
 Bypass default mode; the notification switch with all, some and none on, leaving `badge` and `snoozedUntil` alone; the one switch over the two pull request settings.

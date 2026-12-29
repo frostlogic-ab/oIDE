@@ -6,8 +6,8 @@ import { def } from '../define.js';
 export const SETUP_EVENTS = {
   setup_opened: def({
     from: 'renderer',
-    question: 'Do people come back to setup after the first start, and from where? One each time setup opens; `first_start` is the one time it opens by itself, `project` is Go on with setup in the settings of a project just added.',
-    props: z.object({ from: z.enum(['first_start', 'status_bar', 'settings', 'project']) }),
+    question: 'Do people come back to setup after the first start, and from where? One each time setup opens; `first_start` is the one time it opens by itself, `project` is Go on with setup in the settings of a project just added, `orchestrator` is the orchestrator showing it.',
+    props: z.object({ from: z.enum(['first_start', 'status_bar', 'settings', 'project', 'orchestrator']) }),
   }),
   setup_left: def({
     from: 'renderer',

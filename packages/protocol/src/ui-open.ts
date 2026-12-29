@@ -12,12 +12,12 @@ import { UsageRange } from './usage.js';
 export const UI_OPEN_TOOL = 'ui_open';
 
 /** The screens `ui_open { target: 'screen' }` opens: every screen that needs no id (Focus and Review take an agent). */
-export const UI_SCREENS = ['wall', 'spawn', 'source-control', 'vault', 'autopilot', 'files', 'artifacts', 'marketplace', 'settings', 'usage'] as const;
+export const UI_SCREENS = ['wall', 'spawn', 'source-control', 'vault', 'autopilot', 'files', 'artifacts', 'marketplace', 'settings', 'usage', 'setup'] as const;
 export const UiScreen = z.enum(UI_SCREENS);
 export type UiScreen = z.infer<typeof UiScreen>;
 
 /** Settings sections, as the Settings screen's nav names them (`screens/Settings/index.tsx` `SECTIONS`; a test keeps them equal). */
-export const UI_SETTINGS_SECTIONS = ['cli', 'models', 'antigravity', 'codex', 'agents', 'orchestrator', 'tech', 'perms', 'projects', 'artifacts', 'ext', 'keys', 'look', 'editor', 'notify', 'privacy', 'updates', 'diag'] as const;
+export const UI_SETTINGS_SECTIONS = ['first-run', 'cli', 'models', 'antigravity', 'codex', 'agents', 'orchestrator', 'tech', 'perms', 'projects', 'artifacts', 'ext', 'keys', 'look', 'editor', 'notify', 'privacy', 'updates', 'diag'] as const;
 export const UiSettingsSection = z.enum(UI_SETTINGS_SECTIONS);
 export type UiSettingsSection = z.infer<typeof UiSettingsSection>;
 

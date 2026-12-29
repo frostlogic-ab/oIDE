@@ -532,6 +532,24 @@ describe('Settings / Search settings', () => {
     expect(screen.getByText('No settings match "reviewer billing".')).toBeTruthy();
   });
 
+  it.each(['wizard', 'get started', 'onboarding'])('"%s" leads to Setup alone', (words) => {
+    open('cli');
+    search(words);
+    expect(navLabels()).toEqual(['Setup']);
+    fireEvent.keyDown(screen.getByLabelText('Search settings'), { key: 'Enter' });
+    expect(useRouter.getState().route).toEqual({ screen: 'settings', params: { section: 'first-run' } });
+    expect(screen.getByRole('heading', { level: 1, name: 'Setup' })).toBeTruthy();
+  });
+
+  it('Setup stands first, above the groups, and Settings still opens on Claude Code', () => {
+    act(() => useRouter.setState({ route: { screen: 'settings', params: {} }, back: [], forward: [] }));
+    render(<SettingsScreen />);
+    expect(navLabels().slice(0, 2)).toEqual(['Setup', 'Claude Code']);
+    expect(screen.getByRole('button', { name: 'Setup' }).closest('[role="group"]')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Claude Code' }).getAttribute('aria-current')).toBe('page');
+    expect(screen.getByRole('heading', { level: 1, name: 'Claude Code' })).toBeTruthy();
+  });
+
   it('Enter opens the section, opens the collapsed Projects panel holding the matching row, scrolls to it and focuses it', async () => {
     const scrolled: Element[] = [];
     Element.prototype.scrollIntoView = function (this: Element) {
@@ -575,10 +593,10 @@ describe('Settings / Search settings', () => {
     await waitFor(() => expect(document.activeElement?.hasAttribute('data-settings-row')).toBe(true));
     expect(document.activeElement?.textContent).toContain('Teaching tips');
 
-    // "onboarding" finds Appearance by its keywords, but no row there says it.
+    // "hints" finds Appearance by its keywords, but no row there says it.
     (document.activeElement as HTMLElement).blur();
     scrolled.length = 0;
-    search('onboarding');
+    search('hints');
     fireEvent.click(screen.getByRole('button', { name: 'Appearance' }));
     await frames(70);
     expect(scrolled).toEqual([]);
@@ -627,6 +645,7 @@ describe('Settings on a phone', () => {
     expect(screen.queryByRole('main')).toBeNull();
     expect(list().className.split(' ')).not.toContain('hidden');
     expect(list().querySelector('[aria-current]')).toBeNull();
+    expect(list().querySelector('nav button')).toBe(item('Setup'));
 
     fireEvent.click(item('Appearance'));
     expect(params()).toEqual({ section: 'look' });

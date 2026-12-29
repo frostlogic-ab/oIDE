@@ -20,7 +20,7 @@ const AREA = 'settings';
 
 /** Every section of the list, and the heading its page has. */
 const SECTIONS = [
-  'Claude Code', 'Antigravity', 'Codex', 'Agents', 'Orchestrator', 'Techniques', 'Permissions', 'Projects', 'Artifacts & claude.ai',
+  'Setup', 'Claude Code', 'Antigravity', 'Codex', 'Agents', 'Orchestrator', 'Techniques', 'Permissions', 'Projects', 'Artifacts & claude.ai',
   'Extensions', 'Keyboard shortcuts', 'Appearance', 'Editor', 'Notifications', 'Privacy', 'Updates', 'Diagnostics',
 ];
 
@@ -85,7 +85,7 @@ test.describe('on a phone', () => {
       expect(area.x + area.width).toBe(size.width);
       expect(await box(page.getByRole('complementary', { name: 'Settings sections' }))).toEqual(area);
       await expect(page.getByRole('separator')).toHaveCount(0);
-      await expect(list(page).getByRole('button')).toHaveText(SECTIONS);
+      await expect(list(page).getByRole('button')).toHaveText(SECTIONS.map((name) => (name === 'Setup' ? /^Setup\d of 6$/ : name)));
       await expectFingerSize(search(page));
       await expectFieldText(page);
       await phoneShot(page, AREA, 'list');
