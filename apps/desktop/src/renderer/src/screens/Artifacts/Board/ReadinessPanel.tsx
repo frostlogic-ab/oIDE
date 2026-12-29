@@ -2,7 +2,8 @@
  * Autopilot readiness (wiki autopilot.md › Setup): one panel per board listing the stations of the line
  * (Project, Board, Cards, Checks, Gate, Human paths, Landing, Merge, Main CI, Accounts, Limits), each with its state
  * and the one action that fixes it. Opened from the header's "Ready: 7 of 9", from the Autopilot switch (when
- * something is missing), and from Columns and properties.
+ * something is missing), from Columns and properties, and from outside the board (openReadiness.ts: the Autopilot
+ * screen's switch, the orchestrator).
  *
  * It reads existing IPC only and adds no switch: every action opens the place a person already changes it
  * (Settings, Columns and properties, the card, a CLI's own sign-in in a terminal), with two exceptions. Accept for the project's checks asks
@@ -17,7 +18,6 @@
  * when settings, trust, the board or the window's focus change, so each fix shows without reopening it.
  */
 import { useCallback, useEffect, useId, useMemo, useState, type ReactNode } from 'react';
-import { create } from 'zustand';
 import { landingModeOf, type AgentProvider, type ArtifactMeta, type KanbanBoard } from '@oide/protocol';
 import { AutopilotPoolPicker } from '../../../components/AutopilotPoolPicker';
 import { Icon, IconButton, cn } from '@oide/ui';
@@ -35,12 +35,7 @@ import { useTerminals } from '../../../stores/terminals';
 import { useAcceptChecks } from '../../Review/ProjectChecks';
 import { readinessStations, readyCount, type AutoMergeGuard, type ChecksInfo, type HumanPathsInfo, type MainCiInfo, type PrAvailable, type ReadinessAction, type Station, type StationAction, type StationState } from './readiness';
 
-/** Which board's readiness panel is open. Kept outside the board view so a trip to Settings and Back finds it open. */
-export const useReadinessPanel = create<{ boardId: string | null; open(boardId: string): void; close(): void }>()((set) => ({
-  boardId: null,
-  open: (boardId) => set({ boardId }),
-  close: () => set({ boardId: null }),
-}));
+export { useReadinessPanel } from './openReadiness';
 
 /** The board's project as the panel needs it: `undefined` while the list loads, `null` when not open. */
 function useBoardProject(projectId: string | undefined) {

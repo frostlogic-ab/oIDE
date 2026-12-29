@@ -32,10 +32,10 @@ Each card is a full agent run: setup, build, checks, maybe a reviewer and fix ro
 
 ## How to drive it
 - `autopilot.status`: whether a board is on, what starts next and why it holds. Pass the `boardId`: without one it lists only the boards that have Autopilot on. Read it in the same turn before every claim about Autopilot (on, off, paused, what holds it): the person can switch it in the window without you hearing of it. If the read fails, say it could not be checked.
-- `autopilot.setEnabled`: switch a board on or off; goes through the countdown, and the first time per board the person answers a native dialog.
+- `autopilot.setEnabled`: switch a board on or off; goes through the countdown, and the first time per board the person answers a native dialog. It goes on also while a readiness station is missing; the answer then lists them in `missing`: say which, in a few words. In drive mode the window goes on to the board's readiness panel by itself; in the background nothing opens.
 - `autopilot.pause`: pause or resume every board at once.
 - `autopilot.checkMain`: re-run the failing check on main's tip to end a "main fails" hold.
 - `autopilot.triageAgain`: restart triage after it stopped.
 - Past runs, the bottleneck, line changes and whether one helped: the `autopilot-line` feature (`oide_guide { feature: 'autopilot-line' }`), and the `line` part of `project_status`.
 - `projects.trust` and `settings.update` fix the Project and Limits stations; `board_read` / `board_update` shape cards. Approval is the person's: when they ask you to approve cards or get them started, read them with `board_read` and call `cards_approve` (one countdown for all), only for the cards they named. Its answer says whether Autopilot is on, off or paused here and what a card waits for: tell them when nothing starts yet.
-- `ui_open` shows the person the Autopilot screen or a station's Settings block.
+- `ui_open` { target: 'readiness', id: the board } opens the board with its readiness panel, for "show me what is missing". It also shows the Autopilot screen or a station's Settings block.

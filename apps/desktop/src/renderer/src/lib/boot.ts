@@ -12,6 +12,7 @@ import { connectProjects, useProjects } from '../stores/projects';
 import { connectPrAvailability } from '../stores/prAvailability';
 import { connectScope, useScope } from '../stores/scope';
 import { connectSettings, useSettings } from '../stores/settings';
+import { connectSetup, useSetup } from '../stores/setup';
 import { artifactReportOnScreen, connectNotifications, dismissPromptToasts, promptOnScreen, retireStaleToasts, type ToastView } from '../stores/ui';
 import { useRouter } from '../stores/router';
 import { isNotImplemented, oide } from './bridge';
@@ -133,6 +134,7 @@ export function startStores(): () => void {
     connectProjects(),
     connectScope(),
     connectSettings(),
+    connectSetup(),
     connectStartView(),
     connectCli(),
     connectAgy(),
@@ -179,6 +181,7 @@ export function startStores(): () => void {
   ];
 
   void quiet(useSettings.getState().load());
+  void quiet(useSetup.getState().refresh());
   void quiet(useScope.getState().load());
   void quiet(useProjects.getState().load());
   // Retries with backoff by itself and keeps `loadError` for the Wall while it fails.

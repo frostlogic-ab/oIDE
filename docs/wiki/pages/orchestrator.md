@@ -624,18 +624,19 @@ MCP tool `ui_open` (`UI_OPEN_TOOL`; `wall` is the Agents screen on the person's 
   `{ target: 'card', id, boardId }`, `{ target: 'agent', id }`, `{ target: 'settings', section?, anchor?, projectId? }`
   (`UI_SETTINGS_SECTIONS`, `UI_SETTINGS_ANCHORS`: the Settings screen's own lists, kept equal by a compile-time test),
   `{ target: 'autopilot', projectId?, node?, edge?, runId?, range?, tab? }` (the Autopilot line: see
-  [The Autopilot line](#the-autopilot-line)).
+  [The Autopilot line](#the-autopilot-line)), `{ target: 'readiness', id }` (a board with its
+  [Autopilot readiness](autopilot.md#setup-readiness) panel: "show me what is missing").
   The card's `page` is the Settings `anchor`, the router's name for a block of a section.
 - **Orchestrator only.** The MCP server lists it only for the agent whose spec has `kind: 'orchestrator'`
   (`OrchestratorBackend.isOrchestrator`) and refuses any other caller on the call, before main.
-- **Main checks every id** (`main/services/ui-open.ts`): a known artifact, a card on its board, a live agent (not the
+- **Main checks every id** (`main/services/ui-open.ts`): a known artifact, a card on its board, a board of a project (readiness), a live agent (not the
   orchestrator itself), an open project for a per-project block, a block in its own section
   (`UI_SETTINGS_ANCHOR_SECTION`; the section follows the block when only the block is named). In background mode (the
   call's `mode`, else the request's, else the default) or while the person has the window it refuses
   with a reason and the window stays. Then it brings the window the user used last forward and sends it `ui.open`
   (`UiOpenRequest`; drive mode also sends `{ to: 'review', agentId }`).
 - **The window routes** (`renderer/src/lib/uiOpen.ts`) with `stores/router.ts`, as a click would (a history step): the
-  screen; the artifact's view; the board open on the card; the agent in Focus, or an artifact agent in its artifact's
+  screen; the artifact's view; the board open on the card, or with its readiness panel; the agent in Focus, or an artifact agent in its artifact's
   Agent panel (`openArtifactAgent`; a video export session is a Wall session and opens in Focus); Settings on the
   section and block.
 - **Answer**: `{ ok: true }`, or `{ ok: false, reason }` (one sentence) for an unknown id, invalid input, or no open
@@ -687,6 +688,12 @@ results arrive as transcript lines and spoken one-liners.
   branch; agent commands open Focus (a new or archived one: the Wall); `autopilot.runs` the Autopilot screen on the same
   range, project and starter, `autopilot.setEnabled` its Approved stage, `autopilot.pause` Dispatch, any other
   `autopilot.*` the screen. Other reads (`isReadCommand`) and unknown commands do not move the window.
+- **A second step** (`driveRouteAfter`): `autopilot.setEnabled` that switched a board on while a
+  [readiness station](autopilot.md#setup-readiness) is missing goes on from the Autopilot screen to that board with its
+  readiness panel. Main reads the stations after the command (`OrchestratorGuideService.missingStations`, the panel's own
+  `readinessStations`). In both modes the answer gains `missing: [{ id, name, text }]` and a `note`, so the orchestrator
+  says them; in background mode that is all. Nothing missing, a declined question, Stop, or the person having the window:
+  the window stays (`OrchestratorDriveService.goOn`).
 - **Paced** (`DRIVE_PACE`, Settings `driveSpeed`): `oide_invoke` routes first (`ui.open`), rests (`route` ms: 1400 /
   700 / 250 for slow, normal, fast), then the countdown if any, then the command, then pushes `orchestrator.event`
   `highlight { highlight, ms }` (`DriveHighlight`: a card, a pin, a Settings section or block, or an Autopilot
@@ -792,7 +799,7 @@ the numbers and the settings are.
   opens Settings.
 - **Drive mode, other commands**: `autopilot.runs` (now a read that still routes, `SHOWN_READS`) opens the screen on the
   same range, project and Started by, so the person sees the numbers the orchestrator reads; `autopilot.setEnabled` the
-  Approved stage, `autopilot.pause` Dispatch.
+  Approved stage (then the board's readiness panel [when a station is missing](#drive-or-background)), `autopilot.pause` Dispatch.
 - **Background** never moves the window, as before. The transcript line names the stage (`lineSettingsChangeText`):
   "Changed *Review* on the Autopilot line: reviewer on", "Changed *Send back* on the Autopilot line: send back at most
   2", linking to the stage; a `ui_open` on the line reads "Opened *Review* on the Autopilot line".
@@ -1153,7 +1160,7 @@ command without one).
   spoken. No event of their own: `orchestrator_invoke` already records the command name and whether it worked.
 - **Left out** (`ORCHESTRATOR_LEFT_OUT`, each refused `forbidden` with what to do instead): the native pickers that
   exist only for a click (`dialog.*`, `files.openDialog`), the window reporting itself (`telemetry.track`,
-  `app.reportError`), every sign-in (`cli.openSignIn`, `accounts.openSignIn`, `providers.openSignIn`: hard rule 2,
+  `app.reportError`), a window's claim to open first-run setup (`setup.claimOpen`), every sign-in (`cli.openSignIn`, `accounts.openSignIn`, `providers.openSignIn`: hard rule 2,
   the person signs in in the CLI's own terminal; the orchestrator shows them the CLI's own section, Settings › Claude
   Code, Antigravity or Codex, with `ui_open`; a test checks that each section a refusal names exists), the
   countdown's own buttons (`orchestrator.confirmAnswer`), the person's own channel and key (`orchestrator.send`,

@@ -134,6 +134,14 @@ export function BoardViewer({ detail, projectName, onClose, onSaved, onRename, o
   const readiness = useReadiness(meta, 'board' in saved ? saved.board : null);
   const readyNow = useRef(0);
   readyNow.current = readyCount(readiness.stations).ready;
+  // Opened from outside the board (openReadiness.ts): counted here, once its stations are read.
+  const openedFrom = useReadinessPanel((s) => (s.boardId === meta.id ? s.from : null));
+  const readinessRead = readiness.stations.length > 0 && !readiness.stations.some((s) => s.state === 'loading');
+  useEffect(() => {
+    if (!openedFrom || !readinessRead) return;
+    trackReadinessOpened(openedFrom, readyNow.current);
+    useReadinessPanel.setState({ from: null });
+  }, [openedFrom, readinessRead]);
   const openReadiness = useCallback(
     (from: 'header' | 'switch' | 'board_settings' | 'menu') => {
       if (useReadinessPanel.getState().boardId !== meta.id) trackReadinessOpened(from, readyNow.current);

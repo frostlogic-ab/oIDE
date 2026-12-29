@@ -142,7 +142,7 @@ describe('measured checks: what runs, and who decides', () => {
     // The current list, but the person says no in the native dialog.
     const current = await h.call('checks.forProject', { projectId: project.id });
     setConfirmOverride((o) => (asked.push(o), false));
-    expect(await h.fails('checks.accept', { projectId: project.id, hash: current.hash })).toBe('forbidden');
+    expect(await h.fails('checks.accept', { projectId: project.id, hash: current.hash })).toBe('declined');
     expect(asked).toHaveLength(1);
     // The dialog showed the command that would run.
     expect(`${asked[0]!.message}\n${asked[0]!.detail ?? ''}`).toContain('B.txt');
@@ -151,7 +151,7 @@ describe('measured checks: what runs, and who decides', () => {
 
     // checks.save of a new list with the dialog denied: nothing written, nothing accepted.
     const before = readFileSync(join(repo, '.oide', 'checks.json'), 'utf8');
-    expect(await h.fails('checks.save', { projectId: project.id, checks: [{ id: 'x', name: 'X', command: marker('C.txt'), timeoutSec: 5 }] })).toBe('forbidden');
+    expect(await h.fails('checks.save', { projectId: project.id, checks: [{ id: 'x', name: 'X', command: marker('C.txt'), timeoutSec: 5 }] })).toBe('declined');
     expect(readFileSync(join(repo, '.oide', 'checks.json'), 'utf8')).toBe(before);
     expect(h.services.checks.acceptedHash(project.id)).toBeUndefined();
 

@@ -9,7 +9,8 @@ import { FAKE_CLAUDE, launchApp, type LaunchedApp } from './app';
 /**
  * The orchestrator on the Autopilot screen (wiki orchestrator.md › The Autopilot line) in the built app: the fake CLI's
  * `oide-invoke` scenario opens the Review stage with `ui_open`, then sets send back at most to 2 in drive mode. The
- * window shows Review over 30 days, then the send-back edge with its row pulsing, and the setting is saved.
+ * window shows Review over 30 days, then the send-back edge with its row pulsing, and the setting is saved. Then it
+ * switches Autopilot on for a board of a project with no checks: the board opens with its readiness panel.
  */
 
 let ctx: LaunchedApp;
@@ -30,7 +31,8 @@ test.beforeAll(async () => {
   writeFileSync(join(repo, 'README.md'), '# fixture\n');
   git('add', '-A');
   git('commit', '-q', '-m', 'init');
-  ctx = await launchApp({ OIDE_CLAUDE_PATH: FAKE_CLAUDE, OIDE_E2E_TRUST: 'trust', OIDE_E2E_OPEN_PATHS: repo });
+  // OIDE_E2E_CONFIRM answers the native dialog of Autopilot's first switch-on.
+  ctx = await launchApp({ OIDE_CLAUDE_PATH: FAKE_CLAUDE, OIDE_E2E_TRUST: 'trust', OIDE_E2E_OPEN_PATHS: repo, OIDE_E2E_CONFIRM: 'accept' });
   const win = await ctx.app.browserWindow(ctx.page);
   await win.evaluate((w) => w.setContentSize(1280, 800));
 });
@@ -92,4 +94,29 @@ fake-invoke: ${JSON.stringify(change)}`, source: 'text' });
   // The turn ends: the drive banner goes; the window stays on the line.
   await expect(page.getByTestId('drive-banner')).toBeHidden({ timeout: 30_000 });
   await expect(page.locator('[data-screen="autopilot"]')).toBeVisible();
+});
+
+test('the orchestrator switches Autopilot on while the project has no checks: the board opens with its readiness panel', async () => {
+  test.setTimeout(120_000);
+  const { page } = ctx;
+  const invoke = invoker(page);
+  const project = (await invoke('projects.open', { path: repo })) as { id: string };
+  const board = (await invoke('artifacts.create', { title: 'Voice board', kind: 'board', projectId: project.id, location: 'app-data' })) as { id: string };
+  await page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Agents' }).click();
+  await expect(page.locator('[data-screen="wall"]')).toBeVisible();
+
+  const command = { command: 'autopilot.setEnabled', input: { boardId: board.id, enabled: true } };
+  await invoke('orchestrator.send', { text: `Switch Autopilot on for the voice board. [fake-scenario:oide-invoke]
+fake-invoke: ${JSON.stringify(command)}`, source: 'text' });
+
+  // The Autopilot screen while it runs, then the board with what is missing.
+  const panel = page.getByTestId('readiness-panel');
+  await expect(panel).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByRole('region', { name: 'Voice board (open)' })).toBeVisible();
+  await expect(panel.getByText('No checks declared: nothing tests the work before you see it.')).toBeVisible();
+  // It went on all the same.
+  const { boards } = (await invoke('autopilot.status', { boardId: board.id })) as { boards: Array<{ boardId: string; enabled: boolean }> };
+  expect(boards.find((b) => b.boardId === board.id)?.enabled).toBe(true);
+  await expect(page.getByTestId('drive-banner')).toBeHidden({ timeout: 30_000 });
+  await expect(panel).toBeVisible();
 });

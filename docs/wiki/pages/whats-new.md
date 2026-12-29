@@ -22,7 +22,7 @@ changelog comes from), [telemetry](telemetry.md) (`whats_new_closed`).
 ## When it shows
 
 `WhatsNewService` runs once per start, before any window asks, and keeps the last version in the
-`ui_state` table (`whats-new.last-version`):
+`ui_state` table (`whats-new.last-version`). [First-run setup](setup.md) reads that key just before, to know a new profile:
 
 | Situation | Result |
 | --- | --- |

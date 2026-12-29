@@ -93,10 +93,12 @@ export const UiOpenInput = z.discriminatedUnion('target', [
   z.object({ target: z.literal('settings'), section: UiSettingsSection.optional(), anchor: UiSettingsAnchor.optional(), projectId: Id.optional(), mode }).strict(),
   /** The Autopilot screen on a stage, a send-back edge or a run, over a range; `projectId` switches the window's scope. */
   z.object({ target: z.literal('autopilot'), ...AutopilotWhere, mode }).strict(),
+  /** What Autopilot still lacks on a board: the board opens with its Autopilot readiness panel; `id` is the board. */
+  z.object({ target: z.literal('readiness'), id: Id, mode }).strict(),
 ]);
 export type UiOpenInput = z.infer<typeof UiOpenInput>;
 export type UiOpenTarget = UiOpenInput['target'];
-export const UI_OPEN_TARGETS = ['screen', 'artifact', 'card', 'agent', 'settings', 'autopilot'] as const satisfies readonly UiOpenTarget[];
+export const UI_OPEN_TARGETS = ['screen', 'artifact', 'card', 'agent', 'settings', 'autopilot', 'readiness'] as const satisfies readonly UiOpenTarget[];
 export const UiOpenTargetValue = z.enum(UI_OPEN_TARGETS);
 
 /** Longest refusal reason `ui_open` gives. */
@@ -119,7 +121,8 @@ export type UiOpenOutcome = z.infer<typeof UiOpenOutcome>;
  */
 export const UiOpenRequest = z.discriminatedUnion('to', [
   z.object({ to: z.literal('screen'), screen: UiScreen }),
-  z.object({ to: z.literal('artifact'), artifactId: Id, cardId: CardId.optional() }),
+  /** `readiness`: a board, with its Autopilot readiness panel open. */
+  z.object({ to: z.literal('artifact'), artifactId: Id, cardId: CardId.optional(), readiness: z.literal(true).optional() }),
   z.object({ to: z.literal('agent'), agentId: Id, artifactId: Id.optional() }),
   z.object({ to: z.literal('settings'), section: UiSettingsSection.optional(), anchor: UiSettingsAnchor.optional(), projectId: Id.optional() }),
   /** Review on an agent's branch (drive mode, before a review or merge command). */
@@ -161,6 +164,8 @@ export function uiOpenRequestOf(t: UiOpenInput): UiOpenRequest {
       return { to: 'settings', ...(t.section ? { section: t.section } : {}), ...(t.anchor ? { anchor: t.anchor } : {}), ...(t.projectId ? { projectId: t.projectId } : {}) };
     case 'autopilot':
       return autopilotRequestOf(t);
+    case 'readiness':
+      return { to: 'artifact', artifactId: t.id, readiness: true };
   }
 }
 

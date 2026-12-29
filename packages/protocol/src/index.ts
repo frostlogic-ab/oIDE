@@ -5,6 +5,7 @@ export * from './events.js';
 export * from './project.js';
 export * from './newProject.js';
 export * from './settings.js';
+export * from './setup.js';
 export * from './vault.js';
 export { plainText } from './settings-change-text.js';
 export * from './human-paths.js';

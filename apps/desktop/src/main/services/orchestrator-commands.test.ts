@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { z } from 'zod';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
-import { cardContentHash, Commands, CONFIRM_COMMANDS, confirmationFor, landingModeOf, resolveRoles, type ProjectCheck, type Schedule, type CommandName, type IpcResult, type DriveNotice, type OrchestratorEvent, type OrchestratorPresentation, type UiOpenRequest } from '@oide/protocol';
+import { cardContentHash, Commands, CONFIRM_COMMANDS, confirmationFor, landingModeOf, resolveRoles, type ProjectCheck, type Schedule, type CommandName, type IpcResult, type DriveNotice, type OrchestratorEvent, type OrchestratorPresentation, type Station, type UiOpenRequest } from '@oide/protocol';
 import { pathKey } from '@oide/git';
 import { ArtifactStore, openStore } from '@oide/store';
 import type { MainContext } from '../context.js';
@@ -745,6 +745,85 @@ describe("oide_invoke in a turn the person did not start: it approves no work", 
     const merging = t.svc.invoke(ORCH, { command: 'git.mergeLocal', input: { agentId: 'agt-verified' } });
     expect((await t.answer('now')).label).toBe('Merge Fix login into main');
     expect(await merging).toMatchObject({ ok: true });
+  });
+});
+
+describe('oide_invoke: Autopilot switched on while a readiness station is missing', () => {
+  const BOARD = 'art-board-1';
+  const CHECKS: Station = { id: 'checks', name: 'Checks', state: 'missing', text: 'No checks declared: nothing tests the work before you see it.' };
+  const status = { paused: false, boards: [{ boardId: BOARD, enabled: true, waiting: 0, unapproved: 0 }] };
+  const line: UiOpenRequest = { to: 'autopilot', node: 'approved' };
+  const panel: UiOpenRequest = { to: 'artifact', artifactId: BOARD, readiness: true };
+
+  /** The command answered by a stand-in for main's Autopilot; the drive is the real one. */
+  function switchOn(opts: { missing?: Station[] | Error; declined?: boolean; onRun?: (drive: OrchestratorDriveService) => unknown }) {
+    const routes: UiOpenRequest[] = [];
+    const read: string[] = [];
+    const drive = new OrchestratorDriveService({
+      settings: () => ({ presentation: 'drive', driveSpeed: 'fast' }),
+      show: (r) => routes.push(r) > 0,
+      focus: () => {},
+      emit: () => {},
+      notify: () => {},
+      interrupt: async () => {},
+      sleep: async () => {},
+    });
+    const svc = new OrchestratorCommandsService({
+      isOrchestrator: () => true,
+      turnFromPerson: () => true,
+      dispatch: async () => {
+        await opts.onRun?.(drive);
+        return opts.declined ? { ok: false, error: { code: 'forbidden', message: 'Autopilot was not switched on.' } } : { ok: true, value: status };
+      },
+      confirm: async () => 'allowed',
+      drive,
+      missingStations: async (id) => {
+        read.push(id);
+        if (opts.missing instanceof Error) throw opts.missing;
+        return opts.missing ?? [];
+      },
+    });
+    const run = (mode: OrchestratorPresentation, enabled = true) => svc.invoke(ORCH, { command: 'autopilot.setEnabled', input: { boardId: BOARD, enabled }, mode });
+    return { run, routes, read };
+  }
+
+  it('drive mode: the Autopilot screen first, then the board with its readiness panel; the answer names the stations', async () => {
+    const t = switchOn({ missing: [CHECKS] });
+    expect(await t.run('drive')).toEqual({ ok: true, value: { ...status, missing: [{ id: 'checks', name: 'Checks', text: CHECKS.text }], note: expect.stringMatching(/Autopilot is on/) } });
+    expect(t.routes).toEqual([line, panel]);
+  });
+
+  it('background mode: no navigation, and the answer names the missing stations', async () => {
+    const t = switchOn({ missing: [CHECKS] });
+    expect(await t.run('background')).toMatchObject({ ok: true, value: { missing: [{ id: 'checks', name: 'Checks' }] } });
+    expect(t.routes).toEqual([]);
+  });
+
+  it('nothing missing, or stations that cannot be read: it stays on the Autopilot screen with the plain answer', async () => {
+    for (const missing of [[], new Error('no board')]) {
+      const t = switchOn({ missing });
+      expect(await t.run('drive')).toEqual({ ok: true, value: status });
+      expect(t.routes).toEqual([line]);
+    }
+  });
+
+  it('declined, or switched off: the stations are not read and the panel stays closed', async () => {
+    const declined = switchOn({ missing: [CHECKS], declined: true });
+    expect(await declined.run('drive')).toMatchObject({ ok: false, error: { code: 'forbidden' } });
+    const off = switchOn({ missing: [CHECKS] });
+    expect(await off.run('drive', false)).toEqual({ ok: true, value: status });
+    for (const t of [declined, off]) {
+      expect(t.routes).toEqual([line]);
+      expect(t.read).toEqual([]);
+    }
+  });
+
+  it('the person took the window, or pressed Stop, while it ran: the window stays', async () => {
+    for (const onRun of [(d: OrchestratorDriveService) => d.pause(), (d: OrchestratorDriveService) => d.stop()]) {
+      const t = switchOn({ missing: [CHECKS], onRun });
+      expect(await t.run('drive')).toMatchObject({ ok: true, value: { missing: [{ id: 'checks' }] } });
+      expect(t.routes).toEqual([line]);
+    }
   });
 });
 

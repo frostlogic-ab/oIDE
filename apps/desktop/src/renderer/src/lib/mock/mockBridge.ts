@@ -14,6 +14,7 @@ import {
   Commands,
   Events,
   type AgentSummary,
+  applySetupUpdate,
   type CommandInput,
   type CommandName,
   type CommandOutput,
@@ -25,6 +26,7 @@ import {
   ScheduleRule,
   ScheduleView,
   type Scope,
+  SetupState,
   snoozeEnd,
 } from '@oide/protocol';
 import { formatResetTime } from '../format';
@@ -257,6 +259,14 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
   // Schedules (ADR 0039, Schedules): saved and listed only; the mock never starts agents on its own.
   let schedules: ScheduleView[] = [];
   const emitSchedules = () => emit('schedules.changed', schedules);
+  // First-run setup: a profile someone already uses; `?setup=fresh` is a new one, where the first window opens it.
+  const freshSetup = typeof location !== 'undefined' && new URLSearchParams(location.search).get('setup') === 'fresh';
+  let setup = SetupState.parse({ origin: freshSetup ? 'fresh' : 'existing', tabShown: freshSetup });
+  const setSetup = (next: SetupState): SetupState => {
+    setup = next;
+    emit('setup.changed', setup);
+    return setup;
+  };
   // Do not disturb, as main's `notifications.pause` and `notifications.resume` save it.
   const setPause = (until: number): NotificationsPauseState => {
     settings = { ...settings, agents: { ...settings.agents, notifications: { ...settings.agents.notifications, snoozedUntil: until } } };
@@ -549,6 +559,13 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
     },
     'landing.retry': () => landingStatus(),
     'landing.revert': () => ({ sha: '0'.repeat(40), pushed: false }),
+    'setup.get': () => setup,
+    'setup.update': (input) => setSetup(applySetupUpdate(setup, input)),
+    'setup.claimOpen': () => {
+      if (setup.origin !== 'fresh' || setup.opened) return false;
+      setSetup({ ...setup, opened: true });
+      return true;
+    },
     'schedules.list': () => schedules,
     'schedules.save': (input) => {
       const now = Date.now();

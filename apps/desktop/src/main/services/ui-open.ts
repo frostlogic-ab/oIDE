@@ -10,6 +10,8 @@ export interface UiOpenDeps {
   agent(id: string): { kind?: AgentKind | undefined; artifactId?: string | undefined; purpose?: AgentPurpose | undefined } | undefined;
   /** Whether an artifact with this id exists. */
   artifactExists(id: string): boolean;
+  /** Whether this board belongs to a project (a board with none has no Autopilot, so no readiness panel). */
+  boardHasProject(id: string): boolean;
   /** The card ids of a board artifact; undefined when it is not a board oIDE knows. */
   boardCards(id: string): Promise<string[] | undefined>;
   projectExists(id: string): boolean;
@@ -65,6 +67,10 @@ async function resolve(deps: UiOpenDeps, input: UiOpenInput): Promise<Resolved> 
       // The run shows with its own project in scope, and among anyone's runs when Autopilot did not start it.
       return { request: autopilotRequestOf({ ...where, projectId: run.projectId }, run.startedBy === 'autopilot' ? undefined : 'any') };
     }
+    case 'readiness':
+      if (!(await deps.boardCards(input.id))) return { reason: 'No board with that id. Find it with artifacts_list (kind board).' };
+      if (!deps.boardHasProject(input.id)) return { reason: 'That board belongs to no project, so Autopilot cannot run on it.' };
+      return { request: { to: 'artifact', artifactId: input.id, readiness: true } };
   }
 }
 

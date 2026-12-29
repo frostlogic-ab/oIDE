@@ -228,6 +228,7 @@ describe('orchestrator transcript', () => {
       ...call('u', 'mcp__oide__oide_invoke', { command: 'settings.update', input: { patch: { ui: { accent: '#7FC8A9' } } } }, { ok: true }),
       ...call('o', 'mcp__oide__ui_open', { target: 'autopilot', node: 'review', range: '30d' }, { ok: true }),
       ...call('k', 'mcp__oide__ui_open', { target: 'autopilot', runId: 'agt-run' }, { ok: true }),
+      ...call('d', 'mcp__oide__ui_open', { target: 'readiness', id: 'art-b' }, { ok: true }),
     ]);
     expect(lines.map((l) => l.kind === 'action' && [l.verb, l.name, l.rest, l.open])).toEqual([
       ['Changed', 'Review', 'on the Autopilot line: reviewer on', { to: 'autopilot', node: 'review' }],
@@ -236,6 +237,7 @@ describe('orchestrator transcript', () => {
       ['Changed', 'Settings', undefined, { to: 'settings' }],
       ['Opened', 'Review', 'on the Autopilot line', { to: 'autopilot', node: 'review', range: '30d' }],
       ['Opened', 'a run', 'on the Autopilot line', { to: 'autopilot', runId: 'agt-run', tab: 'runs' }],
+      ['Opened', 'Autopilot readiness', undefined, { to: 'artifact', artifactId: 'art-b', readiness: true }],
     ]);
   });
 

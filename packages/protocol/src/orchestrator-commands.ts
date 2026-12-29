@@ -62,6 +62,7 @@ export const ORCHESTRATOR_LEFT_OUT: Readonly<Record<string, string>> = {
   'telemetry.track': 'The window reports its own screen views; there is nothing for you to report.',
   'voice.pressed': "The window reports what came of the person's own press of push-to-talk; there is nothing for you to report.",
   'app.reportError': "The window reports its own screens' errors; there is nothing for you to report.",
+  'setup.claimOpen': 'A window asks this for itself, once, to open setup on a first start. Read setup with setup.get.',
   'cli.openSignIn': "Sign-in is the person's own, in the CLI's login flow. Show them Settings › Claude Code with ui_open and ask them to sign in.",
   'accounts.openSignIn': "Sign-in is the person's own, in the CLI's login flow. Show them Settings › Claude Code with ui_open and ask them to sign in.",
   'providers.openSignIn': "Sign-in is the person's own, in the CLI's login flow. Show them that CLI's section with ui_open (Settings › Claude Code, Settings › Antigravity or Settings › Codex) and ask them to sign in.",

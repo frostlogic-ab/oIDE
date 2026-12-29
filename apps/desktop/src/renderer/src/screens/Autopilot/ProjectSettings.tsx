@@ -6,7 +6,7 @@
  * confirms natively), the rest saves through the settings store. An untrusted project shows Trust this project…
  * instead of what needs trust. With All projects each part asks to pick a project.
  */
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { defaultBoard, fixMainOn, parseBoard, resolveRoles, type ArtifactMeta, type KanbanBoard, type LineNode, type LineSettingKey, type LineSettingPart, type Project, type Scope, type Settings } from '@oide/protocol';
 import { Button, Toggle, Tooltip, cn } from '@oide/ui';
 import { invokeOr, ipcErrorMessage, oide } from '../../lib/bridge';
@@ -19,7 +19,9 @@ import { useScope } from '../../stores/scope';
 import { useSettings } from '../../stores/settings';
 import { toast } from '../../stores/ui';
 import { autopilotBlocker } from '../Artifacts/Board/AutopilotBar';
+import { openBoardReadiness } from '../Artifacts/Board/openReadiness';
 import { readinessStations, type ChecksInfo } from '../Artifacts/Board/readiness';
+import { useReadiness } from '../Artifacts/Board/ReadinessPanel';
 import { useAcceptChecks, useProjectChecks } from '../Review/ProjectChecks';
 import { HumanPathsBlock } from '../Settings/HumanPathsBlock';
 import { ProjectAutopilotExtensions } from '../Settings/ProjectAutopilotExtensions';
@@ -185,8 +187,26 @@ function ApprovedPart({ project, on }: PartProps) {
   );
 }
 
-/** One board: its Autopilot switch, as the board header's (the reason and fix when it can't go on), and Open board. */
-function BoardRow({ entry: { meta, board }, project, onSaved }: { entry: QueueBoard; project: Project; onSaved: () => void }) {
+/** Autopilot was just switched on here: reads the board's readiness, and opens the board with its panel when a station is missing. */
+function ReadinessAfterSwitch({ entry: { meta, board }, onDone }: { entry: QueueBoard; onDone: () => void }) {
+  const { stations } = useReadiness(meta, board);
+  const missing = stations.some((s) => s.state === 'missing');
+  const read = !stations.some((s) => s.state === 'loading');
+  useEffect(() => {
+    if (missing) openBoardReadiness(meta.id, 'autopilot_screen');
+    else if (read) onDone();
+  }, [missing, read, meta.id, onDone]);
+  return null;
+}
+
+/**
+ * One board: its Autopilot switch, as the board header's (the reason and fix when it can't go on), and Open board.
+ * Switched on while a readiness station is missing, the board opens with its readiness panel; not when it stayed off.
+ */
+function BoardRow({ entry, project, onSaved }: { entry: QueueBoard; project: Project; onSaved: () => void }) {
+  const { meta, board } = entry;
+  const [switchedOn, setSwitchedOn] = useState(false);
+  const checked = useCallback(() => setSwitchedOn(false), []);
   const enabled = useAutopilot((s) => s.boards[meta.id]?.enabled ?? false);
   const [busy, setBusy] = useState(false);
   const blocker = autopilotBlocker(meta, board, project);
@@ -197,7 +217,9 @@ function BoardRow({ entry: { meta, board }, project, onSaved }: { entry: QueueBo
     try {
       // Main asks the person the first time (a native dialog); declined, it throws and the switch stays off.
       await useAutopilot.getState().setEnabled(meta.id, next);
-      if (useAutopilot.getState().boards[meta.id]?.enabled === next) onSaved();
+      const saved = useAutopilot.getState().boards[meta.id]?.enabled === next;
+      if (saved) onSaved();
+      setSwitchedOn(next && saved);
     } catch (err) {
       toast(next ? `Autopilot is still off: ${ipcErrorMessage(err)}` : `Couldn't switch Autopilot off: ${ipcErrorMessage(err)}`, next ? 'info' : 'error');
     } finally {
@@ -206,6 +228,7 @@ function BoardRow({ entry: { meta, board }, project, onSaved }: { entry: QueueBo
   };
   return (
     <li className="flex items-center gap-2 phone:flex-wrap py-2 border-b border-line-6 min-w-0">
+      {switchedOn && <ReadinessAfterSwitch entry={entry} onDone={checked} />}
       <Tooltip content={off ? blocker!.reason : enabled ? 'Autopilot starts agents for cards you approve into the queue.' : 'Start agents for cards you approve into the queue, on their own.'} placement="bottom" portal anchorClassName="shrink-0" className="whitespace-normal! w-max max-w-[300px]">
         <Toggle
           aria-label={`Autopilot on ${meta.title}`}

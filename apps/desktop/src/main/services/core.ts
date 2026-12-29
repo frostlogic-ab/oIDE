@@ -91,6 +91,7 @@ import { checksPlan, RECHECKED_STATES, VerificationService, verifiedWithoutCheck
 import { CardBudgetService } from './card-budget.js';
 import type { TerminalService } from './terminals.js';
 import type { UpdaterService } from './updater.js';
+import { profileUsedBefore, SetupService } from './setup.js';
 import { bundledChangelog, WhatsNewService } from './whats-new.js';
 import { VaultAccess, type VaultAgent } from './vault/access.js';
 import { VaultAsks } from './vault/ask.js';
@@ -210,6 +211,8 @@ export interface Services {
   updates?: UpdaterService;
   /** What's new after an update: the bundled changelog since the last version that ran. */
   whatsNew: WhatsNewService;
+  /** First-run setup: answers and progress, and whether this profile is new (ADR 0070). */
+  setup: SetupService;
   /** Paths that always need a person: checked at each submit_for_review (ADR 0035). */
   humanPaths: HumanPathsService;
   /** The orchestrator (ADR 0059): one long-lived agent the person talks to; no Max running slot. */
@@ -1179,6 +1182,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
                 return false;
               }
             },
+            boardHasProject: (id) => artifacts.metaOf(id).projectId !== undefined,
             boardCards: async (id) => (await artifacts.readBoard(id).catch(() => undefined))?.board.cards.map((c) => c.id),
             projectExists: (id) => store.projects.get(id) !== undefined,
             // A run to trace on the line: only whether it is there; its project and starter go back, never its title.
@@ -1265,6 +1269,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       track: (props) => void ctx.telemetry?.service.track('orchestrator_invoke', props),
       drive,
       saveDialog: () => platform.pickSavePath !== undefined,
+      missingStations: (boardId) => orchestratorGuide.missingStations(boardId),
       // A boardApply batch that would approve a card waits for the countdown (ADR 0037): checked on the board as it is.
       board: async (id) => {
         const { board } = await artifacts.readBoard(id);
@@ -3184,6 +3189,10 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   void agy.ensure().catch((err) => ctx.log.warn('Antigravity CLI detection failed', err));
   void codex.ensure().catch((err) => ctx.log.warn('Codex CLI detection failed', err));
 
+  const usedBefore = () => profileUsedBefore({ projects: list.length, privacy: store.settings.get().privacy });
+  // Before WhatsNewService (below), which records its version at once: without a version setup knows a new profile.
+  const setup = new SetupService({ kv: store.ui.kv, usedBefore, changed: (s) => ctx.emit('setup.changed', s), log: ctx.log });
+
   let disposed = false;
   const services: Services = {
     platform,
@@ -3266,15 +3275,13 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       },
       track: (props) => ctx.telemetry?.service.track('files_opened_from_outside', props),
     }),
+    setup,
     // Before any window asks: a fresh profile records its version now, so it never sees What's new.
     whatsNew: new WhatsNewService({
       currentVersion: ctx.appVersion,
       changelog: bundledChangelog(),
       kv: store.ui.kv,
-      usedBefore: () => {
-        const p = store.settings.get().privacy;
-        return list.length > 0 || p.consentAnswered || p.consentPromptsShown > 0;
-      },
+      usedBefore,
       onClosed: (e) => void ctx.telemetry?.service.track('whats_new_closed', { via: e.via, releases: countBucket(e.releases) }),
     }),
     notices,

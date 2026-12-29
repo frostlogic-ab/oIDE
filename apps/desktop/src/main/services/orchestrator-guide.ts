@@ -4,6 +4,7 @@ import {
   guideSections,
   landingModeOf,
   lineSummary,
+  missingStations,
   NEEDS_YOU,
   parseBoard,
   parseFeatureFile,
@@ -26,6 +27,8 @@ import {
   type ProjectStatusAnswer,
   type ProjectStatusInput,
   type ProjectStatusReport,
+  type Settings,
+  type Station,
   type StatusAgent,
   type StatusBoard,
 } from '@oide/protocol';
@@ -204,21 +207,9 @@ export class OrchestratorGuideService implements OrchestratorGuideBackend {
     const designs = sorted.filter((a) => a.kind === 'design');
     const planned = await Promise.all(designs.map(async (d) => ({ d, p: await this.tryRead('artifacts.designPlanned', { id: d.id }) })));
 
-    // Readiness inputs: the commands the readiness panel calls, only where it calls them.
-    const pool = await this.poolInfo();
     const boardMetas = sorted.filter((a) => a.kind === 'board').slice(0, PROJECT_STATUS_LIMITS.boards);
-    const project4readiness = { trusted };
-    // As the panel: the pull request is read when work lands as one, the base branch rules while auto-merge is on too.
-    const landingOn = !!settings && landingModeOf(settings, projectId) === 'pull_request';
-    const mergeOn = settings?.agents.landing.autoMerge[projectId]?.on === true;
-    const [checks, humanPaths, pr, guard, mainCi, readyWorktrees] = await Promise.all([
-      trusted ? this.tryReadNull('checks.forProject', { projectId }) : Promise.resolve(undefined),
-      this.tryReadNull('settings.humanPaths', { projectId }),
-      trusted && landingOn ? this.tryReadNull('git.prAvailable', { projectId }) : Promise.resolve(undefined),
-      trusted && landingOn && mergeOn ? this.tryReadNull('git.autoMergeGuard', { projectId }) : Promise.resolve(undefined),
-      trusted ? this.tryReadNull('git.mainCi', { projectId }) : Promise.resolve(undefined),
-      trusted ? this.tryReadNull('git.readyWorktrees', { projectId }) : Promise.resolve(null),
-    ]);
+    const readiness = await this.readiness(project, settings);
+    const { checks } = readiness;
 
     const boards: StatusBoard[] = [];
     for (const meta of boardMetas) {
@@ -233,7 +224,7 @@ export class OrchestratorGuideService implements OrchestratorGuideBackend {
         else if (roles.done.includes(c.column)) cards.done++;
         else cards.other++;
       }
-      const stations = readinessStations({ board, project: project4readiness, settings: settings ?? null, projectId, checks, humanPaths, pr, guard, mainCi, pool, readyWorktrees: readyWorktrees ?? null });
+      const stations = readiness.of(board);
       const ap = autopilot?.boards.find((b) => b.boardId === meta.id);
       boards.push({
         id: meta.id,
@@ -277,6 +268,33 @@ export class OrchestratorGuideService implements OrchestratorGuideBackend {
       ...(line ? { line } : {}),
       agents: { live: live.slice(0, PROJECT_STATUS_LIMITS.agents).map(view), needsYou: needsYou.map(view) },
     };
+  }
+
+  /** The stations a board's readiness panel shows as missing, read now; none for a board that can't be read. */
+  async missingStations(boardId: string): Promise<Station[]> {
+    const { meta, content } = await this.read('artifacts.get', { id: boardId });
+    const project = meta.projectId ? (await this.read('projects.list', undefined)).find((p) => p.id === meta.projectId) : undefined;
+    if (!project) return [];
+    const readiness = await this.readiness(project, await this.tryRead('settings.get', undefined));
+    return missingStations(readiness.of(parseBoard(content)));
+  }
+
+  /** A project's readiness inputs, through the commands the readiness panel calls and only where it calls them; `of`: the stations of one of its boards. */
+  private async readiness({ id: projectId, trusted }: Project, settings: Settings | undefined) {
+    // As the panel: the pull request is read when work lands as one, the base branch rules while auto-merge is on too.
+    const landingOn = !!settings && landingModeOf(settings, projectId) === 'pull_request';
+    const mergeOn = settings?.agents.landing.autoMerge[projectId]?.on === true;
+    const [pool, checks, humanPaths, pr, guard, mainCi, readyWorktrees] = await Promise.all([
+      this.poolInfo(),
+      trusted ? this.tryReadNull('checks.forProject', { projectId }) : Promise.resolve(undefined),
+      this.tryReadNull('settings.humanPaths', { projectId }),
+      trusted && landingOn ? this.tryReadNull('git.prAvailable', { projectId }) : Promise.resolve(undefined),
+      trusted && landingOn && mergeOn ? this.tryReadNull('git.autoMergeGuard', { projectId }) : Promise.resolve(undefined),
+      trusted ? this.tryReadNull('git.mainCi', { projectId }) : Promise.resolve(undefined),
+      trusted ? this.tryReadNull('git.readyWorktrees', { projectId }) : Promise.resolve(null),
+    ]);
+    const of = (board: KanbanBoard) => readinessStations({ board, project: { trusted }, settings: settings ?? null, projectId, checks, humanPaths, pr, guard, mainCi, pool, readyWorktrees });
+    return { checks, of };
   }
 
   /** The Accounts station's inputs: account usage and each agent CLI's detection (as the stores read them). */
