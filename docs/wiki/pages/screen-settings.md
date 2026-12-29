@@ -331,7 +331,7 @@ First-run setup suggests settings with their real rows, so a row is written once
 - `autopilotRows.tsx` (above): Agent CLI for new agents, Ask an independent reviewer, Accounts Autopilot uses, Keep waiting branches
   current, Run the project's checks, Fix pull requests on their own, Triage approved cards.
 - `setupRows.tsx`: **Max agents running at once** (`MaxRunningSetting`), **Default focus** (`DefaultFocusSetting`) and **Allow Bypass
-  permissions** (`AllowBypassSetting`; off also moves a Bypass default mode to Auto), which Agents, Claude Code › Models and Claude Code draw.
+  permissions** (`AllowBypassSetting`, its patch from `allowBypassPatch` in `lib/setup/suggestions.ts`; off also moves a Bypass default mode to Auto), which Agents, Claude Code › Models and Claude Code draw.
 
 `OrchestratorAnnounceSwitch` (`OrchestratorSection.tsx`) is one of them too. Each takes two optional props (`SuggestedRowProps`):
 `desc` replaces the usual description, the warning in Allow Bypass included, with the person's own reason, and `badge` stands beside

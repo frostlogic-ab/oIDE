@@ -4,6 +4,7 @@
  * settings are for setup only. All of them save at once, like every settings row.
  */
 import { SegmentedControl } from '@oide/ui';
+import { allowBypassPatch } from '../../lib/setup/suggestions';
 import { NumberSetting, ToggleSetting, save, type SuggestedRowProps } from './autopilotRows';
 import { Row, describedBy } from './ui';
 
@@ -37,6 +38,7 @@ export function DefaultFocusSetting({ settings, onSaved, desc, badge }: Suggeste
           label="Default focus"
           variant="inset"
           size={28}
+          className="phone:flex-wrap"
           options={options}
           value={settings.models.defaultPresetId}
           onChange={(v) => save({ models: { defaultPresetId: v } }, onSaved)}
@@ -51,7 +53,7 @@ export function DefaultFocusSetting({ settings, onSaved, desc, badge }: Suggeste
  * mode back to Auto, so no new agent starts in a mode that is no longer allowed.
  */
 export function AllowBypassSetting({ settings, onSaved, desc, badge }: SuggestedRowProps) {
-  const { allowBypass, defaultMode } = settings.claude;
+  const { allowBypass } = settings.claude;
   return (
     <Row
       title="Allow Bypass permissions"
@@ -74,10 +76,7 @@ export function AllowBypassSetting({ settings, onSaved, desc, badge }: Suggested
             className="accent-accent"
             aria-describedby={describedBy(titleId, descId)}
             checked={allowBypass}
-            onChange={(e) => {
-              const on = e.target.checked;
-              save({ claude: { allowBypass: on, ...(!on && defaultMode === 'bypassPermissions' ? { defaultMode: 'auto' } : {}) } }, onSaved);
-            }}
+            onChange={(e) => save(allowBypassPatch(settings.claude, e.target.checked), onSaved)}
           />
           Allowed
         </label>

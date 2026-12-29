@@ -394,7 +394,7 @@ export function MaxRoundsSetting({ settings, onSaved }: RowProps) {
  * Settings › Agents › Autopilot › Accounts Autopilot uses: the account pool and how Autopilot picks from it,
  * the same picker as the readiness panel's Accounts station (wiki autopilot.md › Account pool).
  */
-export function PoolSetting({ settings, desc, badge }: Omit<SuggestedRowProps, 'onSaved'>) {
+export function PoolSetting({ settings, onSaved, desc, badge }: SuggestedRowProps) {
   const info = usePoolInfo();
   return (
     <Row setting="agents.autopilot.pool"
@@ -402,7 +402,7 @@ export function PoolSetting({ settings, desc, badge }: Omit<SuggestedRowProps, '
       desc={desc ?? "Which Claude Code accounts and other agent CLIs Autopilot starts agents on, and how it picks one for each start. Only CLIs oIDE found are listed. The board's Autopilot readiness shows the same choice."}
       badge={badge}
     >
-      {({ titleId }) => <AutopilotPoolPicker settings={settings} info={info} labelledBy={titleId} />}
+      {({ titleId }) => <AutopilotPoolPicker settings={settings} info={info} labelledBy={titleId} onSaved={onSaved} />}
     </Row>
   );
 }
