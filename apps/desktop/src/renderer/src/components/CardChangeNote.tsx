@@ -65,7 +65,7 @@ export function StoppedForNote({ agent }: { agent: Pick<AgentSummary, 'status' |
         {stoppedForLine(s)}
         {s.cardTitle ? <span className="text-ink-3"> · "{s.cardTitle}"</span> : null}
       </span>
-      <span className="text-ink-3">Its worktree is kept. Resume it to carry on, or discard it from the Wall.</span>
+      <span className="text-ink-3">Its worktree is kept. Resume it to carry on, or discard it from the Agents screen.</span>
     </div>
   );
 }

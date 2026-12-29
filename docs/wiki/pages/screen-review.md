@@ -258,7 +258,7 @@ The summary panel block under "Checks the agent ran" (the agent's claim) shows w
   alone, and whose failure the gate found it to be: its own (red), main's ("…, and main fails too"), not settled, or
   still being compared with main; or, cleared after its batch failed, "Passed with 1 other; the failure was <title>'s" ("Passed when checked on
   its own" when alone). Fast checks that passed alone first are named (`pre`), and a run one of
-  them stopped says only the fast checks ran (`fastOnly`). Under it the other members as links to their agents ("An agent no longer on the Wall" for one
+  them stopped says only the fast checks ran (`fastOnly`). Under it the other members as links to their agents ("An agent no longer on the Agents screen" for one
   that left) and the stacked commit, for the group that passed and for the batch that failed. While it goes on: "Being
   checked together with 2 others", "Finding which change failed", or "Waiting up to 2 min for more submissions…". Dev
   mock: `?checks=batch-done&review=a-webhook` (and `?checks=batch` for the Wall and the status bar).

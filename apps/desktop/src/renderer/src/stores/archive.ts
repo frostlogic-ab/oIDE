@@ -216,7 +216,7 @@ export async function unarchiveAgent(agentId: string, title: string): Promise<Ag
   try {
     const s = await oide.invoke('agents.unarchive', { agentId });
     useArchive.getState().drop(agentId);
-    toast(s.resumeBlocked ? `"${title}" is back on the Wall. It cannot be resumed: its worktree was deleted.` : `"${title}" is back on the Wall`, 'info', { agentId });
+    toast(s.resumeBlocked ? `"${title}" is back on the Agents screen. It cannot be resumed: its worktree was deleted.` : `"${title}" is back on the Agents screen`, 'info', { agentId });
     return s;
   } catch (err) {
     toast(`Could not unarchive: ${ipcErrorMessage(err)}`, 'error');

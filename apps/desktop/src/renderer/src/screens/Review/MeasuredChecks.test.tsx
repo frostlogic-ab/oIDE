@@ -68,7 +68,7 @@ describe('Review › Checks oIDE ran', () => {
 
     const passed = panel(agentWith({ checksRun: { ...done, checks: check('passed'), pre: [{ id: 'lint', name: 'Lint', status: 'passed' }], batch: { id: 'b1', size: 3, members: [me.id, other.id, 'gone'], sha: '0123456789ab' } } }));
     expect(await screen.findByText('Passed together with 2 others')).toBeTruthy();
-    expect(within(group().getByRole('list', { name: 'Checked with' })).getAllByRole('listitem').map((r) => r.textContent)).toEqual([other.title, 'An agent no longer on the Wall']);
+    expect(within(group().getByRole('list', { name: 'Checked with' })).getAllByRole('listitem').map((r) => r.textContent)).toEqual([other.title, 'An agent no longer on the Agents screen']);
     expect(group().getByText('0123456')).toBeTruthy();
     expect(group().getByText(/^Lint passed on this agent's work alone first\./)).toBeTruthy();
     fireEvent.click(group().getByRole('link', { name: other.title }));
