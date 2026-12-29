@@ -45,7 +45,9 @@ its native code can block the calling thread forever. No other file may load the
 - The child ends with oIDE, also when it is blocked: a thread in it checks oIDE's pid every second.
 - Quit: `dispose` in `services/core.ts` begins `git.dispose()`, then ends the child, then waits for both. The other way round a
   frozen child would hold up git, and with it the 7 s shutdown step.
-- `main.log`: `file watcher process started` with the pid of each child, and `file watcher process lost` with the pid and the
+- `main.log`: `file watcher process started` with the pid of each child, `file watcher process is watching` once it watches its first
+  folder (its native library loaded; the [packaged watcher check](packaging.md#the-packaged-watcher-check) reads this line), and
+  `file watcher process lost` with the pid and the
   `reason` (`exited`, `not-answering`, `backend-error`). The reason alone goes into an error report ([telemetry](telemetry.md#errors)):
   Electron's `child-process-gone` handler leaves out killed processes.
 

@@ -103,6 +103,8 @@ interface Child {
   helper: WatcherHelper;
   subs: Map<number, Sub>;
   pid?: number;
+  /** It watched a folder, so its native library loaded. */
+  watched: boolean;
   /** Pings sent since the last message from the child. */
   unanswered: number;
   timer: ReturnType<typeof setInterval>;
@@ -164,6 +166,7 @@ export class WatcherProcess {
     const child: Child = {
       helper,
       subs: new Map(),
+      watched: false,
       unanswered: 0,
       timer: setInterval(() => this.ping(child), this.o.pingMs ?? 5000),
       exited: new Promise((r) => (exited = r)),
@@ -213,6 +216,9 @@ export class WatcherProcess {
       if (sub.state !== 'ended') sub.onChange(m.paths);
     } else if (m.type === 'ready') {
       if (sub.state !== 'starting') return;
+      // Once per child. The release checks the packaged app by this line (tools/watcher-check/packaged.mjs).
+      if (!child.watched) this.o.log?.info?.('file watcher process is watching', { pid: child.pid });
+      child.watched = true;
       sub.state = 'running';
       sub.ready();
     } else if (m.type === 'failed') {

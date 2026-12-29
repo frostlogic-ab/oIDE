@@ -43,6 +43,9 @@ RUN set -eux; \
       require("fs").writeFileSync("/app/package.json", JSON.stringify({ name: "oide-web", private: true, type: "module", dependencies: deps }, null, 2)); \
     '; \
     cd /app && npm install --omit=dev --no-audit --no-fund --no-package-lock
+# The file watcher process must load @parcel/watcher from /app and report a change: without it oIDE starts, but no
+# longer notices changed files. The runtime stage is the same Debian, so what loads here loads there.
+RUN node tools/watcher-check/run.mjs /app/apps/desktop/out/server/watch-worker.js
 
 # ---------------------------------------------------------------- runtime
 FROM ${NODE_IMAGE}-slim AS runtime
