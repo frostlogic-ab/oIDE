@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Commands, holdsClaudeSignIn, VAULT_ENTRY_LIMITS, type OideBridge, type VaultAccessInfo, type VaultAddEntryInput, type VaultEntrySummary, type VaultLastUse } from '@oide/protocol';
 import { installFallbackBridge } from '../../lib/bridge';
-import { useRouter } from '../../stores/router';
+import { navigate, useRouter } from '../../stores/router';
 import { useUi } from '../../stores/ui';
 import { useVault } from '../../stores/vault';
 import VaultScreen from './index';
@@ -67,6 +67,7 @@ beforeEach(() => {
     platform: 'linux',
   });
   useVault.setState({ status: { state: 'unlocked', runningSince: 1, unlockedSince: 1 }, lockedByHand: false, dialog: null });
+  useRouter.setState({ route: { screen: 'vault', params: {} }, back: [], forward: [] });
 });
 afterEach(async () => {
   cleanup();
@@ -153,6 +154,49 @@ describe('the list', () => {
     press('Try again');
     expect(await screen.findByRole('button', { name: /npm publish token/ })).toBeTruthy();
     expect(screen.queryByText('GitHub deploy key')).toBeNull();
+  });
+});
+
+describe('opened to add an entry (`add` in the route)', () => {
+  const atVault = () => useRouter.setState({ route: { screen: 'setup', params: { step: 'vault' } }, back: [], forward: [] });
+  const shownForm = () => screen.queryByRole('complementary', { name: 'Add an entry' });
+
+  it('shows the form with the focus in it, once: a later visit does not', async () => {
+    atVault();
+    navigate('vault', { add: true });
+    await show();
+    expect(shownForm()).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByRole('radio', { name: 'Token' }));
+    expect(useRouter.getState().route).toEqual({ screen: 'vault', params: {} });
+    // Back goes to where the person came from, and forward again to the list.
+    cleanup();
+    useRouter.getState().goBack();
+    expect(useRouter.getState().route).toEqual({ screen: 'setup', params: { step: 'vault' } });
+    useRouter.getState().goForward();
+    await show();
+    expect(shownForm()).toBeNull();
+  });
+
+  it('waits for the unlock when the vault was locked meanwhile', async () => {
+    atVault();
+    useVault.setState({ status: { state: 'locked', runningSince: 1 } });
+    navigate('vault', { add: true });
+    render(<VaultScreen />);
+    expect(shownForm()).toBeNull();
+    act(() => useVault.setState({ status: { state: 'unlocked', runningSince: 1, unlockedSince: 2 } }));
+    expect(await panel('Add an entry')).toBeTruthy();
+    expect(useRouter.getState().route).toEqual({ screen: 'vault', params: {} });
+  });
+
+  it('asks before it takes the place of a half-changed entry', async () => {
+    await show();
+    press(/npm publish token/);
+    press('Edit', await panel('npm publish token'));
+    type('Name', 'npm token');
+    act(() => navigate('vault', { add: true }));
+    expect(shownForm()).toBeNull();
+    press('Discard', await screen.findByRole('dialog', { name: 'Discard your changes?' }));
+    expect(await panel('Add an entry')).toBeTruthy();
   });
 });
 

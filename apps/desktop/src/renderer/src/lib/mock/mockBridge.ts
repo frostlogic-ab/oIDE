@@ -40,6 +40,7 @@ import { createScmHandlers } from './scm';
 import { mockSubscriptionUsage, mockUsageStats } from './usage';
 import { lineLanded, lineRuns, mockAgentsView, seedAgents, seedArchived, seedArtifactConversations, seedLiveArtifactConversations, seedProjects, seedVideoEvents, seedVideoSessions, wallHandlers, wallMockMode } from './wall';
 import { MOCK_EARLIER_ORCHESTRATOR_ID, MOCK_ORCHESTRATOR_ID, orchestratorMockPlans, orchestratorMockState, orchestratorMockStatus, orchestratorMockThread, seedEarlierOrchestrator, seedOrchestrator, shortcutMockStatus } from './orchestrator';
+import { vaultMock } from './vault';
 import { voiceSetupMock } from './voiceSetup';
 
 type Listener = (payload: unknown) => void;
@@ -322,6 +323,8 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
   const handlers: { [K in CommandName]?: (input: CommandInput<K>) => CommandOutput<K> | Promise<CommandOutput<K>> } = {
     // Source control, Review, Files (git.*, review.*, files.*): see ./scm.ts. Later keys override.
     ...createScmHandlers({ agents, emit, fallbackDiffs: { ...fx.diffs, ...focusDiffs }, archived, artifacts: fx.artifacts }),
+    // The Vault: none, or `?vault=locked|unlocked|insecure` (./vault.ts).
+    ...vaultMock(typeof location !== 'undefined' ? location.search : '', emit),
     'app.info': () => ({ version: '0.1.0-mock', platform: 'browser', userData: '/mock/userData' }),
     // `?telemetry=prompt`: the first-run telemetry question opens (dev screenshots of a tall center dialog).
     'telemetry.status': () => ({ available: true, usageAnalytics: false, errorReports: false, showPrompt: telemetryPrompt }),
