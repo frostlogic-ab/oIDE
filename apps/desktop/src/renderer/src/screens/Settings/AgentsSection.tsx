@@ -29,6 +29,7 @@ import {
 } from './autopilotRows';
 import { H1, Rd, Row, Sec, fullOnPhone, inp, outlineBtn, savePatch } from './ui';
 import { SchedulesBlock } from './SchedulesBlock';
+import { MaxRunningSetting } from './setupRows';
 
 // Moved to autopilotRows.tsx (shared with the Autopilot screen); kept here for the callers that import them from Settings.
 export { movedReviewerOrder, reviewerCliOptions } from './autopilotRows';
@@ -79,16 +80,7 @@ export function AgentsSection({ settings }: { settings: Settings }) {
       <Rd>How oIDE runs many sessions at once.</Rd>
       <Sec>Running</Sec>
       <AgentCliSetting settings={settings} />
-      <NumberSetting
-        id={settingsAnchorId('max-running')}
-        title="Max agents running at once"
-        desc="For this whole computer: agents on every Claude Code account, Codex and Antigravity count toward one limit, however many accounts Autopilot or Spawn use. Extra agents wait in a queue on the wall. Agents you talk to in an artifact don't count."
-        value={a.maxRunning}
-        min={1}
-        max={32}
-        validate={(n) => (n < 1 || n > 32 ? 'Choose between 1 and 32' : undefined)}
-        onSave={(n) => void savePatch({ agents: { maxRunning: n } })}
-      />
+      <MaxRunningSetting id={settingsAnchorId('max-running')} settings={settings} />
       <Row title="Worktree location" desc="Where each agent's git worktree is created.">
         {({ titleId, descId }) => (
           <select

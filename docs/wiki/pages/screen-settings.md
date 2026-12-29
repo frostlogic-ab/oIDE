@@ -309,6 +309,27 @@ sign-in being checked or not checked, signed in ([claude-accounts](claude-accoun
 
 `AccountsList` takes `startAdding`, which opens the Add account form at once; Settings does not use it.
 
+## The rows setup suggests
+
+First-run setup suggests settings with their real rows, so a row is written once and saves the same way in both places. Two files hold them:
+
+- `autopilotRows.tsx` (above): Agent CLI for new agents, Ask an independent reviewer, Accounts Autopilot uses, Keep waiting branches
+  current, Run the project's checks, Fix pull requests on their own, Triage approved cards.
+- `setupRows.tsx`: **Max agents running at once** (`MaxRunningSetting`), **Default focus** (`DefaultFocusSetting`) and **Allow Bypass
+  permissions** (`AllowBypassSetting`; off also moves a Bypass default mode to Auto), which Agents, Claude Code › Models and Claude Code draw.
+
+`OrchestratorAnnounceSwitch` (`OrchestratorSection.tsx`) is one of them too. Each takes two optional props (`SuggestedRowProps`):
+`desc` replaces the usual description, the warning in Allow Bypass included, with the person's own reason, and `badge` stands beside
+the title ("Suggested: on"). The badge is not part of the control's name; a control described by its row's text is described by the badge
+too. Settings passes neither.
+
+Two switches in `setupRows.tsx` are for setup only, and Settings keeps its checkboxes. Each is on when at least one of its settings is on,
+and a flip sets all of them:
+
+- `DesktopNotificationsSwitch`, "Notify me when an agent…": needs permission, has a question, ready and error. The app icon badge and
+  Do not disturb (`snoozedUntil`) are not part of it.
+- `AutoFixPrsSwitch`, "Fix pull requests on their own": merge conflicts and failing CI.
+
 ## A CLI that is not installed
 
 When detection does not find a CLI, its [status card](#the-cli-status-card) shows `CliInstallHelp.tsx` before Check again:
@@ -384,6 +405,9 @@ other action, Esc cancels, Tab is not recorded (Shift+Tab is), Esc on Save still
 to `settings.saveCustomModel`, then "Key stored" shows and the key is nowhere in the DOM; an empty form
 does not save. On a phone: the list alone, a section and Back (the button and the browser's), a link to one setting, a search result,
 a saved change, a field in use saved by Back, and turning the phone both ways. `AgentsSection.test.tsx` taps a help text open and closed.
+
+`SetupRows.test.tsx` (jsdom): each [row setup suggests](#the-rows-setup-suggests) with a given reason and badge, without them, and the patch it saves; Allow Bypass off with a
+Bypass default mode; the notification switch with all, some and none on, leaving `badge` and `snoozedUntil` alone; the one switch over the two pull request settings.
 
 `e2e/phone-settings.spec.ts` (the built web app, touch): at 390 and 360px every section opens and is left, every help text of Settings
 opens inside the window, a search result, the orchestrator's "Bypass on" link and a saved setting. Then, on Settings filled with long
