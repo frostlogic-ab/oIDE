@@ -27,7 +27,7 @@ no slot, launch, attention): [agent-supervisor](agent-supervisor.md#the-orchestr
   restart: the same agent, its CLI resumed with `--resume <sessionId>`); otherwise it starts one through
   `AgentsService.spawnOrchestrator` on Settings › Orchestrator's `provider`, `model` and `effort` (a Claude alias on
   another CLI falls back to that CLI's default model), in the CLI's default permission mode (never Bypass; `default` with [Bypass all permissions](#bypass-all-permissions) on). Two starts
-  at once start one agent. With no project yet it answers `needs_project`. At boot it starts when `enabled` is on.
+  at once start one agent. It needs no project ([its home](#its-home)). At boot it starts when `enabled` is on.
 - **Its first message** is what the person said, when a request started it; else `ORCHESTRATOR_HELLO` (say it is
   ready in one sentence).
 - **`send(text, source)`** gives the words to the agent as the person's message (`kind: 'text'`, never an
@@ -71,7 +71,7 @@ no slot, launch, attention): [agent-supervisor](agent-supervisor.md#the-orchestr
 - **Handlers** `main/handlers/orchestrator.ts`: `start`, `stop`, `status`, `send` on the service, `confirmAnswer` on the countdowns; the same in
   [web mode](#web-mode).
 
-Tests (fake CLI): `apps/desktop/src/main/services/orchestrator.test.ts` (starting twice keeps one; it never counts
+Tests (fake CLI): `apps/desktop/src/main/services/orchestrator.test.ts` (it starts and answers without a project; starting twice keeps one; it never counts
 toward Max running while an agent it starts does; text sent mid-turn arrives in the next turn; "stop"; the session
 resumes after a restart; stop then start resumes; the nudge; the recorded background subagent run) and
 `main/handlers/orchestrator.test.ts`.
@@ -118,6 +118,29 @@ Settings › Orchestrator › CLI, Model and Effort apply without a restart of o
 - **Telemetry**: `orchestrator_agent_changed`; a new agent also sends `orchestrator_started`.
 
 Tests: "another model, effort or CLI" in `orchestrator.test.ts`.
+
+## Its home
+
+It belongs to no project of the person's, so it runs before there is one (ADR 0059, amendment 2026-12-29). The agents table
+needs a project, so it is filed under a reserved row, `ORCHESTRATOR_HOME_ID` on `<userData>/orchestrator`
+(`ProjectsRepo.orchestratorHome`, [storage](storage.md)), made when it first starts. Nothing else returns that row:
+`projects.*`, scope, git watching, telemetry and `project_status` never see it, and it cannot be trusted or removed.
+Opening, creating or cloning a project in that folder is refused (`forbidden_path`). Removing a project leaves the
+orchestrator and its thread alone. One from before moved there with its session and thread (migration 26).
+
+- **What it starts goes to a real project**: `agents_start` to the project of the card's board, else the most recently
+  opened (`orchestratorProject` in `core.ts`; the one resolved for the prompt is kept until the start, `StartApproval.projectId`).
+  `artifact_agent_start` uses the artifact's project, else the most recently opened. `artifacts_create` files under the
+  most recently opened, else Personal.
+- **With no project open** `project_status` says so, what works anyway (questions, settings, documents) and that it offers
+  to add one; `agents_start` is refused with the same advice.
+- **On screen** `projectName` shows it as "oIDE". It is not in the Wall's Archived list. [Usage](screen-usage.md) counts its
+  tokens in the totals, not under By project.
+
+Tests: `apps/desktop/src/main/services/orchestrator-home.test.ts` (main's real services: no list or event names the home, a
+database from before, a project removed while it runs, `projects.*` refused), "the orchestrator's home" in
+`packages/store/test/repos.test.ts`, `agent-starter.test.ts`, and in the built app
+`apps/desktop/e2e/orchestrator-no-project.spec.ts`.
 
 ## A dispatcher, not a worker
 

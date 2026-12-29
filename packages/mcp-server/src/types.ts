@@ -179,6 +179,8 @@ export interface StartAgentRequest {
 export interface StartApproval {
   title: string;
   mode: 'default' | 'acceptEdits' | 'plan' | 'auto';
+  /** The orchestrator's start: the project main chose, as it has none itself. */
+  projectId?: string;
 }
 
 /** One agent the caller started, as `agents_list` shows it. */

@@ -2,9 +2,9 @@
 id: settings
 title: Settings and app-level controls
 summary: The Settings screen and its sections, plus app-wide things - updates, telemetry consent, diagnostics, What's new, opening links and files, and the native pickers that stay the person's.
-areas: [settings, setup, notifications, push, app, updates, telemetry, shell, dialog, web]
+areas: [settings, notifications, push, app, updates, telemetry, shell, dialog, web]
 screens: [settings]
-commands: [settings.get, settings.update, settings.loadErrors, settings.techniques, settings.saveTechnique, settings.deleteTechnique, settings.builtIns, settings.forProject, settings.saveCustomModel, settings.testCustomModel, settings.deleteCustomModel, settings.projectDesignRules, settings.saveProjectDesignRules, setup.get, setup.update, notifications.pause, notifications.resume, push.status, push.test, push.remove, app.info, app.diagnostics, app.openLogsFolder, app.pendingCleanups, app.retryCleanup, app.whatsNew, updates.status, updates.check, updates.download, updates.install, telemetry.status, shell.openExternal, shell.openLink, shell.revealPath, web.browse]
+commands: [settings.get, settings.update, settings.loadErrors, settings.techniques, settings.saveTechnique, settings.deleteTechnique, settings.builtIns, settings.forProject, settings.saveCustomModel, settings.testCustomModel, settings.deleteCustomModel, settings.projectDesignRules, settings.saveProjectDesignRules, notifications.pause, notifications.resume, push.status, push.test, push.remove, app.info, app.diagnostics, app.openLogsFolder, app.pendingCleanups, app.retryCleanup, app.whatsNew, updates.status, updates.check, updates.download, updates.install, telemetry.status, shell.openExternal, shell.openLink, shell.revealPath, web.browse]
 tools: [oide_invoke, oide_commands, ui_open]
 stations: [gate, landing, merge, limits]
 guide: [screens/settings.md, privacy.md]
@@ -43,7 +43,6 @@ No plan quota. Max running (Settings › Agents › Max running, default 3, one 
 - `settings.techniques`, `settings.saveTechnique`, `settings.deleteTechnique`, `settings.builtIns`, `settings.forProject`: techniques and a project's effective defaults.
 - `settings.saveCustomModel`, `settings.testCustomModel`, `settings.deleteCustomModel`: custom models; the key is the person's to type.
 - `settings.projectDesignRules` / `settings.saveProjectDesignRules`: a project's default design rules.
-- `setup.get`, `setup.update` { answers } or { tabShown }: the person's answers in first-run setup, and whether unfinished setup shows in the status bar. Answers are wishes; they change no setting. Leave `visited` and `left` to the setup screen.
 - `app.info`, `app.diagnostics`, `app.openLogsFolder`, `app.pendingCleanups`, `app.retryCleanup`: version and troubleshooting.
 - `app.whatsNew`: what changed since the last version the person ran.
 - `updates.status`, `updates.check`, `updates.download`; `updates.install` only after the person says yes (countdown).

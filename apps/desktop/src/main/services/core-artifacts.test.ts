@@ -282,4 +282,15 @@ describe('mcpArtifacts: the orchestrator sees every project (ADR 0059)', () => {
     expect((await backend.list({ agentId: 'orch', projectId: p1.id }, {})).map((a) => a.id)).toContain(other.id);
     await expect(backend.read({ agentId: 'builder', projectId: p1.id }, other.id)).rejects.toThrow(/not available to this agent/);
   });
+
+  it('files what the orchestrator creates under the last opened project, else under Personal, never under its home', async () => {
+    const s = openStore(':memory:');
+    const store = new ArtifactStore({ db: s.database, appDataDir: mkdtempSync(join(tmpdir(), 'oide-core-art-')), projectPath: (id) => s.projects.pathOf(id) });
+    const backend = mcpArtifacts(store, () => true, { seesAll: (id) => id === 'orch', openProject: () => s.projects.list()[0]?.id });
+    const ctx = { agentId: 'orch', projectId: s.projects.orchestratorHome('/data/orchestrator').id };
+    const create = async (title: string) => store.metaOf((await backend.create(ctx, { title, kind: 'doc', content: '# hi' })).id).projectId;
+    expect(await create('First')).toBeUndefined();
+    const p = s.projects.open(mkdtempSync(join(tmpdir(), 'oide-p1-')), { name: 'p1', trusted: true });
+    expect(await create('Second')).toBe(p.id);
+  });
 });

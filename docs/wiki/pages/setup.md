@@ -4,9 +4,10 @@ Setup leads a new person through six steps they can each skip: How you work, Age
 project. Decisions: [ADR 0070](../../adr/0070-first-run-setup.md). Design: the artifact "First-run setup wizard".
 Related: [what's new](whats-new.md), [telemetry](telemetry.md), [protocol](protocol.md), [storage](storage.md).
 
-**Built so far:** what setup remembers, its commands, the window's store and its telemetry events. Each project's
-setup list in Settings › Projects works too. The screens, the status bar tab and Settings › Setup follow on their own cards; nothing
-calls `claimOpen` yet.
+**Built so far:** what setup remembers, its commands, the window's store, the screen with its step list, Skip and Back, and each
+project's setup list in Settings › Projects. Each step has only its heading and intro. The steps' contents, the status bar tab and
+Settings › Setup follow on their own cards. **Nothing opens the screen yet**, the orchestrator included (`UI_SCREENS` leaves it out),
+and nothing calls `claimOpen`.
 
 ## What is remembered
 
@@ -56,10 +57,45 @@ Handlers: `apps/desktop/src/main/handlers/setup.ts`, registered in `domain.ts` w
 The orchestrator may call `setup.get` and `setup.update` without a countdown, as they change no setting. `setup.claimOpen` is in
 `ORCHESTRATOR_LEFT_OUT`.
 
+## The screen
+
+Route `setup { step? }`: a `SetupStep`, or `finish` for Ready. Without a step it goes to the first one that is not done, and stays
+there when that gets done. It fills the window (`ScreenDef.fillsWindow`, [desktop-shell](desktop-shell.md#screens-and-the-frame)).
+Skip setup is in the frame's top bar (`SetupHeader.tsx`), so there is a way out while the screen loads or after it failed; Ready has Go to Agents.
+
+`screens/Setup/index.tsx` draws the list, the step and the bar. **Each step is one file in `screens/Setup/steps/`**, starting with
+`StepIntro`: its heading takes the focus when the step opens. A step that throws leaves the list and the bar working.
+
+- **Marks** (`StepList.tsx`): current (`aria-current="step"`), done (tick), skipped (dashed circle, "Skipped"), or an empty circle.
+  Voice shows its download in percent instead while that runs.
+- **The bar**: Back, then Continue, or Skip this step while the step still asks for something (`goesOn`). Suggested settings, Agents
+  with a CLI that can start, and Voice while it downloads go on with Continue.
+- **Leaving** (`useSetupVisit.ts`): going away from a step marks it visited. Any other screen, whichever way it opens, sets `left`.
+- **On a phone** ([phone](phone.md)) it is one column. The list is a sheet behind "Step 2 of 6" in the bar, which stands above the safe area and gives
+  way to the on-screen keyboard. Toasts stand above the bar at every width (`--toast-lift`).
+
+`openSetup(from)` (`lib/setup/open.ts`) is what an entry point calls: it opens the first step that is not done, or Ready, and sends `setup_opened`.
+
+## When a step is done
+
+`stepDone` in `apps/desktop/src/renderer/src/lib/setup/steps.ts`, pure; `facts.ts` reads the stores. What was set elsewhere in oIDE counts.
+
+| Step | Done when |
+| --- | --- |
+| How you work | `work` is answered and at least one subscription is chosen |
+| Agents | A CLI is found and not signed out (for Claude Code: on any account), and the step was visited or the sign-in is known to work |
+| Voice | The orchestrator is on, and: both local models are here, or the cloud mode in use has a key, or they chose to type |
+| Suggested settings | Visited |
+| Vault | One exists, locked or not |
+| First project | There is one |
+
+While main has not answered, a step is `undefined`: not done, not called skipped, and not reported as newly done when the answer comes.
+
 ## In the window
 
 `apps/desktop/src/renderer/src/stores/setup.ts` (`useSetup`): `state` (null until main answered), `update`, `claimOpen`.
-In `pnpm dev:web` the mock is an existing profile; `?setup=fresh` makes it a new one.
+In `pnpm dev:web` the mock is an existing profile; `?setup=fresh` makes it a new one, and `?setup=<step>`
+(`how` … `project`, `finish`) opens the screen there.
 
 ## A project's setup list
 
@@ -80,10 +116,13 @@ Hide. The anchor `setup` is the Setup command.
 
 ## Telemetry
 
-The events are in `events/setup.ts` ([telemetry](telemetry.md#setup-eventssetupts)); the screens send them. Never an answer. The setup list sends
-`project_setup_part` when a part it saw not done is done, also when that happened on another screen (a board).
+The events are in `events/setup.ts` ([telemetry](telemetry.md#setup-eventssetupts)); the screen sends `setup_left` and
+`setup_step_done`, `openSetup` sends `setup_opened`. A project's setup list sends `project_setup_part` when a part it saw not done
+is done, also when that happened on another screen (a board). Never an answer.
 
 ## Tests
 
 `lib/setup/projectParts.test.ts` and `screens/Settings/ProjectSetupList.test.tsx` (renderer): the five parts and the list.
 `apps/desktop/src/main/services/setup.test.ts`: the real handlers, router and `ui_state` table, with oIDE started again on the same profile.
+In the renderer: `lib/setup/steps.test.ts` (each step's rule), `screens/Setup/Setup.test.tsx` (the screen) and
+`components/frame/AppFrame.test.tsx` (the frame around it).

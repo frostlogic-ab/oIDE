@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AGENT_START_LIMITS, type AgentSpec, type AgentSpecInput, type AgentSummary, type PermissionMode } from '@oide/protocol';
+import { AGENT_START_LIMITS, ORCHESTRATOR_HOME_ID, type AgentSpec, type AgentSpecInput, type AgentSummary, type PermissionMode } from '@oide/protocol';
 import { AgentStarterService, titleFromGoal, type AgentStarterDeps } from './agent-starter.js';
 
 const STRATEGY = { kind: 'single', lead: { model: 'opus' } } as const;
@@ -8,7 +8,7 @@ function summary(id: string, extra: Partial<AgentSummary> = {}): AgentSummary {
   return { id, projectId: 'p1', title: id, status: 'running', mode: 'default', model: 'opus', activity: [], contextUsed: 0, contextWindow: 200_000, usage: { input: 0, output: 0, cacheRead: 0, cacheCreation: 0 }, subagents: [], todos: [], backgroundTasks: 0, createdAt: 1, updatedAt: 1, ...extra } as AgentSummary;
 }
 
-function harness(opts: { mode?: PermissionMode; defaultMode?: PermissionMode; spec?: Partial<AgentSpec>; branch?: string; on?: boolean; kind?: 'board' | 'design'; slowSpawn?: boolean; retrieval?: boolean } = {}) {
+function harness(opts: { mode?: PermissionMode; defaultMode?: PermissionMode; spec?: Partial<AgentSpec>; branch?: string; on?: boolean; kind?: 'board' | 'design'; slowSpawn?: boolean; retrieval?: boolean; projects?: string[] } = {}) {
   const live: AgentSummary[] = [summary('caller', { mode: opts.mode ?? 'default', ...(opts.branch ? { branch: opts.branch } : {}) })];
   const specs: Record<string, AgentSpec> = {
     caller: { projectId: 'p1', title: 'caller', goal: 'g', context: [], workIn: 'worktree-from-main', mode: opts.mode ?? 'default', strategy: STRATEGY, techniques: [], extensions: [], attempts: 1, ...opts.spec } as AgentSpec,
@@ -31,7 +31,8 @@ function harness(opts: { mode?: PermissionMode; defaultMode?: PermissionMode; sp
       live.push(s);
       return [s];
     },
-    hasProject: (id) => id === 'p1',
+    hasProject: (id) => (opts.projects ?? ['p1']).includes(id),
+    orchestratorProject: (boardId) => (boardId === 'board-2' ? 'p2' : (opts.projects ?? ['p1'])[0]),
     defaults: async (_p, provider) => (defaultsFor.push(provider ?? 'claude'), { mode: opts.defaultMode ?? 'acceptEdits', strategy: STRATEGY }),
     agyModels: () => ['gemini-3.8-flash-low', 'gemini-4-hydrogen-high'],
     // `codex debug models` as recorded on codex 0.172.0 (tools/codex-fixtures/fixtures/debug-models.json).
@@ -258,6 +259,35 @@ describe('AgentStarterService for the orchestrator (ADR 0059: no caller limits b
     const other = harness();
     await other.svc.start(CTX, { goal: 'Fix it' });
     expect(other.handedOff).toEqual([]);
+  });
+
+  it('belongs to no project: its agent starts in the board’s project, else in the last opened one', async () => {
+    const home = { agentId: 'caller', projectId: ORCHESTRATOR_HOME_ID };
+    const h = harness({ spec: { ...orchestrator, projectId: ORCHESTRATOR_HOME_ID }, projects: ['p1', 'p2'] });
+    h.live[0]!.projectId = ORCHESTRATOR_HOME_ID;
+    await h.svc.start(home, { goal: 'Fix it' });
+    await h.svc.start(home, { goal: 'The card', card: { boardId: 'board-2', cardId: 'card-1' } });
+    expect(h.spawned.map((s) => s.projectId)).toEqual(['p1', 'p2']);
+  });
+
+  it('starts in the project that was resolved when the person was asked, whatever is opened meanwhile', async () => {
+    const projects = ['p1', 'p2'];
+    const h = harness({ spec: orchestrator, projects });
+    const approved = await h.svc.check(CTX, { goal: 'Fix it' });
+    expect(approved.projectId).toBe('p1');
+    projects.reverse();
+    await h.svc.start(CTX, { goal: 'Fix it' }, approved);
+    expect(h.spawned[0]!.projectId).toBe('p1');
+    const again = await h.svc.check(CTX, { goal: 'Fix it' });
+    projects.splice(projects.indexOf(again.projectId!), 1);
+    await expect(h.svc.start(CTX, { goal: 'Fix it' }, again)).rejects.toThrow('not open any more');
+  });
+
+  it('with no project open it starts nothing and is told to offer to add one', async () => {
+    const h = harness({ spec: orchestrator, projects: [] });
+    await expect(h.svc.check(CTX, { goal: 'Fix it' })).rejects.toThrow(/No project is open in oIDE yet.*add one/);
+    await expect(h.svc.start(CTX, { goal: 'Fix it' })).rejects.toThrow(/No project is open/);
+    expect(h.spawned).toEqual([]);
   });
 
   it('lists every live agent, not only the ones it started; another agent still sees only its own', async () => {

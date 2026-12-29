@@ -208,3 +208,22 @@ miss the dialog, and being asked twice teaches people to click through questions
 
 The accepted cost: a spoken "cancel" stops a countdown but does not answer a dialog, so for these commands the person clicks.
 They had to click before too, after the countdown.
+
+## Amendment 2026-12-29: a home of its own, not one of the person's projects
+
+The agents table needs a project, so the orchestrator was filed under the most recently opened one. With no project it
+refused to start, so nobody could talk to it during setup; and removing that project deleted it and its thread. Now:
+
+- **It has one reserved row in `projects`** (`ORCHESTRATOR_HOME_ID`, on `<userData>/orchestrator`), made when it first
+  starts. `ProjectsRepo` leaves it out of every read and write, so nothing that lists, counts, watches, trusts, renames or
+  removes projects can reach it, and new code cannot forget to. Only `orchestratorHome` returns it. It is never trusted,
+  and a folder inside `<userData>/orchestrator` cannot be opened, created or cloned into as a project.
+- **Rejected: a nullable `agents.project_id`.** Every reader of an agent's project, in main and in the window, would have to
+  handle its absence, and SQLite would rebuild the table all events hang on.
+- **An orchestrator from before moves there** (migration 26), archived ones too, with its session and thread. The migration
+  also makes an older oIDE refuse the database: it would list the row, and removing it there would delete the thread.
+- **What it starts still works in a real project.** `agents_start` uses the project of the card's board, else the most
+  recently opened one, and keeps the one the person was asked about. With none open it is refused and told to offer to add
+  one. A new artifact goes to the most recently opened project, else to Personal.
+- **The accepted costs.** An archived orchestrator is no longer in the Wall's Archived list (its thread is in the panel).
+  In Usage its tokens count in the totals and per model, not under By project or Flow.

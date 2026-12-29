@@ -118,6 +118,7 @@ const SCREEN_TITLES: Record<TelemetryScreen, string> = {
   settings: 'Settings',
   usage: 'Usage',
   extension: 'Extension',
+  setup: 'Setup',
 };
 
 export class TelemetryService {

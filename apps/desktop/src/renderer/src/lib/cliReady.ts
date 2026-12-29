@@ -36,7 +36,7 @@ export function claudeProblem(info: CliInfo | null, account: AccountKey | null, 
 }
 
 /** One CLI's store: its last answer, and whether one came. */
-interface Detection {
+export interface Detection {
   info: CliInfo | null;
   detected: boolean;
 }

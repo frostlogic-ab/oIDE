@@ -35,6 +35,13 @@ async function boot() {
       const projectId = q.get('project');
       useRouter.getState().replace('settings', { section, ...(anchor ? { anchor } : {}), ...(projectId ? { projectId } : {}) });
     }
+    // `?setup=<step>` (how, agents, voice, suggested, vault, project, finish) opens first-run setup on that step (dev screenshots).
+    const { SETUP_PAGES } = await import('./lib/setup/steps');
+    const setupPage = SETUP_PAGES.find((p) => p === q.get('setup'));
+    if (setupPage) {
+      const { useRouter } = await import('./stores/router');
+      useRouter.getState().replace('setup', { step: setupPage });
+    }
     // `?focus=<agentId>` opens Focus on that agent (dev screenshots; `a-invoice` gets a card and a to-do list).
     const focus = q.get('focus');
     if (focus) {

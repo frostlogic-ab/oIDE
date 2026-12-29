@@ -7,7 +7,7 @@ import { AgentReducer, ClaudeCliDriver, createSummary, oideNoticeSummary, parseT
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { OideMcpServer } from '@oide/mcp-server';
-import { AGENT_GOAL_MAX, CliInfo, ORCHESTRATOR_SEND_MAX, orchestratorKeptBlock, Settings, type AgentEvent, type UserMessage, type AgentSpecInput, type AgentSummary, type OrchestratorEvent } from '@oide/protocol';
+import { AGENT_GOAL_MAX, CliInfo, ORCHESTRATOR_HOME_ID, ORCHESTRATOR_SEND_MAX, orchestratorKeptBlock, Settings, type AgentEvent, type UserMessage, type AgentSpecInput, type AgentSummary, type OrchestratorEvent } from '@oide/protocol';
 import { openStore } from '@oide/store';
 import { ORCHESTRATOR_HELLO, ORCHESTRATOR_RESTART_NOTE, OrchestratorService, toolLine, type AskedIn, type OrchestratorDeps } from './orchestrator.js';
 import { RENEWAL } from './orchestrator-context.js';
@@ -105,7 +105,7 @@ async function harness(opts: { maxRunning?: number; restore?: Array<{ spec: Agen
     supervisor: sup,
     spawn: async (spec) => (await sup.spawn(spec))[0]!,
     settings: () => settings,
-    homeProject: () => 'p1',
+    homeProject: () => ORCHESTRATOR_HOME_ID,
     emit: (e) => void pushed.push(e),
     track: (name, props) => void tracked.push([name, props]),
     restartDelayMs: 0,
@@ -169,6 +169,20 @@ describe('OrchestratorService with fake-claude (ADR 0059)', { timeout: 20_000 },
     // Again once idle: still one.
     await h.svc.start();
     expect(h.orchestrators()).toHaveLength(1);
+  });
+
+  it('needs no project: on a profile without one it starts under its own home, and what is typed gets an answer', async () => {
+    const h = await harness();
+    await h.svc.start();
+    await h.idle();
+    expect(h.orchestrators().map((a) => a.projectId)).toEqual([ORCHESTRATOR_HOME_ID]);
+    await h.svc.send('What can you do?', 'text');
+    await waitFor(() => h.pushed.some((e) => e.kind === 'reply' && e.text.includes('You said: What can you do?')), 'the answer');
+    // Typed while it is off: it starts and answers too.
+    const cold = await harness();
+    await cold.svc.send('Hello there.', 'text');
+    await waitFor(() => cold.pushed.some((e) => e.kind === 'reply'), 'the answer of one that was off');
+    expect(cold.orchestrators()).toHaveLength(1);
   });
 
   it('never counts toward Max running, while an agent it starts does', async () => {
@@ -373,8 +387,8 @@ describe('OrchestratorService with fake-claude (ADR 0059)', { timeout: 20_000 },
 
     it('a typed message that could not start it stays in the text box only: it is not held here as well', async () => {
       const w = windows();
-      const h = await harness({ deps: { ...w.deps, homeProject: () => undefined } });
-      await expect(h.svc.send('Tidy the board.', 'text', undefined, 1)).rejects.toThrow('Add a project first');
+      const h = await harness({ deps: { ...w.deps, spawn: () => Promise.reject(new Error('Claude Code was not found')) } });
+      await expect(h.svc.send('Tidy the board.', 'text', undefined, 1)).rejects.toThrow('was not found');
       expect(h.svc.status().waiting).toBeUndefined();
       await h.svc.stop();
       expect(w.got).toEqual({});
@@ -731,8 +745,8 @@ describe('OrchestratorService: a typed message turns the switch in Settings on',
   });
 
   it('stays off when it could not start, and when the person stopped it while it started', async () => {
-    const none = await off({ homeProject: () => undefined });
-    await expect(none.svc.send('Hello.', 'text')).rejects.toThrow(/Add a project first/);
+    const none = await off({ spawn: () => Promise.reject(new Error('Claude Code was not found')) });
+    await expect(none.svc.send('Hello.', 'text')).rejects.toThrow('was not found');
     expect([none.on(), none.said()]).toEqual([false, 0]);
     const h = await off();
     const sending = h.svc.send('Hello.', 'text');

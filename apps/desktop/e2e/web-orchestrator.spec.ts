@@ -74,7 +74,7 @@ test.describe.configure({ mode: 'serial', timeout: 120_000 });
 test.beforeAll(async () => {
   repo = makeLineRepo('oide-e2e-web-repo-');
   ctx = await launchWebApp({ OIDE_WEB_BROWSE_ROOT: repo, OIDE_WEB_START_PATH: repo });
-  // The orchestrator needs a project: opened through the server's own folder picker and trust question.
+  // The orchestrator works on this project: opened through the server's own folder picker and trust question.
   const opened = invoke('projects.open', {});
   await ctx.page.getByRole('button', { name: 'Select this folder' }).click();
   await ctx.page.getByRole('button', { name: 'Trust project' }).click();
