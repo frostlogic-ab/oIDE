@@ -5,10 +5,11 @@ import { Settings, type CliInfo, type OideBridge } from '@oide/protocol';
 import { installFallbackBridge } from '../../lib/bridge';
 import { builtInPresets, builtInTechniques, seedLibrarySettings } from '../../lib/mock/library';
 import { useAgy } from '../../stores/agy';
+import { agyHealth } from '../../stores/cli';
 import { useRouter } from '../../stores/router';
 import { useSettings } from '../../stores/settings';
 import { useTerminals } from '../../stores/terminals';
-import { agyHealth, agyModelGroups } from './AntigravitySection';
+import { agyModelGroups } from './AntigravitySection';
 import SettingsScreen from './index';
 
 /** Settings grouped by agent CLI and the Antigravity section (ADR 0030). */

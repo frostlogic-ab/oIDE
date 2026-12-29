@@ -1,12 +1,10 @@
 import { useEffect, useState } from 'react';
-import { TESTED_CLI_RANGE, type FocusPreset, type PermissionMode, type Settings } from '@oide/protocol';
+import type { FocusPreset, PermissionMode, Settings } from '@oide/protocol';
 import { Tabs, cn, tabPanelProps } from '@oide/ui';
 import { ipcErrorMessage, oide } from '../../lib/bridge';
-import { cliHealth, useCli } from '../../stores/cli';
-import { useTerminals } from '../../stores/terminals';
 import { toast } from '../../stores/ui';
 import { AccountsList } from './AccountsList';
-import { CliInstallHelp } from './CliInstallHelp';
+import { CliStatusCard } from './CliStatusCard';
 import { ModelsSection } from './ModelsSection';
 import { H1, Rd, Row, Sec, describedBy, fullOnPhone, inp, inpSm, outlineBtn, savePatch } from './ui';
 
@@ -48,77 +46,12 @@ export function ClaudeCodeSection({ settings, tab, onTab, builtIns }: { settings
 }
 
 function ClaudeCliTab({ settings, goModels }: { settings: Settings; goModels: () => void }) {
-  const info = useCli((s) => s.info);
-  const detected = useCli((s) => s.detected);
-  const checking = useCli((s) => s.checking);
-  const health = cliHealth(info, detected, checking);
-
-  const signIn = () => {
-    useTerminals.getState().openSignIn();
-  };
-  const check = () => useCli.getState().detect(true);
-
-  const tone = health === 'connected' || health === 'untested' ? 'ok' : health === 'missing' ? 'bad' : health === 'sign-in-checking' || health === 'sign-in-unknown' ? 'idle' : 'warn';
-  const title =
-    health === 'connected'
-      ? 'CLI found and signed in'
-      : health === 'untested'
-        ? 'CLI found, version not tested with oIDE'
-        : health === 'sign-in'
-          ? 'CLI found, not signed in'
-          : health === 'missing'
-            ? 'Claude Code CLI not found'
-            : health === 'checking'
-              ? 'Looking for the CLI…'
-              : health === 'sign-in-checking'
-                ? 'CLI found, checking sign-in…'
-                : health === 'sign-in-unknown'
-                  ? 'CLI found, sign-in not checked'
-                  : 'CLI status unknown';
-
   const allowBypass = settings.claude.allowBypass;
   const modes = MODE_OPTIONS.filter((m) => m.value !== 'bypassPermissions' || allowBypass || settings.claude.defaultMode === 'bypassPermissions');
 
   return (
     <>
-      <div
-        role="status"
-        className={cn(
-          'flex items-center gap-3 mt-[18px] p-3.5 rounded-xl border flex-wrap',
-          tone === 'ok' && 'border-ok-line bg-ok-bg-2',
-          tone === 'warn' && 'border-warn-line bg-warn-bg',
-          tone === 'bad' && 'border-bad-line bg-bad-bg',
-          tone === 'idle' && 'border-line-2 bg-card',
-        )}
-      >
-        <span aria-hidden="true" className={cn('w-[9px] h-[9px] rounded-full', tone === 'ok' ? 'bg-ok' : tone === 'warn' ? 'bg-warn' : tone === 'idle' ? 'bg-ink-4' : 'bg-bad')} />
-        <div className="flex-1 min-w-[240px] flex flex-col gap-0.5">
-          <span className={cn('font-semibold', tone === 'ok' ? 'text-[#C9E9DA]' : tone === 'warn' ? 'text-warn' : tone === 'idle' ? 'text-ink' : 'text-bad-bright')}>{title}</span>
-          {info?.found && <span className={cn('font-mono text-[12px]', tone === 'ok' ? 'text-[#A8C9BA]' : 'text-ink-3')}>{`${info.path ?? 'claude'} · ${info.version ?? 'unknown version'}`}</span>}
-          {health === 'missing' && <CliInstallHelp provider="claude" cliPath={settings.claude.cliPath} />}
-          <span className={cn('text-[11.5px]', tone === 'ok' ? 'text-[#A8C9BA]' : 'text-ink-3')}>
-            Tested with {TESTED_CLI_RANGE.min} – {TESTED_CLI_RANGE.max}
-            {/* Learned from the first agent's init or an auth error; until then the card does not claim it. */}
-            {tone === 'idle' ? ' · Signed-in state is known once an agent starts' : ''}
-          </span>
-        </div>
-        {health === 'sign-in' && (
-          <button type="button" onClick={signIn} className="h-[30px] touch:min-h-11 px-3 rounded-[7px] border-0 bg-accent text-on-accent font-semibold text-[12.5px]">
-            Sign in
-          </button>
-        )}
-        <button
-          type="button"
-          onClick={() => void check()}
-          disabled={checking}
-          className={cn(
-            'h-[30px] touch:min-h-11 px-3 rounded-[7px] border bg-transparent text-[12.5px] disabled:opacity-50',
-            tone === 'ok' ? 'border-ok-line text-[#C9E9DA]' : tone === 'warn' ? 'border-warn-line text-warn' : tone === 'idle' ? 'border-line-3 text-ink-2' : 'border-bad-line text-bad-bright',
-          )}
-        >
-          {checking ? 'Checking…' : 'Check again'}
-        </button>
-      </div>
+      <CliStatusCard provider="claude" settings={settings} className="mt-[18px]" />
 
       <AccountsList settings={settings} />
 

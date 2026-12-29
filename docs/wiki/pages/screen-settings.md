@@ -293,10 +293,25 @@ in one shows in the other at once. Each row takes an optional `onSaved`, which t
 `autopilot_line_setting_changed` event; Settings sends nothing new. The reviewer CLI radios take their group name from
 `useId`, so both screens can draw them at once.
 
+## The CLI status card
+
+`CliStatusCard.tsx` is the one status card of an agent CLI. The Claude Code, Antigravity and Codex sections draw it, and
+setup's Agents step is meant to. It reads the CLI's own store (`useCli`, `useAgy`, `useCodex`) through `cliHealth`,
+`agyHealth` or `codexHealth`, all in `stores/cli.ts`, which check in this order: missing, not signed in, untested version,
+sign-in being checked or not checked, signed in ([claude-accounts](claude-accounts.md)).
+
+- What differs per CLI is one table in the file (`COPY`): titles, tested range, whether Sign in is there for every found
+  CLI (Antigravity, Codex) or only for a signed-out one (Claude Code), and when it says that the sign-in is known once
+  an agent starts.
+- `children` are lines only one CLI has: Codex's usage windows and reached limit, Antigravity's used-up quota.
+- `place`: `settings` (default) has the CLI path field below the card. `notice` is for anywhere else: a missing CLI then
+  also gets **Set path**, which opens that CLI's section here (`openCliPath` in `components/CliNotReady.tsx`).
+
+`AccountsList` takes `startAdding`, which opens the Add account form at once; Settings does not use it.
+
 ## A CLI that is not installed
 
-When detection does not find a CLI, the status card of its section (Claude Code, Antigravity, Codex) shows
-`CliInstallHelp.tsx` before Check again:
+When detection does not find a CLI, its [status card](#the-cli-status-card) shows `CliInstallHelp.tsx` before Check again:
 
 - The vendor's own install command with **Copy**: the shell installer on macOS and Linux, the PowerShell one on Windows.
   `oide.platform` decides; in web mode that is the server's platform, and the text says to run it on the server's computer.
@@ -383,6 +398,9 @@ pictures go to `test-results/phone/settings`. A new form in a section belongs in
 progress → Restart to update only calls `updates.install({ consent: true, from: 'settings' })` after the inline confirm;
 Download automatically and Install when oIDE closes start checked and save `downloadAutomatically` / `installOnQuit`;
 unsigned builds show Open release page instead of Download; disabled builds explain why; errors use `role=alert`.
+
+`CliStatusCard.test.tsx` (jsdom) runs every state of the card for each of the three CLIs, and Set path.
+`AccountsList.test.tsx`: the Add account form with and without `startAdding`.
 
 `AntigravitySection.test.tsx` (jsdom): the nav groups (Agent CLIs lists Claude Code and Antigravity; Models is
 no nav entry), the `models` route opens Claude Code › Models with Claude Code current, the tabs switch the
