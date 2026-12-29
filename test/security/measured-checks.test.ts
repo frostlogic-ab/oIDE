@@ -120,7 +120,7 @@ describe('measured checks: what runs, and who decides', () => {
     expect(existsSync(join(repo, 'A.txt'))).toBe(false);
   });
 
-  it('checks.accept refuses a stale hash (conflict) and a denied confirmation (forbidden)', async () => {
+  it('checks.accept refuses a stale hash (conflict) and a denied confirmation (declined)', async () => {
     const repo = repoWithChecks(MAIN_LIST);
     const h = await harness();
     h.allowOpen(repo);
@@ -142,7 +142,7 @@ describe('measured checks: what runs, and who decides', () => {
     // The current list, but the person says no in the native dialog.
     const current = await h.call('checks.forProject', { projectId: project.id });
     setConfirmOverride((o) => (asked.push(o), false));
-    expect(await h.fails('checks.accept', { projectId: project.id, hash: current.hash })).toBe('forbidden');
+    expect(await h.fails('checks.accept', { projectId: project.id, hash: current.hash })).toBe('declined');
     expect(asked).toHaveLength(1);
     // The dialog showed the command that would run.
     expect(`${asked[0]!.message}\n${asked[0]!.detail ?? ''}`).toContain('B.txt');
