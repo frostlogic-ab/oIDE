@@ -236,7 +236,7 @@ notification say the same.
 | `ended` | the press ended the tapped session that was listening | nothing more |
 | `cancelled` | Esc, a second tap or a session that took over, before it listened | nothing |
 | `off` | the orchestrator is off (its button can still be held) | its line |
-| `needs-model` | no speech model yet | the download offer; its line while the model's status is not known |
+| `needs-model` | no speech model yet | the download offer (none beside "Set up voice" in the open panel); its line while the model's status is not known |
 | `not-set-up` | no speech model, after Not now | its line |
 | `mic-blocked`, `no-mic`, `mic-not-opened` | the system refuses it, there is none, or it did not open in time (or another program holds it) | its line |
 | `mic-needs-https` | web mode, on a page that may not use a microphone (plain HTTP, not localhost) | its line |
@@ -313,7 +313,7 @@ ends ([orchestrator](orchestrator.md#voice-approvals-mainservicesorchestrator-ap
 Multilingual Whisper (OpenAI, MIT weights), int8 ONNX exports by the sherpa-onnx project
 (`csukuangfj/sherpa-onnx-whisper-<size>` on Hugging Face). Voice setup (below) offers it
 with the Kokoro voice when the orchestrator is turned on; the first press with no model offers it on its own (the pill
-states the size). `voice.downloadModel` / `voice.cancelDownload` / `voice.removeModel`, progress on
+states the size), except while the open panel has the voice setup offer. `voice.downloadModel` / `voice.cancelDownload` / `voice.removeModel`, progress on
 `voice.event { model }`. Downloads only: nothing is uploaded.
 
 ## The spoken language
@@ -433,8 +433,9 @@ Turning the orchestrator on is the only setup step (`main/voice/voice-setup.ts`,
   computer. Typing to the orchestrator still works." (`VOICE_CHECK_FAILED_MESSAGE`; the engine's reason goes to the log
   only) with Retry, which downloads nothing and loads and checks again.
 - **Not now**: no offer again this session (main remembers it until quit). The first-use offers stay as the fallback
-  and ask once more: the push-to-talk pill (the speech model) and the voice pill (a line that could not be spoken later;
-  [voice out](voice-out.md) offers nothing while this offer is in the open panel).
+  and ask once more: the push-to-talk pill (the speech model) and the voice pill (a line that could not be spoken later).
+  Neither pill offers anything while this offer is in the open panel (`usePanelOffersVoice`): an offer that is up, or that a press
+  or a line would bring up, is dropped, and the next press or line without the panel's offer brings it.
   Not now on those too, and nothing asks again this session: a later press says "Voice is not set up. Set it up in
   Settings › Orchestrator; typing works now."
 - **Offline or failed**: one readable line ("Voice could not be set up: the speech recognition model did not download
@@ -558,6 +559,7 @@ Event `voice.event`: `state` (idle, spotting, listening, transcribing), `partial
   `OrchestratorSection.test.tsx` (Settings): the offer and its sizes, Not now, progress and Cancel, Retry, ready, the
   Downloaded / Remove rows and a model-size change offering its download. `voiceIn.test.ts`: a press during the download
   opens a session; after Not now twice nothing is offered.
+  `VoiceSetupLine.test.tsx` also: a tap on the microphone brings no second offer beside "Set up voice", and does without it.
 - `stt-models.test.ts` (checksums, cancel, remove, the download source), `push-to-talk-shortcut.test.ts`, `permissions.test.ts`,
   `packages/protocol/src/voice-in.test.ts` (catalogue, wake word, complete requests).
 
@@ -578,7 +580,7 @@ Run before a release that touches voice, on Windows and on macOS, from a package
    "Listening for “Hey oIDE”".
 
 **Model download**
-4. With no model, the first press shows "Voice needs the on-device speech model Whisper base (161 MB, downloaded
+4. With no model and the orchestrator's panel closed, the first press shows "Voice needs the on-device speech model Whisper base (161 MB, downloaded
    once…)". Download: the progress line counts up to 100%, then the next press records. Cancel mid-way: no
    `.part` file is left in `<userData>/voice/stt/whisper-base/`.
 5. Switch `sttModel` to tiny or small: the next press offers that model's download with its own size.
