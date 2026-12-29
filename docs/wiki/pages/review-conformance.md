@@ -279,7 +279,7 @@ used) is M7 scope.
   `.oide/setup` (seen on tiles for repos without one). Only emit it when a setup command exists
   (`packages/agent-core/src/supervisor.ts` `launch` / `services/agents.ts` `runSetup`).
 - m4. **Fixed** (`backend: 'windows'` on win32). The packaged app prints `'watchman' is not recognized` on stderr. `@parcel/watcher` probes watchman
-  through cmd; pick the `windows` backend explicitly (`services/git.ts` `parcelWatch`).
+  through cmd; pick the `windows` backend explicitly (now in `main/watcher/watch-worker.ts`).
 - m5. **Fixed.** `<app-data>/agents/<id>/` is not deleted with the agent; only `mcp.json` is (`packages/mcp-server/src/server.ts` `unregisterAgent`).
 - m6. **Fixed** ("This project has no git remote…"). `git.prAvailable` is true for a repo without a remote, so "Open pull request" is enabled and can only fail.
 - m7. **Fixed** with ADRs [0005](../../adr/0005-whiteboard-read-only-render-in-v1.md), [0006](../../adr/0006-pull-requests-through-gh-from-main.md), [0007](../../adr/0007-plan-usage-meters-from-rate-limit-events.md). The Whiteboard is a read-only SVG render, not the embedded Excalidraw editor the brief lists. The Viewer

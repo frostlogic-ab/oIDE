@@ -1,4 +1,5 @@
 import { resolve } from 'node:path';
+import type { Logger } from '../ipc/router.js';
 import type { WatchFn } from '../services/git.js';
 import { forkNodeHelper, helperEnv } from '../voice/node-helper.js';
 import { type WatchRequest, watchReplySchema } from './watch-messages.js';
@@ -15,12 +16,17 @@ export class WatcherLostError extends Error {
   override name = 'WatcherLostError';
 }
 
+/** Why a child was replaced. Fixed values: they go into error reports (telemetry), which never carry a path. */
+export type WatcherLostReason = 'exited' | 'not-answering' | 'backend-error';
+
 /** A running child: Electron's `utilityProcess.fork` or a plain Node child process (structural, no Electron import). */
 export interface WatcherHelper {
   postMessage(msg: WatchRequest): void;
   onMessage(cb: (msg: unknown) => void): void;
   /** `reason` when there is no exit code: a signal, or why it did not start. */
   onExit(cb: (code: number | null, reason?: string) => void): void;
+  /** Its pid, once it has one: Electron knows it only after the start. */
+  onPid(cb: (pid: number) => void): void;
   /** With SIGKILL: a frozen or stopped process never handles SIGTERM. */
   kill(): void;
 }
@@ -62,6 +68,7 @@ export function utilityProcessWatcherHelper(up: WatcherUtilityProcessLike, entry
       postMessage: (m) => child.postMessage(m),
       onMessage: (cb) => child.on('message', cb),
       onExit: (cb) => child.on('exit', (code) => cb(code)),
+      onPid: (cb) => child.on('spawn', () => void (child.pid !== undefined && cb(child.pid))),
       kill,
     };
   };
@@ -69,7 +76,10 @@ export function utilityProcessWatcherHelper(up: WatcherUtilityProcessLike, entry
 
 /** Plain Node (the web server): the child is a child process running the bundled watch-worker.js. */
 export function nodeWatcherHelper(entry: string, opts?: { execArgv?: string[] }): ForkWatcherHelper {
-  return () => forkNodeHelper<WatchRequest>(entry, { ...opts, killSignal: 'SIGKILL' });
+  return () => {
+    const helper = forkNodeHelper<WatchRequest>(entry, { ...opts, killSignal: 'SIGKILL' });
+    return { ...helper, onPid: (cb) => void (helper.pid !== undefined && cb(helper.pid)) };
+  };
 }
 
 /** Errors that end the library's one native thread, reported for a folder but true for all of them (InotifyBackend.cc). */
@@ -92,6 +102,7 @@ interface Sub {
 interface Child {
   helper: WatcherHelper;
   subs: Map<number, Sub>;
+  pid?: number;
   /** Pings sent since the last message from the child. */
   unanswered: number;
   timer: ReturnType<typeof setInterval>;
@@ -104,7 +115,9 @@ export interface WatcherProcessOptions {
   pingMs?: number;
   /** A child that says nothing for this long is frozen (default 20 s). */
   timeoutMs?: number;
-  log?: (message: string, detail?: unknown) => void;
+  log?: Pick<Logger, 'info' | 'warn'>;
+  /** A child was lost and killed (not on `dispose`): for the error report. */
+  onLost?: (reason: WatcherLostReason) => void;
 }
 
 export class WatcherProcess {
@@ -161,7 +174,11 @@ export class WatcherProcess {
     });
     helper.onExit((code, reason) => {
       exited();
-      this.lost(child, `it exited (${reason ?? `code ${code ?? 'none'}`})`);
+      this.lost(child, 'exited', `it exited (${reason ?? `code ${code ?? 'none'}`})`);
+    });
+    helper.onPid((pid) => {
+      child.pid = pid;
+      this.o.log?.info?.('file watcher process started', { pid });
     });
     helper.postMessage({ type: 'start', mainPid: process.pid });
     return child;
@@ -175,7 +192,7 @@ export class WatcherProcess {
   private ping(child: Child): void {
     if (child.unanswered * (this.o.pingMs ?? 5000) >= this.timeoutMs) {
       setImmediate(() => {
-        if (child.unanswered) this.lost(child, `it did not answer for ${this.timeoutMs} ms`);
+        if (child.unanswered) this.lost(child, 'not-answering', `it did not answer for ${this.timeoutMs} ms`);
       });
       return;
     }
@@ -186,11 +203,11 @@ export class WatcherProcess {
   private received(child: Child, raw: unknown): void {
     child.unanswered = 0;
     const parsed = watchReplySchema.safeParse(raw);
-    if (!parsed.success) return this.o.log?.('file watcher process sent an unknown message');
+    if (!parsed.success) return this.o.log?.warn('file watcher process sent an unknown message');
     const m = parsed.data;
     if (m.type === 'pong') return;
     const sub = child.subs.get(m.id);
-    if ((m.type === 'failed' || m.type === 'watch-error') && BACKEND_ERROR.test(m.error)) return this.lost(child, m.error);
+    if ((m.type === 'failed' || m.type === 'watch-error') && BACKEND_ERROR.test(m.error)) return this.lost(child, 'backend-error', m.error);
     if (!sub) return;
     if (m.type === 'changed') {
       if (sub.state !== 'ended') sub.onChange(m.paths);
@@ -226,7 +243,7 @@ export class WatcherProcess {
     return new Promise((done) => {
       const timer = setTimeout(() => {
         child.subs.delete(id);
-        this.o.log?.('file watcher process did not confirm an unsubscribe');
+        this.o.log?.warn('file watcher process did not confirm an unsubscribe');
         done();
       }, this.timeoutMs);
       sub.closed = () => {
@@ -237,16 +254,17 @@ export class WatcherProcess {
     });
   }
 
-  private lost(child: Child, why: string): void {
+  private lost(child: Child, reason: WatcherLostReason, why: string): void {
     if (this.child !== child) return;
     const err = new WatcherLostError(`The file watcher process was lost: ${why}`);
-    this.o.log?.('file watcher process lost', { why, folders: child.subs.size });
+    this.o.log?.warn('file watcher process lost', { reason, why, folders: child.subs.size, ...(child.pid === undefined ? {} : { pid: child.pid }) });
+    this.o.onLost?.(reason);
     for (const sub of this.drop(child, err)) {
       try {
         sub.onError(err);
       } catch (e) {
         // One caller's mistake must not keep the others from hearing of it.
-        this.o.log?.('file watcher error handler failed', e);
+        this.o.log?.warn('file watcher error handler failed', e);
       }
     }
   }

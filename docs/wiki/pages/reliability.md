@@ -19,6 +19,7 @@ The main process owns agents, worktrees, the database and the extension host (bu
 | Event sent to a crashed or reloading page | `emit` catches `send` errors; agent events keep flowing to the store | `ipc/emit.ts` |
 | Screen render error | Per-screen error boundary: "Try again" (re-mount), "Reload window", "Copy error report"; the rail and other screens keep working; a sanitized report goes to `renderer.log` (`app.reportError`) | `components/ErrorBoundary.tsx` |
 | Extension host crash | `ExtensionHostClient` restarts with backoff (0.5 s doubling, max 5 in 2 min, then `failed`); main emits `extensions.hostState`; the renderer store marks that extension's panels reloading (`usePanelReloading(panelId)`), toasts once, and again when it is back; one that failed for good is the extension's error status with Restart ([extensions](extensions.md#status-ctx-status)); `extension-host.log` records it | `packages/extension-host/src/host-client.ts`, `stores/extensionHosts.ts` |
+| File watcher process exits, freezes or loses its backend | Killed (SIGKILL) and replaced; each checkout is watched again after a growing wait (from 1 s) and reports one change with unknown paths; logged with the reason, plus an opt-in error report. Main and the agents never wait for it ([below](#the-file-watcher-process)) | `main/watcher/watcher-process.ts`, `services/git.ts` (`watchLost`) |
 | CLI process exits | Tile shows "The claude process exited with code N" and Resume (`--resume <session>`); per-agent log records the status change with the exit code | `screens/Wall/components/TileBody.tsx`, `services/agents.ts` |
 | Main-process exception / unhandled rejection | Logged and (opt-in) summarized; the process keeps running so agents are not killed | `index.ts` |
 | MCP server cannot bind | 3 tries; then the app starts without it, a notice explains, `agents.spawn` refuses with `unavailable` (permission prompts need it); every launch (spawn, resume, relaunch) goes through `guardedBroker`, which refuses too, and `restore()` leaves working agents stopped and resumes them on the next good start; Diagnostics shows "Not listening" | `services/core.ts`, `services/agents.ts` |
@@ -28,10 +29,11 @@ The main process owns agents, worktrees, the database and the extension host (bu
 ### The file watcher process
 
 `main/watcher/` ([ADR 0071](../../adr/0071-file-watching-runs-in-its-own-process.md)) runs `@parcel/watcher` in a child process, because
-its native code can block the calling thread forever. **Not in use yet**: `GitService` still calls the library in main (`parcelWatch`),
-and the builds do not bundle the worker.
+its native code can block the calling thread forever. No other file may load the library (`test/parcel-watcher-one-place.test.ts`).
+`services/core.ts` makes one `WatcherProcess` from `Platform.forkWatcher` (Electron and web mode set it) and hands its `watch` to
+`GitService`. Without a `forkWatcher`, or without `background`, nothing is watched, unless a test passes `opts.watch`.
 
-- `watcher-process.ts`, main's side: `new WatcherProcess({ fork, pingMs, timeoutMs, log })` with `watch` (a `WatchFn`) and `dispose()`.
+- `watcher-process.ts`, main's side: `new WatcherProcess({ fork, pingMs, timeoutMs, log, onLost })` with `watch` (a `WatchFn`) and `dispose()`.
   `nodeWatcherHelper` and `utilityProcessWatcherHelper` start the child. `watch-worker.ts` is the child, `watch-messages.ts` the Zod
   schemas both sides check with.
 - One child for all folders, started on the first subscribe. A ping every 5 s; after 20 s of silence it counts as frozen. Only pings
@@ -41,6 +43,11 @@ and the builds do not bundle the worker.
   ([git-worktrees](git-worktrees.md), `GitService.watchLost`).
 - `unsubscribe()` waits until the child let go of the folder, at most the timeout; `dispose()` kills the child and settles everything.
 - The child ends with oIDE, also when it is blocked: a thread in it checks oIDE's pid every second.
+- Quit: `dispose` in `services/core.ts` begins `git.dispose()`, then ends the child, then waits for both. The other way round a
+  frozen child would hold up git, and with it the 7 s shutdown step.
+- `main.log`: `file watcher process started` with the pid of each child, and `file watcher process lost` with the pid and the
+  `reason` (`exited`, `not-answering`, `backend-error`). The reason alone goes into an error report ([telemetry](telemetry.md#errors)):
+  Electron's `child-process-gone` handler leaves out killed processes.
 
 ### Database failures
 

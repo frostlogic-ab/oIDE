@@ -14,7 +14,7 @@ libraries are **devDependencies** of `@oide/desktop`, so they are bundled and ne
 | Dependency | Why it is not bundled |
 | --- | --- |
 | `@lydell/node-pty` | Native N-API prebuild per platform (ADR 0003), loaded lazily |
-| `@parcel/watcher` | Native N-API prebuild per platform |
+| `@parcel/watcher` | Native N-API prebuild per platform, loaded only by `watch-worker.js`, an entry of its own in `out/main` and `out/server` ([the file watcher process](reliability.md#the-file-watcher-process)) |
 | `electron-updater` | Auto-update runtime |
 
 `asarUnpack` keeps `@lydell/node-pty*`, `@parcel/watcher*` and any `*.node` outside the asar so they
