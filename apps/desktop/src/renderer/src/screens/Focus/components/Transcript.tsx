@@ -52,20 +52,21 @@ export function Transcript({ ref, rows, ctx, resetKey, hasMore, loading, onLoadO
   useLayoutEffect(() => {
     ctxRef.current = ctx;
   });
-  const { agentId, subagents, pendingToolUseId, waitsForVault, commandByToolUse } = ctx;
+  const { agentId, subagents, pendingToolUseId, autoBlockedToolUseId, waitsForVault, commandByToolUse } = ctx;
   const canOpenCommand = !!ctx.onOpenCommand;
   const stableCtx = useMemo<StableRowContext>(
     () => ({
       agentId,
       subagents,
       pendingToolUseId,
+      autoBlockedToolUseId,
       waitsForVault,
       onOpenSubagent: (id) => ctxRef.current.onOpenSubagent(id),
       onOpenReview: () => ctxRef.current.onOpenReview(),
       commandByToolUse,
       onOpenCommand: canOpenCommand ? (id) => ctxRef.current.onOpenCommand?.(id) : undefined,
     }),
-    [agentId, subagents, pendingToolUseId, waitsForVault, commandByToolUse, canOpenCommand],
+    [agentId, subagents, pendingToolUseId, autoBlockedToolUseId, waitsForVault, commandByToolUse, canOpenCommand],
   );
   const { subEvents, now } = ctx;
   const live = useMemo<RowLive>(() => ({ subEvents, now }), [subEvents, now]);

@@ -376,7 +376,10 @@ agent that goes on. An agent that could not be woken is in neither.
 #### After a restart
 
 The Vault is locked at every start. Requests made while it was unlocked are encrypted in `vault_requests` and open again after the unlock. What was asked while it was locked was only in
-memory: that agent is told to ask again. The supervisor keeps `vaultWait` for both.
+memory: that agent is told to ask again. The supervisor keeps `vaultWait` for both, with `noAnswer`, since the call ended with the last run.
+
+A call that still waits when oIDE quits ends then (`VaultAsks.dispose`), just before the agents are stopped, and leaves its `vaultWait` in the saved summary. Later it could not be told
+from a call of an agent the person stopped, which waits for nothing any more, before or after a restart. After a crash the summary still has the wait of the call itself.
 
 **For a tool that uses an entry**, as `vault_fetch` and `vault_run`: wait with `VaultAsks.ask`, and call `VaultAccess.request` after its yes. A tool that waits on `onClosed` by itself is not known as a
 waiting call, so the agent would get a message as well.
