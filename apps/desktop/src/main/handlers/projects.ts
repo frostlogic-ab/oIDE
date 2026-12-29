@@ -22,8 +22,8 @@ export function registerProjectHandlers(router: IpcRouter, s: Services, ctx: Mai
     if (s.projects.require(projectId).name === confirmName) await autoMergeOff(projectId);
     return s.projects.delete(projectId, confirmName);
   });
-  router.register('projects.trust', async ({ projectId, trusted }) => {
-    const p = await s.projects.trust(projectId, trusted);
+  router.register('projects.trust', async ({ projectId, trusted, ask }) => {
+    const p = await s.projects.trust(projectId, trusted, { ask });
     if (!trusted) await autoMergeOff(projectId);
     return p;
   });

@@ -36,8 +36,8 @@ export interface Platform {
   /** Native multi-file picker (Attach file, Files › Open file…); [] when cancelled. Without it, `pickFile` picks one. */
   pickFiles?(title: string | undefined, filters?: Array<{ name: string; extensions: string[] }>): Promise<string[]>;
   /**
-   * First open of a project: ask whether to trust it (native dialog). Resolves true/false; the
-   * project is stored untrusted on false and the user can trust it later (`projects.trust`).
+   * First open of a project, or its Trusted switch going on (`projects.trust` with `ask`): ask whether to trust
+   * it (native dialog). Resolves true/false; on false the project is, or stays, untrusted.
    */
   confirmTrust(project: { name: string; path: string }): Promise<boolean>;
   /** Desktop notification (Electron `Notification`); `onClick` focuses the window. */

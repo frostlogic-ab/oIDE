@@ -69,6 +69,8 @@ Fields added after the first cut (all optional or defaulted):
   `notify.kind` / `notify.requestId`. The `init.slashCommands` field is now filled by the parser.
 - Integration (2026-11-25): IPC `settings.forProject { projectId } → { defaultMode, presetId, techniques }`, the
   project's effective Spawn defaults (`.oide/config.json` under trust, as launches use them).
+- Trust from settings (2026-12-29): `projects.trust` takes an optional `ask: true`. With `trusted: true` main shows the native
+  trust question first, and "Not now" is `declined`; without it nothing is asked ([security](security.md#workspace-trust)).
 - Review by touch (2026-12-27): IPC `review.updateComment { commentId, body } → ReviewComment` rewords an unsent comment of the
   person's; `not_found` once it was sent or deleted ([screen-review](screen-review.md#on-a-phone)).
 - Artifact agents (2026-11-27, [ADR 0017](../../adr/0017-artifact-agents.md)): `AgentSpec.artifactId`, `WorkIn`
