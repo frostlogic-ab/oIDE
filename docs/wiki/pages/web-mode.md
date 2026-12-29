@@ -244,6 +244,7 @@ its page in a real browser. From `apps/desktop`:
 pnpm run build:web          # `build` makes no out/server
 pnpm exec playwright test e2e/web-orchestrator.spec.ts
 pnpm exec playwright test e2e/web-voice.spec.ts
+pnpm exec playwright test e2e/web-watcher.spec.ts
 ```
 
 - **Server**: `out/server/index.js` on a free loopback port with a temporary `OIDE_USER_DATA`, the fake Claude CLI, no
@@ -252,7 +253,7 @@ pnpm exec playwright test e2e/web-voice.spec.ts
 - **Browser**: the machine's own Chrome, Chromium or Edge, headless (`findChromium`, as for the
   [design export](#design-export); `OIDE_WEB_CHROMIUM` names another), so nothing is downloaded, in CI either.
   `OIDE_E2E_HEADED=1` shows it. The page is handed over once its event stream is connected.
-- **What it returns**: `page`, `url`, `consoleErrors` (console errors and uncaught exceptions of every page),
+- **What it returns**: `page`, `url`, `serverPid` (to find the server's child processes), `consoleErrors` (console errors and uncaught exceptions of every page),
   `restart()` (closes the tab, stops the server, starts it on the same profile and opens a new tab) and `close()`
   (stops the browser and the server and deletes the profile). Read `page` from the object each time: a restart replaces it.
 - **Stopping**: SIGTERM, and an error if the server has not ended after 20 s. Windows cannot send it, so there the
@@ -269,6 +270,11 @@ pnpm exec playwright test e2e/web-voice.spec.ts
 and its reply, switched off and on again by a typed message, a countdown cancelled and one that runs out, a
 change that asks in its own dialog instead ([one question](orchestrator.md#one-question-not-two)), a drive that moves the tab, a click after which one goes on in the background, the
 conversation after a restart, and no console errors.
+
+`web-watcher.spec.ts` covers the [file watcher process](reliability.md#the-file-watcher-process) of the server, frozen with
+SIGSTOP (not on Windows) and killed with SIGKILL: every `/_oide/health` request from before the signal until the end answers
+200 within 2 s, a `watch-worker.js` with another pid runs under the same server, the old one is gone, and the page shows an
+agent's new diff counts and finds a new file in quick open.
 
 `server/realtime-tabs.test.ts` covers [the cloud voice](#the-cloud-voice) with two tabs and a fake provider.
 

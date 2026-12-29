@@ -391,6 +391,10 @@ the card matches every spec.
 
 - `web-orchestrator.spec.ts` launches no Electron: the built web server and a real browser
   (`e2e/web-app.ts`, [web-mode](web-mode.md#end-to-end-tests)). It needs `pnpm run build:web`, which `pnpm e2e` and CI run.
+- `web-watcher.spec.ts` ([web-mode](web-mode.md#end-to-end-tests)): the same setup. The server's
+  [file watcher process](reliability.md#the-file-watcher-process) is stopped with SIGSTOP (skipped on Windows; about 30 s, the time a
+  freeze takes to count) and killed with SIGKILL, while `/_oide/health` is asked ten times a second and must answer 200 within 2 s.
+  Another process then runs under the same server, two edits in the agent's worktree move its tile's diff counts, and quick open finds a new file.
 - `phone-controls.spec.ts` ([phone](phone.md#testing-at-phone-size)): also the web server and a real browser, opened with
   `launchWebApp(env, { phone: true })` (390 × 844, touch, mobile). Finger sizes and field text of the shared controls, dialogs
   with the keyboard's room gone, a long press, tooltips after a tap, and the desktop sizes with a mouse at 1280px. The helpers
@@ -419,6 +423,8 @@ the card matches every spec.
   and "Review all changes".
 - `line.spec.ts`: Agents opens on the Line, two agents ask for the same command and are toasted, one click on "Allow for
   both" lets both submit, a row opens Focus and Back returns to the Line; Tiles is there after a restart.
+- `reliability.spec.ts` ([reliability](reliability.md#tests)): the renderer is killed and the agents live on; the utility process
+  `oIDE file watcher` (found with `app.getAppMetrics()`) is killed, another starts, and edits still move an agent's diff counts.
 - `agents.spec.ts`: `projects.open({ path })` at the IPC level (the native picker can't be driven),
   spawn with fake-claude `--fake-scenario review`, the Wall tile shows the
   `group "Permission: Run npm test"`, clicking "Allow once" leads to `ready-for-review` and the
