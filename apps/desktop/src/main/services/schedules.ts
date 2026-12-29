@@ -366,7 +366,7 @@ export class ScheduleService {
       this.publish();
       if (r.run.outcome === 'live')
         throw new ScheduleError(
-          'Not started: the previous run of this schedule is still on the Wall. Finish or archive it first.',
+          'Not started: the previous run of this schedule is still on the Agents screen. Finish or archive it first.',
           'conflict',
         );
       if (r.run.outcome !== 'started' || !r.run.agentId)

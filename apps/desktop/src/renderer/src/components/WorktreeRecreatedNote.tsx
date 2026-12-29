@@ -10,7 +10,7 @@ import type { AgentSummary } from '@oide/protocol';
  * where that folder was: the line says "when it can" because only main knows whether the branch and folder are free.
  */
 export function archivedResumeNote(agent: Pick<AgentSummary, 'resumeBlocked' | 'archived' | 'worktreePath' | 'branch' | 'sessionId'>, projectTrusted: boolean | undefined): string {
-  if (!agent.resumeBlocked) return 'Unarchive it to put it back on the Wall and resume it.';
+  if (!agent.resumeBlocked) return 'Unarchive it to put it back on the Agents screen and resume it.';
   if (!agent.archived?.worktreeRemoved) return 'It cannot be resumed.';
   if (agent.sessionId && agent.branch && agent.worktreePath && projectTrusted) {
     return `Its worktree was deleted. Unarchive makes it again from ${agent.branch} when that branch is still there and its old folder is free.`;

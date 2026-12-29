@@ -6,7 +6,7 @@ export type RemoveItem = CommandInput<'git.leftoverRemove'>['items'][number];
 export function blockLabel(row: AgentLeftover): string | undefined {
   switch (row.blocked) {
     case 'live-agent':
-      return 'Agent on the Wall';
+      return 'Agent on the Agents screen';
     case 'open-pr':
       return row.pr ? `PR #${row.pr.number} ${row.pr.state === 'draft' ? 'draft' : 'open'}` : 'PR open';
     case 'pr-unknown':
@@ -24,7 +24,7 @@ export function blockLabel(row: AgentLeftover): string | undefined {
 export function blockReason(row: AgentLeftover): string | undefined {
   switch (row.blocked) {
     case 'live-agent':
-      return 'An agent on the Wall works here. Remove the agent from the Wall instead.';
+      return 'An agent on the Agents screen works here. Remove the agent from the Agents screen instead.';
     case 'open-pr':
       return 'The branch has an open pull request. Close or merge it first.';
     case 'pr-unknown':

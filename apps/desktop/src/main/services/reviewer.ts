@@ -647,7 +647,7 @@ export class ReviewerService {
   /** Why a review of this agent cannot start now, or undefined when it can. */
   whyNot(builderId: string): string | undefined {
     const b = this.o.agents.get(builderId);
-    if (!b) return 'This agent is not on the Wall.';
+    if (!b) return 'This agent is not on the Agents screen.';
     const spec = this.o.agents.spec(builderId);
     if (b.reviewOf !== undefined || spec?.reviewOf !== undefined) return 'This agent is a reviewer: its work is the verdict.';
     if (spec?.artifactId !== undefined || b.artifactId !== undefined || b.workIn === 'artifact-folder') return 'Artifact agents change an artifact, not code: there is nothing to review.';
@@ -704,7 +704,7 @@ export class ReviewerService {
       }
       await this.o.git.commitForReview(builderId);
       const builder = this.o.agents.get(builderId);
-      if (!builder?.branch) throw new IpcError('The agent left the Wall before its review could start.', 'conflict');
+      if (!builder?.branch) throw new IpcError('The agent left the Agents screen before its review could start.', 'conflict');
       const spec = this.o.agents.spec(builderId);
       // They may have finished meanwhile (a fallback review): then it is a review after the checks, and quotes them.
       if (builder.checksRun?.state === 'done') parallel = false;
