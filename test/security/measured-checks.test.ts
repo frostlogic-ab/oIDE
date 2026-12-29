@@ -151,7 +151,7 @@ describe('measured checks: what runs, and who decides', () => {
 
     // checks.save of a new list with the dialog denied: nothing written, nothing accepted.
     const before = readFileSync(join(repo, '.oide', 'checks.json'), 'utf8');
-    expect(await h.fails('checks.save', { projectId: project.id, checks: [{ id: 'x', name: 'X', command: marker('C.txt'), timeoutSec: 5 }] })).toBe('forbidden');
+    expect(await h.fails('checks.save', { projectId: project.id, checks: [{ id: 'x', name: 'X', command: marker('C.txt'), timeoutSec: 5 }] })).toBe('declined');
     expect(readFileSync(join(repo, '.oide', 'checks.json'), 'utf8')).toBe(before);
     expect(h.services.checks.acceptedHash(project.id)).toBeUndefined();
 
