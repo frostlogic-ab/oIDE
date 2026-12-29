@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import type { SetupState, SetupUpdateInput } from '@oide/protocol';
 import { invokeOr, oide } from '../lib/bridge';
 import { onWebResumed } from '../lib/web/bridge';
+import { useRouter } from './router';
 
 /**
  * First-run setup as main keeps it (ADR 0070, wiki setup.md): answers, the steps left once, and whether setup opened, was
@@ -13,8 +14,8 @@ interface SetupStore {
   refresh(): Promise<void>;
   /** Saves only what is given. */
   update(patch: SetupUpdateInput): Promise<void>;
-  /** Whether this window is the one that opens setup by itself: true once per profile. */
-  claimOpen(): Promise<boolean>;
+  /** Whether this window is the one that opens setup by itself: true once per profile. `taken`: it was opened for something else, so nobody does. */
+  claimOpen(taken: boolean): Promise<boolean>;
 }
 
 /** Counts `setup.changed`: an answer that an event overtook (web mode has two connections) is the older one. */
@@ -30,8 +31,18 @@ export const useSetup = create<SetupStore>()(() => ({
   state: null,
   refresh: () => ask(() => invokeOr('setup.get', undefined, null)),
   update: (patch) => ask(() => oide.invoke('setup.update', patch)),
-  claimOpen: () => invokeOr('setup.claimOpen', undefined, false),
+  claimOpen: (taken) => invokeOr('setup.claimOpen', { taken }, false),
 }));
+
+/**
+ * Whether the privacy question waits in this window: until main has answered, while setup that opened by itself was not left
+ * yet (in whichever window it is), and while setup is on screen here.
+ */
+export function usePrivacyQuestionWaits(): boolean {
+  const first = useSetup((s) => !s.state || (s.state.opened && !s.state.left));
+  const here = useRouter((s) => s.route.screen === 'setup');
+  return first || here;
+}
 
 export function connectSetup(): () => void {
   const offs = [

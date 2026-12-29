@@ -3202,6 +3202,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   const usedBefore = () => profileUsedBefore({ projects: list.length, privacy: store.settings.get().privacy });
   // Before WhatsNewService (below), which records its version at once: without a version setup knows a new profile.
   const setup = new SetupService({ kv: store.ui.kv, usedBefore, changed: (s) => ctx.emit('setup.changed', s), log: ctx.log });
+  if (platform.setupLeft) setup.update({ left: true, tabShown: false });
 
   let disposed = false;
   const services: Services = {

@@ -2,9 +2,11 @@ import { useEffect, useRef, useState } from 'react';
 import type { TelemetryStatus } from '@oide/protocol';
 import { Button, Dialog, Logo } from '@oide/ui';
 import { invokeOr, oide } from '../lib/bridge';
+import { usePrivacyQuestion } from '../stores/privacyQuestion';
 import { useSettings } from '../stores/settings';
+import { usePrivacyQuestionWaits } from '../stores/setup';
 
-/** Shown this long after the window is ready, so it never races the first paint or a native dialog. */
+/** Shown this long after the window is ready (or setup was left), so it never races the first paint or a native dialog. */
 export const CONSENT_DELAY_MS = 1200;
 
 /** The categories the first-run question and Settings › Privacy list ("What's included"). */
@@ -42,32 +44,44 @@ export const NEVER_SENT =
 /**
  * The first-run question (ADR 0011). Appears once the window is ready, when main says it should
  * (not answered yet, and closed without a choice on fewer than two launches). Closing it (Esc, the
- * scrim) counts as "not now": it may come back on the next launch, at most twice in all.
+ * scrim) counts as "not now": it may come back on the next launch, at most twice in all. It never shows over first-run
+ * setup, nor before the one that opened by itself was left, in any window (wiki telemetry.md).
  */
 export function TelemetryConsent() {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const primary = useRef<HTMLButtonElement>(null);
-  const loaded = useSettings((s) => !!s.settings);
+  const waits = usePrivacyQuestionWaits();
+  const due = useSettings((s) => !!s.settings) && !waits;
+  // Answered in another window, or in Settings.
+  const answered = useSettings((s) => s.settings?.privacy.consentAnswered ?? false);
 
   useEffect(() => {
-    if (!loaded) return;
+    if (!due) return;
     let cancelled = false;
     const t = setTimeout(() => {
       void invokeOr('telemetry.status', undefined, null as TelemetryStatus | null).then(
         (s) => {
-          if (cancelled || !s?.showPrompt) return;
-          setOpen(true);
+          if (cancelled) return;
+          setOpen(!!s?.showPrompt);
+          usePrivacyQuestion.setState({ over: !s?.showPrompt });
+          if (!s?.showPrompt) return;
           void oide.invoke('telemetry.consent', { choice: 'shown' }).catch(() => undefined);
         },
-        () => undefined,
+        () => void (cancelled || usePrivacyQuestion.setState({ over: true })),
       );
     }, CONSENT_DELAY_MS);
     return () => {
       cancelled = true;
       clearTimeout(t);
     };
-  }, [loaded]);
+  }, [due]);
+
+  useEffect(() => {
+    if (!answered) return;
+    setOpen(false);
+    usePrivacyQuestion.setState({ over: true });
+  }, [answered]);
 
   const answer = async (choice: 'accept' | 'decline' | 'later') => {
     setBusy(true);
@@ -78,11 +92,12 @@ export function TelemetryConsent() {
     }
     setBusy(false);
     setOpen(false);
+    usePrivacyQuestion.setState({ over: true });
   };
 
   return (
     <Dialog
-      open={open}
+      open={open && !waits}
       onClose={() => void answer('later')}
       title="Help make oIDE better for you"
       icon={<Logo size={28} />}

@@ -2,6 +2,7 @@ import { mkdtempSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { _electron as electron, expect, type ElectronApplication, type Page } from '@playwright/test';
 
 const appDir = resolve(import.meta.dirname, '..');
@@ -24,6 +25,7 @@ export const CODEX_REPLAY = resolve(appDir, '../../tools/codex-fixtures/bin', pr
 /**
  * Launches the built app (out/main/index.js) with a throwaway userData folder. `env` adds variables,
  * e.g. `OIDE_CLAUDE_PATH` (CLI override) and `OIDE_E2E_TRUST=trust` (answers the trust dialog).
+ * `OIDE_E2E_SETUP: ''` is a first start, which opens setup (it starts as left otherwise, without its tab), and a step's name opens setup there.
  * `OIDE_E2E_TIPS: ''` shows the one-time teaching tips (they start as seen otherwise).
  * `userData` runs on a folder the test made and removes itself (a restart on the same data); `args` go to Electron.
  */
@@ -38,6 +40,8 @@ export async function launchApp(extraEnv: Record<string, string> = {}, opts: { u
   env.OIDE_NPM_REGISTRY = 'off';
   // One-time teaching tips start as seen, so they never cover what a test looks for (e2e/tips.spec.ts opts in).
   env.OIDE_E2E_TIPS = 'off';
+  // Setup starts as left and its tab as hidden, so a fresh profile opens on Agents and nothing is added to it (e2e/setup.spec.ts asks for a first start).
+  env.OIDE_E2E_SETUP = 'left';
   // Never the agy installed on this machine (ADR 0030): a path that does not exist, unless a test sets one.
   env.OIDE_AGY_PATH = join(appDir, 'e2e', 'no-agy');
   // Never the Codex CLI installed on this machine either (ADR 0040).
@@ -74,6 +78,16 @@ export async function launchApp(extraEnv: Record<string, string> = {}, opts: { u
       await rm(userData, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
     },
   };
+}
+
+/**
+ * A closed profile as an oIDE from before setup existed leaves it: the next start decides again whether it is new. With
+ * `lastVersion: false` it has no last version either.
+ */
+export function forgetSetup(userData: string, { lastVersion = true }: { lastVersion?: boolean } = {}): void {
+  const db = new DatabaseSync(join(userData, 'oide.db'));
+  db.prepare(`DELETE FROM ui_state WHERE key = 'setup' OR key = ?`).run(lastVersion ? 'setup' : 'whats-new.last-version');
+  db.close();
 }
 
 /**

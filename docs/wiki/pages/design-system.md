@@ -270,8 +270,8 @@ Each points at a spot that is easy to miss or to misread, the first time it matt
 | Id | Anchor | Shows when | Teaches |
 | --- | --- | --- | --- |
 | `settings.intro` | rail › Settings | first launch, not on Settings, no Setup tab, `setup.resume` not seen | configure your coding CLI, customize oIDE ([desktop-shell](desktop-shell.md)) |
-| `setup.resume` | status bar › Setup tab (on a phone its chip) | setup was left unfinished, `settings.intro` not seen (1.5 s) | unfinished setup waits there and in Settings › Setup ([setup](setup.md#the-tab-in-the-status-bar)) |
-| `commandbar.intro` | header command bar trigger | Wall, Focus, Files (3 s) | spawn, jump to a session, run a command; its shortcut |
+| `setup.resume` | status bar › Setup tab (on a phone its chip) | setup was left unfinished, `settings.intro` not seen and the privacy question over (1.5 s) | unfinished setup waits there and in Settings › Setup ([setup](setup.md#the-tab-in-the-status-bar)) |
+| `commandbar.intro` | header command bar trigger | Wall, Focus, Files, the privacy question over (3 s) | spawn, jump to a session, run a command; its shortcut |
 | `status.plan-meter` | status bar plan meter | a meter is shown | the CLI's own session and week limits; hover for resets |
 | `status.rate-limited` | status bar "Rate limited" | a limit was hit | oIDE never retries on its own; Resume each agent after the reset |
 | `status.usage` | status bar › Tokens today | an agent exists | the Usage screen (its only way in) |

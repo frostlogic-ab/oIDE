@@ -15,6 +15,7 @@ import { connectSettings, useSettings } from '../stores/settings';
 import { connectSetup, useSetup } from '../stores/setup';
 import { artifactReportOnScreen, connectNotifications, dismissPromptToasts, promptOnScreen, retireStaleToasts, type ToastView } from '../stores/ui';
 import { useRouter } from '../stores/router';
+import { PUSH_OPEN_HASH } from '@oide/protocol';
 import { invokeOr, isNotImplemented, oide } from './bridge';
 import { connectAppMenu } from './appMenu';
 import { connectCommands, registerCoreCommands } from './coreCommands';
@@ -31,6 +32,7 @@ import { connectOrchestrator, useOrchestrator } from '../stores/orchestrator';
 import { connectVault, useVault } from '../stores/vault';
 import { isWebMode } from './web/bridge';
 import { connectPushAlerts, connectPushOpens } from './web/push';
+import { SETUP_STEPS } from './setup/steps';
 import { connectShortcutStatus } from './voice/shortcutStatus';
 import { connectVoiceSetup } from './voice/voiceSetup';
 
@@ -114,6 +116,35 @@ export function connectOrchestratorToasts(): () => void {
     if (prev.panel !== 'closed' || s.panel === 'closed') return;
     for (const a of Object.values(useAgents.getState().byId)) if (a?.kind === 'orchestrator') dismissPromptToasts(a.id);
   });
+}
+
+/** The first paint waits at most this long for main to say whether setup opens by itself. */
+export const FIRST_SETUP_WAIT_MS = 2_000;
+
+async function openFirstSetup(): Promise<void> {
+  // A tap on a notification opened this page: `connectPushOpens` goes to its screen.
+  const taken = isWebMode() && location.hash.startsWith(PUSH_OPEN_HASH);
+  if (!(await useSetup.getState().claimOpen(taken))) return;
+  const left = () => void useSetup.getState().update({ left: true }).catch(() => undefined);
+  const { route, back, replace } = useRouter.getState();
+  // Main answered late, and the person went somewhere meanwhile.
+  if (route.screen !== 'wall' || back.length) return left();
+  replace('setup', { step: SETUP_STEPS[0] });
+  // The screen records this itself, but not when it is left before it has loaded (a file opened just now) or after it failed.
+  const off = useRouter.subscribe((s) => {
+    if (s.route.screen === 'setup') return;
+    off();
+    left();
+  });
+}
+
+/**
+ * The very first start opens on setup (ADR 0070, wiki setup.md › Opening by itself). Called before anything is drawn, so
+ * the empty Agents screen never shows first; a main that does not answer holds the window up for a moment only.
+ */
+export function beforeFirstPaint(): Promise<unknown> {
+  const opening = openFirstSetup().catch((err: unknown) => console.warn('[oide] could not ask whether setup opens', err));
+  return Promise.race([opening, new Promise((r) => setTimeout(r, FIRST_SETUP_WAIT_MS))]);
 }
 
 /** E2E only: main says so when `OIDE_E2E_SETUP` names a step, which an installed oIDE never reads. */

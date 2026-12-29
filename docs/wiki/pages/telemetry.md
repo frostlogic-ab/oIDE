@@ -26,6 +26,9 @@ opts in**. Decision and reasons: [ADR 0011](../../adr/0011-telemetry.md). Relate
   "not now": it is asked again on the next launch, **at most twice in all** (`MAX_CONSENT_PROMPTS`),
   then never. Changing a switch in Settings also counts as an answer. Its body (with "What's
   included" open) scrolls inside the dialog, so both answers stay on screen in a short window.
+  **It comes after [first-run setup](setup.md#opening-by-itself)**: while setup that opened by itself was not left, it waits
+  in every window, then opens there without a restart. A window that shows setup again later keeps it back too
+  (`usePrivacyQuestionWaits`). An answer in one window closes it in the others.
 - **One switch stops everything of its kind at once.** Off drops that queue (usage off: the
   identified items; screen views then go on anonymously). When both are off, the
   request in flight is aborted, the install id is deleted from `<userData>/telemetry.json`, and the
@@ -445,11 +448,11 @@ The [orchestrator](orchestrator.md) ([ADR 0059](../../adr/0059-an-orchestrator-a
 
 ### Setup (`events/setup.ts`)
 
-[First-run setup](setup.md) ([ADR 0070](../../adr/0070-first-run-setup.md)) and each project's setup list. Never an answer, a path or a project's name. The setup screen sends `setup_left` and `setup_step_done`; `openSetup` (Settings › Setup, the tab in the status bar, the command Set up oIDE and the orchestrator's `ui_open`) and Go on with setup in a project's settings send `setup_opened`; its Suggested settings step sends `setup_suggestion_used`. A project's setup list sends `project_setup_part`. Like every event they need consent, and the privacy question waits until setup closes, so a person's first setup is mostly not counted.
+[First-run setup](setup.md) ([ADR 0070](../../adr/0070-first-run-setup.md)) and each project's setup list. Never an answer, a path or a project's name. The setup screen sends `setup_left` and `setup_step_done`; `openSetup` (Settings › Setup, the tab in the status bar, the command Set up oIDE and the orchestrator's `ui_open`) and Go on with setup in a project's settings send `setup_opened`, the one time it opens by itself does not; its Suggested settings step sends `setup_suggestion_used`. A project's setup list sends `project_setup_part`. Like every event they need consent, and the privacy question waits until setup closes, so a person's first setup is mostly not counted.
 
 | Event | From | Properties | Product question |
 | --- | --- | --- | --- |
-| `setup_opened` | renderer | `from` [first_start, status_bar, command_bar, settings, project, orchestrator] (`first_start`: it opened by itself; `status_bar`: the tab of unfinished setup, on a phone its chip; `command_bar`: the command Set up oIDE; `project`: Go on with setup in a project's settings; `orchestrator`: it showed setup with `ui_open`) | Do people come back to setup after the first start, and from where? One each time setup opens. |
+| `setup_opened` | renderer | `from` [status_bar, command_bar, settings, project, orchestrator] (`status_bar`: the tab of unfinished setup, on a phone its chip; `command_bar`: the command Set up oIDE; `project`: Go on with setup in a project's settings; `orchestrator`: it showed setup with `ui_open`) | Do people come back to setup after the first start, and from where? One each time a person opens setup. How many first starts open it: the bare screen view `/setup`, which needs no consent. |
 | `setup_left` | renderer | `step` [how, agents, voice, suggested, vault, project, finish] (`finish`: the last screen), `done` (0 to 6: steps done by then) | At which step do people leave setup, and how much is done by then? One each time setup closes, whichever way (Skip setup, Back, another screen). |
 | `setup_step_done` | renderer | `step` [how, agents, voice, suggested, vault, project] | Which steps do people finish and which do they skip? One per step that becomes done while setup is open, not for one that was done before or whose state only loaded late. |
 | `setup_suggestion_used` | renderer | `setting` [provider, reviewer, max_running, autopilot_pick, keep_current, focus, bypass], `all` (true: the button that uses them all) | Which suggested settings do people take, one at a time or all at once? One per setting; never its value. |

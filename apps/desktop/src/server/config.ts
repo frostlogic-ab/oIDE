@@ -49,6 +49,8 @@ export interface WebConfig {
   scriptedStt?: string;
   /** E2E only (`OIDE_E2E_SETUP`, `Platform.openSetup`), read as `scriptedStt` is: the step of first-run setup every tab starts on. */
   openSetup?: SetupStep;
+  /** E2E only (`OIDE_E2E_SETUP=left`, `Platform.setupLeft`), read as `scriptedStt` is: the profile starts with setup left and its tab hidden. */
+  setupLeft?: boolean;
   /** E2E only (`OIDE_E2E_CPU_LOAD`, 0..1), read as `scriptedStt` is: the CPU load the checks' capacity check sees, as on the desktop. */
   cpuLoad?: number;
   /**
@@ -114,6 +116,7 @@ export function readWebConfig(env: NodeJS.ProcessEnv, serverDir: string): WebCon
     ...(env.OIDE_CODEX_PATH ? { codexPath: env.OIDE_CODEX_PATH } : {}),
     ...(checkout && loopback && env.OIDE_E2E_STT ? { scriptedStt: env.OIDE_E2E_STT } : {}),
     ...(openSetup ? { openSetup } : {}),
+    ...(checkout && loopback && env.OIDE_E2E_SETUP === 'left' ? { setupLeft: true } : {}),
     ...(cpuLoad >= 0 && cpuLoad <= 1 ? { cpuLoad } : {}),
     ...(env.OIDE_LOG_LEVEL ? { logLevel: env.OIDE_LOG_LEVEL } : {}),
     ...(chromiumPath ? { chromiumPath } : {}),

@@ -84,9 +84,11 @@ export interface Platform {
   scriptedStt?: string;
   /**
    * E2E only (unpackaged builds and a server from a source checkout, `OIDE_E2E_SETUP`): every window starts on this step
-   * of first-run setup, which has no way in of its own yet (e2e/setup-voice.spec.ts).
+   * of first-run setup (e2e/setup-voice.spec.ts), and none opens it by itself.
    */
   openSetup?: SetupStep;
+  /** E2E only, read as `openSetup` is (`OIDE_E2E_SETUP=left`): setup counts as left and its tab as hidden, so neither changes what a test looks at. */
+  setupLeft?: boolean;
   /**
    * E2E only (unpackaged builds, `OIDE_E2E_RENEW_AT`): when the orchestrator's session is renewed, so a short run gets
    * one (e2e/orchestrator-long-thread.spec.ts). None = `RENEWAL` (orchestrator-context.ts).

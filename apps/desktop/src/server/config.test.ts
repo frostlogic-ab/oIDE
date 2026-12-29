@@ -42,10 +42,13 @@ describe('readWebConfig', () => {
   it('reads OIDE_E2E_SETUP (a step of setup) under the same limits', () => {
     const env = { OIDE_E2E_SETUP: 'voice' };
     expect(read(env).openSetup).toBe('voice');
-    for (const bad of ['', 'finish', '1']) expect(read({ OIDE_E2E_SETUP: bad }).openSetup).toBeUndefined();
+    for (const bad of ['', 'finish', '1', 'left']) expect(read({ OIDE_E2E_SETUP: bad }).openSetup).toBeUndefined();
+    expect([read({ OIDE_E2E_SETUP: 'left' }).setupLeft, read(env).setupLeft]).toEqual([true, undefined]);
+    expect(read({ OIDE_E2E_SETUP: 'left', OIDE_WEB_HOST: '0.0.0.0' }).setupLeft).toBeUndefined();
     expect(read({ ...env, OIDE_WEB_HOST: '0.0.0.0' }).openSetup).toBeUndefined();
     rmSync(join(dir, 'pnpm-workspace.yaml'));
     expect(read(env).openSetup).toBeUndefined();
+    expect(read({ OIDE_E2E_SETUP: 'left' }).setupLeft).toBeUndefined();
   });
 
   it('reads OIDE_E2E_CPU_LOAD (0..1) under the same limits', () => {

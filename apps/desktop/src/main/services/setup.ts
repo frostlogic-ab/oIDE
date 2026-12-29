@@ -27,6 +27,8 @@ export class SetupService {
   private state: SetupState;
   /** Setup may still open by itself in this run. */
   private mayOpen: boolean;
+  /** The window or browser tab setup opened in by itself. */
+  private openedIn: string | undefined;
 
   constructor(private readonly o: SetupOptions) {
     const stored = this.read();
@@ -40,7 +42,7 @@ export class SetupService {
       left: stored.left || stored.opened,
     };
     // A new profile whose first runs had no window that asked, and that somebody works with by now, is left alone.
-    this.mayOpen = origin === 'fresh' && !stored.opened && !(stored.origin && usedBefore);
+    this.mayOpen = origin === 'fresh' && !stored.opened && !stored.left && !(stored.origin && usedBefore);
     o.kv.set(SETUP_KEY, this.state);
   }
 
@@ -50,15 +52,34 @@ export class SetupService {
 
   update(input: SetupUpdateInput): SetupState {
     this.set(applySetupUpdate(this.state, input));
+    if (this.state.left) this.mayOpen = false;
     return this.state;
   }
 
-  /** True once per profile: the window that gets it opens setup. */
-  claimOpen(): boolean {
+  /**
+   * True once per profile: the window `by` then opens setup. `taken`: something else was asked for, so setup does not open
+   * and waits in the status bar.
+   */
+  claimOpen(by: string, taken = false): boolean {
+    // Its page was loaded again (a reload, a renderer crash).
+    this.windowGone(by);
     if (!this.mayOpen) return false;
     this.mayOpen = false;
-    this.set({ ...this.state, opened: true });
-    return true;
+    this.set({ ...this.state, opened: true, left: taken });
+    if (!taken) this.openedIn = by;
+    return !taken;
+  }
+
+  /** The page of this window or tab is gone. With setup open in it, setup was left: it waits in the status bar, and the privacy question goes on. */
+  windowGone(by: string): void {
+    if (this.openedIn !== by) return;
+    this.openedIn = undefined;
+    try {
+      this.update({ left: true });
+    } catch (err) {
+      // oIDE is quitting and the database is closed: the next start records it.
+      this.o.log.warn('[setup] could not save that setup was left', err);
+    }
   }
 
   private set(next: SetupState): void {

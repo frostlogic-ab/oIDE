@@ -1,10 +1,13 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { countBucket, Settings, TELEMETRY_EVENTS, type OideBridge, type TelemetryStatus } from '@oide/protocol';
+import { countBucket, Settings, SetupState, TELEMETRY_EVENTS, type OideBridge, type TelemetryStatus } from '@oide/protocol';
 import { installFallbackBridge } from '../lib/bridge';
 import { percentile, takePerfSummary, recordIpc, recordWallRender, IPC_SAMPLE_EVERY, trackCommand } from '../lib/telemetry';
+import { usePrivacyQuestion } from '../stores/privacyQuestion';
+import { useRouter } from '../stores/router';
 import { useSettings } from '../stores/settings';
+import { useSetup } from '../stores/setup';
 import { CONSENT_DELAY_MS, TelemetryConsent } from './TelemetryConsent';
 
 let status: TelemetryStatus;
@@ -34,23 +37,31 @@ const settings = (privacy: Partial<Settings['privacy']> = {}) =>
     privacy,
   });
 
+const seedSetup = (p: Partial<SetupState>) => useSetup.setState({ state: SetupState.parse({ origin: 'fresh', tabShown: true, ...p }) });
+
 beforeEach(() => {
   vi.useFakeTimers();
   installFallbackBridge(bridge);
   invoke.mockClear();
   status = { available: true, usageAnalytics: false, errorReports: false, showPrompt: true };
   useSettings.setState({ settings: settings() });
+  seedSetup({ origin: 'existing' });
+  usePrivacyQuestion.setState({ over: false });
+  useRouter.setState({ route: { screen: 'wall', params: {} }, back: [], forward: [] });
 });
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
 });
 
+const wait = (ms = CONSENT_DELAY_MS + 10) =>
+  act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
+
 async function appear() {
   render(<TelemetryConsent />);
-  await act(async () => {
-    await vi.advanceTimersByTimeAsync(CONSENT_DELAY_MS + 10);
-  });
+  await wait();
 }
 
 const choices = () =>
@@ -102,6 +113,95 @@ describe('first-run telemetry question', () => {
     });
     expect(choices()).toEqual(['shown', 'later']);
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+});
+
+describe('the question and first-run setup', () => {
+  const dialog = () => screen.queryByRole('dialog');
+  const over = () => usePrivacyQuestion.getState().over;
+  const go = (route: 'setup' | 'wall') => act(async () => useRouter.getState().navigate(route, {}));
+
+  it('waits while setup that opened by itself is open, and opens without a restart once it was left', async () => {
+    seedSetup({ opened: true });
+    useRouter.getState().replace('setup', { step: 'how' });
+    await appear();
+    await wait(60_000);
+    expect(dialog()).toBeNull();
+    expect(invoke).not.toHaveBeenCalled();
+    await go('wall');
+    act(() => seedSetup({ opened: true, left: true }));
+    await wait();
+    expect(dialog()).toBeTruthy();
+    expect(choices()).toEqual(['shown']);
+    expect(over()).toBe(false);
+  });
+
+  it('waits in a window that never showed setup too', async () => {
+    seedSetup({ opened: true });
+    await appear();
+    await wait(60_000);
+    expect(dialog()).toBeNull();
+    act(() => seedSetup({ opened: true, left: true }));
+    await wait();
+    expect(dialog()).toBeTruthy();
+  });
+
+  it('waits until main has said how setup stands', async () => {
+    useSetup.setState({ state: null });
+    await appear();
+    expect(dialog()).toBeNull();
+    act(() => seedSetup({ origin: 'existing' }));
+    await wait();
+    expect(dialog()).toBeTruthy();
+  });
+
+  it('a new profile that setup never opened on is asked as before', async () => {
+    seedSetup({});
+    await appear();
+    expect(dialog()).toBeTruthy();
+  });
+
+  it('setup opened again: the question waits under it, before it showed and after', async () => {
+    seedSetup({ opened: true, left: true });
+    await go('setup');
+    await appear();
+    expect(dialog()).toBeNull();
+    await go('wall');
+    await wait();
+    expect(dialog()).toBeTruthy();
+    // The orchestrator can open setup with the question on screen.
+    await go('setup');
+    expect(dialog()).toBeNull();
+    await go('wall');
+    expect(dialog()).toBeTruthy();
+  });
+
+  it('closed with "not now", it does not come back after a later visit to setup', async () => {
+    await appear();
+    await act(async () => void fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' }));
+    await go('setup');
+    await go('wall');
+    await wait();
+    expect(dialog()).toBeNull();
+  });
+
+  it('answered in another window, it closes here', async () => {
+    await appear();
+    await act(async () => useSettings.setState({ settings: settings({ consentAnswered: true }) }));
+    expect(dialog()).toBeNull();
+    expect(choices()).toEqual(['shown']);
+    expect(over()).toBe(true);
+  });
+
+  it.each([
+    ['an answer', async () => fireEvent.click(screen.getByRole('button', { name: 'No thanks' }))],
+    ['nothing to ask', undefined],
+  ])('is over after %s, so the tip on the Setup tab may show', async (_what, answer) => {
+    if (!answer) status = { ...status, showPrompt: false };
+    await appear();
+    expect(over()).toBe(!answer);
+    if (answer) await act(async () => void (await answer()));
+    expect(over()).toBe(true);
   });
 });
 

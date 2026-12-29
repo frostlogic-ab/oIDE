@@ -4,13 +4,14 @@ import { usePhone } from '../../lib/phone';
 import { useSetupFacts } from '../../lib/setup/facts';
 import { openSetup } from '../../lib/setup/open';
 import { SETUP_STEPS, setupTab } from '../../lib/setup/steps';
+import { usePrivacyQuestion } from '../../stores/privacyQuestion';
 import { useSettings } from '../../stores/settings';
 import { useSetup } from '../../stores/setup';
 import { toast } from '../../stores/ui';
 import { OnceTip } from '../OnceTip';
 import { DockTab, TAB_NARROW_HIDDEN } from './DockTab';
 
-/** The first tip, whichever of the two it is, waits this long, so the window settles (and a first-run dialog can open first). */
+/** The first tip, whichever of the two it is, waits this long once the privacy question is over, so the window settles. */
 export const SETTINGS_TIP_DELAY_MS = 1500;
 
 const useTipSeen = (id: 'settings.intro' | 'setup.resume') => useSettings((s) => s.settings?.ui.tipsSeen.includes(id) ?? false);
@@ -21,7 +22,8 @@ const useTipSeen = (id: 'settings.intro' | 'setup.resume') => useSettings((s) =>
  */
 export function useSettingsTipDue(): boolean {
   const tab = setupTab(useSetupFacts());
-  return !useTipSeen('setup.resume') && tab === null;
+  const questionOver = usePrivacyQuestion((s) => s.over);
+  return !useTipSeen('setup.resume') && tab === null && questionOver;
 }
 
 function hide(): void {
@@ -42,6 +44,7 @@ export function SetupTab() {
   const done = setupTab(useSetupFacts());
   const phone = usePhone();
   const oldTipSeen = useTipSeen('settings.intro');
+  const questionOver = usePrivacyQuestion((s) => s.over);
   const tabRef = useRef<HTMLDivElement>(null);
   if (typeof done !== 'number') return null;
   const count = `${done} of ${SETUP_STEPS.length}`;
@@ -62,7 +65,7 @@ export function SetupTab() {
         open={{ name: `Setup, ${count} done`, hint: 'Go on with setup', run: () => openSetup('status_bar') }}
         close={{ name: phone ? 'Hide setup' : 'Hide setup from the status bar', hint: 'Hide. It stays in Settings › Setup.', run: hide }}
       />
-      <OnceTip id="setup.resume" anchorRef={tabRef} when={!oldTipSeen} placement="top" delayMs={SETTINGS_TIP_DELAY_MS} title="Finish setup any time">
+      <OnceTip id="setup.resume" anchorRef={tabRef} when={!oldTipSeen && questionOver} placement="top" delayMs={SETTINGS_TIP_DELAY_MS} title="Finish setup any time">
         It waits here and in Settings › Setup.
       </OnceTip>
     </>

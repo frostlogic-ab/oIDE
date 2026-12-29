@@ -312,6 +312,7 @@ export function electronPlatform(ctx: MainContext, terminals: TerminalService): 
     ...(!app.isPackaged && process.env.OIDE_E2E_STT ? { scriptedStt: process.env.OIDE_E2E_STT } : {}),
     // E2E only (unpackaged builds): every window starts on this step of first-run setup.
     ...(!app.isPackaged && setupStep.success ? { openSetup: setupStep.data } : {}),
+    ...(!app.isPackaged && process.env.OIDE_E2E_SETUP === 'left' ? { setupLeft: true } : {}),
     // E2E only (unpackaged builds): the orchestrator's session is renewed after every turn above this many tokens.
     ...(!app.isPackaged && Number(process.env.OIDE_E2E_RENEW_AT) > 0
       ? { orchestratorRenewal: { largeTokens: Number(process.env.OIDE_E2E_RENEW_AT), hugeTokens: Number(process.env.OIDE_E2E_RENEW_AT), grownTokens: 1 } }

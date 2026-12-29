@@ -41,7 +41,7 @@ is closed in one of them.
 `apps/desktop/src/renderer/src/components/WhatsNew.tsx`, mounted in `App.tsx` next to the
 first-run privacy question. It asks `app.whatsNew` once settings are loaded, 400 ms after the privacy
 question would appear; if that question is showing (`telemetry.status().showPrompt`), What's new waits
-for the next start instead of stacking a second modal. The Markdown is rendered with
+for the next start instead of stacking a second modal. Over [first-run setup](setup.md) it waits until the person leaves that screen. The Markdown is rendered with
 `lib/markdown.ts` (DOMPurify); links open in the system browser through `shell.openExternal` (main's
 allow-list). One version: no per-version headings; several: a heading with the version and date each.
 

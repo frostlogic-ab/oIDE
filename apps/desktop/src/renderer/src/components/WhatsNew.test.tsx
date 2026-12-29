@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { Settings, type OideBridge, type TelemetryStatus, type WhatsNew as WhatsNewData } from '@oide/protocol';
 import { installFallbackBridge } from '../lib/bridge';
+import { useRouter } from '../stores/router';
 import { useSettings } from '../stores/settings';
 import { WHATS_NEW_DELAY_MS, WhatsNew } from './WhatsNew';
 
@@ -55,6 +56,15 @@ async function mount() {
 const seen = () => invoke.mock.calls.filter((c) => c[0] === 'app.whatsNewSeen').map((c) => c[1]);
 
 describe("What's new after an update", () => {
+  it('never shows over setup: it waits until the person leaves it', async () => {
+    useRouter.getState().replace('setup', { step: 'how' });
+    await mount();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    act(() => useRouter.getState().replace('wall'));
+    expect(screen.getByRole('dialog', { name: 'What’s new in oIDE 0.12.0' })).toBeTruthy();
+    expect(seen()).toEqual([]);
+  });
+
   it('shows every version since the last one, sanitised, with Got it focused', async () => {
     await mount();
     const dialog = screen.getByRole('dialog', { name: 'What’s new in oIDE 0.12.0' });

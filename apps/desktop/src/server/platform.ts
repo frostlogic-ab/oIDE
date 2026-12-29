@@ -57,6 +57,7 @@ export function webPlatform(o: { config: WebConfig; broker: WebDialogBroker; emi
     forkStt: nodeSttHelper(config.sttEntry),
     ...(config.scriptedStt ? { scriptedStt: config.scriptedStt } : {}),
     ...(config.openSetup ? { openSetup: config.openSetup } : {}),
+    ...(config.setupLeft ? { setupLeft: true } : {}),
     forkTts: nodeTtsHelper(config.ttsEntry),
     builtinExtensionDirs: [config.extensionsDir],
     languageServerDirs: config.languageServerDirs,

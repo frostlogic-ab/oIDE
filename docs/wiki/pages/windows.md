@@ -43,6 +43,9 @@ run a dev build next to the installed oIDE, set `OIDE_USER_DATA` to another fold
   layout, and the **project scope**. `scope.set` saves the last choice so new windows and the next
   launch start on it, but other open windows keep theirs. When a window's scoped project is removed
   (in any window) it shows all projects again (`connectScope` listens to `projects.changed`).
+- **[First-run setup](setup.md#opening-by-itself)** opens by itself in one window only, the first that asks. Another window opened
+  meanwhile starts on Agents, and its privacy question waits until setup was left; the answer in one window closes the question in
+  the others. Closing or reloading the window with setup counts as leaving it.
 - **Active window** (`WindowRegistry` in `main/windows.ts`, the window focused last): parents
   dialogs (`ctx.getWindow()`), is raised by OS notification clicks, and is the only window that gets
   `extensions.panelOpen` (`ctx.emitActive`), so an extension's `ctx.panels.open` opens one panel.

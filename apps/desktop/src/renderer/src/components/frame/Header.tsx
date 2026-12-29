@@ -2,6 +2,7 @@ import { useCallback, useMemo, useRef } from 'react';
 import { Icon, Kbd, Logo, SegmentedControl, cn } from '@oide/ui';
 import type { Scope } from '@oide/protocol';
 import { useProjects } from '../../stores/projects';
+import { usePrivacyQuestion } from '../../stores/privacyQuestion';
 import { useScope } from '../../stores/scope';
 import { toast, useUi } from '../../stores/ui';
 import { useShortcutLabel } from '../../lib/useKeymap';
@@ -73,6 +74,8 @@ function CommandTrigger({ label = 'Spawn an agent, jump to a session, or run a c
   const open = useUi((s) => s.openCommandBar);
   const shortcut = useShortcutLabel('commandBar.open');
   const phone = usePhone();
+  // As the first tip does, which comes before this one.
+  const questionOver = usePrivacyQuestion((s) => s.over);
   const ref = useRef<HTMLButtonElement>(null);
   return (
     <>
@@ -97,7 +100,7 @@ function CommandTrigger({ label = 'Spawn an agent, jump to a session, or run a c
           </>
         )}
       </button>
-      <OnceTip id="commandbar.intro" byTouch="Spawn an agent, jump to any session or run any oIDE command from here." anchorRef={ref} placement="bottom" delayMs={COMMAND_TIP_DELAY_MS} title="One box for everything">
+      <OnceTip id="commandbar.intro" when={questionOver} byTouch="Spawn an agent, jump to any session or run any oIDE command from here." anchorRef={ref} placement="bottom" delayMs={COMMAND_TIP_DELAY_MS} title="One box for everything">
         Spawn an agent, jump to any session or run any oIDE command from here.{phone ? '' : ` Press ${shortcut} from anywhere.`}
       </OnceTip>
     </>

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentSummary, OideBridge } from '@oide/protocol';
 import { installFallbackBridge } from './bridge';
-import { agentPromptOnScreen, connectOrchestratorToasts, connectUsage, toastOpenFor, USAGE_REFRESH_DEBOUNCE_MS } from './boot';
+import { agentPromptOnScreen, beforeFirstPaint, connectOrchestratorToasts, connectUsage, toastOpenFor, FIRST_SETUP_WAIT_MS, USAGE_REFRESH_DEBOUNCE_MS } from './boot';
 import { agents } from './mock/fixtures';
 import { useAgents } from '../stores/agents';
 import { connectOrchestrator, useOrchestrator } from '../stores/orchestrator';
@@ -29,6 +29,59 @@ beforeEach(() => {
   vi.setSystemTime(new Date(2026, 10, 24, 12, 0, 0));
 });
 afterEach(() => vi.useRealTimers());
+
+describe('setup on the very first start', () => {
+  let answer: (opens: boolean) => void;
+  const asked: Array<[string, unknown]> = [];
+  const route = () => useRouter.getState().route;
+  beforeEach(() => {
+    asked.length = 0;
+    useRouter.setState({ route: { screen: 'wall', params: {} }, back: [], forward: [] });
+    installFallbackBridge({
+      ...bridge,
+      invoke: ((command: string, input: unknown) => {
+        asked.push([command, input]);
+        return command === 'setup.claimOpen' ? new Promise((r) => (answer = r)) : Promise.resolve(null);
+      }) as unknown as OideBridge['invoke'],
+    });
+  });
+
+  it('is there before the first paint, on the first step, with nothing to go back to', async () => {
+    const ready = beforeFirstPaint();
+    answer(true);
+    await ready;
+    expect(route()).toEqual({ screen: 'setup', params: { step: 'how' } });
+    expect(useRouter.getState().back).toEqual([]);
+    expect(asked).toEqual([['setup.claimOpen', { taken: false }]]);
+  });
+
+  it('stays on Agents when this window does not get it', async () => {
+    const ready = beforeFirstPaint();
+    answer(false);
+    await ready;
+    expect(route().screen).toBe('wall');
+  });
+
+  it('is left as soon as another screen opens, also before setup was drawn', async () => {
+    const ready = beforeFirstPaint();
+    answer(true);
+    await ready;
+    useRouter.getState().navigate('files', {});
+    useRouter.getState().navigate('wall');
+    expect(asked.slice(1)).toEqual([['setup.update', { left: true }]]);
+  });
+
+  it('a main that answers late holds nothing up, and does not take the person from where they went', async () => {
+    const ready = beforeFirstPaint();
+    await vi.advanceTimersByTimeAsync(FIRST_SETUP_WAIT_MS);
+    await ready;
+    useRouter.getState().navigate('settings', {});
+    answer(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(route().screen).toBe('settings');
+    expect(asked.slice(1)).toEqual([['setup.update', { left: true }]]);
+  });
+});
 
 describe("the orchestrator's permission prompt (ADR 0059)", () => {
   const orch: AgentSummary = { ...structuredClone(agents[0]!), id: 'o1', title: 'Orchestrator', kind: 'orchestrator', status: 'needs-permission' };
