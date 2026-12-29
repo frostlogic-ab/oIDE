@@ -11,6 +11,7 @@ import {
   type AgentSummary,
   type ChecksRun,
   type ChecksRunCheck,
+  type ProjectCheck,
   type ProjectScript,
 } from '@oide/protocol';
 import { worksInProjectFolder } from '../Wall/logic';
@@ -122,6 +123,16 @@ export { slowCheckHint } from '@oide/protocol';
 
 /** Scripts Settings › Projects › Checks suggests, in this order. */
 export const SUGGESTED_SCRIPTS = ['typecheck', 'lint', 'test', 'build'] as const;
+
+/** Suggested checks as `checks.save` takes them: each with an id from its name and the default timeout. */
+export function newChecks(rows: ReadonlyArray<{ name: string; command: string }>): ProjectCheck[] {
+  const taken = new Set<string>();
+  return rows.map(({ name, command }) => {
+    const id = checkIdFromName(name, taken);
+    taken.add(id);
+    return { id, name, command, timeoutSec: PROJECT_CHECK_LIMITS.defaultTimeoutSec };
+  });
+}
 
 /** Shown when a project has none of those scripts: what a check looks like. */
 export const EXAMPLE_CHECK = { name: 'Tests', command: 'npm test' } as const;

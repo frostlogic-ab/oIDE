@@ -38,4 +38,5 @@ No plan quota and no Max running slot (Settings › Agents › Max running, defa
 - `projects.trust`: trusting runs the countdown; say what trust turns on first.
 - `projects.remove`: forget it (folder kept); `projects.delete` needs the name the person types. Both run the countdown.
 - `scope.get` / `scope.set`: the shared scope.
+- `ui_open` with target settings, anchor `project-setup` and the projectId shows the project's setup list: which of trust, dependencies, checks, landing and board are left before Autopilot can work there.
 - `ui_open` on the wall screen shows the Projects sidebar; `project_status` tells where a project stands.
