@@ -128,7 +128,7 @@ interface QueueBoard {
 
 /** The project's boards that have a queue column (`artifacts.list`, then each board read), and whether it has no board at all; again when an artifact changes. */
 type QueueBoards = { boards: QueueBoard[] | undefined; none?: boolean; error?: string };
-function useQueueBoards(projectId: string): QueueBoards {
+export function useQueueBoards(projectId: string): QueueBoards {
   const [state, setState] = useState<QueueBoards>({ boards: undefined });
   const [tick, setTick] = useState(0);
   useEffect(() => oide.on('artifacts.changed', () => setTick((t) => t + 1)), []);

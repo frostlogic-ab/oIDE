@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { invoker, makeLineRepo } from './autopilot-setup';
 import { expectFieldText, expectFingerSize, expectInReach, goToScreen, phoneShot, touch } from './phone';
-import { DIRTY_LEFTOVER, LEFTOVER, LONG_CHECK, launchFilledSettings, makeSettingsProject, type FilledSettings } from './settings-setup';
+import { DIRTY_LEFTOVER, LEFTOVER, LONG_CHECK, PROJECT, launchFilledSettings, makeSettingsProject, type FilledSettings } from './settings-setup';
 import { launchWebApp, type LaunchedWebApp } from './web-app';
 
 /**
@@ -249,6 +249,8 @@ test.describe('the forms inside the sections, on a phone', () => {
     await openList(page);
   });
 
+  const setupList = () => main().getByRole('region', { name: `Set up ${PROJECT}` });
+
   /** Nothing lies outside the window, and the section has nothing to scroll to sideways, which nobody would look for. */
   async function expectFits(what: string): Promise<void> {
     await expectInReach(page);
@@ -304,6 +306,8 @@ test.describe('the forms inside the sections, on a phone', () => {
         await openSection(page, name);
         // What a section draws after a load.
         if (name === 'Projects') await expect(main().getByRole('textbox', { name: /^Command of Unit/ })).toBeVisible();
+        // The project is the only one, so its panel is open, with the setup list on top.
+        if (name === 'Projects') await expect(setupList().getByRole('status')).toHaveText('2 of 5 done');
         if (name === 'Permissions') await expect(main().getByRole('button', { name: /^Remove pnpm/ })).toBeVisible();
         await shot(name);
         await expectFits(name);
@@ -393,6 +397,30 @@ test.describe('the forms inside the sections, on a phone', () => {
     await expect(save).toBeDisabled();
     const file = JSON.parse(readFileSync(join(project.repo, '.oide', 'checks.json'), 'utf8')) as { checks: unknown[] };
     expect(file.checks).toMatchObject([{ id: 'unit', command: LONG_CHECK }, { id: 'smoke', command: 'node -e "process.exit(1 - 1)"', timeoutSec: 90 }]);
+  });
+
+  test("the setup list on top of a project's settings is used by touch, and Hide puts it away", async () => {
+    // The checks were accepted when the test before this one saved them.
+    await openSection(page, 'Projects');
+    const part = (title: string) => setupList().getByRole('listitem').filter({ hasText: title });
+    await expect(setupList().getByRole('status')).toHaveText('3 of 5 done');
+    for (const size of [SMALL_PHONE, PHONE]) {
+      await page.setViewportSize(size);
+      for (const button of await setupList().getByRole('button').all()) await expectFingerSize(button);
+      await expectFits('the setup list');
+      await setupList().evaluate((el) => el.scrollIntoView({ block: 'start' }));
+      await phoneShot(page, AREA, 'setup-list');
+    }
+    await setupList().getByRole('button', { name: 'Keep Manual' }).tap();
+    await expect(part('How work lands')).toContainText('Manual.');
+    expect((await saved<{ agents: { landing: { mode: Record<string, string> } } }>()).agents.landing.mode).toEqual({ [ctx.projectId]: 'manual' });
+    await setupList().getByRole('button', { name: 'Create a board…' }).tap();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.getByRole('radio', { name: /^Board/ })).toBeChecked();
+    await dialog.getByRole('button', { name: 'Cancel' }).tap();
+    await setupList().getByRole('button', { name: /^Hide/ }).tap();
+    await expect(setupList()).toHaveCount(0);
+    await expect(main().getByRole('textbox', { name: 'Command of Smoke' })).toBeVisible();
   });
 
   test('a schedule is changed and saved by touch', async () => {
