@@ -11,13 +11,17 @@ import {
   type VoiceSetupStatus,
 } from '@oide/protocol';
 import { installFallbackBridge } from '../../lib/bridge';
+import { useVoiceIn } from '../../lib/voice/voiceIn';
 import { useVoiceOut } from '../../lib/voice/voiceOut';
 import { useVoiceSetup } from '../../lib/voice/voiceSetup';
 import { useOrchestrator } from '../../stores/orchestrator';
 import { useRouter } from '../../stores/router';
 import { useSettings } from '../../stores/settings';
 import { OrchestratorPanel } from './OrchestratorPanel';
+import { ApprovalPillHost } from './ApprovalPill';
 import { VoiceOutHost } from './VoiceOutPill';
+import { MicButton } from './MicButton';
+import { VoicePillHost } from './VoicePill';
 import { VoiceSetupLine, voiceSetupLine } from './VoiceSetupLine';
 
 /** Voice setup (wiki voice-in.md › Setting up voice): the one offer in the orchestrator panel, its progress and its end. */
@@ -55,6 +59,11 @@ const invoke = vi.fn(async (command: string, input?: unknown): Promise<unknown> 
       return status('idle');
     case 'orchestrator.thread':
       return { events: [] };
+    case 'voice.status':
+      return { available: true, model: stt(false) };
+    case 'orchestrator.send':
+    case 'voice.pressed':
+      return { ok: true };
     case 'voiceSetup.status':
       return setup;
     case 'voiceSetup.start':
@@ -72,9 +81,16 @@ const invoke = vi.fn(async (command: string, input?: unknown): Promise<unknown> 
       throw new Error(`[not_implemented] ${command}`);
   }
 });
+const listeners = new Map<string, Set<(payload: unknown) => void>>();
+/** An event from main. */
+const emit = (event: string, payload: unknown) => listeners.get(event)?.forEach((cb) => cb(payload));
 installFallbackBridge({
   invoke: invoke as unknown as OideBridge['invoke'],
-  on: () => () => {},
+  on: ((event: string, cb: (payload: unknown) => void) => {
+    const all = listeners.get(event) ?? new Set();
+    listeners.set(event, all.add(cb));
+    return () => void all.delete(cb);
+  }) as unknown as OideBridge['on'],
   platform: 'win32',
 });
 
@@ -304,5 +320,68 @@ describe('one offer of a voice at a time', () => {
     expect(pill()).not.toBeNull();
     show('open', missing());
     expect(pill()).toBeNull();
+  });
+});
+
+describe('the microphone and the panel: one offer at a time', () => {
+  const pill = () => screen.queryByRole('dialog', { name: 'Download the speech model' });
+  const setUpVoice = () => screen.queryByRole('group', { name: 'Set up voice' });
+  const tap = () => act(async () => void fireEvent.click(screen.getByRole('button', { name: 'Talk to the orchestrator' })));
+  /** The pill as App mounts it, with the microphone button of the panel or (closed) of the top bar. */
+  async function show(panel: 'open' | 'closed') {
+    useOrchestrator.setState({ panel });
+    render(
+      <>
+        {panel === 'open' ? <OrchestratorPanel variant="popover" /> : <MicButton />}
+        <VoicePillHost />
+        <ApprovalPillHost />
+      </>,
+    );
+    // The model's status is in.
+    await act(async () => {});
+    expect(useVoiceIn.getState().model?.installed).toBe(false);
+  }
+  beforeEach(() => useVoiceIn.setState({ state: 'idle', opening: false, pressed: false, model: null, needsModel: false, declined: false, waiting: false, error: null, notices: [], last: null }));
+
+  it('a tap with "Set up voice" in the panel brings no second offer, nor does a typed request with a countdown after it', async () => {
+    await show('open');
+    await tap();
+    expect(invoke).toHaveBeenCalledWith('voice.pressed', { source: 'button', outcome: 'needs-model' });
+    expect(setUpVoice()).not.toBeNull();
+    expect(pill()).toBeNull();
+    await act(async () => expect(await useOrchestrator.getState().send('Approve the card.')).toBe(true));
+    act(() => emit('orchestrator.event', { kind: 'confirm', id: 'c1', label: 'Approve Fix login', seconds: 5 }));
+    expect(screen.getByRole('group', { name: 'Confirm: Approve Fix login' })).toBeTruthy();
+    expect(setUpVoice()).not.toBeNull();
+    expect(pill()).toBeNull();
+  });
+
+  it('after Not now in the panel the pill does not come up on its own; the next tap offers the speech model', async () => {
+    await show('open');
+    await tap();
+    await act(async () => void fireEvent.click(within(setUpVoice()!).getByRole('button', { name: 'Not now' })));
+    expect(setUpVoice()).toBeNull();
+    expect(pill()).toBeNull();
+    await tap();
+    expect(pill()).not.toBeNull();
+  });
+
+  it('with the panel closed a tap offers the speech model, and the offer gives way when the panel opens', async () => {
+    await show('closed');
+    await tap();
+    expect(pill()).not.toBeNull();
+    act(() => useOrchestrator.setState({ panel: 'open' }));
+    expect(pill()).toBeNull();
+  });
+
+  it('listening, a download and an error show beside "Set up voice" as before', async () => {
+    await show('open');
+    act(() => useVoiceIn.setState({ state: 'listening', pressed: true }));
+    expect(screen.getByRole('status', { name: 'Voice' }).textContent).toContain('Listening…');
+    act(() => useVoiceIn.setState({ state: 'idle', pressed: false, model: { ...stt(false), download: { received: 50, total: 100 } } }));
+    expect(screen.getByRole('status', { name: 'Speech model download' }).textContent).toContain('50%');
+    act(() => useVoiceIn.setState({ model: stt(false), error: 'The download failed.' }));
+    expect(screen.getByRole('alert').textContent).toContain('The download failed.');
+    expect(setUpVoice()).not.toBeNull();
   });
 });

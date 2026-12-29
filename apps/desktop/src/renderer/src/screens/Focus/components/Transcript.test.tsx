@@ -93,6 +93,33 @@ describe('Transcript row context split', () => {
     expect(screen.queryByText('waiting for you')).toBeNull();
   });
 
+  describe('the call Auto mode blocked last, from the summary alone (no auto-denied event)', () => {
+    const blockedRows = buildRows(
+      mk([
+        { type: 'tool-use', toolUseId: 'b1', name: 'Bash', input: { command: 'sh install.sh' } },
+        { type: 'tool-result', toolUseId: 'b1', isError: true, content: 'Permission for this action was denied by the Claude Code auto mode classifier. Reason: [Undermining Oversight].' },
+        { type: 'tool-use', toolUseId: 'b2', name: 'Bash', input: { command: 'git status' } },
+        { type: 'tool-result', toolUseId: 'b2', isError: false, content: 'On branch main' },
+      ]),
+    );
+    const blockedView = (autoBlockedToolUseId?: string) => <Transcript rows={blockedRows} ctx={ctxOf({ autoBlockedToolUseId })} resetKey="blocked" hasMore={false} loading={false} onLoadOlder={() => {}} label="Transcript" />;
+
+    it('marks that line, and only that line, on the first render', () => {
+      render(blockedView('b1'));
+      expect(screen.getAllByText('Blocked by Auto mode')).toHaveLength(1);
+      expect(screen.getByRole('button', { name: /^Bash sh install\.sh, Blocked by Auto mode: Undermining Oversight/ })).toBeTruthy();
+    });
+
+    it('marks the line when the id comes in later, and unmarks it when the id goes away', () => {
+      const { rerender } = render(blockedView());
+      expect(screen.queryByText('Blocked by Auto mode')).toBeNull();
+      rerender(blockedView('b1'));
+      expect(screen.getByText('Blocked by Auto mode')).toBeTruthy();
+      rerender(blockedView());
+      expect(screen.queryByText('Blocked by Auto mode')).toBeNull();
+    });
+  });
+
   it('re-renders subagent cards when the subagent infos change', () => {
     const { rerender } = render(view(ctxOf()));
     rerender(view(ctxOf({ subagents: { 'sa-1': sub({ status: 'done', endedAt: 600_000 }) } })));

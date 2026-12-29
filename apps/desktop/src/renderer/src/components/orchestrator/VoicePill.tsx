@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useState } from 'react';
 import { Button, isTouch } from '@oide/ui';
 import { formatModelSize, VOICE_NOTICE_LINES, VOICE_PRESS_LINES, type OrchestratorSettings, type VoiceNotice } from '@oide/protocol';
 import { oide } from '../../lib/bridge';
@@ -13,12 +13,13 @@ import { useVoiceSetup } from '../../lib/voice/voiceSetup';
 import { useTouch } from '../../lib/phone';
 import { navigate } from '../../stores/router';
 import { MicIcon } from './MicButton';
+import { usePanelOffersVoice } from './VoiceSetupLine';
 
 /**
  * Voice in (ADR 0060, wiki voice-in.md): the line at the bottom of the window while the person talks to the
  * orchestrator. It shows that the microphone opens, the last words heard (and after 30 s for how long the person has been
  * talking), with Send and Cancel, or why it does not listen, what became of a long message that did not go as planned, offers the speech
- * model download the first time (its size stated), the download's progress, which microphone listens while the chosen
+ * model download the first time (its size stated; not while the panel offers voice setup), the download's progress, which microphone listens while the chosen
  * one is not connected, and a small "listening for Hey oIDE" mark while the wake word keeps the microphone open.
  */
 
@@ -262,6 +263,13 @@ export function VoicePillHost() {
   const touch = useTouch();
   // In web mode the browser's system, not the server's (main.tsx).
   const isMac = web ? keymap.mac : oide.platform === 'darwin';
+
+  // One offer at a time, as in VoiceOutPill.tsx: dropped, not hidden, so that Not now in the panel does not bring this one
+  // up. The next press offers it again. Before the paint, so it never shows for a moment.
+  const panelOffers = usePanelOffersVoice();
+  useLayoutEffect(() => {
+    if (panelOffers && view.needsModel) useVoiceIn.setState({ needsModel: false });
+  }, [panelOffers, view.needsModel]);
 
   useEffect(() => {
     const settings = (): OrchestratorSettings | null => useSettings.getState().settings?.orchestrator ?? null;
