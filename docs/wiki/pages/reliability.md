@@ -25,6 +25,23 @@ The main process owns agents, worktrees, the database and the extension host (bu
 | Database cannot open | See "Database failures" below; never silently replaced | `db-recovery.ts` |
 | Event append fails (disk full, database locked) | Agents keep running and live events still reach the window. Failed events wait in a bounded queue (5000, oldest dropped and counted) and are written in order once writes work; other row errors are dropped and reported, never retried in a loop. One notice per failure kind (again after 10 min), and "saved again" when it recovers | `storage-errors.ts` (`StorageErrorReporter`, `BufferedWriter`) |
 
+### The file watcher process
+
+`main/watcher/` ([ADR 0071](../../adr/0071-file-watching-runs-in-its-own-process.md)) runs `@parcel/watcher` in a child process, because
+its native code can block the calling thread forever. **Not in use yet**: `GitService` still calls the library in main (`parcelWatch`),
+and the builds do not bundle the worker.
+
+- `watcher-process.ts`, main's side: `new WatcherProcess({ fork, pingMs, timeoutMs, log })` with `watch` (a `WatchFn`) and `dispose()`.
+  `nodeWatcherHelper` and `utilityProcessWatcherHelper` start the child. `watch-worker.ts` is the child, `watch-messages.ts` the Zod
+  schemas both sides check with.
+- One child for all folders, started on the first subscribe. A ping every 5 s; after 20 s of silence it counts as frozen. Only pings
+  main really sent count, so a sleeping laptop does not kill a healthy child.
+- When it exits, freezes or loses its watcher thread (`Unable to poll`): SIGKILL, one `onError` for each running subscription,
+  `WatcherLostError` for each starting one. The next subscribe starts another child; the waiting between tries is the caller's
+  ([git-worktrees](git-worktrees.md), `GitService.watchLost`).
+- `unsubscribe()` waits until the child let go of the folder, at most the timeout; `dispose()` kills the child and settles everything.
+- The child ends with oIDE, also when it is blocked: a thread in it checks oIDE's pid every second.
+
 ### Database failures
 
 `openWithRecovery` (main, before services start) classifies the error and shows a native dialog
@@ -197,6 +214,8 @@ shows which one makes a start slow.
   real damaged file, storage queue, cleanup queue, shutdown ordering and timeouts, diagnostics),
   `services/git.test.ts` (dispose awaits in-flight diff refreshes and closes watchers; a watcher that reports
   an error is started again with growing waits),
+  `watcher/watcher-process.test.ts` (the real worker in a real Node process: killed, stopped with SIGSTOP, blocked, orphaned; a fake
+  child for the library's own errors),
   `components/ErrorBoundary.test.tsx`, `stores/reliability.test.ts` (event caps, extension host states).
 - E2E `apps/desktop/e2e/reliability.spec.ts`: an agent waits on a permission prompt, the renderer is
   killed (SIGKILL on its pid from main; not `forcefullyCrashRenderer()`, which on Linux makes the
