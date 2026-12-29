@@ -4,8 +4,8 @@ Setup leads a new person through six steps they can each skip: How you work, Age
 project. Decisions: [ADR 0070](../../adr/0070-first-run-setup.md). Design: the artifact "First-run setup wizard".
 Related: [what's new](whats-new.md), [telemetry](telemetry.md), [protocol](protocol.md), [storage](storage.md).
 
-**Built so far:** what setup remembers, its commands, the window's store, and the screen with its step list, Skip and Back. Each
-step has only its heading and intro. The steps' contents, the status bar tab, Settings › Setup and the project's setup list follow
+**Built so far:** what setup remembers, its commands, the window's store, and the screen with its step list, Skip and Back, and step 1,
+[How you work](#how-you-work). The other steps have only their heading and intro. Their contents, the status bar tab, Settings › Setup and the project's setup list follow
 on their own cards. **Nothing opens the screen yet**, the orchestrator included (`UI_SCREENS` leaves it out), and nothing calls `claimOpen`.
 
 ## What is remembered
@@ -75,6 +75,23 @@ Skip setup is in the frame's top bar (`SetupHeader.tsx`), so there is a way out 
 
 `openSetup(from)` (`lib/setup/open.ts`) is what an entry point calls: it opens the first step that is not done, or Ready, and sends `setup_opened`.
 
+## How you work
+
+`steps/HowYouWork.tsx` asks four questions; the values are in the table above.
+
+| Question | Choices |
+| --- | --- |
+| Which subscriptions do you have? | Claude, ChatGPT, Google; any number. With Claude: More than one Claude account? Yes or No |
+| How should agents work for you? | On their own, from a board; Several side by side; One at a time, with me |
+| How should finished work land? | Pull request, Merge into main, Manual |
+| What matters more? | Catching mistakes, A balance, Making my plan last |
+
+- Nothing is chosen at first, and no answer calls `settings.update`.
+- Each answer shows at once and is saved with its own `setup.update`, one after the other, so a quick second tick keeps the
+  first. One that cannot be saved goes back to what is kept, with an error toast.
+- Unticking Claude hides the accounts question and keeps its answer: read `answers.multi` only together with `claude` in `answers.subs`.
+- They are native checkboxes and radios in a `fieldset`; the whole card is the label. On a phone the cards stand below each other.
+
 ## When a step is done
 
 `stepDone` in `apps/desktop/src/renderer/src/lib/setup/steps.ts`, pure; `facts.ts` reads the stores. What was set elsewhere in oIDE counts.
@@ -104,5 +121,6 @@ The events are in `events/setup.ts` ([telemetry](telemetry.md#setup-eventssetupt
 ## Tests
 
 `apps/desktop/src/main/services/setup.test.ts`: the real handlers, router and `ui_state` table, with oIDE started again on the same profile.
-In the renderer: `lib/setup/steps.test.ts` (each step's rule), `screens/Setup/Setup.test.tsx` (the screen) and
+In the renderer: `lib/setup/steps.test.ts` (each step's rule), `screens/Setup/Setup.test.tsx` (the screen),
+`screens/Setup/steps/HowYouWork.test.tsx` (the questions) and
 `components/frame/AppFrame.test.tsx` (the frame around it).
