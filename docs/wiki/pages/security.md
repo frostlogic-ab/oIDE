@@ -670,7 +670,9 @@ The one place oIDE merges into main by itself, and with "And push main" publishe
 
 - Off by default, per project, in local settings only (`agents.landing.localMerge[projectId]`); nothing in a
   repository or on a board turns it on. Trusted projects only. A native confirmation in main the first time
-  per project (`localmerge-confirmed:<projectId>`, written by main only) and every time push goes on.
+  per project (`localmerge-confirmed:<projectId>`, written by main only) and, after that, every time push
+  takes effect: turned on under Merge into main, or Merge into main chosen again with push on, also when push was saved
+  under another mode.
 - Only work the gate Verified and whose checks passed **on main merged in** (on its own, or on the tree of its batch), still exactly that fingerprint, with no path that always
   needs a person and no card in Won't do. The merge takes the branch commit pinned before the last check, in
   the same serialised section (a branch that moved, or anything uncommitted, means no merge).

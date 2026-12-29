@@ -14,7 +14,7 @@ import type { Services } from '../services/index.js';
 import { OrchestratorCommandsService } from '../services/orchestrator-commands.js';
 import { VaultPerson } from '../services/vault/person.js';
 import { VaultService } from '../services/vault/vault.js';
-import { registerSettingsHandlers } from './settings.js';
+import { registerSettingsHandlers, settingsUpdateAsks } from './settings.js';
 
 const meta = { senderId: 1, frameUrl: 'file:///app/index.html' };
 const at = (h: number, m = 0, day = 15) => new Date(2026, 10, day, h, m, 0, 0).getTime();
@@ -231,7 +231,8 @@ describe('How work lands through settings.update', () => {
   function landing(answer = true) {
     const store = openStore(':memory:');
     const seen: ConfirmOptions[] = [];
-    setConfirmOverride((o) => (seen.push(o), answer));
+    const person = { answer };
+    setConfirmOverride((o) => (seen.push(o), person.answer));
     const services = {
       store,
       projects: { get: (id: string) => (['p1', 'p2'].includes(id) ? { id, name: id, trusted: true } : undefined) },
@@ -243,7 +244,8 @@ describe('How work lands through settings.update', () => {
       const r = await router.dispatch({ command: 'settings.update', input: { patch } }, meta);
       return r.ok ? undefined : r.error;
     };
-    return { update, seen, mode: (id: string) => landingModeOf(store.settings.get(), id), landing: () => store.settings.get().agents.landing };
+    const asks = (patch: Record<string, unknown>) => settingsUpdateAsks(services as unknown as Services, { patch });
+    return { update, asks, seen, person, titles: () => seen.map((o) => o.title), mode: (id: string) => landingModeOf(store.settings.get(), id), landing: () => store.settings.get().agents.landing };
   }
 
   it.each([
@@ -284,6 +286,95 @@ describe('How work lands through settings.update', () => {
     expect(await t.update({ agents: { landing: { mode: { p2: 'pull_request' } } } })).toBeUndefined();
     for (const mode of ['pull_request', 'merge_main']) expect(await t.update({ agents: { landing: { mode: { nope: mode } } } })).toMatchObject({ code: 'forbidden', message: expect.stringMatching(/trusted project/) });
     expect(t.seen).toEqual([]);
+  });
+
+  describe('"And push main" asks whenever it takes effect', () => {
+    const PUSH = 'Also push main in p1 after each merge?';
+    const to = (mode: string, push?: boolean | null) => ({ agents: { landing: { mode: { p1: mode }, ...(push === undefined ? {} : { localMerge: { p1: { push } } }) } } });
+    const push = (on: boolean) => ({ agents: { landing: { localMerge: { p1: { push: on } } } } });
+
+    /** 'p1' confirmed for Merge into main (push off) and back on Manual; its first dialog is not in `seen`. */
+    async function confirmedBefore() {
+      const t = landing();
+      expect(await t.update(to('merge_main'))).toBeUndefined();
+      expect(await t.update(to('manual'))).toBeUndefined();
+      expect(t.titles()).toEqual(['Merge Verified work into main in p1?']);
+      t.seen.length = 0;
+      return t;
+    }
+
+    it('push saved under Manual or Pull request is asked about when Merge into main comes back; Cancel changes nothing', async () => {
+      for (const from of ['manual', 'pull_request']) {
+        const t = await confirmedBefore();
+        expect(await t.update(to(from))).toBeUndefined();
+        expect(await t.update(push(true))).toBeUndefined();
+        expect(t.seen).toEqual([]);
+
+        // The dialog tells the whole change, so the orchestrator needs no countdown before it.
+        expect(await t.asks(to('merge_main'))).toBe(true);
+        t.person.answer = false;
+        expect(await t.update(to('merge_main'))).toMatchObject({ code: 'forbidden', message: 'How work lands was not changed.' });
+        expect(t.titles()).toEqual([PUSH]);
+        expect(t.seen[0]!.message).toContain('turns Merge into main on');
+        expect(t.mode('p1')).toBe(from);
+
+        t.person.answer = true;
+        expect(await t.update(to('merge_main'))).toBeUndefined();
+        expect(t.titles()).toEqual([PUSH, PUSH]);
+        expect(t.mode('p1')).toBe('merge_main');
+        // Already in effect: the same values again ask nothing.
+        expect(await t.update(to('merge_main', true))).toBeUndefined();
+        expect(t.seen).toHaveLength(2);
+      }
+    });
+
+    it('the mode and push in one patch ask once, and Cancel saves neither', async () => {
+      const t = await confirmedBefore();
+      expect(await t.asks(to('merge_main', true))).toBe(true);
+      t.person.answer = false;
+      expect(await t.update(to('merge_main', true))).toMatchObject({ code: 'forbidden' });
+      expect(t.mode('p1')).toBe('manual');
+      expect(t.landing().localMerge.p1?.push).not.toBe(true);
+      t.person.answer = true;
+      expect(await t.update(to('merge_main', true))).toBeUndefined();
+      expect(t.titles()).toEqual([PUSH, PUSH]);
+      expect(t.landing()).toMatchObject({ mode: { p1: 'merge_main' }, localMerge: { p1: { push: true } } });
+    });
+
+    it('push turned on under Merge into main asks about push only', async () => {
+      const t = await confirmedBefore();
+      await t.update(to('merge_main'));
+      expect(await t.asks(push(true))).toBe(true);
+      t.person.answer = false;
+      expect(await t.update(push(true))).toMatchObject({ code: 'forbidden', message: '“And push” was not turned on.' });
+      expect(t.titles()).toEqual([PUSH]);
+      expect(t.seen[0]!.message).not.toContain('turns Merge into main on');
+      expect(t.mode('p1')).toBe('merge_main');
+    });
+
+    it('Merge into main again with push off, push turned off and Manual ask nothing', async () => {
+      const t = await confirmedBefore();
+      // No dialog names this change, so the orchestrator's countdown stays.
+      expect(await t.asks(to('merge_main'))).toBe(false);
+      for (const patch of [to('merge_main'), to('manual'), push(true), to('merge_main', false), to('manual', true), to('merge_main', null), push(false), to('manual')]) expect(await t.update(patch)).toBeUndefined();
+      expect(t.seen).toEqual([]);
+      // Reset to the default (off) in the same patch.
+      await t.update(push(true));
+      expect(await t.update({ agents: { landing: { mode: { p1: 'merge_main' }, localMerge: null } } })).toBeUndefined();
+      expect(t.seen).toEqual([]);
+      expect(t.landing()).toMatchObject({ mode: { p1: 'merge_main' }, localMerge: {} });
+    });
+
+    it('a first choice with push on is one question that names both, push in the patch or saved before', async () => {
+      const inPatch = landing();
+      expect(await inPatch.update(to('merge_main', true))).toBeUndefined();
+      expect(inPatch.titles()).toEqual(['Merge Verified work into main in p1 and push it?']);
+
+      const savedBefore = landing();
+      expect(await savedBefore.update(push(true))).toBeUndefined();
+      expect(await savedBefore.update(to('merge_main'))).toBeUndefined();
+      expect(savedBefore.titles()).toEqual(['Merge Verified work into main in p1 and push it?']);
+    });
   });
 });
 
