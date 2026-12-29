@@ -1757,10 +1757,11 @@ export const AgentSummary = z.object({
    */
   freshSession: z.literal(true).optional(),
   /**
-   * Its CLI has run with this session. `queued` alone does not say so, and a Claude Code agent has its `sessionId` from the
-   * start: without this, one that waits in the queue over a restart would begin again with its goal.
+   * Its CLI has run with this session: `false` from the spawn, `true` from its first launch on. A Claude Code agent has its
+   * `sessionId` from the spawn, so only this says whether it is resumed or started with its goal after a restart or an
+   * unarchive. Unset on rows from before it: those count as started unless they are `queued`.
    */
-  started: z.literal(true).optional(),
+  started: z.boolean().optional(),
   branch: z.string().optional(),
   worktreePath: z.string().optional(),
   baseRef: z.string().optional(),

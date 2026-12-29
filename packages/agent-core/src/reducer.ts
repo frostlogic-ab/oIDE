@@ -197,6 +197,8 @@ export interface NewSummaryInput {
   /** What kind of agent oIDE runs for itself (ADR 0059): `orchestrator`. */
   kind?: AgentSummary['kind'];
   effort?: Effort;
+  /** `false` for a new agent: its CLI has not run yet (`AgentSummary.started`). */
+  started?: boolean;
   now?: number;
 }
 
@@ -211,6 +213,7 @@ export function createSummary(input: NewSummaryInput): AgentSummary {
     model: input.model,
     ...(input.provider ? { provider: input.provider } : {}),
     ...(input.sessionId ? { sessionId: input.sessionId } : {}),
+    ...(input.started !== undefined ? { started: input.started } : {}),
     ...(input.attemptGroup ? { attemptGroup: input.attemptGroup } : {}),
     ...(input.workIn ? { workIn: input.workIn } : {}),
     ...(input.artifactId ? { artifactId: input.artifactId } : {}),

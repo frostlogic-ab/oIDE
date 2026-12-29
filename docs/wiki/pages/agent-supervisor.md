@@ -196,6 +196,11 @@ Injected interfaces (`ports.ts`):
   (`restart`, `crash` or `mcp-down`, from `RestoreEntry.interruption`), cleared once it runs again;
   queued agents re-enter the queue, and one that had worked before it was queued (`summary.started`) goes on with `--resume` and
   without its goal; archived summaries are skipped.
+- **Never started** (`hasStarted`, for restore and unarchive): `summary.started` is `false` from the spawn and `true` from the first
+  launch on, because a Claude Code agent has its `sessionId` before the CLI knows the session. One that was stopped, paused or
+  failed (its setup, a missing model key) before that launch is started with `--session-id` and its goal at Resume, and its
+  setup runs first when it has a worktree already, since it may be what failed. A row from before the mark (unset) counts as started unless it is
+  `queued`. Tests: "an agent that never started, after a restart" in `supervisor.test.ts`, `supervisor-archive.test.ts`.
 - Archive: `archive(agentId, { reason, mergeCommit?, deleteWorktree? })` denies pending prompts, ends
   the process, optionally removes the worktree, stamps `summary.archived`, saves it and drops the
   agent (event `archived`). `unarchive({ spec, summary, lastSeq, resumeBlocked? })` brings it back
