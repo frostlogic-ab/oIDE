@@ -76,14 +76,15 @@ describe('How work lands is local, Manual by default, and guarded in main', () =
     expect(seen[1]!.detail).toContain('node -e "0"');
     expect((await h.call('checks.forProject', { projectId: p.id }))!.accepted).toBe(true);
     expect(seen[0]!.message).toMatch(/merge Verified work into main and push it, with no pull request/);
-    // Back to Manual and on again: asked once per project, and the checks are accepted by now.
+    // Back to Manual and on again: push takes effect again, so that is asked; the merge and the accepted checks are not.
     await h.call('settings.update', { patch: { agents: { landing: { mode: { [p.id]: 'manual' } } } } });
     await h.call('settings.update', { patch: { agents: { landing: { mode: { [p.id]: 'merge_main' } } } } });
-    expect(seen.map((o) => o.title)).toEqual(both);
+    const alsoPush = expect.stringMatching(/^Also push main/);
+    expect(seen.map((o) => o.title)).toEqual([...both, alsoPush]);
     // "And push" turned on again later asks every time.
     await h.call('settings.update', { patch: { agents: { landing: { localMerge: { [p.id]: { push: false } } } } } });
     await h.call('settings.update', { patch: { agents: { landing: { localMerge: { [p.id]: { push: true } } } } } });
-    expect(seen.map((o) => o.title)).toEqual([...both, expect.stringMatching(/^Also push main/)]);
+    expect(seen.map((o) => o.title)).toEqual([...both, alsoPush, alsoPush]);
     // The two modes can never both be on: Pull request replaces it.
     await h.call('settings.update', { patch: { agents: { landing: { mode: { [p.id]: 'pull_request' } } } } });
     expect(mode(h, p.id)).toBe('pull_request');
