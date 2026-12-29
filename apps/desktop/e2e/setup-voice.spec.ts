@@ -8,7 +8,7 @@ import { launchWebApp, type LaunchedWebApp } from './web-app';
 
 /**
  * Setup's Voice step once voice is ready (wiki setup.md › Trying it), in a real browser on the built web server, on a
- * profile without a project. `OIDE_E2E_SETUP` opens the page, as nothing in the app does yet. Chromium's fake microphone
+ * profile without a project. `OIDE_E2E_SETUP` opens the page on that step. Chromium's fake microphone
  * plays a recorded request, `OIDE_E2E_STT` stands in for the speech model, and the fake CLI answers.
  */
 

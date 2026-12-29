@@ -6,10 +6,10 @@ Related: [what's new](whats-new.md), [telemetry](telemetry.md), [protocol](proto
 
 **Built so far:** what setup remembers, its commands, the window's store, the screen with its step list, Skip and Back, the steps
 [How you work](#how-you-work), [Agents](#the-agents-step), [Voice](#voice), [Suggested settings](#suggested-settings), [Vault](#vault) and
-[First project](#first-project), the last page [Ready](#ready), and each project's setup list in Settings › Projects. The status bar tab and
-Settings › Setup follow on their own cards. **Nothing opens the screen yet**, the orchestrator included (`UI_SCREENS` leaves it out), and
-nothing calls `claimOpen`. Only the e2e has a way in: `OIDE_E2E_SETUP=<step>` ([testing](testing.md)) opens every window on that
-step; packaged builds and the Docker image never read it.
+[First project](#first-project), the last page [Ready](#ready), each project's setup list in Settings › Projects, and
+[Settings › Setup](#settings--setup). The ways in are that section and the orchestrator (`ui_open`, screen `setup`). The status bar tab
+follows on its own card. **Setup never opens by itself yet**: nothing calls `claimOpen`. The e2e also has `OIDE_E2E_SETUP=<step>`
+([testing](testing.md)), which opens every window on that step; packaged builds and the Docker image never read it.
 
 ## What is remembered
 
@@ -76,7 +76,8 @@ Skip setup is in the frame's top bar (`SetupHeader.tsx`), so there is a way out 
 - **On a phone** ([phone](phone.md)) it is one column. The list is a sheet behind "Step 2 of 6" in the bar, which stands above the safe area and gives
   way to the on-screen keyboard. Toasts stand above the bar at every width (`--toast-lift`).
 
-`openSetup(from)` (`lib/setup/open.ts`) is what an entry point calls: it opens the first step that is not done, or Ready, and sends `setup_opened`.
+`openSetup(from, step?)` (`lib/setup/open.ts`) is what an entry point calls: it opens that step, else the first one that is not done, or Ready, and sends
+`setup_opened`. Where setup is open already it does nothing, so the orchestrator never moves a person to another step.
 
 ## How you work
 
@@ -239,6 +240,19 @@ and A board mean, before the person meets them there.
 - **The bar** (`ReadyActions`) has Go to Agents, and Open the board when that project has a board with a queue, the first of them. Both leave setup. On a phone
   the two stand under Back and All steps.
 
+## Settings › Setup
+
+`screens/Settings/SetupSection.tsx`, section id `first-run` (`setup` is the anchor of a project's setup command): the permanent way back, for
+everybody. People who used oIDE before setup existed get this section and a line in What's new. It is first in the
+[section list](screen-settings.md#layout), above the groups, with how many steps are done ("4 of 6").
+
+- **The six steps**, each with its mark (`stepMark`, the same as in the setup screen: done, skipped, not done), a line on what it is about, and
+  **Set up** or **Change**, which open that step. **Go on with setup** opens the first step that is not done; it is gone once all six are.
+- **Projects**: each open project with "N of 5 parts set up" (`useProjectParts`) and **Go on**, or **Open** when all five are done. Both lead to
+  its [setup list](#a-projects-setup-list), also when it was hidden.
+- **Reminder**: "Show unfinished setup in the status bar" is `tabShown`: on for a `fresh` profile, off for an `existing` one until they turn it on.
+- While main has not answered for a step it has no button, and the list has no count.
+
 ## When a step is done
 
 `stepDone` in `apps/desktop/src/renderer/src/lib/setup/steps.ts`, pure; `facts.ts` reads the stores. What was set elsewhere in oIDE counts.
@@ -289,7 +303,7 @@ Hide. The anchor `setup` is the Setup command.
 ## Telemetry
 
 The events are in `events/setup.ts` ([telemetry](telemetry.md#setup-eventssetupts)); the screen sends `setup_left` and
-`setup_step_done`, `openSetup` and `goOnWithSetup` (Go on with setup in a [project's settings](screen-settings.md#the-way-back), which
+`setup_step_done`, `openSetup` (from Settings › Setup and the orchestrator) and `goOnWithSetup` (Go on with setup in a [project's settings](screen-settings.md#the-way-back), which
 opens Ready) send `setup_opened`. Suggested settings sends `setup_suggestion_used` per suggestion that goes from open to in
 use, by its row or by Use all. A project's setup list sends `project_setup_part` when a part it saw not done is done, also when that
 happened on another screen (a board). Never an answer.
@@ -305,6 +319,7 @@ In the renderer: `lib/setup/suggestions.test.ts` (each line of the table) and `s
 (trying it, with the real voice controller and pills), `screens/Setup/steps/VaultStep.test.tsx` (the Vault step),
 `screens/Setup/steps/FirstProject.test.tsx` (the ways in, leaving during a clone, how far a project is, and the way to Ready),
 `screens/Setup/steps/Ready.test.tsx` (Ready: the design's three states, each heading, talking and typing, the board),
+`screens/Settings/SetupSection.test.tsx` (Settings › Setup: the design's three states, a step set up elsewhere, the reminder),
 `screens/Setup/Setup.test.tsx` (the screen) and
 `components/frame/AppFrame.test.tsx` (the frame around it).
 `apps/desktop/e2e/setup-voice.spec.ts`: trying voice in a real browser on the built web server, on a profile without a project.

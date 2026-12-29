@@ -6,6 +6,7 @@ import { useOrchestrator } from '../stores/orchestrator';
 import { navigate, type ScreenId } from '../stores/router';
 import { useScope } from '../stores/scope';
 import { oide } from './bridge';
+import { openSetup } from './setup/open';
 
 /**
  * Open what the orchestrator's `ui_open` names (ADR 0059, wiki orchestrator.md › Showing the person something).
@@ -19,7 +20,9 @@ export function openUiRequest(r: UiOpenRequest): void {
     case 'screen':
       // "Show me the agents" never means the archived ones, like the "Go to Agents" command.
       if (r.screen === 'wall') useWall.getState().showLive();
-      // Every `UiScreen` takes no params, or only optional ones.
+      // On the step the person would go on at; one already in setup stays where they are.
+      if (r.screen === 'setup') return openSetup('orchestrator');
+      // Every other `UiScreen` takes no params, or only optional ones.
       (navigate as (screen: ScreenId, params: Record<string, never>) => void)(r.screen, {});
       return;
     case 'artifact':

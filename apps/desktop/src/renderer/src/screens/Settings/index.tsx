@@ -22,6 +22,7 @@ import { NotificationsSection } from './NotificationsSection';
 import { OrchestratorSection } from './OrchestratorSection';
 import { AppearanceSection, ArtifactsSection, EditorSection, PrivacySection, ProjectsSection } from './OtherSections';
 import { PermissionsSection } from './PermissionsSection';
+import { SetupSection, useSetupCount } from './SetupSection';
 import { useProjectPanels } from './ProjectPanels';
 import { TechniquesSection } from './TechniquesSection';
 import { UpdatesSection } from './UpdatesSection';
@@ -31,7 +32,7 @@ import { MAIN_MIN_CLASS, PANELS } from '../../lib/panels';
 import { usePhone } from '../../lib/phone';
 import { isWebMode } from '../../lib/web/bridge';
 
-export type SectionId = 'cli' | 'models' | 'antigravity' | 'codex' | 'agents' | 'orchestrator' | 'tech' | 'perms' | 'projects' | 'artifacts' | 'ext' | 'keys' | 'look' | 'editor' | 'notify' | 'privacy' | 'updates' | 'diag';
+export type SectionId = 'first-run' | 'cli' | 'models' | 'antigravity' | 'codex' | 'agents' | 'orchestrator' | 'tech' | 'perms' | 'projects' | 'artifacts' | 'ext' | 'keys' | 'look' | 'editor' | 'notify' | 'privacy' | 'updates' | 'diag';
 export interface LoadError {
   projectId?: string;
   file: string;
@@ -52,8 +53,11 @@ export type SectionGroup = (typeof SECTION_GROUPS)[number]['id'];
 /**
  * Sections in nav order, with the words their rows contain (for Search settings). A section with a
  * `parent` is a tab of that section: the nav shows the parent (search results show the tab too). `web`: only in web mode.
+ * Without a `group` it stands above them.
  */
-export const SECTIONS: Array<{ id: SectionId; label: string; keywords: string; group: SectionGroup; parent?: SectionId; web?: true }> = [
+export const SECTIONS: Array<{ id: SectionId; label: string; keywords: string; group?: SectionGroup; parent?: SectionId; web?: true }> = [
+  // `setup` is the anchor of a project's setup command.
+  { id: 'first-run', label: 'Setup', keywords: 'setup set up wizard get started getting started first run first start onboarding welcome how you work suggested settings unfinished reminder show in the status bar' },
   { id: 'cli', label: 'Claude Code', group: 'clis', keywords: 'claude cli path version account accounts subscription sign in plan default mode bypass permissions extra flags' },
   { id: 'models', label: 'Claude Code › Models', group: 'clis', parent: 'cli', keywords: 'models default focus presets cheap balanced quality effort opus sonnet haiku fable versions latest pinned your models custom local bedrock vertex api key endpoint test connection' },
   { id: 'antigravity', label: 'Antigravity', group: 'clis', keywords: 'antigravity agy google gemini cli path version sign in subscription plan default model thinking level mode bypass permissions extra flags acp' },
@@ -66,7 +70,7 @@ export const SECTIONS: Array<{ id: SectionId; label: string; keywords: string; g
   { id: 'artifacts', label: 'Artifacts & claude.ai', group: 'work', keywords: 'artifacts claude.ai import sync designs docs whiteboards versions history keep' },
   { id: 'ext', label: 'Extensions', group: 'app', keywords: 'extensions extension settings secret token keychain browser preview default url marketplace index url' },
   { id: 'keys', label: 'Keyboard shortcuts', group: 'app', keywords: 'keyboard shortcuts keys bindings' },
-  { id: 'look', label: 'Appearance', group: 'app', keywords: 'appearance accent colour color theme sidebar width resize teaching tips show tips again hints onboarding' },
+  { id: 'look', label: 'Appearance', group: 'app', keywords: 'appearance accent colour color theme sidebar width resize teaching tips show tips again hints' },
   { id: 'editor', label: 'Editor', group: 'app', keywords: 'editor files auto save autosave save automatically ctrl+s cmd+s unsaved changes' },
   { id: 'notify', label: 'Notifications', group: 'app', web: true, keywords: 'notifications push phone device devices iphone android home screen alert test turn on' },
   { id: 'privacy', label: 'Privacy', group: 'app', keywords: 'privacy telemetry analytics usage statistics crash error reports send share npm registry package versions dependencies' },
@@ -256,6 +260,33 @@ export default function SettingsScreen() {
   }, [query]);
   const current = SECTIONS.find((s) => s.id === section);
   const isCurrent = (id: SectionId) => !listOnly && (id === section || (!query.trim() && current?.parent === id));
+  const setupCount = useSetupCount();
+  const navItem = (s: (typeof SECTIONS)[number]) => {
+    const count = s.id === 'first-run' ? setupCount.text : null;
+    return (
+      <button
+        key={s.id}
+        type="button"
+        data-section={s.id}
+        aria-current={isCurrent(s.id) ? 'page' : undefined}
+        aria-describedby={count ? setupCount.id : undefined}
+        onClick={() => choose(s.id)}
+        className={cn(
+          'h-8 touch:min-h-11 px-2.5 border-0 rounded-[7px] text-left text-[13px] phone:flex phone:items-center phone:justify-between phone:gap-2 phone:text-[14px]',
+          count && 'flex items-center gap-2',
+          isCurrent(s.id) ? 'bg-selected text-ink' : 'bg-transparent text-ink-2 hover:bg-raised',
+        )}
+      >
+        {s.label}
+        {count && (
+          <span id={setupCount.id} aria-hidden="true" className="ml-auto text-[11px] phone:text-[12.5px] text-ink-3">
+            {count}
+          </span>
+        )}
+        {phone && <Icon name="chevron-right" size={14} className="shrink-0 text-ink-3" />}
+      </button>
+    );
+  };
 
   return (
     <div className="flex-1 min-w-0 flex min-h-0">
@@ -281,6 +312,7 @@ export default function SettingsScreen() {
           className="h-[34px] shrink-0 touch:min-h-11 px-2.5 mb-2.5 rounded-md border border-line-3 bg-card text-ink text-[13px] outline-none focus:border-accent placeholder:text-ink-3"
         />
         <nav ref={navRef} aria-label="Settings" className="flex flex-col gap-0.5">
+          {visible.some((s) => !s.group) && <div className="flex flex-col gap-0.5 mb-2">{visible.filter((s) => !s.group).map(navItem)}</div>}
           {SECTION_GROUPS.map((g) => {
             const items = visible.filter((s) => s.group === g.id);
             if (!items.length) return null;
@@ -289,19 +321,7 @@ export default function SettingsScreen() {
                 <span id={`sset-group-${g.id}`} className="px-2.5 pt-1 pb-0.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-3">
                   {g.label}
                 </span>
-                {items.map((s) => (
-                  <button
-                    key={s.id}
-                    type="button"
-                    data-section={s.id}
-                    aria-current={isCurrent(s.id) ? 'page' : undefined}
-                    onClick={() => choose(s.id)}
-                    className={cn('h-8 touch:min-h-11 px-2.5 border-0 rounded-[7px] text-left text-[13px] phone:flex phone:items-center phone:justify-between phone:gap-2 phone:text-[14px]', isCurrent(s.id) ? 'bg-selected text-ink' : 'bg-transparent text-ink-2 hover:bg-raised')}
-                  >
-                    {s.label}
-                    {phone && <Icon name="chevron-right" size={14} className="shrink-0 text-ink-3" />}
-                  </button>
-                ))}
+                {items.map(navItem)}
               </div>
             );
           })}
@@ -333,6 +353,8 @@ export default function SettingsScreen() {
                 <div className="flex items-center gap-2 text-ink-3 text-[12.5px] py-10">
                   <Spinner /> Loading settings…
                 </div>
+              ) : section === 'first-run' ? (
+                <SetupSection projects={projects} settings={settings} />
               ) : section === 'cli' || section === 'models' ? (
                 <ClaudeCodeSection settings={settings} tab={section} onTab={(t) => go(t)} builtIns={builtIns?.presets ?? null} />
               ) : section === 'antigravity' ? (

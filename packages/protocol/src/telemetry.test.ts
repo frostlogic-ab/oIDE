@@ -423,11 +423,12 @@ describe('telemetry helpers', () => {
 
   it('builds synthetic screen paths only', () => {
     expect(screenPath('settings', 'privacy')).toBe('/settings/privacy');
+    expect(screenPath('settings', 'first-run')).toBe('/settings/first-run');
     expect(screenPath('settings', '../../etc')).toBe('/settings/cli');
     expect(screenPath('focus')).toBe('/focus');
     expect(TELEMETRY_PATHS).toContain('/source-control');
     expect(TELEMETRY_PATHS).toContain('/autopilot');
-    for (const p of TELEMETRY_PATHS) expect(p).toMatch(/^\/[a-z-]+(?:\/[a-z]+)?$/);
+    for (const p of TELEMETRY_PATHS) expect(p).toMatch(/^\/[a-z-]+(?:\/[a-z-]+)?$/);
   });
 });
 

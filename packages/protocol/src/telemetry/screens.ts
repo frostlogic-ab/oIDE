@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 /** Settings sections (renderer `screens/Settings/index.tsx`), for `/settings/<section>` pageviews. */
 export const SETTINGS_SECTION_IDS = [
+  'first-run',
   'cli',
   'models',
   'antigravity',

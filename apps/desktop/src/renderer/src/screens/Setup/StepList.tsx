@@ -39,7 +39,7 @@ export function StepList({ page, facts, onOpen, className }: { page: SetupPage; 
   );
 }
 
-function Mark({ mark }: { mark: StepMark }) {
+export function Mark({ mark }: { mark: StepMark }) {
   if (mark === 'done')
     return (
       <span className="size-4 shrink-0 flex items-center justify-center text-ok">
