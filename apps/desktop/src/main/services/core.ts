@@ -3314,6 +3314,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       await landingChecks.dispose().catch(() => undefined);
       await gateBatchChecks.dispose().catch(() => undefined);
       await prewarmStopped.catch(() => undefined);
+      // In one step with the shutdown, which closes the agents' connections first: no CLI gets an answer and goes on.
+      vaultAsks.dispose();
       await agents.shutdown().catch((err) => ctx.log.warn('agent shutdown failed', err));
       // After agents: closes watchers and waits for in-flight git work, so nothing holds files
       // in a worktree when the process exits or the caller deletes it.

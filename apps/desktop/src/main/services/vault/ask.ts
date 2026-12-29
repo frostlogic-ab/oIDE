@@ -230,6 +230,14 @@ export class VaultAsks implements Omit<VaultBackend, 'fetch'> {
     this.left.delete(agent);
   }
 
+  /**
+   * oIDE quits: a call that still waits is over, and its agent waits on in the next run (`restore`). Before the agents are
+   * stopped: after that, `stopped` no longer tells one the person stopped from one that oIDE did.
+   */
+  dispose(): void {
+    for (const call of [...this.calls]) this.end(call, { outcome: 'dropped' });
+  }
+
   private locked(): boolean {
     return this.o.vault.status().state === 'locked';
   }
