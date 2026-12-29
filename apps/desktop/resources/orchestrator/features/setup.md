@@ -4,7 +4,7 @@ title: First-run setup
 summary: Six steps that lead a new person to working agents - how they work, agent CLIs, voice, suggested settings, the Vault, a first project. Each can be skipped. You can read and save their answers, not open the screen.
 areas: [setup]
 screens: [setup]
-commands: [setup.get, setup.update]
+commands: [setup.get, setup.update, settings.get]
 tools: [oide_invoke, ui_open]
 stations: []
 guide: []
