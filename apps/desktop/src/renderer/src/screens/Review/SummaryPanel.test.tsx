@@ -671,7 +671,7 @@ describe('SummaryPanel: the landing hold’s buttons', () => {
     act(() => useSettings.setState({ settings: { ...s, agents: { ...s.agents, landing: { ...s.agents.landing, mode: { [agent.projectId]: 'merge_main' } } } } }));
     render(
       <>
-        <LandingHoldBar projectId={agent.projectId} />
+        <LandingHoldBar projectId={agent.projectId} boardId="b1" />
         <SummaryPanel agent={agent} comments={[]} onSendFeedback={async () => {}} onJump={() => {}} />
       </>,
     );

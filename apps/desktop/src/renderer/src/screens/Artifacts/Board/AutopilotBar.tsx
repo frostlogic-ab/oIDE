@@ -349,7 +349,7 @@ export function AutopilotBar({
       {fix === 'trust' && project && (
         <button type="button" className={LINK} onClick={() => {
             if (!off) trackHoldAction('untrusted');
-            openProjectSettings(project.id, 'project');
+            openProjectSettings(project.id, 'project', { boardId: meta.id });
           }}>
           Trust this project…
         </button>

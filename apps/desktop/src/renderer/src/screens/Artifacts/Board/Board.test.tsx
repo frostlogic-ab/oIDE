@@ -24,6 +24,8 @@ import { useArtifactFeedback } from '../feedbackStore';
 import { APPROVAL_TIPS, BLOCKED_TIP, NEEDS_YOU_CHIP_TIP, NEXT_CHIP_HELD_TIP, NEXT_CHIP_TIP, TRIAGING_CHIP_TIP } from '../../../lib/badgeTips';
 import { autopilotLine, nothingEligibleText } from './AutopilotBar';
 import { useReadinessPanel } from './ReadinessPanel';
+import SettingsScreen from '../../Settings';
+import { useSetupListHidden } from '../../Settings/ProjectSetupList';
 import { formatResetTime } from '../../../lib/format';
 import { keymap } from '../../../lib/keymap';
 import { COLLAPSED_COLUMNS_KEY, readCollapsedColumns, useCollapsedColumns } from './collapsedColumns';
@@ -129,6 +131,7 @@ const invoke = vi.fn(async (command: string, input: unknown): Promise<unknown> =
   }
   if (command === 'usage.boardFlow') return boardFlow;
   if (command === 'artifacts.list') return artifactList;
+  if (command === 'artifacts.get' && (input as { id: string }).id === 'art-b') return detailNow();
   if (command === 'artifacts.thumbnail') return { type: 'image', url: `data:image/png;base64,${(input as { id: string }).id}`, version: 2 };
   if (command === 'checks.forProject') {
     if (!checksInfo) throw new Error(`[not_implemented] ${command}`);
@@ -201,6 +204,13 @@ function Harness() {
   };
   return <BoardViewer detail={detail} projectName="oide" onClose={() => undefined} onSaved={(m, content) => setDetail((d) => ({ ...d, meta: m, content }))} onRename={() => undefined} onDelete={() => undefined} />;
 }
+
+/** The board, or Settings while the route is there. */
+function BoardOrSettings() {
+  const onSettings = useRouter((s) => s.route.screen === 'settings');
+  return onSettings ? <SettingsScreen /> : <Harness />;
+}
+const from = { boardId: 'art-b' };
 
 beforeEach(() => {
   now = Date.now();
@@ -1488,7 +1498,19 @@ describe('BoardViewer (ADR 0022)', () => {
     await act(async () => undefined);
     expect(autopilotCalls).toEqual([]);
     fireEvent.click(screen.getByRole('button', { name: 'Trust this project…' }));
-    expect(useRouter.getState().route).toEqual({ screen: 'settings', params: { section: 'projects', anchor: 'project', projectId: 'oide' } });
+    expect(useRouter.getState().route).toEqual({ screen: 'settings', params: { section: 'projects', anchor: 'project', projectId: 'oide', from } });
+  });
+
+  it('Back to the board returns from "Trust this project…" to that board, its readiness panel closed as it was', async () => {
+    Element.prototype.scrollIntoView = () => undefined;
+    useSettings.setState({ settings: Settings.parse(fxSettings) });
+    useProjects.setState({ list: [{ id: 'oide', name: 'oide', path: '/p/oide', trusted: false, createdAt: 1 }], loaded: true });
+    render(<BoardOrSettings />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Trust this project…' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Back to the board' }));
+    expect(useRouter.getState().route).toEqual({ screen: 'artifacts', params: { artifactId: 'art-b', open: true } });
+    expect(await screen.findByRole('switch', { name: /Autopilot/ })).toBeTruthy();
+    expect(screen.queryByTestId('readiness-panel')).toBeNull();
   });
 
   it('Autopilot in a trusted project can be switched on, with no reason shown', async () => {
@@ -2019,7 +2041,7 @@ describe('Autopilot readiness (autopilot.md › Setup)', () => {
 
     // Edit in Settings opens Settings › Agents › Autopilot.
     fireEvent.click(within(station('accounts')).getByRole('button', { name: 'Edit in Settings' }));
-    expect(useRouter.getState().route).toEqual({ screen: 'settings', params: { section: 'agents', anchor: 'autopilot' } });
+    expect(useRouter.getState().route).toEqual({ screen: 'settings', params: { section: 'agents', anchor: 'autopilot', from } });
   });
 
   it('Accounts: signed out offers Sign in (the sign-in terminal); no CLI leads to its settings; the count follows', async () => {
@@ -2042,7 +2064,7 @@ describe('Autopilot readiness (autopilot.md › Setup)', () => {
     act(() => useCli.setState({ info: CliInfo.parse({ found: false }) }));
     expect(station('accounts').textContent).toContain('The Claude Code CLI is not found');
     fireEvent.click(within(station('accounts')).getByRole('button', { name: 'Install…' }));
-    expect(useRouter.getState().route).toEqual({ screen: 'settings', params: { section: 'cli' } });
+    expect(useRouter.getState().route).toEqual({ screen: 'settings', params: { section: 'cli', from } });
     // Back returns to the board, the panel still open.
     expect(useRouter.getState().back.at(-1)).toMatchObject({ screen: 'artifacts', params: { artifactId: 'art-b', open: true } });
     expect(useReadinessPanel.getState().boardId).toBe('art-b');
@@ -2101,7 +2123,7 @@ describe('Autopilot readiness (autopilot.md › Setup)', () => {
     await waitFor(() => expect(station('checks').getAttribute('data-state')).toBe('missing'));
     expect(station('checks').textContent).toContain('No setup: checks run in worktrees without dependencies, so they may fail on main for no reason.');
     fireEvent.click(within(station('checks')).getByRole('button', { name: 'Set a setup command…' }));
-    expect(useRouter.getState().route).toEqual({ screen: 'settings', params: { section: 'projects', anchor: 'setup', projectId: 'oide' } });
+    expect(useRouter.getState().route).toEqual({ screen: 'settings', params: { section: 'projects', anchor: 'setup', projectId: 'oide', from } });
 
     // With the lockfile install the station is ready, and the command reads in the code font.
     checksInfo = { ...checksInfo, setup: { kind: 'lockfile', lockfile: 'pnpm-lock.yaml', command: 'pnpm install --frozen-lockfile' } };
@@ -2139,12 +2161,12 @@ describe('Autopilot readiness (autopilot.md › Setup)', () => {
     act(() => useReadinessPanel.getState().open('art-b'));
     render(<Harness />);
     fireEvent.click(within(station('project')).getByRole('button', { name: 'Trust this project…' }));
-    expect(useRouter.getState().route).toEqual({ screen: 'settings', params: { section: 'projects', anchor: 'project', projectId: 'oide' } });
+    expect(useRouter.getState().route).toEqual({ screen: 'settings', params: { section: 'projects', anchor: 'project', projectId: 'oide', from } });
     expect(useRouter.getState().back.at(-1)).toEqual({ screen: 'artifacts', params: { artifactId: 'art-b', open: true } });
     expect(useReadinessPanel.getState().boardId).toBe('art-b');
 
     fireEvent.click(within(station('limits')).getByRole('button', { name: 'Edit…' }));
-    expect(useRouter.getState().route).toEqual({ screen: 'settings', params: { section: 'agents', anchor: 'autopilot' } });
+    expect(useRouter.getState().route).toEqual({ screen: 'settings', params: { section: 'agents', anchor: 'autopilot', from } });
 
     // Trusting the project (in Settings) shows here at once.
     act(() => trusted());
@@ -2157,6 +2179,78 @@ describe('Autopilot readiness (autopilot.md › Setup)', () => {
     fireEvent.click(within(station('board')).getByRole('button', { name: 'Set roles…' }));
     expect(await screen.findByRole('dialog', { name: 'Columns and properties' })).toBeTruthy();
     expect(screen.getByRole('tab', { name: 'Columns' }).getAttribute('aria-selected')).toBe('true');
+  });
+
+  describe('the way to the project setup list', () => {
+    /** All five parts of the setup list done: trust, dependencies, checks, how work lands, and this board with its queue. */
+    const allDone = () => {
+      const s = Settings.parse(fxSettings);
+      s.agents.landing.mode = { oide: 'manual' };
+      useSettings.setState({ settings: s });
+      trusted();
+      checksInfo = { checks: [{ id: 'test', name: 'Tests', command: 'pnpm test', timeoutSec: 600 }], trusted: true, accepted: true, hash: 'a'.repeat(64), exists: true, errors: [], setup: { kind: 'lockfile', lockfile: 'pnpm-lock.yaml', command: 'pnpm install --frozen-lockfile' } };
+      artifactList = [meta()];
+    };
+    const goOn = () => screen.queryByRole('button', { name: 'Go on with project setup' });
+    const openPanel = () => {
+      act(() => useReadinessPanel.getState().open('art-b'));
+      render(<BoardOrSettings />);
+    };
+
+    it('no note with all five parts done; it shows between the count and the stations once one is not', async () => {
+      allDone();
+      openPanel();
+      await waitFor(() => expect(station('checks').getAttribute('data-state')).toBe('ready'));
+      await waitFor(() => expect(invoke).toHaveBeenCalledWith('artifacts.get', { id: 'art-b' }));
+      await act(async () => undefined);
+      expect(goOn()).toBeNull();
+
+      const s = structuredClone(useSettings.getState().settings!);
+      s.agents.landing.mode = {};
+      act(() => useSettings.setState({ settings: s }));
+      const note = screen.getByTestId('project-setup-note');
+      expect(note.textContent).toContain('oide is not fully set up');
+      const panel = screen.getByTestId('readiness-panel');
+      const before = (a: Element, b: Element) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+      expect(before(within(panel).getByRole('status'), note)).toBe(true);
+      expect(before(note, within(panel).getByRole('list', { name: 'Stations' }))).toBe(true);
+    });
+
+    it('a project without a board that has a queue is not fully set up', async () => {
+      allDone();
+      artifactList = [];
+      openPanel();
+      expect(await screen.findByTestId('project-setup-note')).toBeTruthy();
+    });
+
+    it('says nothing while the parts are read, and nothing on a board whose project is not open', async () => {
+      allDone();
+      checksInfo = null;
+      openPanel();
+      await act(async () => undefined);
+      expect(goOn()).toBeNull();
+      act(() => useProjects.setState({ list: [], loaded: true }));
+      expect(goOn()).toBeNull();
+    });
+
+    it('its button opens the setup list, a hidden one too, and Back to the board returns with the panel open', async () => {
+      Element.prototype.scrollIntoView = () => undefined;
+      allDone();
+      checksInfo = { ...checksInfo!, accepted: false };
+      useSettings.setState((s) => ({ settings: { ...s.settings!, privacy: { ...s.settings!.privacy, usageAnalytics: true } } }));
+      act(() => useSetupListHidden.getState().setHidden('oide', true));
+      openPanel();
+      await screen.findByTestId('project-setup-note');
+      fireEvent.click(goOn()!);
+      expect(useRouter.getState().route).toEqual({ screen: 'settings', params: { section: 'projects', anchor: 'project-setup', projectId: 'oide', from } });
+      expect(invoke).toHaveBeenCalledWith('telemetry.track', { type: 'event', name: 'autopilot_readiness_action', props: { station: 'project-setup' } });
+      expect(await screen.findByRole('heading', { name: 'Set up oide' })).toBeTruthy();
+      await waitFor(() => expect(document.activeElement?.id).toBe('settings-project-setup-oide'));
+
+      fireEvent.click(screen.getByRole('button', { name: 'Back to the board' }));
+      expect(useRouter.getState().route).toEqual({ screen: 'artifacts', params: { artifactId: 'art-b', open: true } });
+      expect(await screen.findByTestId('readiness-panel')).toBeTruthy();
+    });
   });
 
   it('Columns and properties opens the panel too', async () => {
