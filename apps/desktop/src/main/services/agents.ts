@@ -527,7 +527,7 @@ export class AgentsService {
         const warm = p.trusted && isBuilder(spec) && !o.pool?.isThrowaway(agentId) ? await o.pool?.take(want) : undefined;
         if (warm) this.reused.set(agentId, warm.prewarmed ? 'prewarmed' : 'reused');
         const wt = warm ?? (await o.worktrees.create(want));
-        o.ctx.roots.add(wt.path, 'worktree');
+        this.openWorktree(wt.path, p);
         return { path: wt.path, branch: wt.branch, baseRef: wt.baseRef };
       },
       // .oide/setup, else the lockfile install (agent-setup.ts); trusted projects and new worktrees only.
@@ -601,6 +601,12 @@ export class AgentsService {
     };
   }
 
+  /** The worktree of an agent on the Wall: its files may be opened, and a change of one refreshes its diff counts (in a trusted project). */
+  private openWorktree(path: string, p: Project): void {
+    this.o.ctx.roots.add(path, 'worktree');
+    if (p.trusted) this.git?.watch(path, p.id);
+  }
+
   /** What `WorktreeManager.create` and `adopt` need for an agent's worktree. */
   private wantedWorktree(p: Project, slug: string, spec: AgentSpec): CreateWorktreeOptions {
     return {
@@ -632,7 +638,7 @@ export class AgentsService {
     }
     onOutput?.('The setup failed in the reused worktree. Starting again in a fresh one.');
     this.reused.delete(agentId);
-    o.ctx.roots.add(wt.path, 'worktree');
+    this.openWorktree(wt.path, p);
     o.ctx.roots.remove(path);
     await this.git?.unwatch(path);
     await this.releaseFolder?.(path).catch(() => undefined);
@@ -1781,7 +1787,7 @@ export class AgentsService {
     if (!this.o.store.agents.get(agentId)) throw new IpcError(`No archived agent ${agentId}`, 'not_found');
     // Codex and Antigravity name their session themselves: without one, only an agent known never to have run starts with its goal.
     const noSession = !summary.sessionId && summary.started !== false;
-    if (wt && !gone && !artifactFolder && !samePath(p.path, wt)) this.o.ctx.roots.add(wt, 'worktree');
+    if (wt && !gone && !artifactFolder && !samePath(p.path, wt)) this.openWorktree(wt, p);
     this.rows.add(agentId);
     const back = this.supervisor.unarchive({
       spec: r.spec,
@@ -2010,7 +2016,7 @@ export class AgentsService {
       // An artifact agent's folder is app data, never a worktree root (as in onSummary).
       if (e.summary.worktreePath && e.spec.workIn !== 'artifact-folder' && e.summary.workIn !== 'artifact-folder') {
         const p = this.o.projects.get(e.spec.projectId);
-        if (p && !samePath(p.path, e.summary.worktreePath)) this.o.ctx.roots.add(e.summary.worktreePath, 'worktree');
+        if (p && !samePath(p.path, e.summary.worktreePath)) this.openWorktree(e.summary.worktreePath, p);
       }
     }
     const restored = this.supervisor.restore(entries);

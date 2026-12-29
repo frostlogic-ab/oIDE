@@ -82,6 +82,17 @@ const same = (a: Draft[], b: Draft[]) =>
   });
 
 /**
+ * The person's unsaved rows when another list lands on disk (Add all in the setup list, another window): theirs stay, and
+ * the checks that are new there come first, so that saving the edits does not drop them. `before` is the list they edited.
+ */
+function keepEdits(edits: Draft[], before: Draft[], fresh: Draft[]): Draft[] {
+  const like = (a: Draft, b: Draft) => (a.id !== undefined && a.id === b.id) || (a.name.trim() === b.name.trim() && a.command.trim() === b.command.trim());
+  const added = fresh.filter((f) => !before.some((b) => like(b, f)) && !edits.some((e) => e.id !== undefined && e.id === f.id));
+  // A row they had added but not saved, now on disk: one row, the saved one.
+  return [...added, ...edits.filter((e) => e.id !== undefined || !added.some((a) => like(a, e)))];
+}
+
+/**
  * Settings › Projects › Checks (ADR 0033): the commands oIDE runs on an agent's worktree, kept in the
  * project's `.oide/checks.json` (main checkout). Trusted projects only. Save writes the file and
  * accepts it (main confirms in a native dialog). The project's own typecheck, lint, test and build
@@ -103,14 +114,14 @@ export function ProjectChecksEditor({ project, checks, onDirtyChange }: { projec
   /** Rows whose "Rerun only the failing test files" part is open (collapsed by default), by check id (a new row: its key), so a reload keeps it. */
   const [rerunOpen, setRerunOpen] = useState<ReadonlySet<string>>(() => new Set());
 
-  // A new list from disk replaces the drafts unless the person has unsaved edits.
+  // A new list from disk replaces the drafts; unsaved edits stay, beside what is new.
   const hash = info?.hash;
   useEffect(() => {
     if (!info) return;
     const fresh = info.checks.map(toDraft);
     const before = saved.current;
     saved.current = fresh;
-    setDrafts((cur) => (same(cur, before) ? fresh : cur));
+    setDrafts((cur) => (same(cur, before) ? fresh : keepEdits(cur, before, fresh)));
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only when the list on disk changes
   }, [hash]);
 
