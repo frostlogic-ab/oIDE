@@ -133,7 +133,7 @@ function Steps({ facts, done, at }: { facts: SetupFacts; done: Readonly<Record<S
               </Button>
             )}
             {is && step === 'project' && at?.done !== undefined && at.done < PROJECT_PARTS.length && (
-              <Button aria-label={`Go on setting up ${at.project.name}`} onClick={() => openProjectSettings(at.project.id, 'project-setup')}>
+              <Button aria-label={`Go on setting up ${at.project.name}`} onClick={() => openProjectSettings(at.project.id, 'project-setup', 'setup')}>
                 Go on
               </Button>
             )}

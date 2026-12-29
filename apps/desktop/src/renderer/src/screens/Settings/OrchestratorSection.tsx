@@ -1,7 +1,5 @@
 import { useEffect, useState } from 'react';
 import {
-  AGY_DEFAULT_MODEL,
-  CODEX_DEFAULT_MODEL,
   DEFAULT_VIDEO_VOICE,
   KOKORO_MODEL,
   ORCHESTRATOR_CONFIRM_SECONDS,
@@ -44,6 +42,7 @@ import { PushToTalkRow } from './PushToTalkRow';
 import { VoiceModeRadios, isCloudMode, useVoiceMode } from './VoiceMode';
 import { WakeWordRow } from './WakeWordRow';
 import type { SuggestedRowProps } from './autopilotRows';
+import { CLAUDE_MODELS, defaultOrchestratorModel } from './orchestratorModels';
 import { saveOrchestrator as save } from './orchestratorPatch';
 import { useOrchestratorSwitch } from './useOrchestratorSwitch';
 import { H1, Pills, Rd, Row, Sec, describedBy, inp, inpInvalid, outlineBtn, savePatch } from './ui';
@@ -53,19 +52,6 @@ export const ORCHESTRATOR_CLIS: ReadonlyArray<{ value: AgentProvider; label: str
   { value: 'codex', label: 'Codex' },
   { value: 'antigravity', label: 'Antigravity' },
 ];
-
-/** Claude Code aliases, fastest first (the service passes the alias to the CLI). */
-const CLAUDE_MODELS: ReadonlyArray<{ value: string; label: string }> = [
-  { value: 'haiku', label: 'Haiku: answers fastest' },
-  { value: 'sonnet', label: 'Sonnet: fast and capable' },
-  { value: 'opus', label: 'Opus: slower, most capable' },
-  { value: 'fable', label: 'Fable' },
-];
-
-/** The model a CLI starts on when the person picks it: Sonnet, or the other CLI's own default. */
-export function defaultOrchestratorModel(provider: AgentProvider): string {
-  return provider === 'codex' ? CODEX_DEFAULT_MODEL : provider === 'antigravity' ? AGY_DEFAULT_MODEL : 'sonnet';
-}
 
 const EFFORTS: ReadonlyArray<{ value: Effort; label: string }> = [
   { value: 'low', label: 'Low' },
@@ -210,7 +196,7 @@ export function OrchestratorSection({ settings }: { settings: Settings }) {
           <Sec>Voice mode</Sec>
           <VoiceModeRadios value={shownMode} web={web} onChange={mode.pick} />
           {isCloudMode(shownMode) && (
-            <CloudVoice provider={shownMode} web={web} stored={mode.stored} o={o} onKeySaved={mode.keySaved} onKeyRemoved={mode.keyRemoved} />
+            <CloudVoice provider={shownMode} web={web} stored={mode.stored} o={o} onKeySaved={() => mode.keySaved()} onKeyRemoved={mode.keyRemoved} />
           )}
 
           <Sec>Listening</Sec>

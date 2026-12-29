@@ -55,6 +55,13 @@ function agentClis({ clis, accounts, accountUsage }: SetupFacts): { ready: Agent
 /** Whether an agent can start on any CLI: the Agents step then goes on with Continue, before it counts as done. */
 export const agentsUsable = (f: SetupFacts): StepDone => agentClis(f).usable;
 
+/** The CLI the orchestrator can run on: the one in Settings, or another one here when that one cannot start an agent. */
+export function orchestratorCli(f: SetupFacts, chosen: AgentProvider): AgentProvider {
+  const { ready } = agentClis(f);
+  // One that has not answered yet is not replaced.
+  return ready.includes(chosen) || !f.clis[chosen].detected ? chosen : (ready[0] ?? chosen);
+}
+
 /** Local voice works: both on-device models are here. */
 const localVoiceReady = (v: VoiceSetupStatus): boolean => v.available && v.stt.installed && v.tts.installed;
 

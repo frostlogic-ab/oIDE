@@ -151,7 +151,7 @@ describe("Ready: the design's three states", () => {
     expect(line('project')).toBe('acme-shop, 2 of 5 parts set up');
     expect(setUpButtons()).toEqual(['Vault']);
     await press('Go on setting up acme-shop');
-    expect(route()).toEqual({ screen: 'settings', params: { section: 'projects', anchor: 'project-setup', projectId: 'shop' } });
+    expect(route()).toEqual({ screen: 'settings', params: { section: 'projects', anchor: 'project-setup', projectId: 'shop', from: 'setup' } });
     expect(updates).toEqual([{ visited: [], left: true }]);
   });
 
