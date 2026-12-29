@@ -4,7 +4,7 @@ import { landingModeOf, type LandingMode, type Project, type ProjectScript, type
 import { Button, Icon, cn } from '@oide/ui';
 import { invokeOr, ipcErrorMessage, isDeclined, oide } from '../../lib/bridge';
 import { readFlags, writeFlags } from '../../lib/localFlags';
-import { PROJECT_PARTS, projectParts, projectPartsDone, type ProjectPart, type ProjectParts } from '../../lib/setup/projectParts';
+import { PROJECT_PARTS, type ProjectPart, type ProjectParts } from '../../lib/setup/projectParts';
 import { trackProjectSetupPart } from '../../lib/telemetry';
 import { useSetTrust } from '../../lib/useSetTrust';
 import { usePrUnavailable } from '../../stores/prAvailability';
@@ -12,12 +12,12 @@ import { navigate, settingsAnchorId } from '../../stores/router';
 import { useSetup } from '../../stores/setup';
 import { toast } from '../../stores/ui';
 import { openNewBoard } from '../Artifacts/newArtifactStore';
-import { useQueueBoards } from '../Autopilot/ProjectSettings';
 import { newChecks, suggestChecks } from '../Review/checks';
 import { canAcceptChecks, useAcceptChecks } from '../Review/ProjectChecks';
 import type { ProjectChecksState } from './ProjectChecksEditor';
 import { LANDING_OPTIONS, prUnavailableText, saveLandingMode } from './ProjectLanding';
 import { Rd } from './ui';
+import { useProjectParts } from './useProjectParts';
 
 const STORAGE_KEY = 'oide.settings.projectSetupHidden';
 
@@ -84,14 +84,8 @@ export function ProjectSetupList({
   onHide(): void;
 }) {
   const titleId = useId();
-  const { info, error: checksError } = checks;
-  const { boards, error: boardsError } = useQueueBoards(p.id);
-  const parts = projectParts({ project: p, checks: info, settings, queueBoards: boardsError ? undefined : boards });
+  const { parts, done, all, reading, board, boardsError } = useProjectParts(p, settings, checks);
   useTrackParts(p.id, parts);
-  const done = projectPartsDone(parts);
-  const all = done === PROJECT_PARTS.length;
-  const reading = PROJECT_PARTS.some((k) => parts[k] === undefined) && !checksError && !boardsError;
-  const board = boards?.[0];
 
   return (
     <div id={settingsAnchorId('project-setup', p.id)} tabIndex={-1} className="pt-3.5 outline-none scroll-mt-4">
