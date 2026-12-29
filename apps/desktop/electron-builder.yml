@@ -19,6 +19,11 @@ files:
   - "!**/*.map"
   - "!**/*.{ts,tsx,md}"
   - "!**/{test,tests,__tests__,e2e}/**"
+  # pnpm installs the native prebuilds of both CPUs (`pnpm.supportedArchitectures` in the root package.json): each
+  # package takes only those of the CPU it is built for. tools/watcher-check/packaged.mjs checks the result.
+  - "!**/node_modules/@lydell/node-pty-!(*${arch})/**"
+  - "!**/node_modules/@parcel/watcher-!(*${arch}*)/**"
+  - "!**/node_modules/sherpa-onnx-!(node|*${arch})/**"
 
 # Built-in extensions (loaded by the registry from <resources>/extensions) and the offline
 # marketplace index (<resources>/marketplace/index.json). Main's host-process.js is in out/main.
