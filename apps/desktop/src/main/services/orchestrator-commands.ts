@@ -255,7 +255,8 @@ export class OrchestratorCommandsService implements OrchestratorCommandsBackend 
     over = true;
     if (!declined) return r;
     // A no to a later question (the checks, after Merge into main was saved) leaves a success: its output says so.
-    if (!r.ok) return { ok: false, error: { ...r.error, message: `${r.error.message} ${DIALOG_DECLINED}` } };
+    // `declined` is for the window (it shows no error); the orchestrator reads every no as `forbidden`.
+    if (!r.ok) return { ok: false, error: { ...r.error, code: r.error.code === 'declined' ? 'forbidden' : r.error.code, message: `${r.error.message} ${DIALOG_DECLINED}` } };
     return saysDeclined(command, r.value) ? { ok: false, error: { code: 'forbidden', message: DIALOG_DECLINED } } : r;
   }
 
