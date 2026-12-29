@@ -24,7 +24,7 @@ export interface VaultPushOptions {
  * server only: `AgentsService.followVaultWaits` tells it what the desktop notices go by too.
  */
 export class VaultPush {
-  private readonly notices = new VaultWaitNotices();
+  private readonly notices: VaultWaitNotices;
   private readonly after: NonNullable<VaultPushOptions['after']>;
   /** New requests that no alert has told yet, with the agent of each. */
   private readonly fresh = new Map<string, string>();
@@ -41,6 +41,7 @@ export class VaultPush {
   private queue: Promise<void> = Promise.resolve();
 
   constructor(private readonly o: VaultPushOptions) {
+    this.notices = new VaultWaitNotices(o.isOpen);
     this.after = o.after ?? afterTimeout;
   }
 
