@@ -82,6 +82,8 @@ test.beforeAll(async () => {
   ctx = await launchWebApp({ OIDE_WEB_BROWSE_ROOT: repo, OIDE_WEB_START_PATH: repo }, { phone: true });
   page = ctx.page;
   page.setDefaultTimeout(10_000);
+  // The cards come in at this size.
+  await resize(SMALL_PHONE);
   const opened = invoke('projects.open', {});
   await page.getByRole('button', { name: 'Select this folder' }).tap();
   await page.getByRole('button', { name: 'Trust project' }).tap();
@@ -120,8 +122,9 @@ test('with checks nobody accepted, the river and the first answer card are in th
     expect(await held().evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
     await expect(held()).toBeInViewport({ ratio: 1 });
     await expect(main().getByTestId('river')).toBeInViewport({ ratio: 1 });
-    // The row of cards keeps its place sideways when a card comes in before it.
-    await cards().first().evaluate((el) => (el.parentElement!.scrollLeft = 0));
+    // The question came first, the three requests before it: nobody swiped, so the row is still at its start.
+    await expect(cards()).toHaveCount(4);
+    await expect(cards().last()).toContainText('1 has a question');
     await expect(cards().first()).toBeInViewport({ ratio: 1 });
     await phoneShot(page, AREA, 'checks-held');
 
@@ -235,7 +238,6 @@ test('of the answer cards the next one shows at the right, and three are answere
   const card = (command: string) => cards().filter({ hasText: command });
   for (const size of SIZES) {
     await resize(size);
-    await cards().first().evaluate((el) => (el.parentElement!.scrollLeft = 0));
     await cards().first().scrollIntoViewIfNeeded();
     const [first, second] = [(await cards().nth(0).boundingBox())!, (await cards().nth(1).boundingBox())!];
     expect(first.x + first.width).toBeLessThan(size.width);
@@ -247,13 +249,68 @@ test('of the answer cards the next one shows at the right, and three are answere
     // A tap within half a second after the cards moved is taken for a double tap (SETTLE_MS).
     await page.waitForTimeout(600);
     const answer = card(command).getByRole('button', { name: i === 2 ? /^Deny/ : /^Allow/ });
-    await answer.scrollIntoViewIfNeeded();
+    await card(command).evaluate((el) => el.scrollIntoView({ block: 'nearest', inline: 'start' }));
     await expect(answer).toBeInViewport({ ratio: 1 });
     await expectFingerSize(answer);
     await answer.tap();
     await expect(card(command)).toHaveCount(0);
     await expect.poll(() => statusOf(title), { timeout: 20_000 }).not.toBe('needs-permission');
+    // The agent that waited for a slot starts and asks too: that card clears two now, so it comes in as the first.
+    if (i === 0) await expect(cards().first()).toContainText('2 have a question', { timeout: 20_000 });
   }
+  expect(ctx.consoleErrors).toEqual([]);
+});
+
+test('the row stays on the card the person swiped to, and the next one snaps into its place', async () => {
+  await resize(SMALL_PHONE);
+  const [oldest, middle, newest] = ASKS as [(typeof ASKS)[number], (typeof ASKS)[number], (typeof ASKS)[number]];
+  const card = ({ command }: (typeof ASKS)[number]) => cards().filter({ hasText: command });
+  const ask = async (a: (typeof ASKS)[number]) => {
+    const { id } = ((await invoke('agents.list')) as Agent[]).find((x) => x.title === a.title)!;
+    await invoke('agents.send', { agentId: id, message: { kind: 'text', text: `Now ${a.has}` } });
+    await expect(card(a)).toHaveCount(1, { timeout: 20_000 });
+  };
+  /** Where a card stands in the window, across. */
+  const left = async (at: Locator) => Math.round((await at.boundingBox())!.x);
+  const expectSnapped = async (at: Locator) => {
+    await expect.poll(() => left(at)).toBe(16);
+    await expect(at).toBeInViewport({ ratio: 1 });
+  };
+  /** Moves the row by about one card: -1 to the next, 1 to the one before. */
+  const swipe = async (to: -1 | 1) => {
+    await toastsGone();
+    const { y } = await middleOf(cards().first());
+    const from = 180 - to * 130;
+    await touch(page, { x: from, y }, { path: Array.from({ length: 13 }, (_, i) => ({ x: from + to * (i + 1) * 20, y })), holdMs: 100 });
+  };
+
+  // The question of two agents is the first card; the requests stand by the age of their agents.
+  await expect(cards()).toHaveCount(1);
+  await expect(cards()).toContainText('2 have a question');
+  await ask(middle);
+  await ask(newest);
+  await cards().first().scrollIntoViewIfNeeded();
+  await expectSnapped(cards().first());
+  await swipe(-1);
+  await expectSnapped(card(middle));
+
+  await ask(oldest);
+  await expect(cards().nth(1)).toContainText(oldest.command);
+  await expectSnapped(card(middle));
+  await phoneShot(page, AREA, 'answers-swiped');
+
+  // Answered in the middle of the row: the next one takes its place, and the one after it shows at the right.
+  await swipe(1);
+  await expectSnapped(card(oldest));
+  // As above: not within SETTLE_MS of the cards moving.
+  await page.waitForTimeout(600);
+  await card(oldest).getByRole('button', { name: /^Allow/ }).tap();
+  await expect(card(oldest)).toHaveCount(0);
+  await expectSnapped(card(middle));
+  const next = (await card(newest).boundingBox())!;
+  expect(SMALL_PHONE.width - next.x, 'of the next card').toBeGreaterThanOrEqual(30);
+  expect(next.x + next.width).toBeGreaterThan(SMALL_PHONE.width);
+  await phoneShot(page, AREA, 'answers-next');
   expect(ctx.consoleErrors).toEqual([]);
 });
 

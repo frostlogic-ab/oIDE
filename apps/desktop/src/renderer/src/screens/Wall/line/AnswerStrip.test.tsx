@@ -603,6 +603,39 @@ describe('AnswerStrip: cards, and agents on none of them', () => {
   });
 });
 
+describe('AnswerStrip: where the row stands', () => {
+  const list = () => within(strip()).getByRole('list');
+  /** Scroll snapping, which jsdom does not have: the row follows the snapped card. Its scroll event comes later. */
+  const snapTo = (left: number) => void (list().scrollLeft = left);
+
+  it('goes back to its first card when others come in before it, until the person swipes', async () => {
+    seed(agent('Q', { status: 'has-question' }));
+    await show();
+    snapTo(270);
+    apply(asks('A', 'cmd a'));
+    expect(list().scrollLeft).toBe(0);
+    // The event of a snap that was undone moves nothing.
+    fireEvent.scroll(list());
+    snapTo(270);
+    apply(asks('B', 'cmd b'));
+    expect(list().scrollLeft).toBe(0);
+  });
+
+  it('stays where the person swiped to, and follows the first card again once they swiped back', async () => {
+    seed(asks('A', 'cmd a'), agent('Q', { status: 'has-question' }));
+    await show();
+    snapTo(270);
+    fireEvent.scroll(list());
+    apply(asks('B', 'cmd b'));
+    expect(list().scrollLeft).toBe(270);
+    snapTo(0);
+    fireEvent.scroll(list());
+    snapTo(270);
+    apply(asks('C', 'cmd c'));
+    expect(list().scrollLeft).toBe(0);
+  });
+});
+
 describe('AnswerStrip: more cards than fit', () => {
   const seven = () => seed(...Array.from({ length: 7 }, (_, i) => asks(`A${i}`, `cmd ${i}`)));
   const commands = () => [...strip().querySelectorAll('code')].map((c) => c.textContent);
