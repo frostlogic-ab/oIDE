@@ -385,7 +385,7 @@ describe('voice approvals: the orchestrator hears a cancel word', () => {
         throw new Error('no spawn in this test');
       },
       settings: () => ({ orchestrator: { voiceMode: 'local', presentation: 'drive', speakReplies: true, voice: null } }) as never,
-      homeProject: () => undefined,
+      homeProject: () => 'home',
       emit: () => undefined,
       confirmations,
     };

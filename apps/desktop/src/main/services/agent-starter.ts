@@ -17,7 +17,8 @@ import { runningCommands } from './orchestrator-agents.js';
  * - A card link only on a board the caller may see (and, for an artifact agent, its own board).
  * The orchestrator (ADR 0059: parity with the person, no caller limits) is the exception: the setting and the live
  * limit do not apply, its mode cap is Auto whatever its own mode, and `agents_list` shows every live agent (those that need
- * the person first, then the working ones; idle ones are counted unless it asks for them). What it
+ * the person first, then the working ones; idle ones are counted unless it asks for them). It belongs to no project, so
+ * its agents start in the card's board's project, else the most recently opened one. What it
  * starts is still an ordinary agent: never Bypass, one level, queued behind Max running.
  */
 
@@ -33,6 +34,7 @@ export interface StartPlan {
   autoTitle: boolean;
   mode: PermissionMode;
   baseRef?: string;
+  projectId: string;
 }
 
 export class AgentStartError extends Error {
@@ -55,6 +57,8 @@ export interface AgentStarterDeps {
   agents(): AgentSummary[];
   spawn(spec: AgentSpecInput): Promise<AgentSummary[]>;
   hasProject(projectId: string): boolean;
+  /** Where the orchestrator, which has no project, starts an agent: the board's open project, else the last opened one. */
+  orchestratorProject(boardId?: string): string | undefined;
   /** What Spawn would use for this project and agent CLI: the default permission mode and model strategy. */
   defaults(projectId: string, provider?: AgentProvider): Promise<{ mode: PermissionMode; strategy: ModelStrategy }>;
   /** The models agy lists (`agy models`), to refuse a model an Antigravity agent names that agy does not offer. */
@@ -162,13 +166,13 @@ export class AgentStarterService implements AgentsBackend {
   async check(ctx: ArtifactContext, req: StartAgentRequest): Promise<StartApproval> {
     let held = false;
     try {
-      const { caller, spec } = this.basics(ctx);
+      const { caller, spec, projectId } = this.basics(ctx, req);
       // Synchronous up to the hold, so concurrent checks cannot all pass the limit.
       this.assertRoom(caller.id);
       this.hold(ctx.agentId);
       held = true;
-      const plan = await this.resolve(ctx, req, caller, spec);
-      return { title: plan.title, mode: plan.mode as StartApproval['mode'] };
+      const plan = await this.resolve(ctx, req, caller, spec, projectId);
+      return { title: plan.title, mode: plan.mode as StartApproval['mode'], ...(spec.kind === 'orchestrator' ? { projectId } : {}) };
     } catch (err) {
       if (held) this.unhold(ctx.agentId);
       this.trackRefusal(ctx, req, err);
@@ -191,13 +195,13 @@ export class AgentStarterService implements AgentsBackend {
     try {
       // Synchronous up to the hold, so concurrent calls (e.g. parallel subagents of the same agent)
       // cannot all pass the live limit before any of them has spawned.
-      const { caller, spec } = this.basics(ctx);
+      const { caller, spec, projectId } = this.basics(ctx, req, approved?.projectId);
       if (!held) {
         this.assertRoom(caller.id);
         this.hold(ctx.agentId);
         held = true;
       }
-      const fresh = await this.resolve(ctx, req, caller, spec);
+      const fresh = await this.resolve(ctx, req, caller, spec, projectId);
       const plan: StartPlan = approved
         ? { ...fresh, title: approved.title, mode: MODE_RANK[fresh.mode] < MODE_RANK[approved.mode] ? fresh.mode : approved.mode }
         : fresh;
@@ -235,8 +239,11 @@ export class AgentStarterService implements AgentsBackend {
     this.d.track?.('agent_started_by_agent', { by: this.by(ctx.agentId), outcome: err instanceof AgentStartError ? err.reason : 'refused', card: !!req.card });
   }
 
-  /** The caller, the setting, the one-level rule and the project (synchronous). */
-  private basics(ctx: ArtifactContext): { caller: AgentSummary; spec: AgentSpec } {
+  /**
+   * The caller, the setting, the one-level rule and the project the new agent works in (synchronous). `chosen`: the one
+   * resolved for the orchestrator before, so a project opened meanwhile does not get the agent.
+   */
+  private basics(ctx: ArtifactContext, req: StartAgentRequest, chosen?: string): { caller: AgentSummary; spec: AgentSpec; projectId: string } {
     const caller = this.d.agent(ctx.agentId);
     const spec = this.d.spec(ctx.agentId);
     if (!caller || !spec) throw new AgentStartError('oIDE does not know this agent.', 'refused');
@@ -251,9 +258,15 @@ export class AgentStarterService implements AgentsBackend {
     if (this.d.isRetrievalAgent?.(caller.id)) throw new AgentStartError('A retrieval agent does not start agents.', 'refused');
     // A board's triage agent (ADR 0057) reads and edits its round's cards only; it never starts agents.
     if (spec.boardTriage) throw new AgentStartError('A triage agent does not start agents.', 'refused');
+    if (spec.kind === 'orchestrator') {
+      const projectId = chosen ?? this.d.orchestratorProject(req.card?.boardId);
+      if (projectId && !this.d.hasProject(projectId)) throw new AgentStartError('The project is not open any more.', 'refused');
+      if (!projectId) throw new AgentStartError('No project is open in oIDE yet, and an agent works in one. Offer the person to add one first.', 'refused');
+      return { caller, spec, projectId };
+    }
     // The caller's own project, never one named by the agent (its settings and trust rules apply).
     if ((ctx.projectId && ctx.projectId !== caller.projectId) || !this.d.hasProject(caller.projectId)) throw new AgentStartError('Your project is not available any more.', 'refused');
-    return { caller, spec };
+    return { caller, spec, projectId: caller.projectId };
   }
 
   /** Live agents it started plus starts in progress, against the limit (synchronous). */
@@ -269,7 +282,7 @@ export class AgentStarterService implements AgentsBackend {
   }
 
   /** Mode, base and card: what would be started. */
-  private async resolve(ctx: ArtifactContext, req: StartAgentRequest, caller: AgentSummary, spec: AgentSpec): Promise<StartPlan> {
+  private async resolve(ctx: ArtifactContext, req: StartAgentRequest, caller: AgentSummary, spec: AgentSpec, projectId: string): Promise<StartPlan> {
     // Never more permissive than the caller is right now, never Bypass.
     const cap: PermissionMode = spec.kind === 'orchestrator' || caller.mode === 'bypassPermissions' ? 'auto' : caller.mode;
     if (req.mode && MODE_RANK[req.mode] > MODE_RANK[cap]) {
@@ -298,18 +311,15 @@ export class AgentStarterService implements AgentsBackend {
       const known = this.d.codexModels?.();
       if (known?.length && !known.includes(req.model)) throw new AgentStartError(`Codex has no model ${req.model}. Leave model out to use yours, or name one of: ${known.join(', ')}.`, 'refused');
     }
-    const defaults = await this.d.defaults(caller.projectId, provider);
+    const defaults = await this.d.defaults(projectId, provider);
     // Never Bypass for a started agent; a Codex agent falls back to Edit automatically, never Auto (ADR 0040).
     const fallback = defaults.mode === 'bypassPermissions' ? (provider === 'codex' ? 'acceptEdits' : 'auto') : defaults.mode;
     const mode: PermissionMode = req.mode ?? (MODE_RANK[fallback] > MODE_RANK[cap] ? cap : fallback);
-    return { title: req.title ?? titleFromGoal(req.goal), autoTitle: !req.title, mode, ...(baseRef ? { baseRef } : {}) };
+    return { title: req.title ?? titleFromGoal(req.goal), autoTitle: !req.title, mode, ...(baseRef ? { baseRef } : {}), projectId };
   }
 
   private async spawn(ctx: ArtifactContext, req: StartAgentRequest, plan: StartPlan): Promise<StartedAgentInfo & { linkedCard?: boolean }> {
-    const caller = this.d.agent(ctx.agentId);
-    const spec = this.d.spec(ctx.agentId);
-    if (!caller || !spec) throw new AgentStartError('oIDE does not know this agent.', 'refused');
-    const projectId = caller.projectId;
+    const { caller, spec, projectId } = this.basics(ctx, req, plan.projectId);
     // An Antigravity agent starts Antigravity agents (ADR 0030), a Codex agent Codex agents (ADR 0040): its own model
     // unless it names one of its CLI's models.
     const other = spec.provider === 'antigravity' || spec.provider === 'codex' ? spec.provider : undefined;
@@ -321,7 +331,7 @@ export class AgentStarterService implements AgentsBackend {
         : defaults.strategy;
     const techniques = (await this.d.defaultTechniques?.(projectId)) ?? [];
     // Checked again after the awaits: the setting may have been turned off meanwhile.
-    this.basics(ctx);
+    this.basics(ctx, req, projectId);
     const [agent] = await this.d.spawn({
       projectId,
       title: plan.title,

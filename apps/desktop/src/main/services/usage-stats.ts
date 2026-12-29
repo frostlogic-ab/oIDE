@@ -1,4 +1,4 @@
-import { USAGE_RANGE_DAYS, tokenSum, type ConflictHotspot, type TokenUsage, type UsageRange, type UsageStats } from '@oide/protocol';
+import { ORCHESTRATOR_HOME_ID, USAGE_RANGE_DAYS, tokenSum, type ConflictHotspot, type TokenUsage, type UsageRange, type UsageStats } from '@oide/protocol';
 import { localOffsetMs, type AgentSessionRow, type FlowEvent, type Store, type UsageDay } from '@oide/store';
 import { buildBoardFlow, buildUsageFlow } from './usage-flow.js';
 import { storedHotspots } from './conflict-hotspots.js';
@@ -77,7 +77,8 @@ export function buildUsageStats(input: UsageStatsInput): UsageStats {
     addTo(d.tokens, row.usage);
     addTo(totals, row.usage);
     if (t === 0) continue;
-    project(row.projectId ?? '').tokens += t;
+    // The orchestrator belongs to no project: in the totals, not under By project.
+    if (row.projectId !== ORCHESTRATOR_HOME_ID) project(row.projectId ?? '').tokens += t;
     const model = row.model || 'Unknown';
     byModel.set(model, (byModel.get(model) ?? 0) + t);
   }
@@ -98,7 +99,7 @@ export function buildUsageStats(input: UsageStatsInput): UsageStats {
     if (a.worktree) s.inWorktree++;
     if (a.attemptGroup) s.parallel++;
     if (a.endedAt !== undefined && a.endedAt >= a.createdAt) durations.push(a.endedAt - a.createdAt);
-    project(a.projectId).sessions++;
+    if (a.projectId !== ORCHESTRATOR_HOME_ID) project(a.projectId).sessions++;
     const at = new Date(a.createdAt);
     hours[at.getHours()]!++;
     weekdays[(at.getDay() + 6) % 7]!++;
@@ -177,7 +178,7 @@ export function usageStats(store: Store, range: UsageRange, now = Date.now(), op
     sessions: store.agents.sessionsSince(sinceTs),
     subagents: store.subagents.countSince(sinceTs),
     projects,
-    flow: store.flow.trailsSince(sinceTs),
+    flow: store.flow.trailsSince(sinceTs).filter((e) => e.projectId !== ORCHESTRATOR_HOME_ID),
     ...(opts.oideVersion ? { oideVersion: opts.oideVersion } : {}),
     conflictHotspots: storedHotspots(store.ui.kv, now, projects),
   });

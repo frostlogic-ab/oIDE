@@ -34,7 +34,6 @@ import {
   type Settings,
   type UserMessage,
 } from '@oide/protocol';
-import { IpcError } from '../ipc/router.js';
 import type { BrowserTab } from '../context.js';
 import type { VoiceOutService } from '../voice/voice-out.js';
 import { heardWhileCounting, type ConfirmationService } from './orchestrator-approvals.js';
@@ -127,8 +126,8 @@ export interface OrchestratorDeps {
   settings(): Settings;
   /** Turn the switch in Settings › Orchestrator on (`orchestrator.enabled`). */
   turnOn?(): void;
-  /** The project it is filed under (the agents table needs one): the most recently opened. Undefined: none yet. */
-  homeProject(): string | undefined;
+  /** What it is filed under (the agents table needs a project): a reserved row, never one of the person's projects. */
+  homeProject(): string;
   /** Whether oIDE found this CLI: tells a missing CLI from another launch that failed. */
   cliFound?(provider: AgentProvider): boolean;
   /** Push `orchestrator.event` to the window. */
@@ -885,11 +884,6 @@ export class OrchestratorService {
 
   /** `replaces`: it takes over from another agent, so the words that wait go out after its hello, with the handover note. */
   private async spawn(opts: { replaces?: boolean } = {}): Promise<void> {
-    const projectId = this.d.homeProject();
-    if (!projectId) {
-      this.on = false;
-      throw new IpcError('Add a project first: the orchestrator works on your projects.', 'needs_project');
-    }
     const settings = this.d.settings();
     const o = settings.orchestrator;
     // Its first message is what the person said (if anything waits), so the first turn answers them.
@@ -903,7 +897,7 @@ export class OrchestratorService {
       .spawn({
         kind: 'orchestrator',
         ...(provider === 'claude' ? {} : { provider }),
-        projectId,
+        projectId: this.d.homeProject(),
         title: 'Orchestrator',
         goal,
         workIn: 'artifact-folder',

@@ -20,9 +20,10 @@ function setup(opts: { live?: number; defaultMode?: AgentSpec['mode']; events?: 
     builder: { workIn: 'worktree-from-main' },
     design: { workIn: 'artifact-folder', artifactId: 'art-1' },
   };
+  const state = { artifactProject: 'p1' as string | undefined, openProject: 'p1' as string | undefined, announces: 'needed' as 'needed' | 'all' | 'off', boardsOf: {} as Record<string, string[]> };
   const spawned: AgentSpecInput[] = [];
   const artifactAgents = new ArtifactAgentService({
-    metaOf: () => meta,
+    metaOf: () => ({ ...meta, projectId: state.artifactProject }) as ArtifactMeta,
     agents: () => agents,
     spawn: async (spec) => {
       spawned.push(spec);
@@ -36,10 +37,10 @@ function setup(opts: { live?: number; defaultMode?: AgentSpec['mode']; events?: 
   const handedOff: string[] = [];
   const followed = new OrchestratorHandedOff({ kv: openStore(':memory:').ui.kv });
   const boards = new Map(Array.from({ length: 25 }, (_, i) => [`b${i}`, `Board ${i}`]));
-  const state = { announces: 'needed' as 'needed' | 'all' | 'off', boardsOf: {} as Record<string, string[]> };
   const svc = new OrchestratorAgentsService({
     agent: (id) => agents.find((a) => a.id === id),
     spec: (id) => specs[id] as AgentSpec | undefined,
+    openProject: () => state.openProject,
     startArtifactAgent: (input) => artifactAgents.start(input),
     send: (id, msg) => {
       sent.push({ id, msg });
@@ -91,6 +92,16 @@ describe('OrchestratorAgentsService (ADR 0059)', () => {
     // The person's conversation: not marked as started by an agent.
     expect(spawned[0]!.startedBy).toBeUndefined();
     expect(track).toHaveBeenCalledWith({ tool: 'artifact_agent_start', outcome: 'ok', target: 'artifact' });
+  });
+
+  it('an artifact without a project gets its agent in the last opened one, and none while no project is open', async () => {
+    const h = setup();
+    h.state.artifactProject = undefined;
+    await h.svc.startArtifactAgent(ORCH, { artifactId: 'art-1', text: 'Build it' });
+    expect(h.spawned[0]!.projectId).toBe('p1');
+    h.state.openProject = undefined;
+    expect(await err(() => h.svc.startArtifactAgent(ORCH, { artifactId: 'art-1', text: 'Build it' }))).toMatchObject({ code: 'needs_project' });
+    expect(h.spawned).toHaveLength(1);
   });
 
   it(`respects the cap of ${MAX_LIVE_ARTIFACT_CONVERSATIONS} live conversations per artifact`, async () => {

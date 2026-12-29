@@ -607,7 +607,25 @@ CREATE TABLE held_messages (
 );
 `,
   },
-  // 26 is taken by a change made at the same time; pending versions are applied one by one, whichever lands first.
+  {
+    version: 26,
+    name: 'a home of its own for the orchestrator',
+    // It was filed under one of the person's projects, and went with it. Its agents (archived ones too: the thread is all
+    // of theirs) move to a reserved row no project list shows (`ProjectsRepo.orchestratorHome`, which fills in the path).
+    // Also a version an older oIDE refuses to open: it would list the row, and removing it there would delete the thread.
+    up: `
+INSERT INTO projects (id, name, path, path_key, trusted, created_at)
+  SELECT 'oide-orchestrator', 'Orchestrator', '', 'oide:orchestrator', 0, CAST(strftime('%s', 'now') AS INTEGER) * 1000
+  WHERE EXISTS (SELECT 1 FROM agents WHERE (CASE WHEN json_valid(spec) THEN json_extract(spec, '$.kind') END) = 'orchestrator');
+UPDATE agents SET
+    project_id = 'oide-orchestrator',
+    spec = json_set(spec, '$.projectId', 'oide-orchestrator'),
+    summary = CASE WHEN json_valid(summary) THEN json_set(summary, '$.projectId', 'oide-orchestrator') ELSE summary END
+  WHERE (CASE WHEN json_valid(spec) THEN json_extract(spec, '$.kind') END) = 'orchestrator';
+UPDATE flow_events SET project_id = 'oide-orchestrator'
+  WHERE agent_id IN (SELECT id FROM agents WHERE project_id = 'oide-orchestrator');
+`,
+  },
   {
     version: 27,
     name: 'goal attachments',

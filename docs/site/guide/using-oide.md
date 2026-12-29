@@ -64,6 +64,8 @@ command bar has the same: **Pause notifications for 1 hour**.
 The orchestrator (the agent you talk to, which runs oIDE for you) has one thread: it goes on for weeks, and you never need
 to start a new chat. oIDE keeps its memory small by itself, and it can look up what you said before.
 
+You can talk to it before you add a project: ask what oIDE does, or ask it to help you add your first one.
+
 ## Schedules
 
 Some work comes back on its own: bump the dependencies every Monday, run a lint every night. In
