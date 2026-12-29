@@ -2,7 +2,7 @@ import { useEffect, useId, useState } from 'react';
 import { LOCAL_LANDING_BATCH_MAX, landingBatchOf, landingModeOf, localLandingHoldDetailText, type LandingMode, type Project, type Settings } from '@oide/protocol';
 import { Button, Toggle, cn } from '@oide/ui';
 import { useLanding } from '../../stores/landing';
-import { usePrUnavailable } from '../../stores/prAvailability';
+import { usePrUnavailable, type PrAvailability } from '../../stores/prAvailability';
 import { copyText } from '../Focus/actions';
 import { useAcceptChecks, useProjectChecks } from '../Review/ProjectChecks';
 import { ProjectAutoMerge } from './ProjectAutoMerge';
@@ -17,6 +17,13 @@ export const CHECKS_NOT_ACCEPTED_FOR_MERGE_MAIN = "Nothing lands yet: accept thi
 
 /** Why "Pull request" cannot work without a git remote. Main's own reason also names the command, which `NoRemoteHelp` shows with Copy. */
 export const NO_REMOTE_FOR_PULL_REQUEST = 'This project has no git remote to open a pull request against.';
+
+/** Why oIDE can't open pull requests for a project, from `usePrUnavailable`. */
+export const prUnavailableText = (noPr: PrAvailability): string => (noPr.missing === 'remote' ? NO_REMOTE_FOR_PULL_REQUEST : (noPr.reason ?? 'oIDE cannot open pull requests for this project.'));
+
+/** Saves how a project's work lands; null when it was not saved (it says why). "Merge into main" merges and pushes; "And push main" turns the push off. */
+export const saveLandingMode = (projectId: string, next: LandingMode): Promise<Settings | null> =>
+  savePatch({ agents: { landing: { mode: { [projectId]: next }, ...(next === 'merge_main' ? { localMerge: { [projectId]: { push: true } } } : {}) } } });
 
 /** What to run in the project folder when the project has no git remote. */
 export const ADD_REMOTE_COMMAND = 'git remote add origin <url>';
@@ -85,12 +92,11 @@ export function ProjectLanding({
   const gateOff = !settings.agents.verification.checks && !settings.agents.verification.reviewer;
   // Said under Pull request before it is chosen too: without a remote or gh, it can only fail once work is finished.
   const noPr = usePrUnavailable(project.trusted ? project.id : undefined);
-  const noPrReason = noPr && `${mode === 'pull_request' ? 'Idle: ' : ''}${noPr.missing === 'remote' ? NO_REMOTE_FOR_PULL_REQUEST : (noPr.reason ?? 'oIDE cannot open pull requests for this project.')}`;
+  const noPrReason = noPr && `${mode === 'pull_request' ? 'Idle: ' : ''}${prUnavailableText(noPr)}`;
 
   const choose = async (next: LandingMode) => {
     setBusy(true);
-    // "Merge into main" merges and pushes; "and push" can be turned off below it.
-    const saved = await savePatch({ agents: { landing: { mode: { [project.id]: next }, ...(next === 'merge_main' ? { localMerge: { [project.id]: { push: true } } } : {}) } } });
+    const saved = await saveLandingMode(project.id, next);
     setBusy(false);
     if (saved) onSaved?.('mode');
   };
