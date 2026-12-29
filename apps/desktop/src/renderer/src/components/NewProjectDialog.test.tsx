@@ -5,6 +5,9 @@ import type { GithubRepo, OideBridge, Project } from '@oide/protocol';
 import { installFallbackBridge } from '../lib/bridge';
 import { useNewProject } from '../stores/newProject';
 import { useProjects } from '../stores/projects';
+import { useRouter, type Route } from '../stores/router';
+import { useSpawnDock } from '../stores/spawnDock';
+import { useUi } from '../stores/ui';
 import { NewProjectDialog } from './NewProjectDialog';
 
 /**
@@ -24,6 +27,9 @@ beforeEach(() => {
   localStorage.clear();
   useNewProject.setState({ open: false, tab: 'open' });
   useProjects.setState({ list: [], loaded: false });
+  useRouter.setState({ route: { screen: 'wall', params: {} }, back: [], forward: [] });
+  useSpawnDock.setState({ docked: null, dock: null });
+  useUi.setState({ toasts: [] });
   handlers = { 'projects.githubRepos': () => NO_GH };
   invoke = vi.fn(async (command: string, input: unknown) => {
     const h = handlers[command];
@@ -243,5 +249,99 @@ describe('New project dialog', () => {
     expect(document.activeElement).not.toBe(repo);
     expect(screen.getByRole('dialog').contains(document.activeElement)).toBe(true);
     vi.unstubAllGlobals();
+  });
+});
+
+describe('after a project was added', () => {
+  const setupList = (id: string, from?: 'setup'): Route => ({ screen: 'settings', params: { section: 'projects', anchor: 'project-setup', projectId: id, ...(from ? { from } : {}) } });
+  const route = () => useRouter.getState().route;
+  const toasts = () => useUi.getState().toasts;
+  /** Main lists the project (`projects.changed`) before its command answers. */
+  const adds = (p: Project) => () => {
+    useProjects.getState().set([...useProjects.getState().list.filter((x) => x.id !== p.id), p]);
+    return p;
+  };
+  const run = {
+    open: async (p: Project) => {
+      handlers['dialog.pickFolder'] = () => p.path;
+      handlers['projects.open'] = adds(p);
+      show('open');
+      fireEvent.click(await screen.findByRole('button', { name: 'Choose folder…' }));
+    },
+    clone: async (p: Project) => {
+      handlers['projects.clone'] = adds(p);
+      show('clone');
+      fireEvent.change(await screen.findByLabelText('Repository'), { target: { value: `octo/${p.name}` } });
+      fireEvent.click(button('Clone'));
+    },
+    create: async (p: Project) => {
+      handlers['projects.create'] = adds(p);
+      show('create');
+      fireEvent.change(await screen.findByLabelText('Name'), { target: { value: p.name } });
+      fireEvent.click(button('Create repository'));
+    },
+  };
+  const closed = () => waitFor(() => expect(useNewProject.getState().open).toBe(false));
+  beforeEach(() => localStorage.setItem('oide.newProject.parent', PARENT));
+
+  it.each([
+    ['open', true, 'Opened shop'],
+    ['open', false, 'Opened shop'],
+    ['clone', true, 'Cloned shop'],
+    ['clone', false, 'Cloned shop'],
+    ['create', true, 'Created shop'],
+  ] as const)('%s, trusted %s: goes on to its setup list', async (way, trusted, message) => {
+    await run[way]({ ...project('shop'), trusted });
+    await closed();
+    expect(route()).toEqual(setupList('shop'));
+    expect(toasts()).toMatchObject([{ message, level: 'success' }]);
+    expect(toasts()[0]!.action).toBeUndefined();
+  });
+
+  it('a plain folder that was initialized goes on there too, also when its projects.changed is late', async () => {
+    handlers['dialog.pickFolder'] = () => `${PARENT}/plain`;
+    handlers['projects.open'] = () => {
+      throw new Error('[not_a_repo] no');
+    };
+    handlers['projects.initFolder'] = () => project('plain');
+    show('open');
+    fireEvent.click(await screen.findByRole('button', { name: 'Choose folder…' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Initialize git' }));
+    await closed();
+    expect(route()).toEqual(setupList('plain'));
+    expect(useProjects.getState().list.map((p) => p.id)).toEqual(['plain']);
+  });
+
+  it('a project that was open already is only named', async () => {
+    useProjects.setState({ list: [project('shop')], loaded: true });
+    await run.open(project('shop'));
+    await closed();
+    expect(route()).toEqual({ screen: 'wall', params: {} });
+    expect(toasts()).toMatchObject([{ message: 'Opened shop' }]);
+  });
+
+  it('during setup its settings know the way back', async () => {
+    useRouter.setState({ route: { screen: 'setup', params: { step: 'project' } } });
+    await run.create(project('shop'));
+    await closed();
+    expect(route()).toEqual(setupList('shop', 'setup'));
+  });
+
+  it('from Spawn it stays there; the toast opens the list once the draft is kept', async () => {
+    const spawn: Route = { screen: 'spawn', params: {} };
+    useRouter.setState({ route: spawn });
+    let keeps = false;
+    useSpawnDock.setState({ dock: () => keeps });
+    await run.open(project('shop'));
+    await closed();
+    expect(route()).toEqual(spawn);
+    expect(toasts()).toMatchObject([{ message: 'Opened shop', action: { label: 'Set it up' } }]);
+
+    // Spawn cannot be left just now (an agent is being started).
+    toasts()[0]!.action!.run();
+    expect(route()).toEqual(spawn);
+    keeps = true;
+    toasts()[0]!.action!.run();
+    expect(route()).toEqual(setupList('shop'));
   });
 });
