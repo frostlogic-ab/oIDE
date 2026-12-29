@@ -544,7 +544,8 @@ Focus composer, Wall question reply and Spawn's goal share `components/Attachmen
   `AgentSpec.attachments`.
 - Main (`services/attachments.ts`): `validateAttachments` on every `agents.send` / `agents.spawn` (image bytes
   sniffed and matched to the declared type; file paths must be picked or dropped this session, or inside the
-  agent's worktree; sizes from `stat`, never from the renderer). Files are copied to
+  agent's worktree; sizes from `stat`, never from the renderer). Those of a goal are saved until the agent starts,
+  also over a restart ([agent-supervisor](agent-supervisor.md)). Files are copied to
   `<agent folder>/.oide/attachments/<UTC timestamp>-<safe name>` and `/.oide/attachments/` is added to the
   repo's `info/exclude` (`git rev-parse --git-path info/exclude`: the common one for linked worktrees; never
   `.gitignore`). Project-folder agents use the same folder in the project. The message text names each copy
@@ -679,8 +680,6 @@ video draws into a canvas that reads back, and the thumbnail matches it on a 4×
 
 ## Known gaps
 
-- Spawn attachments of a queued agent live in memory until it starts; if oIDE quits first, the goal goes
-  without them.
 - Multi-image recognition was not confirmed on Haiku with the real CLI (see [cli-integration](cli-integration.md)).
 
 - Scroll-position keeping on prepend is approximate while new rows are still being measured.
