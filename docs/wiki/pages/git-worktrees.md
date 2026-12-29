@@ -21,7 +21,8 @@ security (trust and bypass rules; `security.md` once written), [architecture.md]
 - Failures reject with `GitError { args, exitCode, stderr, stdout, timedOut }`. No git at all (it could not be
   started, or macOS's placeholder `/usr/bin/git` answered) is its subclass `GitNotFoundError`; `isRepo()` throws
   that one and is false for every other failure. `adoptInstalledGit()` (`bin.ts`) finds a git installed since
-  oIDE started ([new-project](new-project.md#without-git)).
+  oIDE started ([new-project](new-project.md#without-git)); Settings › Diagnostics and setup look for git and gh the
+  same way ([reliability](reliability.md#startup-diagnostics)).
 - Functions accept `Repo = string | Git`.
 - `stream(args, { onStdout, signal, okExitCodes, cwd, env })` spawns the same hardened git (same
   binary, env, config overrides and diff flags) and streams stdout without a size cap; aborting the

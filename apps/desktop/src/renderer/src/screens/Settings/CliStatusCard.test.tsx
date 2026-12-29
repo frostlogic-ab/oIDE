@@ -101,6 +101,8 @@ afterEach(() => cleanup());
 describe.each(CLIS)('CliStatusCard: $provider', (cli) => {
   const info = (over: Partial<CliInfo> = {}): CliInfo => ({ provider: cli.provider, found: true, path: cli.path, version: cli.version, inTestedRange: true, signedIn: 'yes', features: {}, ...over });
   const set = (state: { info?: CliInfo | null; detected?: boolean; checking?: boolean }) => act(() => stores[cli.provider].setState({ detected: true, ...state }));
+  /** Outside Settings the title of Claude Code's card names it as well. */
+  const named = `${cli.label === 'Claude Code' ? 'Claude Code ' : ''}${cli.found}`;
   const missing = info({ found: false, path: undefined, version: undefined, inTestedRange: false, signedIn: 'unknown' });
   const show = (place?: 'settings' | 'notice', from = settings) => render(<CliStatusCard provider={cli.provider} settings={from} {...(place ? { place } : {})} />);
 
@@ -144,7 +146,7 @@ describe.each(CLIS)('CliStatusCard: $provider', (cli) => {
   it('not signed in: amber, with Sign in opening the CLI’s own sign-in', () => {
     // Signed out goes before an untested version.
     set({ info: info({ signedIn: 'no', inTestedRange: false }) });
-    show('notice');
+    show();
     expect(screen.getByText(`${cli.found} found, not signed in`)).toBeTruthy();
     expect(card().className).toContain('border-warn-line');
     expect(button('Set path')).toBeNull();
@@ -198,6 +200,47 @@ describe.each(CLIS)('CliStatusCard: $provider', (cli) => {
     expect(card().className).toContain('border-warn-line');
     set({ info: null });
     expect(screen.getByText(cli.noAnswer)).toBeTruthy();
+  });
+
+  it('not checked elsewhere: says that a CLI that works in the terminal is signed in, with Sign in', () => {
+    set({ info: info({ signedIn: 'unknown' }) });
+    show('notice');
+    expect(screen.getByText(`${named} found, sign-in not checked`)).toBeTruthy();
+    expect(card().textContent).toMatch(/already works in your terminal, you are signed in and can go on/);
+    expect(HINT.test(card().textContent!)).toBe(false);
+    expect(button('Sign in')).toBeTruthy();
+  });
+
+  it('elsewhere: neutral with a coloured dot, and Sign in until it is signed in', () => {
+    set({ info: info({ signedIn: 'no' }) });
+    show('notice');
+    expect(screen.getByText(`${named} found, not signed in`)).toBeTruthy();
+    expect(card().className).not.toMatch(/border-(ok|warn|bad)-line/);
+    expect(card().querySelector('.bg-warn')).toBeTruthy();
+    expect(button('Sign in')!.className).toContain('bg-accent');
+    expect(card().textContent).not.toContain('Tested with');
+    set({ info: info() });
+    expect(card().querySelector('.bg-ok')).toBeTruthy();
+    expect(button('Sign in')).toBeNull();
+    set({ info: info({ inTestedRange: false }) });
+    expect(card().textContent).toContain(`Tested with ${cli.tested.min}`);
+  });
+
+  it('with an account list: inside the card, outside its status, and without a Sign in of the card', () => {
+    set({ info: info({ signedIn: 'no' }) });
+    render(<CliStatusCard provider={cli.provider} settings={settings} place="notice" accounts={<span>Two accounts</span>} />);
+    const list = screen.getByText('Two accounts');
+    expect(card().contains(list)).toBe(false);
+    expect(card().parentElement!.contains(list)).toBe(true);
+    expect(card().parentElement!.className).toContain('border-line-2');
+    expect(card().className).not.toContain('border');
+    expect(button('Sign in')).toBeNull();
+    expect(button('Check again')).toBeTruthy();
+    expect(card().textContent).not.toContain('you are signed in');
+    // Not checked is explained here too.
+    set({ info: info({ signedIn: 'unknown' }) });
+    expect(card().textContent).toMatch(/already works in your terminal, you are signed in and can go on/);
+    expect(button('Sign in')).toBeNull();
   });
 
   it('draws its children inside the card', () => {

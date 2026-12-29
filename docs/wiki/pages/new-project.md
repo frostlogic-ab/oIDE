@@ -34,7 +34,7 @@ Initialize git; on the other tabs the submit button is the retry. macOS's placeh
 says the developer tools are missing, counts as no git.
 
 Try again needs no restart. A running program keeps the PATH it started with, so when git is not found main also
-looks where the installers put it (`gitInstallDirs`: `Git\cmd` under Program Files or the user's Programs folder
+looks where the installers put it (`toolInstallDirs`: `Git\cmd` under Program Files or the user's Programs folder
 on Windows; Homebrew, `/usr/local/bin` and MacPorts on macOS) and puts that folder first on its own PATH, so
 terminals and agents started later find git too (`adoptInstalledGit`, `packages/git/src/bin.ts`). A git
 installed anywhere else needs a restart on Windows and macOS.

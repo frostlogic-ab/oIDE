@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { gitInstallDirs } from '../src/bin.js';
+import { toolInstallDirs } from '../src/bin.js';
 import { Git, GitError, GitNotFoundError } from '../src/git.js';
 import { parseStatusV2, status, syncState } from '../src/status.js';
 import { changedFiles, countAddedLines, diffStat, diffSummary, fileDiffs, parseNumstatZ } from '../src/diff.js';
@@ -49,14 +49,15 @@ describe('isRepo without a git to ask', () => {
   });
 });
 
-describe('gitInstallDirs', () => {
+describe('toolInstallDirs', () => {
   it('lists the installers\' folders, absolute ones only', () => {
-    expect(gitInstallDirs({ ProgramFiles: 'C:\\Program Files', ProgramW6432: 'C:\\Program Files', LOCALAPPDATA: 'C:\\Users\\a\\AppData\\Local', 'ProgramFiles(x86)': 'rel' }, 'win32')).toEqual([
+    expect(toolInstallDirs('git', { ProgramFiles: 'C:\\Program Files', ProgramW6432: 'C:\\Program Files', LOCALAPPDATA: 'C:\\Users\\a\\AppData\\Local', 'ProgramFiles(x86)': 'rel' }, 'win32')).toEqual([
       'C:\\Program Files\\Git\\cmd',
       'C:\\Users\\a\\AppData\\Local\\Programs\\Git\\cmd',
     ]);
-    expect(gitInstallDirs({}, 'darwin')).toContain('/opt/homebrew/bin');
-    expect(gitInstallDirs({}, 'linux')).toEqual([]);
+    expect(toolInstallDirs('gh', { ProgramFiles: 'C:\\Program Files' }, 'win32')).toEqual(['C:\\Program Files\\GitHub CLI']);
+    expect(toolInstallDirs('git', {}, 'darwin')).toContain('/opt/homebrew/bin');
+    expect(toolInstallDirs('git', {}, 'linux')).toEqual([]);
   });
 });
 

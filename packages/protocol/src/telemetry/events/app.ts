@@ -105,7 +105,7 @@ export const APP_EVENTS = {
   }),
   cli_install_help_used: def({
     from: 'renderer',
-    question: "When an agent CLI is missing, do people use the install help in Settings or in the notice on Spawn and Agents (copy the command, open the vendor's page), and for which CLI?",
+    question: "When an agent CLI is missing, do people use the install help in Settings, in setup or in the notice on Spawn and Agents (copy the command, open the vendor's page), and for which CLI?",
     props: z.object({ provider: AgentProvider, action: z.enum(['copy_command', 'open_page']) }),
   }),
   cli_notice_used: def({
