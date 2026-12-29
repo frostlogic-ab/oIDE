@@ -4,8 +4,8 @@ Setup leads a new person through six steps they can each skip: How you work, Age
 project. Decisions: [ADR 0070](../../adr/0070-first-run-setup.md). Design: the artifact "First-run setup wizard".
 Related: [what's new](whats-new.md), [telemetry](telemetry.md), [protocol](protocol.md), [storage](storage.md).
 
-**Built so far:** what setup remembers, its commands, the window's store, and the screen with its step list, Skip and Back. Each
-step has only its heading and intro. The steps' contents, the status bar tab, Settings › Setup and the project's setup list follow
+**Built so far:** what setup remembers, its commands, the window's store, the screen with its step list, Skip and Back, and the
+[Agents step](#the-agents-step). Each other step has only its heading and intro. Their contents, the status bar tab, Settings › Setup and the project's setup list follow
 on their own cards. **Nothing opens the screen yet**, the orchestrator included (`UI_SCREENS` leaves it out), and nothing calls `claimOpen`.
 
 ## What is remembered
@@ -75,6 +75,24 @@ Skip setup is in the frame's top bar (`SetupHeader.tsx`), so there is a way out 
 
 `openSetup(from)` (`lib/setup/open.ts`) is what an entry point calls: it opens the first step that is not done, or Ready, and sends `setup_opened`.
 
+## The Agents step
+
+`steps/Agents.tsx` puts on one page what Settings spreads over four sections. It draws the parts of Settings, not copies of them.
+
+- **A card per subscription** of How you work, Claude Code when there is none: `CliStatusCard` with `place="notice"`
+  ([screen-settings](screen-settings.md#the-cli-status-card)). **Also works with** adds another CLI to `answers.subs`, and its card takes the focus.
+- **Not checked is no problem.** oIDE cannot know that Claude Code is signed in before an agent ran, so the card says that a CLI which
+  works in the terminal is signed in and that oIDE knows for sure once an agent starts. The bar says Continue. No button spends the plan to find out.
+- **Missing**: the vendor's install command, which oIDE never runs, and Set path, which leaves setup for the CLI's section in Settings.
+- **Accounts**: with more than one Claude Code account, or `answers.multi`, `AccountsList` is in the Claude Code card. With only one account
+  the Add account form is open, without taking the focus from the step's heading.
+- **Sign in** opens the sign-in dialog of the frame; closing it checks again ([claude-accounts](claude-accounts.md)).
+- **Also on this computer** (`steps/ComputerTools.tsx`). git comes from `app.diagnostics`: found, older than `MIN_GIT`, or missing, with git's
+  download page. gh needs two answers: `app.diagnostics` finds it, `git.prAvailable` without a project knows its sign-in. It is not found, found
+  but not signed in, or ready; needed when the person chose pull requests, else optional. Check again asks for both, with `refresh`, as main
+  otherwise trusts a "no" of gh for 15 seconds.
+- **In web mode** every text says that the CLIs, git and gh are on the computer oIDE's server runs on.
+
 ## When a step is done
 
 `stepDone` in `apps/desktop/src/renderer/src/lib/setup/steps.ts`, pure; `facts.ts` reads the stores. What was set elsewhere in oIDE counts.
@@ -94,7 +112,8 @@ While main has not answered, a step is `undefined`: not done, not called skipped
 
 `apps/desktop/src/renderer/src/stores/setup.ts` (`useSetup`): `state` (null until main answered), `update`, `claimOpen`.
 In `pnpm dev:web` the mock is an existing profile; `?setup=fresh` makes it a new one, and `?setup=<step>`
-(`how` … `project`, `finish`) opens the screen there.
+(`how` … `project`, `finish`) opens the screen there. With a step, `?clis=missing`, `unchecked`, `signed-out` or `all` shows the
+states of the Agents step, with the answers the design has beside them.
 
 ## Telemetry
 
@@ -104,5 +123,6 @@ The events are in `events/setup.ts` ([telemetry](telemetry.md#setup-eventssetupt
 ## Tests
 
 `apps/desktop/src/main/services/setup.test.ts`: the real handlers, router and `ui_state` table, with oIDE started again on the same profile.
-In the renderer: `lib/setup/steps.test.ts` (each step's rule), `screens/Setup/Setup.test.tsx` (the screen) and
+In the renderer: `lib/setup/steps.test.ts` (each step's rule), `screens/Setup/Setup.test.tsx` (the screen),
+`screens/Setup/steps/Agents.test.tsx` (the Agents step: the design's five states, git, gh, web mode) and
 `components/frame/AppFrame.test.tsx` (the frame around it).

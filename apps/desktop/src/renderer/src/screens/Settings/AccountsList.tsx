@@ -21,6 +21,8 @@ export function AccountsList({ settings, startAdding = false }: { settings: Sett
   const usage = useAccounts((s) => s.usage);
   const cliSignedIn = useCli((s) => s.info?.signedIn ?? 'unknown');
   const [adding, setAdding] = useState(startAdding);
+  // A form that was open from the start leaves the focus where it is.
+  const [asked, setAsked] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState<{ id: string; label: string } | null>(null);
   const accounts = settings.accounts;
   const keys = accountKeys(accounts);
@@ -45,7 +47,16 @@ export function AccountsList({ settings, startAdding = false }: { settings: Sett
     <>
       <div className="flex items-center gap-2.5 mt-[22px]">
         <h2 className="m-0 flex-1 text-[11px] font-semibold tracking-[0.08em] uppercase text-ink-3">Accounts</h2>
-        <button type="button" className={cn(outlineBtn, 'rounded-md')} onClick={() => setAdding(true)} aria-expanded={adding} disabled={accounts.list.length >= 16}>
+        <button
+          type="button"
+          className={cn(outlineBtn, 'rounded-md')}
+          onClick={() => {
+            setAsked(true);
+            setAdding(true);
+          }}
+          aria-expanded={adding}
+          disabled={accounts.list.length >= 16}
+        >
           + Add account
         </button>
       </div>
@@ -87,7 +98,7 @@ export function AccountsList({ settings, startAdding = false }: { settings: Sett
           );
         })}
       </ul>
-      {adding && <AddAccountForm onClose={() => setAdding(false)} onAdded={(id, label) => signIn(id, label)} />}
+      {adding && <AddAccountForm autoFocus={asked} onClose={() => setAdding(false)} onAdded={(id, label) => signIn(id, label)} />}
 
       <Dialog
         open={Boolean(confirmRemove)}
@@ -149,7 +160,7 @@ function LabelInput({ value, accountKey }: { value: string; accountKey: AccountK
   );
 }
 
-function AddAccountForm({ onClose, onAdded }: { onClose: () => void; onAdded: (id: AccountKey, label: string) => void }) {
+function AddAccountForm({ autoFocus, onClose, onAdded }: { autoFocus: boolean; onClose: () => void; onAdded: (id: AccountKey, label: string) => void }) {
   const [label, setLabel] = useState('');
   const [busy, setBusy] = useState(false);
   const submit = async () => {
@@ -177,7 +188,7 @@ function AddAccountForm({ onClose, onAdded }: { onClose: () => void; onAdded: (i
     >
       <label className="flex items-center gap-2 phone:w-full text-[12.5px]">
         Name
-        <input autoFocus type="text" maxLength={ACCOUNT_LABEL_MAX} className={cn(inpSm, 'w-[200px] phone:flex-1')} placeholder="Work" value={label} onChange={(e) => setLabel(e.target.value)} />
+        <input autoFocus={autoFocus} type="text" maxLength={ACCOUNT_LABEL_MAX} className={cn(inpSm, 'w-[200px] phone:flex-1')} placeholder="Work" value={label} onChange={(e) => setLabel(e.target.value)} />
       </label>
       <Rd className="flex-1 min-w-[200px] phone:basis-full">A sign-in terminal opens next. Sign in there with the other account.</Rd>
       <button type="button" className={ghostBtn} onClick={onClose}>

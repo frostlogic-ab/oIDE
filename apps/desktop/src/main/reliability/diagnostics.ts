@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { realpathSync, statSync } from 'node:fs';
 import { arch, platform, release } from 'node:os';
 import { findExecutable } from '@oide/git';
-import { TESTED_CLI_RANGE, type CliInfo, type DiagnosticCheck, type Diagnostics } from '@oide/protocol';
+import { MIN_GIT, TESTED_CLI_RANGE, type CliInfo, type DiagnosticCheck, type Diagnostics } from '@oide/protocol';
 import { SHELL_PATH_TIMEOUT_MS, type ShellPathResult } from '../shell-path.js';
 import { Redactor } from './redact.js';
 
@@ -11,9 +11,6 @@ import { Redactor } from './redact.js';
  * `<userData>`, no tokens), so the copyable report can go into a bug report as is. Tools are
  * resolved to absolute paths from PATH (never the cwd, SEC-01) and only asked for `--version`.
  */
-
-/** `git merge-tree --write-tree` (overlap detection, local merge preview) needs git 2.38. */
-export const MIN_GIT = [2, 38, 0] as const;
 
 export function parseVersion(s: string | undefined): [number, number, number] | null {
   const m = /(\d+)\.(\d+)(?:\.(\d+))?/.exec(s ?? '');

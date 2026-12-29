@@ -125,6 +125,9 @@ export type DiagnosticCheck = z.infer<typeof DiagnosticCheck>;
 export const Diagnostics = z.object({ generatedAt: z.string(), checks: z.array(DiagnosticCheck), report: z.string() });
 export type Diagnostics = z.infer<typeof Diagnostics>;
 
+/** `git merge-tree --write-tree` (overlap detection, local merge preview) needs git 2.38. */
+export const MIN_GIT = [2, 38, 0] as const;
+
 /** A worktree folder oIDE could not delete yet and keeps retrying (Settings › Diagnostics). */
 export const PendingCleanupInfo = z.object({
   path: z.string(),
@@ -575,8 +578,8 @@ export const Commands = {
     }),
   ),
   /** Whether PRs can be opened for this project (gh installed and signed in). Source control hides PR state and Review disables Open pull request when false. */
-  /** Without `projectId`: only whether `gh` is installed and signed in. `missing` says which of the two a no is about: the project's git remote, or `gh`. */
-  'git.prAvailable': cmd(z.object({ projectId: Id.optional() }), z.object({ available: z.boolean(), reason: z.string().optional(), missing: z.enum(['remote', 'gh']).optional() })),
+  /** Without `projectId`: only whether `gh` is installed and signed in. `missing` says which of the two a no is about: the project's git remote, or `gh`. `refresh`: ask `gh` now, not a no from a moment ago (Check again). */
+  'git.prAvailable': cmd(z.object({ projectId: Id.optional(), refresh: z.boolean().optional() }), z.object({ available: z.boolean(), reason: z.string().optional(), missing: z.enum(['remote', 'gh']).optional() })),
   /**
    * Main stays green (autopilot.md): the project's main CI as oIDE's last look found it, or why it is not
    * watched (untrusted, offline, no gh, no remote). Read only: the watch runs after each background fetch.
