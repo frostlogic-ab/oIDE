@@ -10,7 +10,7 @@
  * - Every row carries `v`, the seq of the newest event that changed it, so memoized row
  *   components re-render only when their own content changed.
  */
-import { CLI_IMAGE_NOTE, permissionExpiredText, type AgentEvent, type CheckResult, type MessageAttachment } from '@oide/protocol';
+import { CLI_IMAGE_NOTE, CLI_INTERRUPT_NOTE, permissionExpiredText, type AgentEvent, type CheckResult, type MessageAttachment } from '@oide/protocol';
 import { clockText } from '../../../lib/format';
 import { isVaultAsk, vaultCallLabel, vaultCallMeta } from './vaultCall';
 
@@ -539,7 +539,7 @@ const INVISIBLE: ReadonlySet<AgentEvent['type']> = new Set([
 /** CLI-replayed user lines: a notice (interrupt, local command output), hidden, or a real message. */
 function classifyUserText(text: string): { notice: string } | 'hide' | 'user' {
   const t = text.trim();
-  if (t.startsWith('[Request interrupted')) return { notice: 'Interrupted by you' };
+  if (CLI_INTERRUPT_NOTE.test(t)) return { notice: 'Interrupted by you' };
   const m = /^<local-command-stdout>([\s\S]*)<\/local-command-stdout>$/.exec(t);
   if (m) return { notice: clip(m[1]!.trim() || 'Command finished', 160) };
   if (t.startsWith('<command-name>') || t.startsWith('<local-command')) return 'hide';

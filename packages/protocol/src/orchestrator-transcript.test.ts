@@ -24,6 +24,20 @@ describe('orchestrator transcript entries', () => {
     ).toEqual([]);
   });
 
+  it("leaves out the CLI's own line about an interruption, not a message that mentions one", () => {
+    const mentions = 'Why does it say "[Request interrupted by user]" here?';
+    const lines = transcriptLines([
+      ev('user-text', { text: 'Plan the shop' }),
+      ev('user-text', { text: '[Request interrupted by user]' }),
+      ev('user-text', { text: '[Request interrupted by user for tool use]' }),
+      ev('user-text', { text: mentions }),
+    ]);
+    expect(lines.map((l) => [l.kind, transcriptLineText(l)])).toEqual([
+      ['person', 'Plan the shop'],
+      ['person', mentions],
+    ]);
+  });
+
   it('gives each line the event it began with, also when its result replaced it, and its text as the panel shows it', () => {
     seq = 0;
     const wall = { target: 'screen', id: 'wall' };
