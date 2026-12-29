@@ -6,7 +6,7 @@ import { overPlainHttp } from '../../lib/web/plainHttp';
 import { useOrchestrator } from '../../stores/orchestrator';
 import { toast } from '../../stores/ui';
 import { saveOrchestrator, type OrchestratorPrefs } from './orchestratorPatch';
-import { Row, describedBy, fullOnPhone, inp, inpInvalid, outlineBtn } from './ui';
+import { Row, describedBy, fullOnPhone, inp, inpInvalid, outlineBtn, primaryBtn } from './ui';
 
 /** A cloud provider's model or voice name, as `OrchestratorSettings` accepts it (an identifier). */
 const realtimeNameOk = (v: string) => OrchestratorSettings.shape.realtimeModel.safeParse(v).success;
@@ -14,9 +14,10 @@ const realtimeNameOk = (v: string) => OrchestratorSettings.shape.realtimeModel.s
 /**
  * A cloud voice mode: the notice, the person's own key (masked once stored, with Remove), the model and the voice.
  * The key goes only to `orchestrator.setRealtimeKey` and leaves the field once it is stored; it never comes back.
- * `onKeySaved` / `onKeyRemoved`: what the mode does then (`useVoiceMode`).
+ * `onKeySaved` / `onKeyRemoved`: what the mode does then (`useVoiceMode`). `setup`: as setup's Voice step has it, where
+ * saving the key also switches the orchestrator on (`off`: why it cannot) and the model and voice are left to Settings.
  */
-export function CloudVoice({ provider, web, stored, o, onKeySaved, onKeyRemoved }: { provider: OrchestratorRealtimeProvider; web: boolean; stored: boolean; o: Pick<OrchestratorPrefs, 'realtimeModel' | 'realtimeVoice'>; onKeySaved(): void; onKeyRemoved(): void }) {
+export function CloudVoice({ provider, web, stored, o, setup, onKeySaved, onKeyRemoved }: { provider: OrchestratorRealtimeProvider; web: boolean; stored: boolean; o: Pick<OrchestratorPrefs, 'realtimeModel' | 'realtimeVoice'>; setup?: { off: string | undefined }; onKeySaved(): void; onKeyRemoved(): void }) {
   const name = ORCHESTRATOR_REALTIME_LABELS[provider];
   const vendor = provider === 'openai-realtime' ? 'OpenAI' : 'Google';
   const [key, setKey] = useState('');
@@ -43,8 +44,8 @@ export function CloudVoice({ provider, web, stored, o, onKeySaved, onKeyRemoved 
       : `Paste your own ${vendor} API key. It is stored in your system keychain and sent only to ${vendor}.`;
 
   return (
-    <div className="mt-2 flex flex-col">
-      <div role="note" className="mt-1 p-3 rounded-lg border border-warn-line bg-warn-bg text-[12.5px] leading-[1.45] text-ink-2">
+    <div className={cn('flex flex-col', !setup && 'mt-2')}>
+      <div role="note" className={cn('p-3 rounded-lg border border-warn-line bg-warn-bg text-[12.5px] leading-[1.45] text-ink-2', !setup && 'mt-1')}>
         {realtimeVoiceNotice(provider)} The connection is open only while you talk. {name} only talks: every action still runs through your agent CLI, and approvals
         stay in oIDE. If the key is missing or refused, oIDE uses local voice.
       </div>
@@ -57,6 +58,7 @@ export function CloudVoice({ provider, web, stored, o, onKeySaved, onKeyRemoved 
         title={`${name} API key`}
         desc={keyDesc}
         error={tooShort ? 'That key looks too short.' : undefined}
+        className={setup ? 'border-b-0! pb-0!' : ''}
       >
         {({ titleId, descId, errorId }) =>
           stored ? (
@@ -74,7 +76,7 @@ export function CloudVoice({ provider, web, stored, o, onKeySaved, onKeyRemoved 
               onSubmit={(e) => {
                 e.preventDefault();
                 const value = key.trim();
-                if (value.length < 8) return;
+                if (value.length < 8 || setup?.off) return;
                 void setRealtimeKey(value).then((ok) => {
                   if (!ok) return;
                   setKey('');
@@ -94,15 +96,19 @@ export function CloudVoice({ provider, web, stored, o, onKeySaved, onKeyRemoved 
                 value={key}
                 onChange={(e) => setKey(e.target.value)}
               />
-              <button type="submit" className={outlineBtn} disabled={busy || key.trim().length < 8}>
-                Save key
+              <button type="submit" className={setup ? primaryBtn : outlineBtn} disabled={busy || !!setup?.off || key.trim().length < 8} title={setup?.off}>
+                {setup ? 'Save key and switch on' : 'Save key'}
               </button>
             </form>
           )
         }
       </Row>
-      <RealtimeNameRow title="Model" field="realtimeModel" value={o.realtimeModel} desc={`The ${name} model. Empty uses ${vendor}’s default.`} />
-      <RealtimeNameRow title="Voice" field="realtimeVoice" value={o.realtimeVoice} desc={`The ${name} voice that speaks replies. Empty uses ${vendor}’s default.`} />
+      {!setup && (
+        <>
+          <RealtimeNameRow title="Model" field="realtimeModel" value={o.realtimeModel} desc={`The ${name} model. Empty uses ${vendor}’s default.`} />
+          <RealtimeNameRow title="Voice" field="realtimeVoice" value={o.realtimeVoice} desc={`The ${name} voice that speaks replies. Empty uses ${vendor}’s default.`} />
+        </>
+      )}
     </div>
   );
 }

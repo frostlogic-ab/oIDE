@@ -41,9 +41,10 @@ export function useVoiceMode(saved: OrchestratorVoiceMode) {
       setPending(null);
       if (mode !== saved) void saveOrchestrator({ voiceMode: mode });
     },
-    keySaved: () => {
-      setPending(null);
-      void saveOrchestrator({ voiceMode: shown });
+    /** `save`: how the mode is saved, for a caller that switches the orchestrator on with it. */
+    keySaved: (save: (voiceMode: OrchestratorVoiceMode) => Promise<unknown> = (voiceMode) => saveOrchestrator({ voiceMode })) => {
+      // Shown until it is saved; another mode picked meanwhile stays picked.
+      void save(shown).finally(() => setPending((now) => (now === shown ? null : now)));
     },
     keyRemoved: () => {
       setPending(null);

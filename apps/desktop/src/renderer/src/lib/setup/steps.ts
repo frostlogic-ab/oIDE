@@ -1,4 +1,4 @@
-import { DEFAULT_ACCOUNT, SetupStep, accountKeys, type AccountUsage, type AccountsSettings, type CliInfo, type OrchestratorSettings, type OrchestratorStatus, type SetupState, type VaultStatus, type VoiceSetupStatus } from '@oide/protocol';
+import { DEFAULT_ACCOUNT, SetupStep, accountKeys, type AccountUsage, type AccountsSettings, type AgentProvider, type OrchestratorSettings, type OrchestratorStatus, type SetupState, type VaultStatus, type VoiceSetupStatus } from '@oide/protocol';
 import { claudeProblem, cliProblem, type Detection } from '../cliReady';
 
 /**
@@ -41,19 +41,26 @@ export interface SetupFacts {
 export type StepDone = boolean | undefined;
 
 /** The CLIs an agent can start on (found and not known to be signed out), and whether one of them is known to be signed in. */
-function agentClis({ clis, accounts, accountUsage }: SetupFacts): { usable: StepDone; proven: boolean } {
+function agentClis({ clis, accounts, accountUsage }: SetupFacts): { ready: AgentProvider[]; usable: StepDone; proven: boolean } {
   const { claude, codex, antigravity } = clis;
   // Claude Code has a sign-in per account: one that works is enough.
   const keys = (accounts ? accountKeys(accounts) : [DEFAULT_ACCOUNT]).filter((key) => claude.info && !claudeProblem(claude.info, key, accountUsage));
-  const others = [cliProblem('codex', codex.info) ? null : codex.info, cliProblem('antigravity', antigravity.info) ? null : antigravity.info].filter((info): info is CliInfo => info !== null);
-  const usable = keys.length > 0 || others.length > 0;
+  const others = (['codex', 'antigravity'] as const).filter((provider) => clis[provider].info && !cliProblem(provider, clis[provider].info));
+  const ready: AgentProvider[] = [...(keys.length ? (['claude'] as const) : []), ...others];
   const proven =
-    keys.some((key) => (key === DEFAULT_ACCOUNT && claude.info?.signedIn === 'yes') || accountUsage.some((u) => u.accountId === key && u.signedIn === 'yes')) || others.some((info) => info.signedIn === 'yes');
-  return { usable: usable || (claude.detected && codex.detected && antigravity.detected ? false : undefined), proven };
+    keys.some((key) => (key === DEFAULT_ACCOUNT && claude.info?.signedIn === 'yes') || accountUsage.some((u) => u.accountId === key && u.signedIn === 'yes')) || others.some((provider) => clis[provider].info?.signedIn === 'yes');
+  return { ready, usable: ready.length > 0 || (claude.detected && codex.detected && antigravity.detected ? false : undefined), proven };
 }
 
 /** Whether an agent can start on any CLI: the Agents step then goes on with Continue, before it counts as done. */
 export const agentsUsable = (f: SetupFacts): StepDone => agentClis(f).usable;
+
+/** The CLI the orchestrator can run on: the one in Settings, or another one here when that one cannot start an agent. */
+export function orchestratorCli(f: SetupFacts, chosen: AgentProvider): AgentProvider {
+  const { ready } = agentClis(f);
+  // One that has not answered yet is not replaced.
+  return ready.includes(chosen) || !f.clis[chosen].detected ? chosen : (ready[0] ?? chosen);
+}
 
 /** Local voice works: both on-device models are here. */
 const localVoiceReady = (v: VoiceSetupStatus): boolean => v.available && v.stt.installed && v.tts.installed;
@@ -92,6 +99,16 @@ export type StepsDone = Readonly<Record<SetupStep, StepDone>>;
 export const stepsDone = (f: SetupFacts): StepsDone => Object.fromEntries(SETUP_STEPS.map((step) => [step, stepDone(step, f)])) as Record<SetupStep, StepDone>;
 
 export const doneCount = (done: StepsDone): number => SETUP_STEPS.filter((step) => done[step]).length;
+
+/** The CLIs an agent can start on now, Claude Code first. */
+export const readyClis = (f: SetupFacts): AgentProvider[] => agentClis(f).ready;
+
+/** Where voice runs when a person talks now: the cloud voice in use when it has its key, else the local models; null when neither is ready. */
+export function voiceRuns({ orchestrator, realtimeKeys, voice }: Pick<SetupFacts, 'orchestrator' | 'realtimeKeys' | 'voice'>): OrchestratorSettings['voiceMode'] | null {
+  const mode = orchestrator?.voiceMode ?? 'local';
+  if (mode !== 'local' && realtimeKeys?.[mode]) return mode;
+  return voice && localVoiceReady(voice) ? 'local' : null;
+}
 
 /** Where setup opens: the first step that is not done, else Ready. */
 export const firstOpenPage = (done: StepsDone): SetupPage => SETUP_STEPS.find((step) => !done[step]) ?? 'finish';

@@ -42,7 +42,7 @@ import { lineLanded, lineRuns, mockAgentsView, seedAgents, seedArchived, seedArt
 import { MOCK_EARLIER_ORCHESTRATOR_ID, MOCK_ORCHESTRATOR_ID, orchestratorMockPlans, orchestratorMockState, orchestratorMockStatus, orchestratorMockThread, seedEarlierOrchestrator, seedOrchestrator, shortcutMockStatus } from './orchestrator';
 import { newProjectMock } from './newProject';
 import { vaultMock } from './vault';
-import { voiceSetupMock } from './voiceSetup';
+import { voiceMockTurnsOn, voiceSetupMock } from './voiceSetup';
 
 type Listener = (payload: unknown) => void;
 
@@ -94,7 +94,7 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
   const realtimeKeys = { 'openai-realtime': false, 'gemini-live': false };
   // `?voice=setup|downloading|ready|downloaded`: voice setup's offer, progress and model rows (./voiceSetup.ts).
   const voiceSetup = voiceSetupMock(typeof location !== 'undefined' ? location.search : '');
-  const voiceDemo = typeof location !== 'undefined' && new URLSearchParams(location.search).has('voice');
+  const voiceDemo = typeof location !== 'undefined' && voiceMockTurnsOn(location.search);
   const orchestrator = fx.agents[0] ? seedOrchestrator(fx.agents[0], orchestratorState) : null;
   let plans = orchestratorMockPlans(orchestratorState);
   if (orchestrator) {
@@ -376,7 +376,7 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
     // Voice setup: the offer, its progress and the Settings model rows (no download in the mock).
     'voiceSetup.status': () => voiceSetup.status(settings.orchestrator.sttModel),
     'voiceSetup.start': () => voiceSetup.start(settings.orchestrator.sttModel),
-    'voiceSetup.cancel': () => voiceSetup.status(settings.orchestrator.sttModel),
+    'voiceSetup.cancel': () => voiceSetup.cancel(settings.orchestrator.sttModel),
     'voiceSetup.dismiss': ({ what }) => voiceSetup.dismiss(settings.orchestrator.sttModel, what),
     'voice.status': () => ({
       available: true,

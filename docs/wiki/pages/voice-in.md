@@ -410,7 +410,9 @@ voice setup work as here, with these differences:
 
 ## Setting up voice
 
-Turning the orchestrator on is the only setup step (`main/voice/voice-setup.ts`, `VoiceSetupService`).
+Turning the orchestrator on is the only setup step (`main/voice/voice-setup.ts`, `VoiceSetupService`). In
+[first-run setup](setup.md#voice) one button does both: it turns the orchestrator on and starts this download, so the offer below never
+shows. Cancel there also turns the orchestrator off again when that button had turned it on.
 
 - **Only while [its switch](orchestrator.md#the-switch) is on.** Off, push-to-talk does nothing, so there is no offer, no
   Retry and no "Voice is ready" (also not aloud); only a download under way still shows, with Cancel.
@@ -432,7 +434,7 @@ Turning the orchestrator on is the only setup step (`main/voice/voice-setup.ts`,
   already being spoken). When the check fails, the line says "Voice is downloaded, but it could not speak on this
   computer. Typing to the orchestrator still works." (`VOICE_CHECK_FAILED_MESSAGE`; the engine's reason goes to the log
   only) with Retry, which downloads nothing and loads and checks again.
-- **Not now**: no offer again this session (main remembers it until quit). The first-use offers stay as the fallback
+- **Not now**, or "I'd rather type" in first-run setup: no offer again this session (main remembers it until quit). The first-use offers stay as the fallback
   and ask once more: the push-to-talk pill (the speech model) and the voice pill (a line that could not be spoken later).
   Neither pill offers anything while this offer is in the open panel (`usePanelOffersVoice`): an offer that is up, or that a press
   or a line would bring up, is dropped, and the next press or line without the panel's offer brings it.
