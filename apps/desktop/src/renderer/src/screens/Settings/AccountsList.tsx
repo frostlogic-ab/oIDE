@@ -15,11 +15,12 @@ const ghostBtn = 'h-7 touch:min-h-11 px-2.5 rounded-sm border-0 bg-transparent t
  * Settings › Claude Code › Accounts (ADR 0021). Each account is its own Claude Code sign-in (a
  * CLAUDE_CONFIG_DIR main makes from the id). The first row is the CLI's own config. Sign-in opens a
  * terminal running `claude` for that account; oIDE never sees credentials.
+ * `startAdding`: the Add account form is open from the start, for a person who said they have several accounts.
  */
-export function AccountsList({ settings }: { settings: Settings }) {
+export function AccountsList({ settings, startAdding = false }: { settings: Settings; startAdding?: boolean }) {
   const usage = useAccounts((s) => s.usage);
   const cliSignedIn = useCli((s) => s.info?.signedIn ?? 'unknown');
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState(startAdding);
   const [confirmRemove, setConfirmRemove] = useState<{ id: string; label: string } | null>(null);
   const accounts = settings.accounts;
   const keys = accountKeys(accounts);
