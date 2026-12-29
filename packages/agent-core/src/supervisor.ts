@@ -279,6 +279,14 @@ export interface RestoreEntry {
   interruption?: AgentInterruption['reason'];
 }
 
+/**
+ * Whether the CLI has run with a saved agent's session. A Claude Code agent has its `sessionId` from the spawn, so only
+ * the mark says so; a row from before the mark counts as started unless it was queued.
+ */
+function hasStarted(s: AgentSummary): boolean {
+  return Boolean(s.sessionId) && (s.started ?? s.status !== 'queued');
+}
+
 function slugify(s: string): string {
   return (
     s
@@ -509,6 +517,7 @@ export class Supervisor {
         // An ACP agent's session id is agy's own, known only once its session started (init). Until then the
         // summary has none, so a restart before that starts it afresh, with its goal, instead of resuming.
         ...(providerOf(s) === 'claude' ? { sessionId: randomUUID() } : {}),
+        started: false,
         workIn: s.workIn,
         ...(attemptGroup ? { attemptGroup } : {}),
         ...(s.artifactId ? { artifactId: s.artifactId } : {}),
@@ -559,7 +568,8 @@ export class Supervisor {
       sessionId: summary.sessionId ?? randomUUID(),
       ...(summary.worktreePath ? { worktree: { path: summary.worktreePath, ...(summary.branch ? { branch: summary.branch } : {}), ...(summary.baseRef ? { baseRef: summary.baseRef } : {}) } } : {}),
       // Unarchive made its worktree again (unarchive, or restored after a restart before it ran): setup comes first.
-      ...(summary.worktreeRecreated && summary.worktreePath ? { setupPending: true } : {}),
+      // One that never started may have failed or been stopped in its setup: its first launch runs it (again).
+      ...((summary.worktreeRecreated || summary.started === false) && summary.worktreePath ? { setupPending: true } : {}),
       held: [],
       riders: [],
       pendingPermissions: new Map(),
@@ -2247,7 +2257,8 @@ export class Supervisor {
   }
 
   /**
-   * Bring an archived agent back to the Wall (stopped; Resume respawns with `--resume`). Pass
+   * Bring an archived agent back to the Wall (stopped; Resume respawns with `--resume`, or starts one that never
+   * started with its goal). Pass
    * `resumeBlocked` when its session cannot be resumed (the worktree is gone).
    */
   unarchive(entry: RestoreEntry & { resumeBlocked?: string }): AgentSummary {
@@ -2265,7 +2276,7 @@ export class Supervisor {
     s.updatedAt = Date.now();
     const parsed = specFromSaved(entry.spec, s);
     s.workIn = parsed.workIn;
-    const rec = this.newRecord(parsed, s, (entry.lastSeq ?? -1) + 1, Boolean(s.sessionId));
+    const rec = this.newRecord(parsed, s, (entry.lastSeq ?? -1) + 1, hasStarted(s));
     this.agents.set(rec.id, rec);
     this.publishSummary(rec);
     return rec.reducer.summary;
@@ -2292,15 +2303,15 @@ export class Supervisor {
 
   /**
    * Register agents persisted before an app restart. Live statuses become `stopped` (their process is
-   * gone; Resume respawns with `--resume <sessionId>`); queued agents go back into the queue, and one that had worked
-   * before goes on with its session.
+   * gone; Resume respawns with `--resume <sessionId>`, or starts one that never started with its goal); queued agents go
+   * back into the queue, and one that had worked before goes on with its session.
    */
   restore(entries: RestoreEntry[]): AgentSummary[] {
     const now = Date.now();
     for (const { spec, summary, lastSeq, interruption } of entries) {
       if (this.agents.has(summary.id) || summary.archived) continue;
       const wasQueued = summary.status === 'queued';
-      const started = Boolean(summary.sessionId) && (!wasQueued || summary.started === true);
+      const started = hasStarted(summary);
       const s: AgentSummary = { ...summary };
       delete s.pendingPermission;
       // Its call ended with the last run, and every start finds the Vault locked. Main says when it need not wait any more.
