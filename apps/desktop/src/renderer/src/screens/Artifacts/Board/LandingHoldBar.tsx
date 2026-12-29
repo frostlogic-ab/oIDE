@@ -18,16 +18,17 @@ import { openProjectSettings } from '../../../lib/projectSettings';
 import { showMainChanges } from '../../../lib/showChanges';
 import { useAgents } from '../../../stores/agents';
 import { useLanding } from '../../../stores/landing';
+import type { SettingsFrom } from '../../../stores/router';
 import { toast } from '../../../stores/ui';
 import { STRIP_ROW, STRIP_TEXT } from '../ArtifactHeader';
 
 const LINK = 'shrink-0 bg-transparent border-0 p-0 text-link hover:text-link-hover hover:underline cursor-pointer whitespace-nowrap disabled:opacity-60 disabled:cursor-default';
 
-const ACTIONS: Record<LocalLandingHoldAction, { label: string; title: string; run: (projectId: string, reason: LocalLandingHold) => void | Promise<void> }> = {
+const ACTIONS: Record<LocalLandingHoldAction, { label: string; title: string; run: (projectId: string, reason: LocalLandingHold, from?: SettingsFrom) => void | Promise<void> }> = {
   // Only opens the block: Accept is there, and main confirms it natively.
-  review_checks: { label: 'Review and accept checks', title: "The project's checks, in Settings › Projects", run: (projectId) => openProjectSettings(projectId, 'checks') },
+  review_checks: { label: 'Review and accept checks', title: "The project's checks, in Settings › Projects", run: (projectId, _reason, from) => openProjectSettings(projectId, 'checks', from) },
   try_again: { label: 'Try again', title: 'Push to the remote once more, for this project only', run: (projectId) => useLanding.getState().retry(projectId) },
-  change_landing: { label: 'Change how work lands', title: 'How work lands, in Settings › Projects', run: (projectId) => openProjectSettings(projectId, 'landing') },
+  change_landing: { label: 'Change how work lands', title: 'How work lands, in Settings › Projects', run: (projectId, _reason, from) => openProjectSettings(projectId, 'landing', from) },
   show_changes: { label: 'Show changes', title: 'The main checkout, in Source control', run: (projectId) => showMainChanges(projectId) },
   copy_commands: {
     label: 'Copy commands',
@@ -39,13 +40,13 @@ const ACTIONS: Record<LocalLandingHoldAction, { label: string; title: string; ru
   },
 };
 
-/** The buttons that fix a hold (`localLandingHoldActions`), the same on the board and in Review. */
-export function LandingHoldActions({ projectId, reason, className }: { projectId: string; reason: LocalLandingHold; className: string }) {
+/** The buttons that fix a hold (`localLandingHoldActions`), the same on the board and in Review. With `boardId`, Settings offers the way back to that board. */
+export function LandingHoldActions({ projectId, boardId, reason, className }: { projectId: string; boardId?: string; reason: LocalLandingHold; className: string }) {
   const [busy, setBusy] = useState(false);
   const run = async (action: LocalLandingHoldAction) => {
     setBusy(true);
     try {
-      await ACTIONS[action].run(projectId, reason);
+      await ACTIONS[action].run(projectId, reason, boardId ? { boardId } : undefined);
     } catch (err) {
       toast(`Couldn't ${ACTIONS[action].label.toLowerCase()}: ${ipcErrorMessage(err)}`, 'error');
     } finally {
@@ -70,7 +71,7 @@ export function useLandingHold(projectId: string | undefined): { line: string; r
   return { line, reason: p.holding, queued: p.queued };
 }
 
-export function LandingHoldBar({ projectId }: { projectId: string }) {
+export function LandingHoldBar({ projectId, boardId }: { projectId: string; boardId: string }) {
   const hold = useLandingHold(projectId);
   const phone = usePhone();
   /** On a phone, where no tooltip lists them: every wait shows, not only the first. */
@@ -86,7 +87,7 @@ export function LandingHoldBar({ projectId }: { projectId: string }) {
           <span role="status" tabIndex={0} title={hold.line} className={cn('min-w-0 truncate text-[12px] text-warn rounded-sm', STRIP_TEXT)} data-testid="landing-hold-line">
             {hold.line}
           </span>
-          <LandingHoldActions projectId={projectId} reason={hold.reason} className="text-[12px] touch:min-h-11" />
+          <LandingHoldActions projectId={projectId} boardId={boardId} reason={hold.reason} className="text-[12px] touch:min-h-11" />
         </div>
       )}
       {phone && waits.length > 0 && (

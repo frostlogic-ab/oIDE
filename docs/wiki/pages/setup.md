@@ -5,11 +5,11 @@ project. Decisions: [ADR 0070](../../adr/0070-first-run-setup.md). Design: the a
 Related: [what's new](whats-new.md), [telemetry](telemetry.md), [protocol](protocol.md), [storage](storage.md).
 
 **Built so far:** what setup remembers, its commands, the window's store, the screen with its step list, Skip and Back, the steps
-[How you work](#how-you-work), [Agents](#the-agents-step), [Voice](#voice), [Suggested settings](#suggested-settings) and
-[Vault](#vault), the last page [Ready](#ready), and each project's setup list in Settings › Projects. The other steps have only their
-heading and intro. Their contents, the status bar tab and Settings › Setup follow on their own cards. **Nothing opens the screen yet**,
-the orchestrator included (`UI_SCREENS` leaves it out), and nothing calls `claimOpen`. Only the e2e has a way in: `OIDE_E2E_SETUP=<step>`
-([testing](testing.md)) opens every window on that step; packaged builds and the Docker image never read it.
+[How you work](#how-you-work), [Agents](#the-agents-step), [Voice](#voice), [Suggested settings](#suggested-settings), [Vault](#vault) and
+[First project](#first-project), the last page [Ready](#ready), and each project's setup list in Settings › Projects. The status bar tab and
+Settings › Setup follow on their own cards. **Nothing opens the screen yet**, the orchestrator included (`UI_SCREENS` leaves it out), and
+nothing calls `claimOpen`. Only the e2e has a way in: `OIDE_E2E_SETUP=<step>` ([testing](testing.md)) opens every window on that
+step; packaged builds and the Docker image never read it.
 
 ## What is remembered
 
@@ -199,6 +199,21 @@ the [Vault screen](screen-vault.md#the-dialogs).
   any other screen, and Back returns to the step.
 - When the state changes, its words take the focus (`useStateFocus`, shared with the Vault screen).
 
+## First project
+
+`steps/FirstProject.tsx`, step 6. Below it, always, "Next, in the project's own settings" says what Checks, Dependencies, How work lands
+and A board mean, before the person meets them there.
+
+- **Without a project** it has the New project dialog's three ways in, on the page: the same component, `NewProjectWays`
+  ([new-project](new-project.md#one-component-two-places)), with Initialize git, the clone's progress and Cancel clone. In web mode the folder
+  picker is the server's, as in the dialog. Nothing shows before main said which projects there are.
+- **When it is added**, trusted or after "Not now", the project's settings open on its [setup list](#a-projects-setup-list). **Go on with setup**
+  there leads to Ready.
+- **With a project**: its name, "N of 5 parts set up" (`useProjectParts`, the same count as the list's), and Go on setting it up, or Open its
+  settings when all five are done. That last one opens the panel, so a list the person hid stays hidden.
+- **With several**, the one used last (`lib/setup/lastUsedProject.ts`): whose agent did something last, or that was added since.
+- **Leaving while a clone runs** does not stop it: see [new-project](new-project.md#leaving-while-a-clone-runs).
+
 ## Ready
 
 `steps/Ready.tsx`, the last page: what works now, what each open step leaves the person without, and what to say first. It keeps nothing.
@@ -245,6 +260,8 @@ In `pnpm dev:web` the mock is an existing profile; `?setup=fresh` makes it a new
 (`how` … `project`, `finish`) opens the screen there. `&subs=claude,codex&work=auto&land=pull_request&care=mistakes` answers the
 questions, and `&clis=all` adds the other two CLIs. `?setup=agents` with `&clis=missing`, `unchecked`, `signed-out` or `all` shows the
 states of the Agents step, with the answers the design has beside them.
+`?setup=project&wall=no-projects` shows First project without one; `&folder=git|plain` (`lib/mock/newProject.ts`) lets the folder picker
+answer with a repository or with a folder without git, and a clone run.
 `?setup=voice&voice=setup` is the Voice step before its button is pressed;
 `&voice=downloading&orchestrator=idle` while it downloads.
 Ready with all of it done but Suggested settings, which counts once opened:
@@ -285,6 +302,7 @@ In the renderer: `lib/setup/suggestions.test.ts` (each line of the table) and `s
 `screens/Setup/steps/Agents.test.tsx` (the Agents step: the design's five states, git, gh, web mode),
 `screens/Setup/steps/Voice.test.tsx` (the Voice step), `screens/Setup/steps/VoiceTry.test.tsx`
 (trying it, with the real voice controller and pills), `screens/Setup/steps/VaultStep.test.tsx` (the Vault step),
+`screens/Setup/steps/FirstProject.test.tsx` (the ways in, leaving during a clone, how far a project is, and the way to Ready),
 `screens/Setup/steps/Ready.test.tsx` (Ready: the design's three states, each heading, talking and typing, the board),
 `screens/Setup/Setup.test.tsx` (the screen) and
 `components/frame/AppFrame.test.tsx` (the frame around it).
