@@ -14,6 +14,7 @@ import { VaultAsks } from './ask.js';
 import { VaultEntries } from './entries.js';
 import { VaultPerson } from './person.js';
 import { VaultService } from './vault.js';
+import { VaultWaitNotices } from './wait-notices.js';
 
 const PASS = 'correct horse battery staple';
 const desktop: InvokeMeta = { senderId: 1, frameUrl: 'file:///app/index.html' };
@@ -103,8 +104,8 @@ function vaultOn(d: Database, clock: ReturnType<typeof fakeClock>, hooks: Hooks)
   };
 }
 
-/** Agents known by their spec only. `held`: why one may not be woken. */
-async function setup(more: Pick<Hooks, 'prepareSsh'> = {}) {
+/** Agents known by their spec only. `held`: why one may not be woken. `waited` runs after each change of what one waits for. */
+async function setup(more: Pick<Hooks, 'prepareSsh'> = {}, waited = () => {}) {
   const clock = fakeClock();
   const agents = new Map<string, VaultAgent>();
   const add = (id: string, projectId = 'p1') => agents.set(id, { title: `Agent ${id}`, live: true, spec: { projectId } });
@@ -114,7 +115,11 @@ async function setup(more: Pick<Hooks, 'prepareSsh'> = {}) {
   const held = new Map<string, VaultNotWoken>();
   const hooks: Hooks = {
     agent: (id) => agents.get(id),
-    setWait: (id, w) => void (w ? waits.set(id, VaultWait.parse(w)) : waits.delete(id)),
+    setWait: (id, w) => {
+      if (w) waits.set(id, VaultWait.parse(w));
+      else waits.delete(id);
+      waited();
+    },
     wake: (agent, msg) => {
       const why = held.get(agent);
       if (!why) sent.push({ agent, msg: OideNoticeMessage.parse(msg) as VaultNotice });
@@ -619,6 +624,93 @@ describe('after a restart', () => {
     expect(await next.unlock()).toEqual({ carryOn: 1, needAnswer: 0 });
     expect(t.sent.map((s) => [s.agent, s.msg.notice])).toEqual([['b', 'vault-unlocked']]);
     expect(t.d.db.prepare('SELECT count(*) AS n FROM vault_requests').get()).toEqual({ n: 0 });
+  });
+});
+
+describe('what the person is told of requests', () => {
+  const TAG = { command: 'npm publish --tag next' };
+  /** The notices as `AgentsService` asks for them: at each new summary of an agent, and before it at each change of the lock. */
+  async function told() {
+    const news: string[] = [];
+    let locks = 0;
+    const seen = () => {
+      const { locked, requests } = notices.news([...t.waits].map(([id, vaultWait]) => AgentSummary.parse({ id, projectId: 'p1', title: id, status: 'needs-permission', mode: 'default', model: 'opus', createdAt: 1, updatedAt: 1, vaultWait })));
+      if (locked) locks++;
+      news.push(...requests.map((a) => a.vaultWait!.requestId!));
+    };
+    const t = await setup({}, seen);
+    const notices: VaultWaitNotices = new VaultWaitNotices((id) => t.access.isOpen(id));
+    notices.changed(false);
+    /** Asks, and its call ends without an answer. The id of its request. */
+    const left = async (agent: string, use = PUBLISH) => {
+      const asked = t.ask(agent, t, use);
+      const id = t.waits.get(agent)!.requestId!;
+      t.clock.pass(VAULT_ANSWER_WAIT_MS);
+      await asked;
+      return id;
+    };
+    const lock = () => (notices.changed(true), t.vault.lock());
+    const unlock = () => (notices.changed(false), t.unlock());
+    const answer = (id: string) => t.access.answer({ id, decision: 'denied' }, desktop);
+    const kept = () => [...(notices as unknown as { told: Set<string> }).told];
+    return { ...t, news, locks: () => locks, left, lock, unlock, answer, kept };
+  }
+
+  it('two of one agent are each told once, also when the second is answered first; a new one is told', async () => {
+    const t = await told();
+    const r1 = await t.left('a');
+    const asked = t.ask('a', t, TAG);
+    const r2 = t.waits.get('a')!.requestId!;
+    expect([r2 === r1, t.news]).toEqual([false, [r1, r2]]);
+    await t.answer(r2);
+    await asked;
+    // It names the first again.
+    expect(t.waits.get('a')).toMatchObject({ requestId: r1, noAnswer: true });
+    expect(t.news).toEqual([r1, r2]);
+
+    void t.ask('a', t, { command: 'npm publish --tag beta' });
+    const r3 = t.waits.get('a')!.requestId!;
+    expect(t.news).toEqual([r1, r2, r3]);
+  });
+
+  it('those of two agents are each told', async () => {
+    const t = await told();
+    const ids = [await t.left('a'), await t.left('b')];
+    expect(new Set(ids).size).toBe(2);
+    expect(t.news).toEqual(ids);
+  });
+
+  it('none is told again after the Vault was locked and unlocked, also one that no summary named meanwhile', async () => {
+    const t = await told();
+    const r1 = await t.left('a');
+    void t.ask('a', t, TAG);
+    const r2 = t.waits.get('a')!.requestId!;
+    t.lock();
+    expect(t.waits.get('a')).toMatchObject({ requestId: r2, locked: true });
+    await t.unlock();
+    await t.answer(r2);
+    expect(t.waits.get('a')).toMatchObject({ requestId: r1, locked: false });
+    expect([t.news, t.locks()]).toEqual([[r1, r2], 1]);
+  });
+
+  it('one that is over is forgotten: answered, or its agent or entry is gone', async () => {
+    const t = await told();
+    const r1 = await t.left('a');
+    const r2 = await t.left('a', TAG);
+    const r3 = await t.left('b');
+    expect(t.kept()).toEqual([r1, r2, r3]);
+    await t.answer(r2);
+    const r4 = await t.left('c');
+    expect(t.kept()).toEqual([r1, r3, r4]);
+    t.agents.delete('b');
+    t.access.agentRemoved('b');
+    t.asks.agentGone('b');
+    t.waits.delete('b');
+    await t.answer(r4);
+    expect(t.kept()).toEqual([r1]);
+    t.entries.remove(t.entry);
+    expect([t.kept(), t.waits.size]).toEqual([[], 0]);
+    expect(t.news).toEqual([r1, r2, r3, r4]);
   });
 });
 

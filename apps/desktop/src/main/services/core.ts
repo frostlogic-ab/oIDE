@@ -1368,7 +1368,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     },
     log: ctx.log,
   });
-  const agents = new AgentsService({ ctx, store, settings, modelKeys, worktrees, pool, mcp, projects, cli, agy, codex, accounts, platform, cleanup, ...(findHolders ? { findHolders } : {}), picked, mcpReady: () => mcpPort !== undefined, designRules: (id) => designRulesRef({ metaOf: (x) => artifacts.metaOf(x), project: (p) => projects.get(p) }, id), ...(opts.driver ? { driver: opts.driver } : {}), ...(opts.agyDriver ? { agyDriver: opts.agyDriver } : {}), ...(opts.codexDriver ? { codexDriver: opts.codexDriver } : {}) });
+  const agents = new AgentsService({ ctx, store, settings, modelKeys, worktrees, pool, mcp, projects, cli, agy, codex, accounts, platform, cleanup, ...(findHolders ? { findHolders } : {}), picked, mcpReady: () => mcpPort !== undefined, designRules: (id) => designRulesRef({ metaOf: (x) => artifacts.metaOf(x), project: (p) => projects.get(p) }, id), vaultRequestOpen: (id) => vaultAccess.isOpen(id), ...(opts.driver ? { driver: opts.driver } : {}), ...(opts.agyDriver ? { agyDriver: opts.agyDriver } : {}), ...(opts.codexDriver ? { codexDriver: opts.codexDriver } : {}) });
   const cleanupScheduler = new CleanupScheduler({
     queue: cleanup,
     afterRemove: async (e) => {
