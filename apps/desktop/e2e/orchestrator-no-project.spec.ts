@@ -22,7 +22,7 @@ test('typed to before there is a project, it answers', async () => {
   test.setTimeout(90_000);
   const { page } = ctx;
   const invoke = invoker(page);
-  expect(await invoke('projects.list')).toEqual([]);
+  expect(await invoke('projects.list', undefined)).toEqual([]);
 
   await page.getByRole('button', { name: /^Orchestrator, / }).click();
   const panel = page.getByRole('dialog', { name: 'Orchestrator' });
@@ -34,5 +34,5 @@ test('typed to before there is a project, it answers', async () => {
   await expect(lines.filter({ hasText: 'You: What can you do?' })).toHaveCount(1, { timeout: 30_000 });
   await expect(lines.filter({ hasText: 'Hello from fake-claude' })).toHaveCount(1, { timeout: 30_000 });
   await expect(panel.getByText('Add a project first')).toHaveCount(0);
-  expect(await invoke('projects.list')).toEqual([]);
+  expect(await invoke('projects.list', undefined)).toEqual([]);
 });
