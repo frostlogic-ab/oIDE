@@ -57,6 +57,16 @@ export function cliHealth(info: CliInfo | null, detected = true, checking = fals
   return 'connected';
 }
 
+/** `cliHealth` of the Codex CLI: detection that answered nothing found no CLI. */
+export function codexHealth(info: CliInfo | null, detected: boolean, checking = false): CliHealth {
+  return !info && detected ? 'missing' : cliHealth(info, detected, checking);
+}
+
+/** `cliHealth` of the Antigravity CLI, by the same rule as Codex. */
+export function agyHealth(info: CliInfo | null, detected: boolean, checking = false): CliHealth {
+  return codexHealth(info, detected, checking);
+}
+
 export function connectCli(): () => void {
   return oide.on('cli.changed', (info) => useCli.getState().apply(info));
 }

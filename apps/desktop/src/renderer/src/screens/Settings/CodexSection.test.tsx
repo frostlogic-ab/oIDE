@@ -4,11 +4,12 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { Settings, type CliInfo, type OideBridge } from '@oide/protocol';
 import { installFallbackBridge } from '../../lib/bridge';
 import { builtInPresets, builtInTechniques, seedLibrarySettings } from '../../lib/mock/library';
+import { codexHealth } from '../../stores/cli';
 import { useCodex } from '../../stores/codex';
 import { useRouter } from '../../stores/router';
 import { useSettings } from '../../stores/settings';
 import { useTerminals } from '../../stores/terminals';
-import { codexHealth, codexWindowLabel } from './CodexSection';
+import { codexWindowLabel } from './CodexSection';
 import SettingsScreen from './index';
 
 /** Settings › Agent CLIs › Codex (ADR 0040). The CLI facts below are those of codex 0.172.0 (tools/codex-fixtures). */

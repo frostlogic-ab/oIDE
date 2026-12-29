@@ -63,7 +63,7 @@ CLI"). Agents on extra accounts no longer change it.
 
 `CliInfo.signedIn` starts as `unknown` at every launch. oIDE learns it for Claude Code only from agents on the
 default account (`init` is yes, an auth error is no): finding the CLI runs `--version` and `--help`, which say
-nothing about a sign-in. So "found" is not "connected". `cliHealth` (`stores/cli.ts`), `agyHealth` and `codexHealth`
+nothing about a sign-in. So "found" is not "connected". `cliHealth`, `agyHealth` and `codexHealth` (`stores/cli.ts`)
 keep them apart, for the Agent CLIs chip and popover ([desktop-shell](desktop-shell.md)) and the status cards in
 [Settings](screen-settings.md):
 
