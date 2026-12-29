@@ -40,7 +40,7 @@ async function harness(extraFlags: string, maxRunning = 3, runSetup?: WorktreePr
   });
   const get = (id: string) => sup.get(id)!;
   const status = (id: string, s: string) => waitFor(() => sup.get(id)?.status === s && sup.get(id), 10_000, `${id} → ${s} (now ${sup.get(id)?.status})`);
-  return { sup, mcp, events, saved, removedWorktrees, get, status };
+  return { sup, mcp, settings, events, saved, removedWorktrees, get, status };
 }
 
 const spec = (patch: Partial<AgentSpecInput> = {}): AgentSpec => AgentSpec.parse({
@@ -109,6 +109,31 @@ describe('Supervisor.archive / unarchive', () => {
     expect(blocked.resumeBlocked).toBe(WORKTREE_GONE);
     await expect(h.sup.resume(a!.id)).rejects.toThrow(/cannot be resumed/);
     expect(() => h.sup.send(a!.id, { kind: 'text', text: 'hi' })).toThrow(/cannot be resumed/);
+  }, 30_000);
+
+  it('unarchive of an agent that never started: Resume starts it with its goal; archived again after it worked, it is resumed', async () => {
+    const h = await harness('--fake-scenario basic');
+    h.settings.agents.maxRunning = 0; // no free slot: it stays queued
+    const [a] = await h.sup.spawn(spec());
+    const id = a!.id;
+    expect(h.get(id).status).toBe('queued');
+    await h.sup.archive(id, { reason: 'archived-by-user' });
+
+    // The restart between the two: another Supervisor, on what the first one saved.
+    const h2 = await harness('--fake-scenario basic');
+    const goals = () => h2.events.filter((e) => e.type === 'user-text' && e.text === 'Make the tests pass.').length;
+    expect(h2.sup.unarchive({ spec: spec(), summary: h.saved.get(id)!, lastSeq: 10 })).toMatchObject({ status: 'stopped', started: false });
+    await h2.sup.resume(id);
+    const worked = await h2.status(id, 'turn-ended');
+    expect(h2.events.find((e) => e.type === 'user-text')).toMatchObject({ text: 'Make the tests pass.' });
+    expect(worked).toMatchObject({ started: true, sessionId: a!.sessionId });
+    expect(worked.lastMessage).not.toContain('Resumed session');
+
+    await h2.sup.archive(id, { reason: 'archived-by-user' });
+    h2.sup.unarchive({ spec: spec(), summary: h2.saved.get(id)!, lastSeq: 100 });
+    h2.sup.send(id, { kind: 'text', text: 'carry on' });
+    await waitFor(() => h2.get(id).lastMessage === `Resumed session ${a!.sessionId}.`, 10_000, 'resumed after unarchive');
+    expect(goals()).toBe(1);
   }, 30_000);
 
   it('a worktree Unarchive made again from its branch runs the setup before the next turn, also after a restart', async () => {

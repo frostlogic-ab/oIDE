@@ -1172,6 +1172,17 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
       expect(users(third, id)[1]!.attachments).toEqual([image]);
     }, 30_000);
 
+    it('one paused before it ever started gets its goal first, then the message, when it is resumed', async () => {
+      const { h, id } = await queued();
+      h.sup.send(id, { kind: 'text', text: 'HELD TEXT' });
+      await h.sup.pause(id);
+      const second = await restart(h, id);
+      expect(second.get(id).status).toBe('stopped');
+      await second.sup.resume(id);
+      await waitFor(() => texts(second, id).length === 2, 10_000, 'the goal and the held message');
+      expect(texts(second, id)).toEqual(['Queued goal.', 'HELD TEXT']);
+    }, 30_000);
+
     it('one paused after a turn comes back stopped, and gets them when it is resumed', async () => {
       const h = await harness({ extraFlags: '--fake-scenario basic' });
       const [a] = await h.sup.spawn(spec());
@@ -1199,6 +1210,98 @@ describe('Supervisor with fake-claude and the oIDE MCP server', () => {
       await end(h, id);
       expect(h.savedHeld.has(id)).toBe(false);
     });
+  });
+
+  describe('an agent that never started, after a restart', () => {
+    type Launch = DriverStartOptions['launch'];
+    const GOAL = 'Make the tests pass.';
+    const goals = (h: Harness) => h.events.filter((e) => e.type === 'user-text' && e.text === GOAL).length;
+    /** What the store kept of it: the row as JSON. */
+    const row = (h: Harness, id: string) => ({ spec: h.sup.spec(id)!, summary: JSON.parse(JSON.stringify(h.saved.get(id))) as AgentSummary, lastSeq: 50 });
+    /** No free slot: what it spawns stays queued. */
+    const full = async () => {
+      const h = await harness({ extraFlags: '--fake-scenario basic' });
+      h.settings.agents.maxRunning = 0;
+      return h;
+    };
+    const next = async (runSetup?: WorktreeProvider['runSetup']) => {
+      const launches: Launch[] = [];
+      const h = await harness({ extraFlags: '--fake-scenario basic', onLaunch: (l) => launches.push(l), ...(runSetup ? { runSetup } : {}) });
+      return { h, launches };
+    };
+    const startedWithGoal = (h: Harness, launches: Launch[], sessionId: string) => {
+      expect(launches).toHaveLength(1);
+      expect(launches[0]!.args).not.toContain('--resume');
+      expect(launches[0]!.args[launches[0]!.args.indexOf('--session-id') + 1]).toBe(sessionId);
+      expect(JSON.stringify(launches[0]!.firstMessage)).toContain(GOAL);
+      expect(h.events.find((e) => e.type === 'user-text')).toMatchObject({ text: GOAL });
+      expect(goals(h)).toBe(1);
+    };
+
+    it.each(['stop', 'pause'] as const)('%s while it was queued: Resume starts it with its goal, and it is resumed from then on', async (how) => {
+      const first = await full();
+      const [a] = await first.sup.spawn(spec());
+      const id = a!.id;
+      expect(first.get(id)).toMatchObject({ status: 'queued', started: false });
+      await first.sup[how](id);
+
+      const { h, launches } = await next();
+      expect(h.sup.restore([row(first, id)])[0]).toMatchObject({ status: 'stopped', started: false });
+      await h.sup.resume(id);
+      const done = await status(h, id, 'turn-ended');
+      startedWithGoal(h, launches, a!.sessionId!);
+      expect(done.started).toBe(true);
+
+      // It has worked now: the next restart resumes its session, without the goal.
+      const later = await next();
+      later.h.sup.restore([row(h, id)]);
+      await later.h.sup.resume(id);
+      await status(later.h, id, 'turn-ended');
+      expect(later.launches).toHaveLength(1);
+      expect(later.launches[0]!.args[later.launches[0]!.args.indexOf('--resume') + 1]).toBe(done.sessionId);
+      expect(later.launches[0]!.args).not.toContain('--session-id');
+      expect(later.launches[0]!.firstMessage).toBeNull();
+      expect(goals(later.h)).toBe(0);
+    }, 30_000);
+
+    it('its setup failed: Resume runs the setup again in its worktree, then starts it with its goal', async () => {
+      const first = await harness({ extraFlags: '--fake-scenario basic', runSetup: async () => ({ ok: false, output: 'no network' }) });
+      const [a] = await first.sup.spawn(spec());
+      const id = a!.id;
+      const failed = await status(first, id, 'error');
+      expect(failed).toMatchObject({ started: false, worktreePath: expect.any(String) });
+
+      const setups: string[] = [];
+      const { h, launches } = await next(async ({ path }) => (setups.push(path), { ok: true }));
+      h.sup.restore([row(first, id)]);
+      await h.sup.resume(id);
+      await status(h, id, 'turn-ended');
+      expect(setups).toEqual([failed.worktreePath]);
+      startedWithGoal(h, launches, a!.sessionId!);
+    }, 30_000);
+
+    it('a row from before the mark: queued starts with its goal, any other is resumed', async () => {
+      const first = await full();
+      const [a, b] = await first.sup.spawn(spec({ attempts: 2 }));
+      await first.sup.stop(b!.id);
+      const old = (id: string) => {
+        const r = row(first, id);
+        delete r.summary.started;
+        return r;
+      };
+      const queued = await next();
+      queued.h.sup.restore([old(a!.id)]);
+      await status(queued.h, a!.id, 'turn-ended');
+      startedWithGoal(queued.h, queued.launches, a!.sessionId!);
+
+      const stopped = await next();
+      stopped.h.sup.restore([old(b!.id)]);
+      await stopped.h.sup.resume(b!.id);
+      await waitFor(() => stopped.launches.length === 1, 10_000, 'launched');
+      expect(stopped.launches[0]!.args[stopped.launches[0]!.args.indexOf('--resume') + 1]).toBe(b!.sessionId);
+      expect(stopped.launches[0]!.firstMessage).toBeNull();
+      expect(goals(stopped.h)).toBe(0);
+    }, 30_000);
   });
 
   describe('the key of its model is in the locked Vault', () => {
