@@ -62,7 +62,12 @@ export interface EventSink {
    * saved before; an empty list: none wait any more. `RestoreEntry.held` gives them back after an app restart.
    */
   saveHeld?(agentId: string, messages: readonly UserMessage[]): void | Promise<void>;
-  /** Forget the agent, its saved held messages included. */
+  /**
+   * Persist what was attached to the goal of an agent that has not started, once per spawned agent; an empty list: the
+   * goal was sent, forget them. `RestoreEntry.firstAttachments` gives them back after an app restart or from the archive.
+   */
+  saveFirstAttachments?(agentId: string, attachments: readonly MessageAttachment[]): void | Promise<void>;
+  /** Forget the agent, its saved held messages and goal attachments included. */
   removeAgent?(agentId: string): void | Promise<void>;
 }
 
