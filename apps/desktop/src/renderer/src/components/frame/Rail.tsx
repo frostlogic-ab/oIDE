@@ -6,15 +6,14 @@ import { openArtifactAgent } from '../../screens/Artifacts/openArtifactAgent';
 import { RAIL_BOTTOM, RAIL_TOP, type RailItem, type RailItemId } from '../../screens/registry';
 import { ExtensionRailItems } from '../../extensions/ExtensionRailItems';
 import { OnceTip } from '../OnceTip';
-
-/** The first-launch tip waits this long, so the window settles (and a first-run dialog can open first). */
-export const SETTINGS_TIP_DELAY_MS = 1500;
+import { SETTINGS_TIP_DELAY_MS, useSettingsTipDue } from './SetupTab';
 
 /** 56px activity rail (a phone has PhoneNav.tsx). 40px items, radius 10; selected = `selected` bg, accent icon, aria-current. */
 export function Rail({ active }: { active: RailItemId }) {
   const route = useRouter((s) => s.route);
   const current = route.screen === 'extension' ? route.params : undefined;
   const settingsRef = useRef<HTMLButtonElement>(null);
+  const tipDue = useSettingsTipDue();
   return (
     <nav
       aria-label="Primary"
@@ -34,11 +33,11 @@ export function Rail({ active }: { active: RailItemId }) {
           ref={item.id === 'settings' ? settingsRef : undefined}
         />
       ))}
-      {/* First launch: point at Settings once (not while the user is already there). */}
+      {/* First launch: point at Settings once (not while the user is already there), unless the Setup tab has its own tip. */}
       <OnceTip
         id="settings.intro"
         anchorRef={settingsRef}
-        when={active !== 'settings'}
+        when={active !== 'settings' && tipDue}
         placement="right"
         delayMs={SETTINGS_TIP_DELAY_MS}
         title="Make oIDE yours"

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, renderHook, screen, within } from '@testing-library/react';
-import { Settings, TIP_IDS, type AccountUsage, type ChecksRun, type CliInfo, type OideBridge } from '@oide/protocol';
+import { Settings, SetupState, TIP_IDS, type AccountUsage, type ChecksRun, type CliInfo, type OideBridge } from '@oide/protocol';
 import { installFallbackBridge } from '../../lib/bridge';
 import { formatResetTime } from '../../lib/format';
 import { agents, projects, settings as fxSettings } from '../../lib/mock/fixtures';
@@ -16,6 +16,9 @@ import { useRouter } from '../../stores/router';
 import { useAgy } from '../../stores/agy';
 import { useCodex } from '../../stores/codex';
 import { useVault } from '../../stores/vault';
+import { useSetup } from '../../stores/setup';
+import { useSpawnDock } from '../../stores/spawnDock';
+import { useVoiceSetup } from '../../lib/voice/voiceSetup';
 import { useTerminals } from '../../stores/terminals';
 import { resetTips } from '../../stores/tips';
 import { trackTipClosed } from '../../lib/telemetry';
@@ -56,6 +59,37 @@ function withAccounts(labels: string[], usage: Array<Partial<AccountUsage>>) {
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
+});
+
+describe('StatusBar: the Setup tab and the Spawn tab together', () => {
+  afterEach(() => {
+    useSetup.setState({ state: null });
+    useSpawnDock.setState({ docked: null });
+    useVault.setState({ status: null });
+    useVoiceSetup.setState({ status: null });
+    useCli.setState({ info: null, detected: false });
+  });
+
+  it('shows both, Setup first and whole, each with its own ×', () => {
+    useSetup.setState({ state: SetupState.parse({ origin: 'fresh', tabShown: true, left: true }) });
+    useVault.setState({ status: { state: 'none', runningSince: 1 } });
+    useVoiceSetup.setState({ status: { available: true, stt: { installed: false }, tts: { installed: false } } as never });
+    useCli.setState({ info: { found: true, inTestedRange: true, signedIn: 'yes', features: {} } as CliInfo, detected: true });
+    const discard = vi.fn();
+    useSpawnDock.setState({ docked: { label: 'Tidy up the storefront, its cart and the whole of the checkout', restore: vi.fn(), discard } });
+    render(<StatusBar />);
+    const setup = screen.getByRole('group', { name: 'Setup, not finished' });
+    const spawn = screen.getByRole('group', { name: 'Minimized Spawn an agent' });
+    // Agents and First project are done.
+    expect(within(setup).getByRole('button', { name: 'Setup, 2 of 6 done' })).toBeTruthy();
+    expect(setup.compareDocumentPosition(spawn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // On a narrow bar the draft's words give way, not the count.
+    expect(setup.className).toContain('shrink-0');
+    expect(spawn.className).not.toContain('shrink-0');
+    fireEvent.click(within(spawn).getByRole('button', { name: 'Discard the minimized agent draft' }));
+    expect(discard).toHaveBeenCalledOnce();
+    expect(screen.getByRole('group', { name: 'Setup, not finished' })).toBeTruthy();
+  });
 });
 
 describe('StatusBar', () => {

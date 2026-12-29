@@ -86,6 +86,7 @@ export const BUILTIN_COMMAND_IDS = [
   'oide.wall.switchView',
   'oide.notifications.snooze',
   'oide.shortcuts',
+  'oide.setup',
 ] as const;
 
 /** Built-in Claude Code CLI slash commands. Skills, plugin and MCP commands are sent as `other`, never by name. */

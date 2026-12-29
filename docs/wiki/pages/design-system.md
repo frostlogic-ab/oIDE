@@ -240,8 +240,8 @@ Teach a part of the UI once, the first time it matters, with the desktop rendere
   never do); until then nothing is saved, so a tip whose anchor is not on screen yet is not used up.
 - One at a time (`stores/tips.ts`): a tip that becomes due while another shows waits its turn, and
   shows `TIP_GAP_MS` (2.5 s) after the one before closed, so a few tips due at once never feel like a
-  guided tour. Order them with `delayMs` when several become due together (first launch: Settings at
-  1.5 s, then the command bar at 3 s; the Spawn dialog: Add context, Work in, Minimize).
+  guided tour. Order them with `delayMs` when several become due together (first launch: Settings, or the
+  Setup tab for who has it, at 1.5 s, then the command bar at 3 s; the Spawn dialog: Add context, Work in, Minimize).
 - One tip may be mounted many times (one per Wall tile, per board card, per worktree row): each copy
   is an owner (`useId`) that asks for a turn; the first copy to get it shows the tip, the others
   leave the queue. Put the `OnceTip` in the component for one item; do not pick "the first" yourself.
@@ -269,7 +269,8 @@ Each points at a spot that is easy to miss or to misread, the first time it matt
 
 | Id | Anchor | Shows when | Teaches |
 | --- | --- | --- | --- |
-| `settings.intro` | rail › Settings | first launch, not on Settings | configure your coding CLI, customize oIDE ([desktop-shell](desktop-shell.md)) |
+| `settings.intro` | rail › Settings | first launch, not on Settings, no Setup tab, `setup.resume` not seen | configure your coding CLI, customize oIDE ([desktop-shell](desktop-shell.md)) |
+| `setup.resume` | status bar › Setup tab (on a phone its chip) | setup was left unfinished, `settings.intro` not seen (1.5 s) | unfinished setup waits there and in Settings › Setup ([setup](setup.md#the-tab-in-the-status-bar)) |
 | `commandbar.intro` | header command bar trigger | Wall, Focus, Files (3 s) | spawn, jump to a session, run a command; its shortcut |
 | `status.plan-meter` | status bar plan meter | a meter is shown | the CLI's own session and week limits; hover for resets |
 | `status.rate-limited` | status bar "Rate limited" | a limit was hit | oIDE never retries on its own; Resume each agent after the reset |

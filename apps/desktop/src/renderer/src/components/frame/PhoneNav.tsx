@@ -6,8 +6,9 @@ import { navigate, useRouter } from '../../stores/router';
 import { RAIL_BOTTOM, RAIL_TOP, SCREENS, type RailItem, type RailItemId } from '../../screens/registry';
 import { PanelTile, useScreenPanels } from '../../extensions/ExtensionRailItems';
 import { OnceTip } from '../OnceTip';
-import { SETTINGS_TIP_DELAY_MS, WaitingBadge, useArtifactsWaiting } from './Rail';
+import { WaitingBadge, useArtifactsWaiting } from './Rail';
 import { PhoneSheet } from './PhoneSheet';
+import { SETTINGS_TIP_DELAY_MS, SetupTab, useSettingsTipDue } from './SetupTab';
 import { SpawnDockTab } from './SpawnDockTab';
 import { StatusSheet, useStatusNeeds } from './StatusSheet';
 
@@ -18,13 +19,14 @@ const BAR = RAIL_TOP.filter((i) => !IN_MORE.has(i.id));
 /**
  * The rail and the status bar of a phone (wiki phone.md › The frame): a bar at the bottom with the four main screens and
  * More, which lists the others and Status (StatusSheet.tsx); a dot on More says something in Status needs the person. A
- * minimized Spawn draft is a chip above the bar. Bar and chip are gone while the on-screen keyboard is open. The height of
+ * minimized Spawn draft and unfinished setup are chips above the bar. Bar and chips are gone while the on-screen keyboard is open. The height of
  * both goes to `--frame-bottom`, on which the toasts and the other lines stand (BottomLines.tsx).
  */
 export function PhoneNav({ active }: { active: RailItemId }) {
   const route = useRouter((s) => s.route);
   const keyboard = useKeyboardOpen();
   const needs = useStatusNeeds();
+  const tipDue = useSettingsTipDue();
   const [sheet, setSheet] = useState<'more' | 'status' | null>(null);
   const boxRef = useRef<HTMLDivElement>(null);
   const moreRef = useRef<HTMLButtonElement>(null);
@@ -54,7 +56,9 @@ export function PhoneNav({ active }: { active: RailItemId }) {
       {sheet === 'status' && <StatusSheet onClose={close} />}
       {!keyboard && (
         <>
-          <div className="px-2 pt-1.5 border-t border-line empty:hidden">
+          {/* Below each other, and side by side on a turned phone, which is low. */}
+          <div className="px-2 pt-1.5 flex flex-col gap-1.5 turned:flex-row turned:*:flex-1 border-t border-line empty:hidden">
+            <SetupTab />
             <SpawnDockTab />
           </div>
           {/* The browser keeps the page inside the safe area; where a page may use it (an inset above 0), the bar pads itself. */}
@@ -80,7 +84,7 @@ export function PhoneNav({ active }: { active: RailItemId }) {
               {needs.length > 0 && <span aria-hidden="true" data-testid="more-needs" className="absolute top-1.5 left-[calc(50%+9px)] size-2 rounded-full bg-warn" />}
             </Tab>
           </nav>
-          <OnceTip id="settings.intro" anchorRef={moreRef} when={active !== 'settings'} placement="top" delayMs={SETTINGS_TIP_DELAY_MS} title="Make oIDE yours">
+          <OnceTip id="settings.intro" anchorRef={moreRef} when={active !== 'settings' && tipDue} placement="top" delayMs={SETTINGS_TIP_DELAY_MS} title="Make oIDE yours">
             Tap More, then Settings, to configure your coding CLI and customize oIDE.
           </OnceTip>
         </>
