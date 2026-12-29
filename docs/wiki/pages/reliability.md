@@ -182,7 +182,10 @@ Settings › Diagnostics (`app.diagnostics` → `Diagnostics { generatedAt, chec
 | Logs / Crash reports / App data | folder, file logging working, on/off |
 
 Tools are resolved to absolute paths from PATH (never the cwd) and only run with `--version`
-(5 s timeout). All values are redacted (home → `~`, userData → `<userData>`), so **Copy report** is
+(5 s timeout). A git or gh that is missing, cannot run or (git) is too old may have been installed since oIDE
+started, which this process's PATH does not say. `runVersion` then looks where the installers put it
+(`toolInstallDirs` in `packages/git/src/bin.ts`), takes one that is better and puts its folder on oIDE's PATH:
+git's first, gh's last. All values are redacted (home → `~`, userData → `<userData>`), so **Copy report** is
 safe to paste into an issue. The App data row is the one place that shows where userData lives: as
 `~/…` when it is inside the home folder, and as `<userData>` ("Outside the home folder") otherwise,
 so a custom or temp folder (`/tmp/…`, `/var/folders/…`) never appears as a raw path

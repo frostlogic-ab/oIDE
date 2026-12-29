@@ -1,5 +1,9 @@
-import { describe, expect, it } from 'vitest';
-import { appDataLocation, collectDiagnostics, formatBytes, parseVersion, shellPathCheck, versionAtLeast, type DiagnosticsDeps } from './diagnostics.js';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { delimiter, dirname, join } from 'node:path';
+import { findExecutable, GhCli } from '@oide/git';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { appDataLocation, collectDiagnostics, formatBytes, parseVersion, runVersion, shellPathCheck, versionAtLeast, type DiagnosticsDeps } from './diagnostics.js';
 import { Redactor } from './redact.js';
 
 const HOME = '/home/jane';
@@ -118,5 +122,73 @@ describe('diagnostics', () => {
     expect(versionAtLeast([2, 37, 9], [2, 38, 0])).toBe(false);
     expect(versionAtLeast([3, 0, 0], [2, 38, 0])).toBe(true);
     expect(formatBytes(2048)).toBe('2.0 KB');
+  });
+});
+
+describe('a tool installed while oIDE runs', () => {
+  let root: string;
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), 'oide-tools-'));
+    vi.stubEnv('PATH', join(root, 'path'));
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    rmSync(root, { recursive: true, force: true });
+  });
+  /** A program `<root>/<folder>/<tool>` that runs `script`; returns its folder. */
+  const program = (folder: string, tool: string, script: string) => {
+    const dir = join(root, folder);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, tool), `#!/bin/sh\n${script}\n`);
+    chmodSync(join(dir, tool), 0o755);
+    return dir;
+  };
+  /** What Check again does in main, with `dirs` as the folders of the installers. */
+  const check = (dirs: string[]) => collectDiagnostics(deps({ runVersion: (tool) => runVersion(tool, dirs) }));
+  const path = () => process.env.PATH!.split(delimiter);
+
+  it('git: the next check finds it where the installer put it, and puts it on PATH', async () => {
+    vi.unstubAllEnvs();
+    const dir = dirname(findExecutable('git')!);
+    vi.stubEnv('PATH', join(root, 'path'));
+    expect(byId(await check([]), 'git').value).toBe('Not found');
+    expect(path()).toEqual([join(root, 'path')]);
+    expect(byId(await check([join(root, 'none'), dir]), 'git')).toMatchObject({ status: 'ok', value: expect.stringMatching(/^\d+\.\d+/) });
+    // First, and once however often it is checked: agents and terminals find it too.
+    await check([dir]);
+    expect(path()).toEqual([dir, join(root, 'path')]);
+  });
+
+  // The programs of these cases are shell scripts.
+  describe.skipIf(process.platform === 'win32')('beside one that is no use', () => {
+    it("git: takes the place of one that cannot run (macOS's placeholder) and of one that is too old", async () => {
+      const dir = program('installed', 'git', 'echo git version 2.47.1');
+      for (const script of ['echo xcode-select: note: no developer tools were found >&2; exit 1', 'echo git version 2.30.2']) {
+        vi.stubEnv('PATH', program('path', 'git', script));
+        expect(byId(await check([]), 'git').status).toBe('error');
+        expect(byId(await check([dir]), 'git')).toMatchObject({ status: 'ok', value: `2.47.1 · ${join(dir, 'git')}` });
+        expect(path()[0]).toBe(dir);
+      }
+    });
+
+    it('git: leaves PATH alone when the one on it works, or the installed one is no better', async () => {
+      const newer = program('newer', 'git', 'echo git version 2.50.0');
+      const old = program('old', 'git', 'echo git version 2.31.0');
+      const onPath = program('path', 'git', 'echo git version 2.47.1');
+      expect(byId(await check([newer]), 'git').value).toBe(`2.47.1 · ${join(onPath, 'git')}`);
+      program('path', 'git', 'echo git version 2.30.2');
+      expect(byId(await check([old]), 'git').value).toBe(`2.30.2 · ${join(onPath, 'git')}`);
+      expect(path()).toEqual([onPath]);
+    });
+
+    it('gh: found, last on PATH, and a gh service made before that asks it for its sign-in', async () => {
+      const service = new GhCli();
+      expect(await service.available()).toBe(false);
+      const dir = program('installed', 'gh', 'echo gh version 2.60.0');
+      expect(byId(await check([dir]), 'gh')).toMatchObject({ status: 'ok', value: `2.60.0 · ${join(dir, 'gh')}` });
+      expect(path()).toEqual([join(root, 'path'), dir]);
+      service.refresh();
+      expect(await service.available()).toBe(true);
+    });
   });
 });

@@ -914,13 +914,17 @@ export class GitService {
     return pick;
   }
 
-  /** A pull request needs a remote to push to and the GitHub CLI (m6: a repo without a remote can only fail). */
-  async prAvailable(projectId?: string): Promise<CommandOutput<'git.prAvailable'>> {
+  /**
+   * A pull request needs a remote to push to and the GitHub CLI (m6: a repo without a remote can only fail).
+   * `refresh`: the person just signed in to gh and checks again, so a no it gave seconds ago does not count.
+   */
+  async prAvailable(projectId?: string, refresh = false): Promise<CommandOutput<'git.prAvailable'>> {
     // A cached "has a remote" is trusted (REMOTE_TTL_MS), so a Source control reload spawns nothing
     // here; a cached "no remote" is checked again, so a remote added in a terminal shows at once.
     if (projectId && !(await this.hasRemote(projectId, this.remotes.get(projectId)?.has === false))) {
       return { available: false, reason: 'This project has no git remote to open a pull request against. Add one with git remote add origin <url> in a terminal.', missing: 'remote' };
     }
+    if (refresh) this.gh.refresh();
     const ok = await this.gh.available().catch(() => false);
     return ok ? { available: true } : { available: false, reason: 'The GitHub CLI (gh) is not installed or not signed in. Install gh and run gh auth login in a terminal.', missing: 'gh' };
   }

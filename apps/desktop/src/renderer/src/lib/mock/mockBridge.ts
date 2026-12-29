@@ -52,6 +52,9 @@ export interface MockBridgeOptions {
   latency?: number;
 }
 
+/** The second account of `?setup=<step>&clis=all`: nobody confirmed its sign-in yet. */
+const SETUP_WORK_ACCOUNT = 'acc-setupwork';
+
 export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { emit: <K extends EventName>(e: K, p: EventPayload<K>) => void } {
   const listeners = new Map<string, Set<Listener>>();
   // `?wall=states|line|line-held|empty|no-projects` in the dev URL switches the Wall fixtures (see ./wall.ts).
@@ -127,7 +130,7 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
     accountKeys(settings.accounts).map((key, i) => ({
       accountId: key,
       label: accountLabel(settings.accounts, key) ?? key,
-      signedIn: i === 2 ? ('no' as const) : ('yes' as const),
+      signedIn: i === 2 ? ('no' as const) : key === SETUP_WORK_ACCOUNT ? ('unknown' as const) : ('yes' as const),
       windows: i === 2 ? [] : [{ window: 'five_hour', status: 'allowed', utilization: [0.42, 0.78, 0.1][i % 3]!, resetsAt: Date.now() + (i + 1) * 3_600_000, seenAt: Date.now() - i * 600_000 }],
       tokensToday: [182_000, 64_500, 0][i % 3]!,
     }));
@@ -197,9 +200,11 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
   };
   // `?clis=all`: Antigravity and Codex installed and signed in beside Claude Code (the status bar's Agent CLIs chip);
   // `?clis=problems`: Antigravity signed out and Codex at its usage limit (their own warn chips). Without it, as
-  // before: neither is installed in dev:web. `?clis=missing` / `?clis=signed-out`: Claude Code is, so no CLI can run an agent.
+  // before: neither is installed in dev:web. `?clis=missing` / `?clis=signed-out`: Claude Code is, so no CLI can run an agent
+  // (`missing` has no git either; `signed-out` has Codex signed out too). `?clis=unchecked`: Claude Code's sign-in is not known.
   const clisParam = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('clis') : null;
   const providerInfo = (provider: 'antigravity' | 'codex') => {
+    if (provider === 'codex' && clisParam === 'signed-out') return { provider, found: true, version: '0.172.0', inTestedRange: true, signedIn: 'no' as const, features: {} };
     if (clisParam !== 'all' && clisParam !== 'problems') throw new Error(`[not_implemented] Mock bridge has no ${provider} CLI (add ?clis=all)`);
     const bad = clisParam === 'problems';
     if (provider === 'antigravity') return { provider, found: true, version: '1.5.20', inTestedRange: true, signedIn: bad ? ('no' as const) : ('yes' as const), features: {}, planName: 'Antigravity Starter Quota' };
@@ -264,7 +269,15 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
   const freshSetup = typeof location !== 'undefined' && new URLSearchParams(location.search).get('setup') === 'fresh';
   // `&subs=claude,codex&work=auto&land=pull_request&care=mistakes`: the questions answered that way (`?setup=suggested` shows what follows).
   const setupParams = Object.fromEntries(typeof location !== 'undefined' ? new URLSearchParams(location.search) : []);
-  let setup = SetupState.parse({ origin: freshSetup ? 'fresh' : 'existing', tabShown: freshSetup, answers: { ...setupParams, subs: setupParams.subs?.split(',') } });
+  // `?setup=agents&clis=…` also has the answers the design shows with it: which subscriptions, and several accounts.
+  const agentsAnswers: SetupState['answers'] =
+    setupParams.setup !== 'agents' || !clisParam
+      ? {}
+      : clisParam === 'all'
+        ? { subs: ['claude', 'codex'], multi: true, work: 'auto', land: 'pull_request', care: 'balance' }
+        : { subs: clisParam === 'signed-out' ? ['claude', 'codex'] : ['claude'], multi: false };
+  if (agentsAnswers.multi) settings = { ...settings, accounts: { ...settings.accounts, list: [{ id: SETUP_WORK_ACCOUNT, label: 'Work' }] } };
+  let setup = SetupState.parse({ origin: freshSetup ? 'fresh' : 'existing', tabShown: freshSetup, answers: { ...agentsAnswers, ...setupParams, subs: setupParams.subs?.split(',') ?? agentsAnswers.subs } });
   const setSetup = (next: SetupState): SetupState => {
     setup = next;
     emit('setup.changed', setup);
@@ -323,7 +336,7 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
     'app.diagnostics': () => {
       const checks = [
         { id: 'cli', label: 'Claude Code CLI', status: 'ok' as const, value: '2.1.325 · ~/.local/bin/claude', detail: 'In the tested range.' },
-        { id: 'git', label: 'git', status: 'ok' as const, value: '2.45.1 · /usr/bin/git' },
+        clisParam === 'missing' ? { id: 'git', label: 'git', status: 'error' as const, value: 'Not found' } : { id: 'git', label: 'git', status: 'ok' as const, value: '2.45.1 · /usr/bin/git' },
         { id: 'gh', label: 'GitHub CLI (gh)', status: 'warn' as const, value: 'Not found', detail: 'Optional. Opening pull requests from Review needs gh.' },
         { id: 'mcp', label: 'oIDE MCP server', status: 'ok' as const, value: '127.0.0.1:51234' },
       ];
@@ -334,7 +347,7 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
     'app.retryCleanup': () => ({ removed: [], stillPending: [], gaveUp: [] }),
     'app.cleanupHolders': () => ({ supported: false, holders: [] }),
     'app.reportError': () => ({ ok: true as const }),
-    'cli.detect': () => (clisParam === 'missing' ? { ...fx.cli, found: false, signedIn: 'unknown' as const } : clisParam === 'signed-out' ? { ...fx.cli, signedIn: 'no' as const } : fx.cli),
+    'cli.detect': () => (clisParam === 'missing' ? { ...fx.cli, found: false, signedIn: 'unknown' as const } : clisParam === 'signed-out' ? { ...fx.cli, signedIn: 'no' as const } : clisParam === 'unchecked' ? { ...fx.cli, signedIn: 'unknown' as const } : fx.cli),
     'providers.detect': ({ provider, refresh }) =>
       provider !== 'claude'
         ? providerInfo(provider)
@@ -342,7 +355,9 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
           ? { ...fx.cli, found: false, signedIn: 'unknown' as const }
           : clisParam === 'signed-out'
             ? { ...fx.cli, signedIn: refresh ? ('unknown' as const) : ('no' as const) }
-            : fx.cli,
+            : clisParam === 'unchecked'
+              ? { ...fx.cli, signedIn: 'unknown' as const }
+              : fx.cli,
     'projects.list': () => projectList,
     // Remove / Remove & delete (Projects sidebar › right click): no folder to trash in a browser.
     'projects.remove': ({ projectId }) => {

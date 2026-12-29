@@ -324,7 +324,7 @@ in one shows in the other at once. Each row takes an optional `onSaved`, which t
 ## The CLI status card
 
 `CliStatusCard.tsx` is the one status card of an agent CLI. The Claude Code, Antigravity and Codex sections draw it, and
-setup's Agents step is meant to. It reads the CLI's own store (`useCli`, `useAgy`, `useCodex`) through `cliHealth`,
+[setup's Agents step](setup.md#the-agents-step). It reads the CLI's own store (`useCli`, `useAgy`, `useCodex`) through `cliHealth`,
 `agyHealth` or `codexHealth`, all in `stores/cli.ts`, which check in this order: missing, not signed in, untested version,
 sign-in being checked or not checked, signed in ([claude-accounts](claude-accounts.md)).
 
@@ -333,9 +333,13 @@ sign-in being checked or not checked, signed in ([claude-accounts](claude-accoun
   an agent starts.
 - `children` are lines only one CLI has: Codex's usage windows and reached limit, Antigravity's used-up quota.
 - `place`: `settings` (default) has the CLI path field below the card. `notice` is for anywhere else: a missing CLI then
-  also gets **Set path**, which opens that CLI's section here (`openCliPath` in `components/CliNotReady.tsx`).
+  also gets **Set path**, which opens that CLI's section here (`openCliPath` in `components/CliNotReady.tsx`). The card is then neutral
+  with only its dot coloured, its title names Claude Code too, Sign in is there until the CLI is signed in, a sign-in nobody confirmed is
+  explained, and the tested versions show only for an untested one.
+- `accounts`: `AccountsList` drawn inside the card, below the status and outside its live region. Each account has its own Sign in, so
+  the card has none.
 
-`AccountsList` takes `startAdding`, which opens the Add account form at once; Settings does not use it.
+`AccountsList` takes `startAdding`, which opens the Add account form at once, without focus; Settings does not use it.
 
 ## The rows setup suggests
 
@@ -454,7 +458,7 @@ progress → Restart to update only calls `updates.install({ consent: true, from
 Download automatically and Install when oIDE closes start checked and save `downloadAutomatically` / `installOnQuit`;
 unsigned builds show Open release page instead of Download; disabled builds explain why; errors use `role=alert`.
 
-`CliStatusCard.test.tsx` (jsdom) runs every state of the card for each of the three CLIs, and Set path.
+`CliStatusCard.test.tsx` (jsdom) runs every state of the card for each of the three CLIs, how it differs outside Settings, and Set path.
 `AccountsList.test.tsx`: the Add account form with and without `startAdding`.
 
 `AntigravitySection.test.tsx` (jsdom): the nav groups (Agent CLIs lists Claude Code and Antigravity; Models is

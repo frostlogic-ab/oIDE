@@ -102,7 +102,8 @@ type Run = GhRun;
 export const GH_UNAVAILABLE_TTL_MS = 15_000;
 
 export class GhCli {
-  private readonly bin: string;
+  /** Undefined: looked up on PATH at every run, because gh may be installed while oIDE runs. */
+  private readonly bin: string | undefined;
   private readonly timeoutMs: number;
   /** The last answer of `available()`; `until` is set once gh said no. */
   private availableCache: { ok: Promise<boolean>; until?: number } | undefined;
@@ -120,7 +121,7 @@ export class GhCli {
 
   /** `run`: test seam that stands in for the gh process; `ghArgs`: arguments put before every command; `now`: test clock. */
   constructor(opts: { ghBinary?: string; ghArgs?: string[]; timeoutMs?: number; run?: (args: string[], cwd?: string) => Promise<GhRun>; now?: () => number } = {}) {
-    this.bin = opts.ghBinary ?? resolveTool('gh');
+    this.bin = opts.ghBinary;
     this.prefix = opts.ghArgs ?? [];
     this.timeoutMs = opts.timeoutMs ?? 30_000;
     this.runner = opts.run;
@@ -131,7 +132,7 @@ export class GhCli {
     if (this.runner) return this.runner(args, cwd);
     return new Promise((resolve) => {
       execFile(
-        this.bin,
+        this.bin ?? resolveTool('gh'),
         [...this.prefix, ...args],
         {
           cwd,

@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { WorktreeManager, removeTree, worktreeFingerprint } from '@oide/git';
+import { GhCli, WorktreeManager, removeTree, worktreeFingerprint } from '@oide/git';
 import type { AgentPrInfo, AgentSummary, UserMessage } from '@oide/protocol';
 import { CleanupQueue, CleanupScheduler } from '../reliability/cleanup-queue.js';
 import { WatcherLostError } from '../watcher/watcher-process.js';
@@ -19,7 +19,7 @@ afterEach(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
 });
 
-function service(opts: { gitState?: () => Promise<string | undefined>; diffStat: (path: string, base: string) => Promise<{ files: number; additions: number; deletions: number }>; watch?: ConstructorParameters<typeof GitService>[0]['watch'] }) {
+function service(opts: { gh?: GhCli; gitState?: () => Promise<string | undefined>; diffStat?: (path: string, base: string) => Promise<{ files: number; additions: number; deletions: number }>; watch?: ConstructorParameters<typeof GitService>[0]['watch'] } = {}) {
   const wt = mkdtempSync(join(tmpdir(), 'oide-git-svc-'));
   dirs.push(wt);
   const agent = { id: 'a1', projectId: 'p1', worktreePath: wt, baseRef: 'HEAD' } as unknown as AgentSummary;
@@ -38,9 +38,22 @@ function service(opts: { gitState?: () => Promise<string | undefined>; diffStat:
     diffStat: opts.diffStat as never,
     gitState: (opts.gitState ?? (async () => 'state')) as never,
     debounceMs: 0,
+    ...(opts.gh ? { gh: opts.gh } : {}),
   });
   return { svc, wt, diffs, changed };
 }
+
+describe('git.prAvailable without a project', () => {
+  it('trusts the last answer of gh, and with refresh asks gh itself', async () => {
+    let signedIn = false;
+    const run = async (args: string[]) => ({ code: args[0] === 'auth' && !signedIn ? 1 : 0, stdout: '', stderr: '' });
+    const { svc } = service({ gh: new GhCli({ run }) });
+    expect(await svc.prAvailable()).toMatchObject({ available: false, missing: 'gh' });
+    signedIn = true;
+    expect(await svc.prAvailable()).toMatchObject({ available: false });
+    expect(await svc.prAvailable(undefined, true)).toEqual({ available: true });
+  });
+});
 
 describe('GitService diff refresh notifications', () => {
   it('emits git.changed only when the counts or the git state moved', async () => {
