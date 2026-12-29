@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ExtensionManifest, InstalledExtension, type OideBridge, type Settings } from '@oide/protocol';
+import { BUILTIN_COMMAND_IDS, ExtensionManifest, InstalledExtension, SetupState, type OideBridge, type Settings } from '@oide/protocol';
 import { installFallbackBridge } from './bridge';
 import { commands } from './commands';
 import { registerCoreCommands, registerExtensionCommands } from './coreCommands';
@@ -9,6 +9,7 @@ import { useWall } from '../screens/Wall/wallState';
 import { useRenameRequest } from '../screens/Focus/actions';
 import { useRouter } from '../stores/router';
 import { useSettings } from '../stores/settings';
+import { useSetup } from '../stores/setup';
 import { useShortcutsOverlay } from '../stores/shortcutsOverlay';
 import { flushAfterCommandBar, useUi } from '../stores/ui';
 
@@ -56,6 +57,20 @@ describe('Extension commands', () => {
     registerExtensionCommands([InstalledExtension.parse({ id: 'spanner', name: '@acme/spanner', version: '1.0.0', displayName: 'Spanner', source: 'folder', path: '/x', enabledGlobally: true, manifest })]);
     expect(['spanner.docs', 'spanner.setup', 'spanner.sync'].map((id) => commands.get(id) !== undefined)).toEqual([true, true, false]);
     registerExtensionCommands([]);
+  });
+});
+
+describe('Set up oIDE', () => {
+  it('opens setup at the first step that is not done, and says it came from the command bar', async () => {
+    const settings = structuredClone(fxSettings);
+    useSettings.setState({ settings: { ...settings, privacy: { ...settings.privacy, usageAnalytics: true } } });
+    useSetup.setState({ state: SetupState.parse({ origin: 'existing', tabShown: false, answers: { work: 'one', subs: ['claude'] } }) });
+    expect(commands.get('oide.setup')?.title).toBe('Set up oIDE');
+    expect(BUILTIN_COMMAND_IDS).toContain('oide.setup');
+    await commands.run('oide.setup');
+    expect(useRouter.getState().route).toEqual({ screen: 'setup', params: { step: 'agents' } });
+    expect(invoke).toHaveBeenCalledWith('telemetry.track', { type: 'event', name: 'setup_opened', props: { from: 'command_bar' } });
+    useSetup.setState({ state: null });
   });
 });
 

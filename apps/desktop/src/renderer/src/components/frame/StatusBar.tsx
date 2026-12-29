@@ -13,6 +13,7 @@ import { PlanUsageMeter, latestPlanUsage } from './PlanUsage';
 import { CodexUsageMeter } from './CodexUsage';
 import { AccountChip, AccountsUsage } from './AccountsUsage';
 import { NotificationsMenu } from './NotificationsMenu';
+import { SetupTab } from './SetupTab';
 import { SpawnDockTab } from './SpawnDockTab';
 import { useAccounts } from '../../stores/accounts';
 import { useLanding } from '../../stores/landing';
@@ -32,7 +33,7 @@ import { VaultStatus } from './VaultStatus';
  * Also shows what oIDE measures: tokens today (opens the Usage screen) and the reset time of the last
  * rate-limit event. With two or more Claude Code accounts (ADR 0021), the plan meter and the
  * rate-limit notice are per account instead (AccountsUsage.tsx). Codex's own plan has its meter beside
- * them (CodexUsage.tsx). A minimized Spawn dialog docks here as a tab (SpawnDockTab.tsx).
+ * them (CodexUsage.tsx). Unfinished setup and a minimized Spawn dialog wait here as tabs (SetupTab.tsx, SpawnDockTab.tsx).
  *
  * Layout, by priority. Left: one Agent CLIs chip, plus a warn chip for any CLI that needs the person
  * (CliStatus.tsx), and one for a locked Vault that agents wait for (VaultStatus.tsx). Middle: work in flight (Autopilot, Landing) shrinks and truncates, its Pause staying whole;
@@ -104,6 +105,7 @@ export function StatusBar() {
     >
       <AgentClis now={now} extras={{ counts: countsText, projects: projectsText, ...(usage ? { tokensToday: usage.tokensToday } : {}) }} />
       <VaultStatus />
+      <SetupTab />
       <SpawnDockTab />
       {/* The first thing to go: the counts live in the spacer, so they only ever use room nothing else needs. */}
       <div className="flex-1 min-w-0 flex">

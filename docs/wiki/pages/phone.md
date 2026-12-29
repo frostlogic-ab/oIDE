@@ -58,15 +58,16 @@ On a phone `AppFrame` has no rail and no status bar. From top to bottom: the top
   `useAutopilotLine`, `useLandingLine`, `useGateBatchLine`), with what the bar keeps in tooltips and popovers as text. Something
   new in the status bar goes into both. `useStatusNeeds()` says what there needs the person (a CLI signed out or at its limit, a
   rate limit, Autopilot or Landing that waits for them, agents that wait for the locked [Vault](screen-vault.md)): the dot on More, and the words beside Status. A pause is no need.
-- **A minimized Spawn draft** is a chip above the bar (`SpawnDockTab.tsx`).
-- **With the on-screen keyboard open, bar and chip are gone** (`useKeyboardOpen()` in `lib/viewport.ts`). No browser says that the
+- **Unfinished setup** (`SetupTab.tsx`, [setup](setup.md#the-tab-in-the-status-bar)) and **a minimized Spawn draft** (`SpawnDockTab.tsx`) are chips
+  above the bar, below each other; side by side on a turned phone.
+- **With the on-screen keyboard open, bar and chips are gone** (`useKeyboardOpen()` in `lib/viewport.ts`). No browser says that the
   keyboard is open: it is when a field has the focus and the window is at least 120px lower than it was at this width. It follows the
   height, not the focus, so nothing moves under a finger that leaves a field.
 - **Safe area**: without `viewport-fit=cover` the browser keeps the whole page inside it. The bar also pads itself with
   `env(safe-area-inset-bottom)`, for a page that may use it.
 - **Lines at the bottom** (toasts, the connection banner, the driving banner, the voice lines, the orchestrator's countdown, which is
   the lowest) stand in one column, `BottomLines.tsx`, full width and 8px from the edges, above `--frame-bottom` (the measured height
-  of bar and chip) and `--toast-lift` (what a screen has at its own lower edge), or `--panel-lift` in its place while the
+  of bar and chips) and `--toast-lift` (what a screen has at its own lower edge), or `--panel-lift` in its place while the
   orchestrator's panel is open. In a window too low for everything the toasts shrink first, then that distance: the lines stay in view. A new line goes into `BottomLines`, never `fixed` at a place of its own: on a phone it would lie over the bar.
 - **The top bar**: the command bar is an icon, the project scope a native select as wide as the chosen name. The select gives way
   first, then the title; the actions slot scrolls. Every button there is 44px, and a screen's action with a text needs an icon

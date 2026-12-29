@@ -16,6 +16,7 @@ import { openFileDialog } from '../screens/Files/filesStore';
 import { isOnSomewhere } from '../extensions/model';
 import { openNewProject } from '../stores/newProject';
 import { openNewWindow } from './windows';
+import { openSetup } from './setup/open';
 import { useSettings } from '../stores/settings';
 import { useShortcutsOverlay } from '../stores/shortcutsOverlay';
 import { resumeNotifications, snoozeNotifications, snoozedUntilOf } from './snooze';
@@ -141,6 +142,13 @@ export function registerCoreCommands(): () => void {
         useWall.getState().requestSearchFocus();
         navigate('wall');
       },
+    },
+    {
+      id: 'oide.setup',
+      title: 'Set up oIDE',
+      group: 'Help',
+      keywords: ['setup', 'first run', 'wizard', 'welcome', 'get started', 'configure', 'steps'],
+      run: () => openSetup('command_bar'),
     },
     {
       id: 'oide.shortcuts',

@@ -110,6 +110,21 @@ export function voiceRuns({ orchestrator, realtimeKeys, voice }: Pick<SetupFacts
   return voice && localVoiceReady(voice) ? 'local' : null;
 }
 
+/**
+ * What the Setup tab counts, or null when there is none; undefined while main has not answered for every step, as the count
+ * and where a click leads would be wrong. A new profile gets it once setup was left; one that used oIDE before only when the
+ * person switched it on in Settings › Setup, and then at once.
+ */
+export function setupTab(f: SetupFacts): number | null | undefined {
+  const { setup } = f;
+  if (!setup) return undefined;
+  if (!setup.tabShown || !(setup.left || setup.origin === 'existing')) return null;
+  const done = stepsDone(f);
+  if (SETUP_STEPS.some((step) => done[step] === undefined)) return undefined;
+  const count = doneCount(done);
+  return count < SETUP_STEPS.length ? count : null;
+}
+
 /** Where setup opens: the first step that is not done, else Ready. */
 export const firstOpenPage = (done: StepsDone): SetupPage => SETUP_STEPS.find((step) => !done[step]) ?? 'finish';
 

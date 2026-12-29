@@ -119,6 +119,8 @@ export const TIP_IDS = [
   'spawn.minimized',
   /** First launch: the rail's Settings button (coding CLI, customizing oIDE). */
   'settings.intro',
+  /** In place of `settings.intro` for who has the Setup tab: unfinished setup waits there and in Settings. */
+  'setup.resume',
   // App frame
   /** The header's command bar trigger: spawn, jump to a session, run a command (Ctrl/⌘ K). */
   'commandbar.intro',

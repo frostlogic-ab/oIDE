@@ -1,4 +1,8 @@
-import { expect, test } from '@playwright/test';
+import { mkdtempSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { expect, test, type Page } from '@playwright/test';
 import { launchApp, type LaunchedApp } from './app';
 
 let ctx: LaunchedApp;
@@ -12,8 +16,8 @@ test.afterAll(async () => {
   await ctx?.close();
 });
 
-const tipsSeen = () =>
-  ctx.page.evaluate(async () => {
+const tipsSeen = (page: Page = ctx.page) =>
+  page.evaluate(async () => {
     const oide = (
       window as unknown as {
         oide: { invoke(c: string, i: unknown): Promise<{ ui: { tipsSeen: string[] } }> };
@@ -22,12 +26,13 @@ const tipsSeen = () =>
     return (await oide.invoke('settings.get', undefined)).ui.tipsSeen;
   });
 
-test('first launch points at Settings once; it is remembered and does not come back', async () => {
+test('first launch, setup never left: it points at Settings once; it is remembered and does not come back', async () => {
   const { page } = ctx;
   const tip = page.getByRole('dialog', { name: 'Make oIDE yours' });
   await expect(tip).toBeVisible({ timeout: 10_000 });
   await expect(tip).toContainText('Go to Settings to configure your coding CLI and customize oIDE.');
   expect(await tipsSeen()).toContain('settings.intro');
+  await expect(page.getByTestId('setup-tab')).toHaveCount(0);
   await tip.getByRole('button', { name: 'Got it' }).click();
   await expect(tip).toBeHidden();
 
@@ -73,4 +78,54 @@ test('the first minimized Spawn points at its dock tab; clicking the tab restore
 
 test('no console errors', () => {
   expect(ctx.consoleErrors).toEqual([]);
+});
+
+test('after setup was left, the first tip is on the Setup tab and never on Settings; × hides the tab for good', async () => {
+  test.setTimeout(120_000);
+  const userData = mkdtempSync(join(tmpdir(), 'oide-e2e-setup-tab-'));
+  const consoleErrors: string[] = [];
+  const settingsTip = (page: Page) => page.getByRole('dialog', { name: 'Make oIDE yours' });
+  const setupTip = (page: Page) => page.getByRole('dialog', { name: 'Finish setup any time' });
+  try {
+    const first = await launchApp({ OIDE_E2E_TIPS: '', OIDE_E2E_SETUP: 'how' }, { userData });
+    try {
+      const { page } = first;
+      await page.getByRole('button', { name: 'Skip setup' }).click();
+      const tab = page.getByTestId('setup-tab');
+      await expect(tab).toHaveText(/^Setup\d of 6 done$/);
+      await expect(setupTip(page)).toBeVisible({ timeout: 10_000 });
+      await expect(page.getByRole('dialog')).toHaveCount(1);
+      expect(await tipsSeen(page)).toContain('setup.resume');
+      await setupTip(page).getByRole('button', { name: 'Got it' }).click();
+      // The command bar's tip follows this one too.
+      const command = page.getByRole('dialog', { name: 'One box for everything' });
+      await expect(command).toBeVisible({ timeout: 10_000 });
+      await command.getByRole('button', { name: 'Got it' }).click();
+      await tab.getByRole('button', { name: 'Hide setup from the status bar' }).click();
+      await expect(tab).toHaveCount(0);
+      await expect(page.getByText('Setup stays in Settings › Setup')).toBeVisible();
+      await page.waitForTimeout(3000);
+      await expect(settingsTip(page)).toHaveCount(0);
+      expect(await tipsSeen(page)).not.toContain('settings.intro');
+      consoleErrors.push(...first.consoleErrors);
+    } finally {
+      await first.close();
+    }
+    // oIDE started again on the same profile: no tab, and neither tip.
+    const again = await launchApp({ OIDE_E2E_TIPS: '' }, { userData });
+    try {
+      const { page } = again;
+      await expect(page.getByRole('navigation', { name: 'Primary' })).toBeVisible();
+      await page.waitForTimeout(3000);
+      await expect(page.getByTestId('setup-tab')).toHaveCount(0);
+      await expect(settingsTip(page)).toHaveCount(0);
+      await expect(setupTip(page)).toHaveCount(0);
+      consoleErrors.push(...again.consoleErrors);
+    } finally {
+      await again.close();
+    }
+  } finally {
+    await rm(userData, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
+  }
+  expect(consoleErrors).toEqual([]);
 });

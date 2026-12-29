@@ -7,8 +7,8 @@ Related: [what's new](whats-new.md), [telemetry](telemetry.md), [protocol](proto
 **Built so far:** what setup remembers, its commands, the window's store, the screen with its step list, Skip and Back, the steps
 [How you work](#how-you-work), [Agents](#the-agents-step), [Voice](#voice), [Suggested settings](#suggested-settings), [Vault](#vault) and
 [First project](#first-project), the last page [Ready](#ready), each project's setup list in Settings › Projects, and
-[Settings › Setup](#settings--setup). The ways in are that section and the orchestrator (`ui_open`, screen `setup`). The status bar tab
-follows on its own card. **Setup never opens by itself yet**: nothing calls `claimOpen`. The e2e also has `OIDE_E2E_SETUP=<step>`
+[Settings › Setup](#settings--setup). The ways in are that section, [the tab in the status bar](#the-tab-in-the-status-bar), the command
+**Set up oIDE** (`oide.setup`) in the command bar, and the orchestrator (`ui_open`, screen `setup`). **Setup never opens by itself yet**: nothing calls `claimOpen`. The e2e also has `OIDE_E2E_SETUP=<step>`
 ([testing](testing.md)), which opens every window on that step; packaged builds and the Docker image never read it.
 
 ## What is remembered
@@ -253,6 +253,20 @@ everybody. People who used oIDE before setup existed get this section and a line
 - **Reminder**: "Show unfinished setup in the status bar" is `tabShown`: on for a `fresh` profile, off for an `existing` one until they turn it on.
 - While main has not answered for a step it has no button, and the list has no count.
 
+## The tab in the status bar
+
+`components/frame/SetupTab.tsx`: "Setup 2 of 6 done", after the Agent CLIs and before a minimized Spawn draft. On a phone it is a chip above the
+bottom bar ([phone](phone.md#the-frame)). `setupTab` (`lib/setup/steps.ts`, pure) says whether there is one.
+
+- **It shows** while `tabShown` is on, setup was left once and a step is not done. For an `existing` profile `tabShown` is only on because the person
+  switched the reminder on, so the tab shows at once there, without a visit to setup.
+- **It waits** until main has answered for every step: until then the count, and the step a click leads to, would be wrong.
+- **A click** opens the first step that is not done (`openSetup('status_bar')`).
+- **The ×** saves `tabShown: false`, so it goes in every window, and says "Setup stays in Settings › Setup". The reminder there brings it back.
+- **It goes by itself** once all six steps are done, wherever they were set.
+- **Its tip**, `setup.resume` "Finish setup any time", takes the place of `settings.intro` for who has the tab. Who saw one of the two never gets the
+  other (`useSettingsTipDue`), until Show tips again. While it is not known whether there is a tab, neither shows.
+
 ## When a step is done
 
 `stepDone` in `apps/desktop/src/renderer/src/lib/setup/steps.ts`, pure; `facts.ts` reads the stores. What was set elsewhere in oIDE counts.
@@ -303,7 +317,7 @@ Hide. The anchor `setup` is the Setup command.
 ## Telemetry
 
 The events are in `events/setup.ts` ([telemetry](telemetry.md#setup-eventssetupts)); the screen sends `setup_left` and
-`setup_step_done`, `openSetup` (from Settings › Setup and the orchestrator) and `goOnWithSetup` (Go on with setup in a [project's settings](screen-settings.md#the-way-back), which
+`setup_step_done`, `openSetup` (from Settings › Setup, the tab, the command and the orchestrator) and `goOnWithSetup` (Go on with setup in a [project's settings](screen-settings.md#the-way-back), which
 opens Ready) send `setup_opened`. Suggested settings sends `setup_suggestion_used` per suggestion that goes from open to in
 use, by its row or by Use all. A project's setup list sends `project_setup_part` when a part it saw not done is done, also when that
 happened on another screen (a board). Never an answer.
@@ -320,6 +334,8 @@ In the renderer: `lib/setup/suggestions.test.ts` (each line of the table) and `s
 `screens/Setup/steps/FirstProject.test.tsx` (the ways in, leaving during a clone, how far a project is, and the way to Ready),
 `screens/Setup/steps/Ready.test.tsx` (Ready: the design's three states, each heading, talking and typing, the board),
 `screens/Settings/SetupSection.test.tsx` (Settings › Setup: the design's three states, a step set up elsewhere, the reminder),
+`components/frame/SetupTab.test.tsx` (the tab, and which of the two first tips shows),
 `screens/Setup/Setup.test.tsx` (the screen) and
 `components/frame/AppFrame.test.tsx` (the frame around it).
 `apps/desktop/e2e/setup-voice.spec.ts`: trying voice in a real browser on the built web server, on a profile without a project.
+`apps/desktop/e2e/tips.spec.ts`: leaving setup, the tab's tip and its ×, and oIDE started again.

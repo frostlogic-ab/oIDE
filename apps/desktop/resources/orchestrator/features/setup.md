@@ -17,7 +17,7 @@ A screen that fills the window, with six steps in any order: How you work (which
 
 A step is done when it is really so in oIDE, wherever it was set: a CLI that can run agents, voice that works or the choice to type, a Vault, a project. Only the questions and the suggestions count as done once the person went through them.
 
-Settings › Setup is the way back at any time: the six steps with what is done, how far each project's own setup list is, and whether unfinished setup shows in the status bar.
+Settings › Setup is the way back at any time: the six steps with what is done, how far each project's own setup list is, and whether unfinished setup shows in the status bar. That is a small tab, "Setup, 2 of 6 done", after they left setup with steps open: a click goes on, × hides it. Set up oIDE in the command bar opens setup too.
 
 ## When not to use it
 - For one thing the person asks for (a sign-in, a voice, a Vault), open the place that does it (below), not the whole of setup.
