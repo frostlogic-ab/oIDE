@@ -51,6 +51,19 @@ describe('usage stats', () => {
     expect(st).toMatchObject({ activeDays: 2, longestStreak: 1, currentStreak: 1, busiestDay: { date: '2026-11-27', tokens: 1000 } });
   });
 
+  it("counts the orchestrator in the totals, not as a project", () => {
+    const s = openStore(':memory:');
+    const p = s.projects.open('/code/a', { name: 'alpha' });
+    const home = s.projects.orchestratorHome('/data/orchestrator').id;
+    s.agents.insert({ id: 'a1', projectId: p.id, spec: spec(p.id), status: 'done', createdAt: noon(now, 0) });
+    s.agents.insert({ id: 'orch', projectId: home, spec: { ...spec(home), kind: 'orchestrator' }, status: 'running', createdAt: noon(now, 0) });
+    s.usage.add({ agentId: 'a1', ts: noon(now, 0), model: 'opus', usage: { input: 10 } });
+    s.usage.add({ agentId: 'orch', ts: noon(now, 0), model: 'opus', usage: { input: 5 } });
+    const st = usageStats(s, '7d', now);
+    expect(st.totals.input).toBe(15);
+    expect(st.projects).toEqual([{ projectId: p.id, name: 'alpha', sessions: 1, tokens: 10 }]);
+  });
+
   it('a year reaches back past the sample retention through the daily rollup', () => {
     const s = openStore(':memory:');
     const p = s.projects.open('/code/a', { name: 'alpha' });

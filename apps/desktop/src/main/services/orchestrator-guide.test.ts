@@ -97,9 +97,9 @@ function setup(opts: { projects?: number; trusted?: boolean; checks?: 'none' | '
 const station = (answer: ProjectStatusAnswer, boardIndex: number, id: string) => answer.status!.boards[boardIndex]!.readiness.stations.find((s) => s.id === id);
 
 describe('project_status', () => {
-  it('with no project open, says what comes first', async () => {
+  it('with no project open, says so and that it offers to add one', async () => {
     const { svc } = setup({ projects: 0 });
-    expect(await svc.projectStatus(ORCH, {})).toEqual({ projects: [], note: expect.stringMatching(/No project is open/) });
+    expect(await svc.projectStatus(ORCH, {})).toEqual({ projects: [], note: expect.stringMatching(/No project is open.*[Oo]ffer/s) });
   });
 
   it('a fresh folder: a repo with no remote, no artifacts, no boards, no agents', async () => {

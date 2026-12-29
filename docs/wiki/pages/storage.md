@@ -23,11 +23,11 @@ and the Security and Settings screen pages once written.
   store-only shapes). Events that no longer validate read back as `{ type: 'unknown', rawType }`
   so a timeline never breaks.
 
-## Tables (migration 1, plus 2: `review_comments.side`, 3: archived agents, 4: daily usage rollup, 5: reviewer comments, 6: flow events, 7: schedules, 8: `checks_flaky` flow events, 12: `flow_events.landing`, 14: `checks_done` and `gate_batch` flow events with `flow_events.gate_batch`, 16: `slot_wait`, `review_done` and `asked` flow events, 17: plan usage samples, 18: `sent_back` flow events, 19: `flow_events.dispatch`, 20: the Vault's tables, 21: push devices, 22: the Vault's open requests, 25: held messages)
+## Tables (migration 1, plus 2: `review_comments.side`, 3: archived agents, 4: daily usage rollup, 5: reviewer comments, 6: flow events, 7: schedules, 8: `checks_flaky` flow events, 12: `flow_events.landing`, 14: `checks_done` and `gate_batch` flow events with `flow_events.gate_batch`, 16: `slot_wait`, `review_done` and `asked` flow events, 17: plan usage samples, 18: `sent_back` flow events, 19: `flow_events.dispatch`, 20: the Vault's tables, 21: push devices, 22: the Vault's open requests, 25: held messages, 26: the orchestrator's home)
 
 | Table | Contents | Repository |
 | --- | --- | --- |
-| `projects` | id, name, path, `path_key` (case-folded, unique), trusted, created/last opened | `ProjectsRepo`: `open(path)` (idempotent per folder), `get`, `byPath`, `list`, `setTrusted`, `rename`, `remove` (cascades) |
+| `projects` | id, name, path, `path_key` (case-folded, unique), trusted, created/last opened | `ProjectsRepo`: `open(path)` (idempotent per folder), `get`, `byPath`, `list`, `setTrusted`, `rename`, `remove` (cascades). One reserved row, `oide-orchestrator`, is the [orchestrator's home](orchestrator.md#its-home): only `orchestratorHome(path)` makes and returns it, every other method leaves it out. SQL that reads `projects` elsewhere must leave it out too. Migration 26 moved the orchestrators of older databases to it |
 | `agents` | spec JSON (`AgentSpec`), status, branch, worktree path, base ref, CLI session id, attempt group, latest `AgentSummary` JSON, timestamps | `AgentsRepo`: `insert`, `get`, `list({ projectId, statuses, attemptGroup })`, `update`, `saveSummary`, `summaries`, `remove`, `sessionsSince(ts)` (light rows for Usage; index `agents_created`, migration 4); record type `AgentRecord` |
 | `held_messages` | messages that wait for an agent to start (migration 25): `agent_id` (key, cascade on agent delete), `data` = JSON array of `UserMessage`, oldest first; no row when none wait ([agent-supervisor](agent-supervisor.md)) | `AgentsRepo.saveHeld`, `held` |
 | `subagents` | per agent + Task id: status, tier, model, times, `SubagentInfo` JSON | `SubagentsRepo`: `upsert`, `list`, `get`, `activeCount`, `countSince(ts)` |
@@ -73,7 +73,7 @@ with `agents.writeSummary` (no read-back of the row); `saveSummary` returns the 
 Migration 3 adds `agents.archived_at`, `archive_reason` (CHECK: `merged`, `discarded`, `completed`,
 `archived-by-user`) and `merge_commit`, mirrored from `summary.archived` by `saveSummary`.
 `AgentsRepo.list({ archived })`, `listArchived({ projectId?, query?, limit, cursor? })` (newest
-first, LIKE-escaped title search, total count) and `archivedWorktrees(projectId)`. `list()` reads rows
+first, LIKE-escaped title search, total count; never an orchestrator) and `archivedWorktrees(projectId)`. `list()` reads rows
 one by one: an unreadable row is skipped (`skipped`) and a stale summary repaired (`repaired`,
 `repairAgentSummary` in protocol) instead of failing the whole list. See
 [screen-wall](screen-wall.md#archived-agents).

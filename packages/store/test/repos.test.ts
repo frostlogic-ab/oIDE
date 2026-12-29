@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { z } from 'zod';
-import type { AgentSummary, CustomServer, InstalledExtension, UserMessage } from '@oide/protocol';
+import { ORCHESTRATOR_HOME_ID, type AgentSummary, type CustomServer, type InstalledExtension, type UserMessage } from '@oide/protocol';
 import { join } from 'node:path';
 import { EventsRepo, MIGRATIONS, openDatabase, openStore } from '../src/index.js';
 import { spec, tempDir } from './helpers.js';
@@ -22,6 +22,59 @@ describe('projects', () => {
     expect(s.projects.setTrusted(p.id, true).trusted).toBe(true);
     expect(s.projects.list()).toHaveLength(1);
     expect(() => s.projects.setTrusted('nope', true)).toThrow();
+  });
+});
+
+describe("the orchestrator's home (migration 26)", () => {
+  const orchestrator = (projectId: string) => ({ ...spec(projectId, 'Orchestrator'), kind: 'orchestrator' as const, workIn: 'artifact-folder' as const });
+
+  it('is made when needed and once, never trusted, and no method on projects reaches it', () => {
+    const { s, p } = setup();
+    const home = s.projects.orchestratorHome('/data/orchestrator');
+    expect(home).toMatchObject({ id: ORCHESTRATOR_HOME_ID, path: '/data/orchestrator', trusted: false });
+    expect(s.projects.orchestratorHome('/moved/orchestrator')).toEqual({ ...home, path: '/moved/orchestrator' });
+    expect(s.projects.list().map((x) => x.id)).toEqual([p.id]);
+    expect([s.projects.get(home.id), s.projects.byPath('/moved/orchestrator'), s.projects.pathOf(home.id), s.projects.lastOpenedAt(home.id)]).toEqual([undefined, undefined, undefined, undefined]);
+    expect(() => s.projects.setTrusted(home.id, true)).toThrow();
+    expect(() => s.projects.rename(home.id, 'Mine')).toThrow();
+    expect(s.projects.remove(home.id)).toBe(false);
+    expect(s.projects.orchestratorHome('/moved/orchestrator')).toMatchObject({ name: 'Orchestrator', trusted: false });
+  });
+
+  it('an archived orchestrator is not in the Archived list', () => {
+    const { s, p } = setup();
+    s.projects.orchestratorHome('/data/orchestrator');
+    s.agents.insert({ id: 'orch', projectId: ORCHESTRATOR_HOME_ID, spec: orchestrator(ORCHESTRATOR_HOME_ID), status: 'done' });
+    s.agents.insert({ id: 'a1', projectId: p.id, spec: spec(p.id), status: 'done' });
+    s.database.db.prepare('UPDATE agents SET archived_at = 5').run();
+    expect(s.agents.listArchived().records.map((a) => a.id)).toEqual(['a1']);
+  });
+
+  it('takes the orchestrators of an older database, archived ones too, and leaves every other agent', () => {
+    const file = join(tempDir(), 'oide.db');
+    const old = openDatabase(file, { migrations: MIGRATIONS.filter((m) => m.version < 26) });
+    old.db.prepare("INSERT INTO projects (id, name, path, path_key, created_at) VALUES ('p1', 'p', '/p', '/p', 1)").run();
+    const add = old.db.prepare("INSERT INTO agents (id, project_id, title, spec, status, archived_at, created_at, updated_at) VALUES (?, 'p1', 'x', ?, 'done', ?, 1, 1)");
+    add.run('orch', JSON.stringify(orchestrator('p1')), null);
+    add.run('orch-old', JSON.stringify(orchestrator('p1')), 2);
+    add.run('a1', JSON.stringify(spec('p1')), null);
+    add.run('broken', '{', null);
+    old.close();
+    const s = openStore(file);
+    const rows = s.database.db.prepare('SELECT id, project_id AS p FROM agents ORDER BY id').all() as Array<{ id: string; p: string }>;
+    expect(Object.fromEntries(rows.map((r) => [r.id, r.p]))).toEqual({ a1: 'p1', broken: 'p1', orch: ORCHESTRATOR_HOME_ID, 'orch-old': ORCHESTRATOR_HOME_ID });
+    expect(s.agents.get('orch')!.spec.projectId).toBe(ORCHESTRATOR_HOME_ID);
+    s.projects.remove('p1');
+    expect(s.agents.idsOfKind('orchestrator').sort()).toEqual(['orch', 'orch-old']);
+    s.close();
+  });
+
+  it('is not made for a database without an orchestrator', () => {
+    const file = join(tempDir(), 'oide.db');
+    openDatabase(file, { migrations: MIGRATIONS.filter((m) => m.version < 26) }).close();
+    const s = openStore(file);
+    expect(s.database.db.prepare('SELECT COUNT(*) AS n FROM projects').get()).toEqual({ n: 0 });
+    s.close();
   });
 });
 

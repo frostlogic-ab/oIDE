@@ -17,7 +17,7 @@ Code: `apps/desktop/src/renderer/src/screens/Usage/` (`index.tsx`, `Subscription
 - **Tokens per day** and **Agent sessions per day** (per week for a year: 52 bars, the last ending
   today, the first also taking the odd 365th day). Two charts, never one with two axes. Single-hue accent columns, hover and keyboard focus
   show a tooltip; a screen-reader table carries every value.
-- **By project**: sessions and tokens per project, most tokens first. Tokens of agents whose project
+- **By project**: sessions and tokens per project, most tokens first. The orchestrator belongs to none: its tokens are in the totals and models only. Tokens of agents whose project
   was removed (or samples with no agent) fold into one "Removed or unknown project" row.
 - **Token mix**: input, output, cache read, cache write, and **Models** (tokens per model id as the
   CLI named it).
