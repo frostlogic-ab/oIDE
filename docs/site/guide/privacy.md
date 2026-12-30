@@ -6,7 +6,7 @@ usage analytics** and **crash and error reports**, and only if you agree. If you
 
 ## Your choice
 
-- **First launch**: oIDE asks once. "Share usage and crash reports" turns both on, "No thanks" keeps
+- **Once, after setup**: when you leave [setup](/guide/getting-started#the-first-start-setup) for the first time, oIDE asks. "Share usage and crash reports" turns both on, "No thanks" keeps
   them off for good. Close the question without choosing and it may ask on one more launch, then never.
 - **Settings › Privacy**: "Share anonymous usage analytics" and "Send crash and error reports". Off
   stops sending at once; both off also deletes the random install id. "See what's sent" lists every

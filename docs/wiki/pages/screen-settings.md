@@ -100,7 +100,7 @@ A tablet's keyboard records as ever, and what it recorded stays until Save or Ca
 | Diagnostics | Checks (Shell PATH, CLI, git ≥ 2.38, gh, node, keychain, database, MCP port, logs), Copy report, Check again; Folders waiting to be removed (only when there are some: worktrees a program held open, with tries, last holders, Show holders, Retry now); Open logs folder | `app.diagnostics`, `app.pendingCleanups`, `app.retryCleanup`, `app.cleanupHolders`, `app.openLogsFolder` ([reliability](reliability.md#windows)) |
 
 **Opening on a block.** The route `settings { section, anchor?, projectId? }` scrolls to and focuses one
-block once it is drawn, then drops the anchor (Autopilot readiness' actions, [autopilot › Setup](autopilot.md#setup-readiness)):
+block once it is drawn, then drops the anchor; a dialog that opened meanwhile keeps the focus (Autopilot readiness' actions, [autopilot › Setup](autopilot.md#setup-readiness)):
 `project-<id>`, `project-setup-<id>` (the [setup list](#project-setup-list), also when it was hidden), `checks-<id>`, `setup-<id>` (Setup command), `landing-<id>` (How work lands), `keep-both-<id>`, `leftovers-<id>` (Projects, each opens its project's panel), `verify`, `autopilot`, `agent-landing`, `max-running` (the Max running row, opened from [queued agents](screen-wall.md#the-line)), `usage-ceiling`, `starts-per-day`, `review-wip`, `gate-reserve` (the rows of Autopilot's limits, opened from [the board's Autopilot line](autopilot.md#ui)) (Agents),
 `human-paths` (Permissions, with `projectId` picking the project in "Rules for"). `settingsAnchorId` in
 `stores/router.ts` makes the DOM ids.
