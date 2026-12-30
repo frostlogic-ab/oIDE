@@ -650,6 +650,7 @@ export default function ArtifactsScreen() {
       projects={projects}
       defaultProjectId={newRequest ? newRequest.projectId : scope === 'all' ? undefined : scope}
       defaultKind={newRequest?.kind}
+      defaultTitle={newRequest?.title}
       onCreated={(meta, agent) => {
         setDropped(null);
         useNewArtifact.getState().close();

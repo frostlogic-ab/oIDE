@@ -292,10 +292,10 @@ describe('what each button does', () => {
     expect(sent('settings.update')).toEqual([{ patch: { agents: { landing: { mode: { [ID]: 'merge_main' }, localMerge: { [ID]: { push: true } } } } } }]);
   });
 
-  it('Create a board opens New board for this project; a board without a queue is not enough', async () => {
+  it('Create a board opens New board for this project, with a title; a board without a queue is not enough', async () => {
     await open({ board: 'no-queue' });
     await click('Create a board…');
-    expect(useNewArtifact.getState().request).toEqual({ kind: 'board', projectId: ID });
+    expect(useNewArtifact.getState().request).toEqual({ kind: 'board', projectId: ID, title: 'docs-site board' });
   });
 });
 

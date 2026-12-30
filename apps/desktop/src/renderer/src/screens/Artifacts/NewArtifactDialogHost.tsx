@@ -21,6 +21,7 @@ export function NewArtifactDialogHost() {
       projects={projects}
       defaultProjectId={request.projectId}
       defaultKind={request.kind}
+      defaultTitle={request.title}
       onCreated={(meta, agent) => {
         close();
         if (agent !== undefined) openArtifactAgent(meta.id, agent?.id);

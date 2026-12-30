@@ -9,6 +9,8 @@ export interface NewArtifactRequest {
   /** The kind chosen when it opens (the screen's own New artifact starts on Doc). */
   kind: ArtifactKind;
   projectId?: string | undefined;
+  /** The title it opens with, for the person to keep or change. */
+  title?: string | undefined;
 }
 
 interface NewArtifactState {
@@ -39,5 +41,7 @@ function currentProjectId(): string | undefined {
 /** New artifact with Board chosen, for `projectId` or else the current project. */
 export function openNewBoard(from: 'command_bar' | 'autopilot' | 'project_setup', projectId: string | undefined = currentProjectId()): void {
   trackNewBoardOpened(from);
-  useNewArtifact.getState().open({ kind: 'board', projectId });
+  // From a project's setup list the board is that project's: it has a name to start with.
+  const project = from === 'project_setup' ? useProjects.getState().list.find((p) => p.id === projectId) : undefined;
+  useNewArtifact.getState().open({ kind: 'board', projectId, ...(project ? { title: `${project.name} board`.slice(0, 200) } : {}) });
 }
