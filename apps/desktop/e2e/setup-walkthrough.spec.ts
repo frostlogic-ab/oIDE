@@ -157,6 +157,15 @@ async function look({ page, phone }: Walk, name: string, scope: Locator = page.l
   expect.soft(faults, `${phone ? 'phone' : 'desktop'} ${name}`).toEqual([]);
 }
 
+/** A computer without a keychain (a server that runs the tests) says so, a moment after the window opens and over the page. Others never see it. */
+async function dismissKeychainMessage(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const dismiss = () => document.querySelectorAll<HTMLElement>('button[aria-label^="Dismiss: Secure storage"]').forEach((b) => b.click());
+    dismiss();
+    new MutationObserver(dismiss).observe(document.body, { childList: true, subtree: true });
+  });
+}
+
 async function walk(w: Walk): Promise<void> {
   const { page, hand, phone } = w;
   const button = (name: string | RegExp, scope: Page | Locator = page) => scope.getByRole('button', { name, exact: typeof name === 'string' });
@@ -180,8 +189,7 @@ async function walk(w: Walk): Promise<void> {
   // 1. How you work: the first screen of a fresh profile.
   page.setDefaultTimeout(15_000);
   await opened('How do you want to work?');
-  // A computer without a keychain (a server that runs the tests) says so: a message over the page that others do not get.
-  await clearToasts(page);
+  await dismissKeychainMessage(page);
   await look(w, '1-how');
   await hand.press(page.getByRole('checkbox', { name: 'Claude' }));
   await hand.press(page.getByRole('checkbox', { name: 'ChatGPT' }));

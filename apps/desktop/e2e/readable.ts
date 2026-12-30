@@ -93,7 +93,7 @@ async function focusFaultNow(page: Page): Promise<string> {
     const r = el.getBoundingClientRect();
     const at = document.elementFromPoint(Math.min(innerWidth - 1, Math.max(0, r.left + r.width / 2)), Math.min(innerHeight - 1, Math.max(0, r.top + r.height / 2)));
     if (r.bottom < 0 || r.right < 0 || r.top > innerHeight || r.left > innerWidth) return `${what} has the focus out of view`;
-    if (at && !el.contains(at) && !at.contains(el) && !el.closest('label')?.contains(at)) return `${what} has the focus under something else`;
+    if (at && !el.contains(at) && !at.contains(el) && !el.closest('label')?.contains(at)) return `${what} has the focus under ${at.tagName.toLowerCase()} "${(at.closest('[role]')?.textContent ?? at.textContent ?? '').trim().slice(0, 80)}"`;
     // Its own ring, or the one a card around it draws for it.
     for (let b: HTMLElement | null = el, up = 0; b && up < 4; b = b.parentElement, up++) {
       const s = getComputedStyle(b);
