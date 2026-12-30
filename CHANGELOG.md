@@ -10,6 +10,59 @@ Conventional Commit titles of merged pull requests, in the release pull request 
 `main`. Do not add entries by hand; give your pull request a good title instead. The pipeline is
 described in [docs/wiki/pages/release-pipeline.md](docs/wiki/pages/release-pipeline.md).
 
+## [1.17.0](https://github.com/frostlogic-ab/oIDE/compare/v1.16.0...v1.17.0) (2026-12-30)
+
+
+### Added
+
+* **autopilot:** go from readiness to the project's setup list, and back to the board ([a62ca09](https://github.com/frostlogic-ab/oIDE/commit/a62ca09bf46e35a281ee39c3ef4e3ca9e69a993e))
+* **autopilot:** open Autopilot readiness when voice or the Autopilot screen switches it on with something missing ([947df9e](https://github.com/frostlogic-ab/oIDE/commit/947df9e7283656453a6a5ae3c02fb1b4c1d76216))
+* **orchestrator:** answer "set up oIDE", "what is left to set up" and "make this project ready for Autopilot" ([e0cf3ad](https://github.com/frostlogic-ab/oIDE/commit/e0cf3ad12db20dbd8790906045d303f8eb8edc14))
+* **orchestrator:** the orchestrator starts and answers before there is a project ([c091755](https://github.com/frostlogic-ab/oIDE/commit/c091755a07ee6dd8f5785b872b5f063fd859839e))
+* **projects:** open a project's setup list after it is added, with a way back ([19a41a2](https://github.com/frostlogic-ab/oIDE/commit/19a41a21bfb1e9024edf78c7ce323696c35aab6a))
+* **settings:** ask the trust question when a project is trusted in Settings ([9fbfcd2](https://github.com/frostlogic-ab/oIDE/commit/9fbfcd267eaa5362e82a622f9f6a65a70a7a5b65))
+* **settings:** find setup in Settings, with what is done and what is left ([8380685](https://github.com/frostlogic-ab/oIDE/commit/8380685eee7b333edf6633ffd0d3807ebd177ea9))
+* **settings:** show what a project still needs before Autopilot, on top of its settings ([c47e95d](https://github.com/frostlogic-ab/oIDE/commit/c47e95dc728bb3e944c03b8d87b4cc5426ce584a))
+* **setup:** add the first project on setup's page, and keep a clone going when you leave it ([f7c08d8](https://github.com/frostlogic-ab/oIDE/commit/f7c08d8b4d9692ae28530496ca4cb63f2562af53))
+* **setup:** add the setup screen with its step list, Skip and Back ([541e245](https://github.com/frostlogic-ab/oIDE/commit/541e2459ac65b64558f57413bef159093b51c85d))
+* **setup:** ask how you work in the first step of setup ([cdba54d](https://github.com/frostlogic-ab/oIDE/commit/cdba54d0f45b3294ed33ef6b1c0e89f6650fad1e))
+* **setup:** end setup with what works now and what to say first ([5f3286a](https://github.com/frostlogic-ab/oIDE/commit/5f3286a706471b57791607f2b59abfb6d9bfbfe2))
+* **setup:** explain the Vault in setup, and create or unlock it there ([24019fb](https://github.com/frostlogic-ab/oIDE/commit/24019fb28925d5da193918976e38ed01bcc34033))
+* **setup:** fill in the board's title when a project's setup list creates its board ([3c34f3b](https://github.com/frostlogic-ab/oIDE/commit/3c34f3b714e9a9b322590418cf4c7b80dc92fb7a))
+* **setup:** find unfinished setup in the status bar and the command bar ([1e7865b](https://github.com/frostlogic-ab/oIDE/commit/1e7865bf7896fbb962bd76cf8718ffb7ca1d59b7))
+* **setup:** open setup by itself on the very first start, before the privacy question ([184ddda](https://github.com/frostlogic-ab/oIDE/commit/184ddda38ac4f0456ae52278f1824e1c3013cfcc))
+* **setup:** show agent CLIs, accounts, git and gh on one page in setup ([e95f046](https://github.com/frostlogic-ab/oIDE/commit/e95f0467605fa6928797b0a8dbcf0f6066bb2f67))
+* **setup:** suggest settings that fit how you work, with one button to use them all ([ae183f6](https://github.com/frostlogic-ab/oIDE/commit/ae183f666a627fb7185369100882207fe9ab0ed0))
+* **setup:** switch on the orchestrator and voice with one button in setup's Voice step ([38951aa](https://github.com/frostlogic-ab/oIDE/commit/38951aadc26ea6c2c7be3ed1856afd62bd48d650))
+* **setup:** talk to the orchestrator on the Voice step once voice is ready ([234ecab](https://github.com/frostlogic-ab/oIDE/commit/234ecab8652df0339a1ce23e47946ef4ea2e42cb))
+
+
+### Fixed
+
+* **agents:** a message sent to a queued agent is kept when oIDE restarts ([cb93646](https://github.com/frostlogic-ab/oIDE/commit/cb936466594d5312930db0375799130afbaa2e20))
+* **agents:** diff counts follow files you edit in an agent's worktree ([e8dbbc0](https://github.com/frostlogic-ab/oIDE/commit/e8dbbc026d305215464612bbe92f6271b01bbfb4))
+* **agents:** keep the files attached to a goal when oIDE restarts before the agent starts ([09ea836](https://github.com/frostlogic-ab/oIDE/commit/09ea836bb5b3731d43054073637775dfbf73a74a))
+* **agents:** let a Codex or Antigravity agent that never started be resumed after an unarchive ([1027c51](https://github.com/frostlogic-ab/oIDE/commit/1027c51e532a3a8c4d1c07daafad453554f836c3))
+* **agents:** start an agent that never ran with its goal after a restart or an unarchive ([2ffd7c9](https://github.com/frostlogic-ab/oIDE/commit/2ffd7c92e0620afcd65e37664447f99c7c226935))
+* **artifacts:** comparing versions on a phone has 16px text, so an iPhone does not zoom the page on a tap ([1f1bc44](https://github.com/frostlogic-ab/oIDE/commit/1f1bc44ada2125e64d1e412193b85c2d09bbae9f))
+* **autopilot:** say "Has a question" on the line for an agent that asked one ([63c9342](https://github.com/frostlogic-ab/oIDE/commit/63c934280a9c04c8bc7c2c2b7985a343fdc11cc2))
+* **checks:** Cancel in "Run these checks on agents' work?" no longer shows an error ([39bebac](https://github.com/frostlogic-ab/oIDE/commit/39bebac8eb7428f7c0d1423471f3bf08f91ca92b))
+* **focus:** mark the tool line Auto mode blocked also when only the agent's summary names it ([717e7cd](https://github.com/frostlogic-ab/oIDE/commit/717e7cd4fcd10fdfd66621ac8c765a43f61cd101))
+* **landing:** always ask before "And push main" takes effect ([cbb0c24](https://github.com/frostlogic-ab/oIDE/commit/cbb0c24501dba58ef69ecc6c6612f1449e089fdd))
+* **line:** on a phone the answer cards start at the first one until you swipe ([5e8c2aa](https://github.com/frostlogic-ab/oIDE/commit/5e8c2aad1a02a0ddf3039835fd1f6fa6479d857e))
+* notes, toasts and errors say "the Agents screen" instead of "the Wall" ([6471dd8](https://github.com/frostlogic-ab/oIDE/commit/6471dd8f201017ccc1d66b8ac4c806597e860d0d))
+* **orchestrator:** an interruption no longer shows as your words in the thread ([ea00f54](https://github.com/frostlogic-ab/oIDE/commit/ea00f54cb7fd6b3e19075a0344595a2ba06ccf7a))
+* **orchestrator:** the microphone offers no second download while the panel shows "Set up voice" ([332f317](https://github.com/frostlogic-ab/oIDE/commit/332f317774f90fc7a61d2a4a2e0e7d4b67be0c5b))
+* **packaging:** give arm64 and Intel Mac installers a working terminal, file watcher and voice ([6197f25](https://github.com/frostlogic-ab/oIDE/commit/6197f25ddbfceff21c1a36e9c6db7fa7aaa839ef))
+* **settings:** keep the keyboard in a dialog opened right after a link to a setting ([620f1fd](https://github.com/frostlogic-ab/oIDE/commit/620f1fd95724312d5959c9f9f0efafb6f17fd48b))
+* **setup:** bring setup closer to its design and readable for everyone ([1b2af13](https://github.com/frostlogic-ab/oIDE/commit/1b2af13d5784b944b147a1bca9c1e0655a18c8da))
+* **setup:** find a git or gh installed while oIDE runs with Check again ([e72b656](https://github.com/frostlogic-ab/oIDE/commit/e72b656e6d358090823e966a6c13d3aaad017657))
+* **setup:** show Claude accounts in setup only while Claude is one of your subscriptions ([df807e1](https://github.com/frostlogic-ab/oIDE/commit/df807e18e1c483952994a7b19d32bb2a77f199bb))
+* **setup:** start the orchestrator on another CLI from the Voice step ([5ce7cba](https://github.com/frostlogic-ab/oIDE/commit/5ce7cba77fdaa73861a685928fb9a2f1ccedb55c))
+* **vault:** keep showing an agent as waiting for the Vault after oIDE restarts ([09b9ca3](https://github.com/frostlogic-ab/oIDE/commit/09b9ca36a4537361ef30c1dd7e9f91ecf23b3d9e))
+* **vault:** tell of each Vault request once when an agent has two ([b81c905](https://github.com/frostlogic-ab/oIDE/commit/b81c905786da672b544f4984575ed9285c757d78))
+* **watcher:** oIDE no longer freezes when the file watcher hangs, on desktop and web ([a7c9d1d](https://github.com/frostlogic-ab/oIDE/commit/a7c9d1daf2483a00c62c56b682b237bdcd8fbb72))
+
 ## [1.16.0](https://github.com/frostlogic-ab/oIDE/compare/v1.15.0...v1.16.0) (2026-12-28)
 
 
