@@ -4,7 +4,7 @@ title: Projects: open, create, clone, trust and scope
 summary: Getting a git repository into oIDE (open, new repository, clone, init git in a folder), trusting it, removing it, and the project scope the screens share.
 areas: [projects, scope]
 screens: [wall, source-control, files, artifacts]
-commands: [projects.list, projects.open, projects.create, projects.clone, projects.cancelClone, projects.githubRepos, projects.initFolder, projects.trust, projects.remove, projects.delete, scope.get, scope.set]
+commands: [projects.list, projects.open, projects.create, projects.clone, projects.cancelClone, projects.githubRepos, projects.initFolder, projects.trust, projects.remove, projects.delete, scope.get, scope.set, checks.forProject, settings.get, setup.get]
 tools: [oide_invoke, ui_open, project_status]
 stations: [project]
 guide: [getting-started.md, using-oide.md]
@@ -38,5 +38,12 @@ No plan quota and no Max running slot (Settings › Agents › Max running, defa
 - `projects.trust`: trusting runs the countdown; say what trust turns on first.
 - `projects.remove`: forget it (folder kept); `projects.delete` needs the name the person types. Both run the countdown.
 - `scope.get` / `scope.set`: the shared scope.
-- `ui_open` with target settings, anchor `project-setup` and the projectId shows the project's setup list: which of trust, dependencies, checks, landing and board are left before Autopilot can work there.
+- `ui_open` with target settings, anchor `project-setup` and the projectId shows the project's setup list: which of trust, dependencies, checks, landing and board are left before Autopilot can work there. A project that was just added opens on it.
+- "Make this project ready for Autopilot": read `project_status` and `checks.forProject`, then do only the parts that are missing, in this order, and open the list so the person can follow:
+  1. Trust: `projects.trust`, after you said what it turns on. The other parts need it.
+  2. Dependencies: a lockfile or a setup command is enough. With neither, ask for the command (verification-gate has how to save it).
+  3. Checks: the project's typecheck, lint, test and build scripts, saved and accepted in one go; the person confirms every command (verification-gate).
+  4. How work lands: a project that `settings.get` with the path 'agents.landing.mode' does not list has no choice yet. Offer what `answers.land` in `setup.get` says, or ask (landing-and-merge).
+  5. A board with a queue: a new board has one (board).
+  Say what is ready then, and that Autopilot is still off: switching it on is the person's next yes (autopilot).
 - `ui_open` on the wall screen shows the Projects sidebar; `project_status` tells where a project stands.
