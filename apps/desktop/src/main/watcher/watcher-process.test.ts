@@ -54,10 +54,23 @@ async function listen(watcher: WatcherProcess, dir: string) {
   return { dir, paths, errors, unsubscribe: () => sub.unsubscribe() };
 }
 
-/** Creates a file in the folder and waits until the listener hears of it. */
-async function expectReports(l: { dir: string; paths: string[] }, name: string) {
-  writeFileSync(join(l.dir, name), 'x');
-  await vi.waitFor(() => expect(l.paths).toContain(join(l.dir, name)), WAIT);
+/**
+ * Creates a file in the folder and waits until the listener hears of it. On Windows it is written again until then: the library's
+ * subscribe ends there before its own thread watches the folder, and what changes in between is never reported.
+ */
+async function expectReports(l: Awaited<ReturnType<typeof listen>>, name: string) {
+  const path = join(l.dir, name);
+  const write = () => writeFileSync(path, 'x');
+  write();
+  const again = process.platform === 'win32' ? setInterval(write, 250) : undefined;
+  try {
+    await vi.waitFor(() => {
+      expect(l.errors).toEqual([]);
+      expect(l.paths).toContain(path);
+    }, WAIT);
+  } finally {
+    clearInterval(again);
+  }
 }
 
 const gone = (pid: number) => vi.waitFor(() => expect(isRunning(pid)).toBe(false), WAIT);
@@ -70,8 +83,9 @@ describe.concurrent('WatcherProcess on the real worker', { timeout: 60_000 }, ()
     const ignored = ['.git', 'node_modules', join('packages', 'a', '.git'), join('packages', 'a', 'node_modules')].map((d) => join(dir, d));
     for (const d of ignored) mkdirSync(d, { recursive: true });
     const l = await listen(watcher, dir);
-    for (const d of ignored) writeFileSync(join(d, 'ignored.txt'), 'x');
     await expectReports(l, 'one.txt');
+    // After the first report, when the folder is surely watched: only then does their silence prove anything.
+    for (const d of ignored) writeFileSync(join(d, 'ignored.txt'), 'x');
     await expectReports(l, 'two.txt');
     expect(l.paths.filter((p) => ignored.some((d) => p.startsWith(d)))).toEqual([]);
     expect(pids).toHaveLength(1);

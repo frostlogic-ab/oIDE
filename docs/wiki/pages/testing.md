@@ -180,6 +180,12 @@ through the gate, so the suite must pass under load.
   of a project that is always synced twice (once after the start, once for the press). That was true for some 35 ms, so a slow
   poll missed it and then waited 30 s for nothing. Wait for the final list, and hold the first job (`jobsDo('hold', true)`) to
   test the other order. To find such a wait, give that one `vi.waitFor` an `interval` of a second: it should still pass.
+- **On Windows a file written right after a folder is watched can go unreported** (2026-12-30): `@parcel/watcher` says so a moment
+  too early there ([reliability](reliability.md#the-file-watcher-process)). `watcher-process.test.ts` wrote its file once and then
+  waited 20 s for nothing. `expectReports` there now writes it again until it is reported, on Windows only: elsewhere one write must
+  be enough. A test that expects silence (`.git`, `node_modules`) first waits for a report, or its silence proves nothing. To
+  reproduce without Windows: Node for Windows and the `win32-x64` package run under Wine; keep two CPUs busy and write as soon as
+  `subscribe` ends (13 of 48 such writes were never reported, and none of the 48 later ones).
 - **Rules**: wait for an event or a state, never for a fixed time; a test that needs a git repo, a temp
   folder or a port makes its own; on Windows, expect a file another part of the app reads to be open
   at any moment. Raise a timeout only where the work is genuinely slow, with a comment saying why.

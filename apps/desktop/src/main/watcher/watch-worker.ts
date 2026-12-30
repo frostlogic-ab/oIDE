@@ -60,6 +60,7 @@ const message = (err: unknown) => String((err as Error)?.message ?? err).slice(0
 /**
  * No `.git` or `node_modules`. On Windows the native backend is named: the default probes watchman through cmd, which prints
  * "'watchman' is not recognized" on every start. An error means that events were lost; the library drops its callbacks after most.
+ * On Windows it ends before the library's own thread watches the folder: what changes in between is never reported.
  */
 async function subscribe(id: number, dir: string): Promise<AsyncSubscription> {
   const watcher = await import('@parcel/watcher');
