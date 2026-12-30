@@ -41,6 +41,11 @@ its native code can block the calling thread forever. No other file may load the
 - When it exits, freezes or loses its watcher thread (`Unable to poll`): SIGKILL, one `onError` for each running subscription,
   `WatcherLostError` for each starting one. The next subscribe starts another child; the waiting between tries is the caller's
   ([git-worktrees](git-worktrees.md), `GitService.watchLost`).
+- On Windows a folder counts as watched a moment too early: the library's `subscribe` only queues the call that asks Windows for
+  changes (`QueueUserAPC` in its `WindowsBackend.cc`, 2.6.0), and its own thread makes that call. What changes in between is never
+  reported, and on a busy computer that moment gets longer. oIDE does nothing about it: everything in it that hears of a change
+  looks at the whole checkout again, so the next change makes up for the missed one. Only an extension that uses the reported paths
+  can miss one. On Linux and macOS `subscribe` itself starts the watching, so there is no such gap.
 - `unsubscribe()` waits until the child let go of the folder, at most the timeout; `dispose()` kills the child and settles everything.
 - The child ends with oIDE, also when it is blocked: a thread in it checks oIDE's pid every second.
 - Quit: `dispose` in `services/core.ts` begins `git.dispose()`, then ends the child, then waits for both. The other way round a
