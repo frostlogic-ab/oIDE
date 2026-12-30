@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { BUILTIN_HUMAN_PATHS, CustomModel, Settings, type CliInfo, type OideBridge } from '@oide/protocol';
 import { PHONE_QUERY } from '@oide/ui';
@@ -157,6 +157,19 @@ describe('Settings screen', () => {
     expect(document.activeElement?.id).toBe('settings-verify');
     expect(document.activeElement?.textContent).toBe('Verify work before review');
     expect(useRouter.getState().route).toEqual({ screen: 'settings', params: { section: 'agents' } });
+  });
+
+  it('leaves the focus in a dialog opened before it has found its block', async () => {
+    const dialog = document.createElement('div');
+    dialog.innerHTML = '<div aria-modal="true"><input /></div>';
+    document.body.append(dialog);
+    onTestFinished(() => dialog.remove());
+    const field = dialog.querySelector('input')!;
+    act(() => useRouter.setState({ route: { screen: 'settings', params: { section: 'agents', anchor: 'verify' } }, back: [], forward: [] }));
+    render(<SettingsScreen />);
+    field.focus();
+    await waitFor(() => expect(useRouter.getState().route.params).toEqual({ section: 'agents' }));
+    expect(document.activeElement).toBe(field);
   });
 
   it('opens on the "Max agents running at once" row (Change the limit, on the Line and on a queued tile)', async () => {
