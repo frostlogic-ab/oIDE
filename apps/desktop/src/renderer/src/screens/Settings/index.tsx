@@ -192,7 +192,8 @@ export default function SettingsScreen() {
       if ((!el || el.closest('[hidden]')) && !last) return false;
       if (el) {
         el.scrollIntoView({ block: 'start' });
-        el.focus({ preventScroll: true });
+        // A dialog opened meanwhile keeps the focus: behind it, Tab would walk the page the person cannot use.
+        if (!document.activeElement?.closest('[aria-modal="true"]')) el.focus({ preventScroll: true });
       }
       useRouter.getState().replace('settings', { section, ...(from ? { from } : {}) });
       return true;

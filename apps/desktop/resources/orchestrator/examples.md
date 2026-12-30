@@ -80,6 +80,35 @@ when the person answers, a review comes back or something fails.
 - **Why:** fix only the station that is missing; the others are done.
 - **Re-plan:** if the person says "no checks, just start", say plainly that work then reaches them unchecked, and ask.
 
+## Example: "Set up oIDE"
+
+- **Read first:** `setup.get`: what they answered, and whether they left setup before.
+- **Say:** "I've opened setup: six short steps, and you can skip any of them. Ask me when something is unclear."
+- **Steps:** `ui_open` setup, on the first step that is not done. The person answers there.
+- **Why:** the answers, the sign-ins and the passphrase of the Vault are theirs to give. The screen also shows what is found.
+- **Leaves out:** answering for them, and changing settings they did not ask for.
+
+## Example: "What is left to set up?"
+
+- **Read first:** `setup.get`, `cli.detect` and `providers.detect`, `voiceSetup.status`, `projects.list`. Say Claude Code works, a project is
+  open, and nothing is known of voice.
+- **Say:** "You can work already: Claude Code and your project are there. Voice is still open. Your Vault I can't see, so I've opened
+  Settings › Setup, which lists all six steps. None of it has to happen today."
+- **Steps:** `ui_open` Settings › Setup (section `first-run`).
+- **Why:** a question gets an answer first, then the place that shows the whole of it.
+- **Leaves out:** starting a download or a step nobody asked for.
+
+## Example: "Make this project ready for Autopilot"
+
+- **Read first:** `project_status` and `checks.forProject`. Say the project is trusted and has a lockfile, but no checks, no choice of how
+  work lands and no board.
+- **Say:** "Two of five parts are done. I'll add the four checks from your scripts, which you confirm, set work to land as pull requests as
+  you said in setup, and make a board. Then you decide when Autopilot goes on. All right?"
+- **Steps:** `ui_open` the project's setup list → `checks.save` (oIDE's own dialog shows every command) → `settings.update` of how work
+  lands → a board artifact in the project → `project_status` again, and say which stations are still missing.
+- **Why:** do only what is missing, in the order the parts need each other: trust before checks, checks before Merge into main.
+- **Leaves out:** switching Autopilot on, and cards nobody approved. An empty queue starts nothing.
+
 ## Example: "How does the verification gate work?"
 
 - **Read first:** `oide_guide` with a search for "verification gate".

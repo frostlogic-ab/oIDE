@@ -7,12 +7,24 @@ project's `.oide/` folder, so a team can share them through git.
 If a settings file cannot be read (bad JSON, unknown values), an amber banner at the top says which
 one; the broken part falls back to defaults.
 
+## Setup
+
+The way back to [first-run setup](/guide/getting-started#the-first-start-setup), at any time. The section list shows how many of the six steps are done.
+
+- **The six steps**, each marked done, skipped or not done. **Set up** or **Change** opens that step, and **Go on with setup** opens the
+  first one that is left.
+- **Projects**: how many of its five parts each project has ("2 of 5 parts set up"). **Go on** opens the project's
+  [setup list](#projects).
+- **Show unfinished setup in the status bar**: the reminder after you left setup with steps open. It goes away by itself once every step is done.
+
+If you used oIDE before setup existed, setup never opens by itself and the reminder is off. You can still go through it from here.
+
 ## Claude Code
 
 The CLI status card (found and signed in, not signed in, not found, or a version outside the tested
 range), **Check again**, **Sign in** (opens a terminal running `claude`), **CLI path**, **Default
-mode** for new agents, **Allow Bypass permissions** (off by default; turning it off moves a Bypass
-default back to Auto), and **Extra CLI flags** passed to every agent.
+mode** for new agents, **Allow Bypass permissions** (on by default, so an agent can be set to Bypass; it never makes Bypass the
+default mode, and turning it off moves a Bypass default back to Auto. For Codex and Antigravity it is off by default), and **Extra CLI flags** passed to every agent.
 
 ## Models
 
@@ -56,7 +68,21 @@ or block). **Rules for** a project: always allowed and always denied rules, save
 ## Projects
 
 Open projects with their path and a **Trusted** checkbox, plus problems in their `.oide/` files.
-Turning **Trusted** on asks first, with the same question as opening a folder.
+Turning **Trusted** on asks first, with the same question as opening a folder. A project's panel opens on click.
+
+**The setup list** is at the top of the panel: Trust, Dependencies, Checks, How work lands and Board, the
+[five parts](/guide/getting-started#its-setup-list) Autopilot needs, each with the button that does it. **Hide** puts the list away on
+this computer; **Settings › Setup** opens it again.
+
+**Checks** are commands oIDE runs on an agent's work before review, such as typecheck, lint and tests. They are saved in the project's
+`.oide/checks.json`, so a team shares them. Each has a name, a command and a time limit in seconds, and they run in the order of the list. While a trusted
+project has none, oIDE shows the ones it finds in the project's scripts: **Add** or **Add all** fills the list. **Save checks** shows
+every command and asks you first; nothing runs before you accept. If the list changes in the repository, you accept it again.
+**Rerun only the failing test files** sets an optional second command for a test check that failed.
+
+**Setup command** runs once in each new worktree, for example `npm install`. It is saved as `setup` in the project's
+`.oide/config.json`, and oIDE shows you the command and asks before it saves. Without one, oIDE installs from the project's lockfile. With neither, new worktrees
+start without dependencies.
 
 For each trusted project, **How work lands** says what oIDE does once an agent's work is Verified:
 
@@ -141,8 +167,8 @@ on, see every device that gets them, send a test and remove one. In the desktop 
 ## Privacy
 
 **Share anonymous usage analytics** and **Send crash and error reports**: both off until you turn
-them on (the first launch asks once; if you close the question it may ask on one more launch, then
-never). They send how the app is used and what went wrong, never your code, prompts, paths or project
+them on (oIDE asks once, when you leave setup for the first time; if you close the question it may ask on one
+more launch, then never). They send how the app is used and what went wrong, never your code, prompts, paths or project
 information. Turning a switch off stops sending at once. **See what's sent** lists every event oIDE can
 send. Details: [Privacy and telemetry](../privacy.md).
 

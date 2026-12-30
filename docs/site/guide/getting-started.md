@@ -80,43 +80,81 @@ pnpm --filter @oide/desktop dist      # or build an unsigned installer for this 
 
 You need Node 22 or newer and pnpm 9. See [Contributing](/contributing).
 
-## Sign in to Claude Code
+## The first start: setup
 
-oIDE has no login screen. Signing in always happens in Anthropic's own flow, inside the CLI.
+The first time you open oIDE, it opens **Set up oIDE**. Six steps take you from a fresh install to agents that can work. Every step is
+optional, and nothing is set until you choose it.
 
-1. Open **Settings > Claude Code**. The status card shows whether oIDE found your `claude` binary,
-   its path and version, and whether you are signed in.
-2. If you are not signed in, click **Sign in**. oIDE opens a terminal running your `claude`; sign in
-   there (or type `/login`). oIDE never sees the credentials.
-3. If oIDE cannot find the CLI, set **CLI path** in the same section, then **Check again**.
+| Step | What you do there |
+| --- | --- |
+| **How you work** | Say which subscriptions you have, how agents should work for you, how finished work should land and what matters more to you. Your answers change no setting. They decide what the later steps suggest. |
+| **Agents** | See whether oIDE found your agent CLIs, and [sign in](#sign-in-to-your-agent-clis). It also looks for git and the GitHub CLI. |
+| **Voice** | Switch the orchestrator on. It is the one agent you talk to: it starts the others and tells you when something needs you. **Set up voice** downloads what it needs (about 315 MB), then you try it on the page. You can also use a cloud voice with your own API key, or choose **I'd rather type**. |
+| **Suggested settings** | A few settings that fit your answers, each with its reason. Use them one by one or all at once, or leave them. |
+| **Vault** | Create an encrypted place for the tokens, logins and SSH keys agents may ask for. Agents work without one. See [Vault](/guide/screens/vault). |
+| **First project** | Open, clone or create a git repository. See [Your first project](#your-first-project). |
 
-### Codex and Antigravity (optional)
+The last page, **Ready**, says what works now and what is left.
 
-oIDE can also run Codex agents (OpenAI's `codex`) and Antigravity agents (Google's `agy`), each on your own
-CLI and your own plan. Open **Settings > Codex** (or **Settings > Antigravity**): the status card shows whether
-oIDE found the CLI and whether it is signed in. **Sign in** opens a terminal running your own `codex login` (or
-`agy`); oIDE never sees the credentials. Once a CLI is found, Spawn shows an **Agent CLI** picker. Codex and
-Antigravity agents always work in their own worktree, ask before commands through oIDE's usual prompts, and count toward
-the same Max running: one limit for the whole computer, across every account and CLI.
+### Skip it, and come back
 
-## Open your first project
+**Skip this step** goes on to the next one. **Skip setup**, at the top right, leaves from any step. Then you can go on at any time:
 
-1. On the Wall, click the **+** in the Projects sidebar (or **Open folder**, **Clone repository** or
-   **New repository** on the empty Wall). The **New project** dialog has three tabs:
-   - **Open folder**: pick a git repository on your computer. A folder without git can be
-     initialized right there (optionally committing its files as the first commit).
-   - **Clone repository**: paste an https or ssh URL (or `owner/repo` for GitHub), or pick one of
-     your GitHub repositories when the GitHub CLI (`gh`) is signed in. Choose where it goes; oIDE
-     shows git's progress and you can cancel. Your own git sign-in is used (credential manager, SSH
-     keys, `gh auth setup-git`); oIDE never asks for passwords.
-   - **New repository**: a name and a location. oIDE runs `git init` on `main` and makes a first
-     commit (with a README, or empty), so agents have a base to branch from. Git needs your name and
-     email set (`git config --global user.name` / `user.email`).
-2. For an opened, initialized or cloned project, oIDE asks whether you **trust** it (a repository you
-   just created is trusted). Trust only repositories you know. Trust only repositories you know: an untrusted
-   project cannot run its `.oide/setup` command, pre-approve tools through `.oide/permissions.json`,
-   start project MCP servers or turn on extensions. You can change this later in
-   **Settings > Projects**.
+- **In the status bar**: while steps are open, **Setup, 2 of 6 done** goes on where you left off. On a phone it is above the bottom bar. The **×** hides it.
+- **In Settings › Setup**: every step, each project's setup, and the switch that shows the status bar reminder again.
+- **In the command bar** (Ctrl/Cmd+K): **Set up oIDE**.
+
+What you set elsewhere in oIDE counts too: a project you open from Agents ticks off **First project**.
+
+When you leave setup, oIDE asks once whether it may send anonymous usage and crash reports. See [Privacy and telemetry](/guide/privacy).
+
+### Sign in to your agent CLIs
+
+oIDE has no login screen. You sign in inside the CLI, in its maker's own flow, and oIDE never sees the credentials. The **Agents** step
+shows a card for each CLI:
+
+- **Not signed in**: click **Sign in**. oIDE opens a terminal that runs your own `claude`, `codex login` or `agy`.
+- **Not found**: the card has the maker's install command. Run it in a terminal, then click **Check again**. If the CLI is somewhere
+  oIDE does not look, set its path in the CLI's section in Settings.
+- **Sign-in not checked**: nothing is wrong. If the CLI works in your terminal, it is signed in. oIDE knows for sure once an agent has run.
+
+You need one CLI. Once oIDE finds more than one, Spawn shows an **Agent CLI** picker. Codex and Antigravity agents always work in their
+own worktree, ask before commands through oIDE's usual prompts, and count toward the same **Max running**: one limit for the whole
+computer, across every account and CLI. You find the same cards later in **Settings > Claude Code**, **Codex** and **Antigravity**.
+
+## Your first project
+
+A project is a git repository. Add the first one in the **First project** step, and more with the **+** in the Projects sidebar on Agents (this guide
+calls that screen the [Wall](/guide/screens/wall)).
+Both have the same three ways:
+
+- **Open folder**: pick a git repository on your computer. A folder without git can be initialized right there (optionally committing
+  its files as the first commit).
+- **Clone repository**: paste an https or ssh URL (or `owner/repo` for GitHub), or pick one of your GitHub repositories when the GitHub
+  CLI (`gh`) is signed in. Choose where it goes; oIDE shows git's progress and you can cancel. Your own git sign-in is used (credential
+  manager, SSH keys, `gh auth setup-git`); oIDE never asks for passwords.
+- **New repository**: a name and a location. oIDE runs `git init` on `main` and makes a first commit (with a README, or empty), so agents
+  have a base to branch from. Git needs your name and email set (`git config --global user.name` / `user.email`).
+
+oIDE then asks whether you **trust** the project (a repository you just created is trusted). Trust only repositories you know: an
+untrusted project cannot run its setup command or checks, pre-approve tools through `.oide/permissions.json`, start project MCP servers
+or turn on extensions. You can change this later in **Settings > Projects**.
+
+### Its setup list
+
+The project's settings open, with a list of what Autopilot needs from it. You can start agents before any of this is done.
+
+| Part | What it is |
+| --- | --- |
+| **Trust** | oIDE may run the project's own commands. |
+| **Dependencies** | How a new worktree installs what it needs. With a lockfile this works by itself. Without one, enter a setup command. |
+| **Checks** | Commands oIDE runs on an agent's work before you see it, such as your tests and lint. oIDE finds them in your project's scripts. **Add all** shows every command and asks you to accept them. |
+| **How work lands** | By hand, as a pull request, or merged into main. If you said it in setup, one click uses that. |
+| **Board** | Autopilot starts an agent for each card you approve on it. **Create a board…** makes one. |
+
+When all five are done, the list says that the project is ready for Autopilot. **Open the board**, add cards, and switch **Autopilot** on
+at the top. If something is still missing, the **Autopilot readiness** panel says what, and opens the place to fix it. See
+[Autopilot](/guide/agents-and-permissions#autopilot-agents-for-the-cards-you-approve).
 
 ## Spawn your first agent
 

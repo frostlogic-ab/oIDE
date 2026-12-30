@@ -106,7 +106,7 @@ export function NewProjectWays({ tab, onTab, busy, setBusy, onCancel, onDone, ta
         className={cn('border-b border-line', tabsClassName)}
         tabClassName={tabClassName}
       />
-      <div {...tabPanelProps(id, tab)} className={cn('outline-none', panelClassName)}>
+      <div {...tabPanelProps(id, tab)} className={cn('focus-visible:-outline-offset-2 rounded-b-[8px]', panelClassName)}>
         {tab === 'open' && <OpenFolder {...pane} onDone={(p) => done(p, 'Opened')} />}
         {tab === 'clone' && <CloneRepo {...pane} onDone={(p) => done(p, 'Cloned')} />}
         {tab === 'create' && <CreateRepo {...pane} onDone={(p) => done(p, 'Created')} />}

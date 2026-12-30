@@ -226,7 +226,7 @@ export function ProjectChecksEditor({ project, checks, onDirtyChange }: { projec
       )}
       <ChecksAcceptBanner projectId={project.id} info={info} onAccepted={reload} />
       {drafts.length === 0 ? (
-        <Rd className="text-ink-4">No checks declared for this project.</Rd>
+        <Rd className="text-ink-3">No checks declared for this project.</Rd>
       ) : (
         <ol aria-label={`Checks for ${project.name}`} className="m-0 p-0 list-none flex flex-col gap-2">
           {drafts.map((d, i) => {
@@ -294,7 +294,7 @@ export function ProjectChecksEditor({ project, checks, onDirtyChange }: { projec
                     <Icon name="chevron-right" size={12} className={cn('transition-transform', open && 'rotate-90')} />
                     Rerun only the failing test files
                   </button>
-                  {!open && <span className="font-mono text-[11.5px] text-ink-4 truncate phone:whitespace-normal phone:break-all">{hasRerun(d) ? d.rerunCommand : 'not set'}</span>}
+                  {!open && <span className="font-mono text-[11.5px] text-ink-3 truncate phone:whitespace-normal phone:break-all">{hasRerun(d) ? d.rerunCommand : 'not set'}</span>}
                 </div>
                 {!open && rerunError && <span className="text-[12px] text-bad">{rerunError}</span>}
                 {open && (

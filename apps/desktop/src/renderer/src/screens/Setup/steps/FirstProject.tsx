@@ -46,7 +46,7 @@ export default function FirstProject() {
               busy={busy}
               setBusy={setBusy}
               tabsClassName="px-3 gap-1 phone:px-1 phone:gap-0 phone:justify-between"
-              tabClassName="h-10 px-2.5 text-[12.5px]"
+              tabClassName="h-10! px-2.5! text-[12.5px]!"
               panelClassName="px-4 py-3.5"
             />
           </section>

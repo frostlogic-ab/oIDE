@@ -14,7 +14,8 @@ Code: `apps/desktop/src/renderer/src/screens/Artifacts/`.
 Autopilot needs a kanban board, so three places outside this screen's own buttons open **New artifact** with **Board**
 and the project already chosen (`openNewBoard`, `newArtifactStore.ts`): the Command bar's **New board…**
 (`oide.newBoard`) and **Create a board…** on the [Autopilot screen](screen-autopilot.md#past-runs) when there is no
-board, and in a project's [setup list](setup.md#a-projects-setup-list) (for that project). The project is the window's scope (the Autopilot inspector names its own); on All projects it is the only
+board, and in a project's [setup list](setup.md#a-projects-setup-list) (for that project, with the title "acme-shop board"
+filled in: `defaultTitle`). The project is the window's scope (the Autopilot inspector names its own); on All projects it is the only
 project when there is just one, else No project until the person picks one. It is the same dialog (`defaultKind`,
 `defaultProjectId`), hosted by this screen while it is on, over an open Viewer too, and by `NewArtifactDialogHost`
 (`App.tsx`) on every other screen. Once created, the board opens. **+ New artifact** still starts on Doc. "Go to

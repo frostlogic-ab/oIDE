@@ -6,7 +6,8 @@ The main screen: every agent across every open project. The switch next to the t
 ## Layout
 
 - **Projects sidebar.** "All projects" and each open project with its agent count, then one row per
-  agent with a status dot (click to select its tile, or its row on the line). The + opens the **New project** dialog (open a folder, clone a repository, or create a new one). Clicking a project sets
+  agent with a status dot (click to select its tile, or its row on the line). The + opens the **New project** dialog (open a folder, clone a repository, or create a new one). Once added, the project's settings
+  open on its [setup list](/guide/getting-started#its-setup-list). Clicking a project sets
   the shared scope. An icon on a project's row means an extension is working on it (spinner), needs you
   (amber) or failed (red). Hover it to read why; click it to open **Settings › Extensions**. Right-click a
   project for its menu: a new agent, git, a terminal, and what extensions add. With
@@ -17,6 +18,9 @@ The main screen: every agent across every open project. The switch next to the t
 - **Tiles.** A responsive grid of agent tiles.
 - **Artifacts aside** (wide windows only). The three newest artifacts in scope and which agents use
   them.
+
+Without a project, the middle offers the same three ways to add one. While steps of
+[setup](/guide/getting-started#skip-it-and-come-back) are open, **Setup, 2 of 6 done** in the status bar goes on with them; the × hides it.
 
 ## A tile
 

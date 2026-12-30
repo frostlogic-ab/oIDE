@@ -168,6 +168,8 @@ export interface NewArtifactDialogProps {
   defaultProjectId?: string;
   /** The kind a new artifact starts on; Doc when unset. */
   defaultKind?: ArtifactKind;
+  /** The title a new artifact starts with; empty when unset. */
+  defaultTitle?: string | undefined;
   /**
    * The new artifact. `agent` is set when it started from a reference (Start from): the design's agent,
    * or `null` when it could not start (a toast said why). Either way the screen opens it on the Agent panel.
@@ -180,13 +182,13 @@ export interface NewArtifactDialogProps {
   initialDrop?: DroppedFiles | null;
 }
 
-export function NewArtifactDialog({ open, onClose, projects, defaultProjectId, defaultKind = 'doc', onCreated, initialDrop }: NewArtifactDialogProps) {
+export function NewArtifactDialog({ open, onClose, projects, defaultProjectId, defaultKind = 'doc', defaultTitle = '', onCreated, initialDrop }: NewArtifactDialogProps) {
   const [from, setFrom] = useState<StartFrom>('blank');
   const [url, setUrl] = useState('');
   const [urlTouched, setUrlTouched] = useState(false);
   const [cameFrom, setCameFrom] = useState('');
   const [cameFromTouched, setCameFromTouched] = useState(false);
-  const [title, setTitle] = useState('');
+  const [title, setTitle] = useState(defaultTitle);
   /** Link and Files: '' detects the kind. */
   const [kind, setKind] = useState<ArtifactKind | ''>('');
   const [blankKind, setBlankKind] = useState<ArtifactKind>(defaultKind);
@@ -246,6 +248,11 @@ export function NewArtifactDialog({ open, onClose, projects, defaultProjectId, d
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `atts.add` is stable; this runs once per opening (or new drop).
   }, [open, defaultProjectId, defaultKind, initialDrop]);
 
+  // Its own effect: a drop on the open dialog keeps a title typed so far.
+  useLayoutEffect(() => {
+    if (open) setTitle(defaultTitle);
+  }, [open, defaultTitle]);
+
   useEffect(() => {
     if (!focusFirst.current) return;
     focusFirst.current = false;
@@ -300,7 +307,7 @@ export function NewArtifactDialog({ open, onClose, projects, defaultProjectId, d
   const pristine =
     !url &&
     !cameFrom &&
-    !title &&
+    title === defaultTitle &&
     !kind &&
     blankKind === defaultKind &&
     !chosen.folder &&

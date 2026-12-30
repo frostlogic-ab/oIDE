@@ -8,7 +8,8 @@ product is called oIDE and its logo has no "Claude" in it.
 
 ## Does oIDE include Claude Code?
 
-No. You install the Claude Code CLI yourself and sign in to it yourself. oIDE finds your `claude`
+No. You install the Claude Code CLI yourself and sign in to it yourself; the **Agents** step of
+[setup](/guide/getting-started#the-first-start-setup) shows whether oIDE found it and opens the sign-in. oIDE finds your `claude`
 binary (the path you set in Settings > Claude Code, else your shell's `PATH`, else the folder its
 installer uses, such as `~/.local/bin`) and starts it, unmodified, for each agent.
 
@@ -37,7 +38,7 @@ What oIDE does, and does not do, with your subscription:
 ## Does oIDE send my code or prompts anywhere?
 
 No. Prompts, code and paths stay on your computer, between you and the CLI you run. oIDE can send
-anonymous usage analytics and crash reports, but only if you agree: the first launch asks, both are off
+anonymous usage analytics and crash reports, but only if you agree: it asks once, when you leave setup, both are off
 until you say yes, and Settings › Privacy turns them off again at any time. They never contain your
 code, prompts, file names or paths, project or branch names, or anything about your Claude account. See
 [Privacy and telemetry](guide/privacy.md). Local crash reports (also opt-in) stay on your computer. Extensions you install and MCP servers you add can reach the network: check their
@@ -59,8 +60,13 @@ kept in your OS keychain, or in [the vault](/guide/screens/vault#move-your-model
 oIDE also runs agents on two other CLIs you install yourself: Google's Antigravity CLI (`agy`) and OpenAI's Codex
 CLI (`codex`). Each uses your own sign-in and plan, and oIDE drives the CLI itself, never the vendor's API. Codex
 agents ask before commands, file changes and MCP tools through oIDE's prompts, and your permission rules apply to
-them. Any of the three can review another's work (Settings > Agents > Reviewer). Set them up in Settings > Codex and
-Settings > Antigravity.
+them. Any of the three can review another's work (Settings > Agents > Reviewer). Set them up in
+setup's **Agents** step, or later in Settings > Codex and Settings > Antigravity.
+
+## Can I go through setup again?
+
+Yes. **Settings > Setup** has every step at any time, also if you used oIDE before setup existed. So has **Set up oIDE** in the command bar (Ctrl/Cmd+K).
+See [Getting started](/guide/getting-started#skip-it-and-come-back).
 
 ## How many agents can I run?
 

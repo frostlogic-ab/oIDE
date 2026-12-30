@@ -88,7 +88,7 @@ export function ProjectSetupList({
   useTrackParts(p.id, parts);
 
   return (
-    <div id={settingsAnchorId('project-setup', p.id)} tabIndex={-1} className="pt-3.5 outline-none scroll-mt-4">
+    <div id={settingsAnchorId('project-setup', p.id)} tabIndex={-1} className="pt-3.5 outline-none scroll-mt-24">
       <section aria-labelledby={titleId} className="px-3.5 pt-3 pb-1 rounded-lg border border-line-3 bg-panel">
         <div className="flex items-center gap-x-2.5 gap-y-1 flex-wrap">
           <h4 id={titleId} className="m-0 min-w-0 text-[14px] font-semibold text-ink [overflow-wrap:anywhere]">

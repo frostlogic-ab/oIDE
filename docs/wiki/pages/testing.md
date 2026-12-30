@@ -331,7 +331,7 @@ the web server reads it too, from a source checkout on loopback only ([web mode]
 `OIDE_E2E_SETUP` (unpackaged builds, and a server from a source checkout on loopback) says how [first-run setup](setup.md) starts.
 `launchApp` and `launchWebApp` set `left`: main marks it as left and hides its tab, so a fresh profile opens on Agents with nothing added to the status bar or a phone's bottom bar. `''` is a real
 first start, which opens setup and holds the privacy question back (`setup.spec.ts`). A step (`voice`) opens every window on it,
-through `app.info` › `openSetup` (`setup-voice.spec.ts`). `forgetSetup(userData)` turns a closed profile into one from before setup existed.
+through `app.info` › `openSetup` (`setup-voice.spec.ts`). `setup-walkthrough.spec.ts` is [the walkthrough](setup.md#the-walkthrough) of all of it, with pictures. `forgetSetup(userData)` turns a closed profile into one from before setup existed.
 `launchApp` also sets `OIDE_E2E_TIPS=off` (unpackaged builds only): main marks every one-time teaching
 tip seen before the window opens, so a tip never covers what a test looks for (a tip is a non-modal
 `role="dialog"` and would match a bare `getByRole('dialog')`). `tips.spec.ts` opts back in with

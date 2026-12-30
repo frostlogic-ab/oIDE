@@ -2,6 +2,7 @@
 
 Setup leads a new person through six steps they can each skip: How you work, Agents, Voice, Suggested settings, Vault, First
 project. Decisions: [ADR 0070](../../adr/0070-first-run-setup.md). Design: the artifact "First-run setup wizard".
+The guide for people is [Getting started](../../site/guide/getting-started.md); the orchestrator reads `features/setup.md` and `features/projects.md`.
 Related: [what's new](whats-new.md), [telemetry](telemetry.md), [protocol](protocol.md), [storage](storage.md).
 
 **Built so far:** what setup remembers, its commands, the window's store, the screen with its step list, Skip and Back, the steps
@@ -325,7 +326,7 @@ done, from the real settings, and `projectPartsDone` counts them. A part is `und
 | Dependencies | there is a setup command or a lockfile, or the project turned the install off (`checks.forProject` › `setup`). No lockfile and no command: not done | Setup command |
 | Checks | declared and accepted on this computer | Add all N…: the checks found in its scripts, in one `checks.save`, which adds, saves and accepts them with one native question. None found, or a `checks.json` that can't be read: Open the checks editor. Declared but not accepted: Accept all N… (`checks.accept`, which writes nothing) |
 | How work lands | `agents.landing.mode` has an entry for the project | Use what they said in setup (`answers.land`), or Keep Manual, which saves `manual` so that a choice differs from the default. Both save through `saveLandingMode` (`ProjectLanding.tsx`). Merge into main waits for accepted checks; without a remote or `gh` the row says so |
-| Board | the project has a board with a queue (`useQueueBoards`) | Create a board… (New artifact with Board chosen), else Open the board |
+| Board | the project has a board with a queue (`useQueueBoards`) | Create a board… (New artifact with Board chosen and the title "<project> board"), else Open the board |
 
 Cancelling a native question changes nothing and shows no error. `openProjectSettings(projectId, 'project-setup')` opens the list, also after
 Hide. The anchor `setup` is the Setup command.
@@ -354,6 +355,20 @@ In the renderer: `lib/setup/suggestions.test.ts` (each line of the table) and `s
 `screens/Setup/Setup.test.tsx` (the screen) and
 `components/frame/AppFrame.test.tsx` (the frame around it).
 `lib/boot.test.ts` (opening by itself), `components/TelemetryConsent.test.tsx` (the privacy question waits).
+`apps/desktop/e2e/setup-walkthrough.spec.ts`: [the walkthrough](#the-walkthrough).
 `apps/desktop/e2e/setup.spec.ts`: the first start, up to the tip and a restart; quitting in the middle; a file that opened oIDE; two tabs and a reload in the web app; profiles that were used before.
 `apps/desktop/e2e/setup-voice.spec.ts`: trying voice in a real browser on the built web server, on a profile without a project.
 `apps/desktop/e2e/tips.spec.ts`: leaving setup, the tab's tip and its ×, and oIDE started again.
+
+### The walkthrough
+
+`setup-walkthrough.spec.ts` goes from a fresh profile through all six steps, a project and its five parts, Ready and Settings › Setup, to Autopilot
+switched on with its readiness panel. Twice: in the desktop app with the keyboard only, and in the web app on a phone (390 px) by touch. Run it
+from `apps/desktop` after `pnpm run build:web`; it takes about two minutes.
+
+- **The pictures** are in `test-results/setup/desktop` and `test-results/setup/phone`, one per screen, numbered as the steps, to hold beside the design. Playwright
+  empties the folder when the next run starts.
+- **Every screen fails it** (`look`) on a control without a name or text under 4.5:1 (`e2e/readable.ts`), and on a phone on what a finger cannot reach or hit.
+- **Every Tab fails it** when the focus is nowhere, out of view, behind something else, or shows no ring (`focusFault`).
+- **Not walked**: the download of the voice model, which needs the network. The spec picks I'd rather type, puts empty files of the right size in the model's folder, and
+  tries voice with a recorded sentence and `OIDE_E2E_STT`. So the voice cannot speak the reply, and a notice says so in that picture.

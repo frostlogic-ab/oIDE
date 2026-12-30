@@ -219,6 +219,19 @@ describe('Artifacts screen', () => {
     act(() => useNewArtifact.getState().close());
   });
 
+  it('New board… from a project\'s setup list has a title, which the next New artifact does not', async () => {
+    const titleIn = (d: HTMLElement) => (within(d).getByLabelText('Title') as HTMLInputElement).value;
+    render(<ArtifactsScreen />);
+    act(() => openNewBoard('project_setup', 'oide'));
+    let dialog = await screen.findByRole('dialog', { name: 'New artifact' });
+    expect(titleIn(dialog)).toBe('oide board');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New artifact' })).toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: '+ New artifact' }));
+    dialog = await screen.findByRole('dialog', { name: 'New artifact' });
+    expect(titleIn(dialog)).toBe('');
+  });
+
   it('a board made with New board… opens once the list has it', async () => {
     const board = ArtifactMeta.parse({ id: 'b-new', slug: 'backlog', title: 'Backlog', kind: 'board', projectId: 'oide', location: 'app-data', version: 1, entry: 'board.json', createdAt: 1, updatedAt: 1 });
     const real = invoke.getMockImplementation()!;

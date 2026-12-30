@@ -33,15 +33,22 @@ publish an image.
 
 ## First steps in the browser
 
-1. **Sign in to Claude Code.** Open a terminal in oIDE and run `claude` once. Sign in through
-   Anthropic's own flow. The sign-in stays in the CLI's own folder in the home volume, and oIDE never
-   reads it.
-2. **Add more accounts, if you want them.** Each person can add their own Claude Code account in
-   Settings > Claude Code > Accounts and pick the account for each agent in Spawn. See
+The first browser tab that opens a new server gets **Set up oIDE**: [six steps](/guide/getting-started#the-first-start-setup) you can
+each skip. Other tabs do not open it, but anyone can go on with it from the status bar or **Settings > Setup**. On a server, these are different:
+
+1. **Agents.** The CLIs are on the server, not on your computer. **Sign in** opens a terminal in oIDE that runs the CLI there. The
+   sign-in stays in the CLI's own folder in the home volume, and oIDE never reads it.
+2. **More accounts, if you want them.** Each person can add their own Claude Code account, in the same step or later in
+   Settings > Claude Code > Accounts, and pick the account for each agent in Spawn. See
    [Spawn](/guide/screens/spawn) and [Settings](/guide/screens/settings#claude-code).
-3. **Set your git identity** in the same terminal:
-   `git config --global user.name "Your Name"` and `git config --global user.email you@example.com`.
-4. **Add projects.** Clone or create them under `/workspace`.
+3. **Voice** runs on the server. The microphone needs [HTTPS](#use-the-microphone-https); without it, choose **I'd rather type**.
+4. **Vault.** It also needs HTTPS, unless you open oIDE on localhost: [Open the Vault over HTTPS](#open-the-vault-over-https).
+5. **First project.** Clone or create it under `/workspace`.
+
+Set your git identity once, in a terminal in oIDE:
+`git config --global user.name "Your Name"` and `git config --global user.email you@example.com`.
+
+The question about usage and crash reports is never asked on a server: web mode sends none.
 
 Two Docker volumes keep your data: `oide-home` (the Claude Code sign-in, git and ssh config, and
 oIDE's profile) and `oide-workspace` (`/workspace`, your projects).

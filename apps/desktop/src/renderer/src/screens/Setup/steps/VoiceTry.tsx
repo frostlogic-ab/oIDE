@@ -177,7 +177,7 @@ function TryCard({ keys, web, talk, other, focusCircle }: { keys: string; web: b
               <span className={QUIET}>{hint}</span>
             </div>
             {said ? (
-              <p data-said="" className="m-0 self-start max-w-full px-3 py-2 rounded-[10px] rounded-bl-sm bg-selected text-[13px] text-ink whitespace-pre-wrap break-words">
+              <p data-said="" className="m-0 self-end max-w-[85%] px-3 py-2 rounded-[10px] rounded-br-sm bg-selected text-[13px] text-ink whitespace-pre-wrap break-words">
                 <span className="sr-only">You: </span>
                 {said}
               </p>
