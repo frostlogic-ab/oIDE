@@ -147,7 +147,8 @@ async function expectError(input: () => HTMLInputElement, text: string) {
   expect(alert.getAttribute('role')).toBe('alert');
   expect(input().getAttribute('aria-invalid')).toBe('true');
   expect(document.getElementById(input().getAttribute('aria-describedby')!)!.textContent).toBe(text);
-  expect(document.activeElement).toBe(input());
+  // An effect moves the focus, a moment after the text is there.
+  await waitFor(() => expect(document.activeElement).toBe(input()));
 }
 /** Nothing secret in the store, whatever is on screen. */
 const expectNoSecretKept = () => {

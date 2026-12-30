@@ -249,11 +249,14 @@ test('the last line stays in view with the keyboard open and when the phone turn
   await phoneShot(page, AREA, 'short-window');
 });
 
-/** A finger goes `dy` px down (up when negative) over the terminal. */
+/**
+ * A finger goes `dy` px down (up when negative) over the terminal, and rests before it lifts. Lifted while it moves it is a flick:
+ * Chrome then takes a tap in the next 0.3 seconds or so as the one that stops it, and the page gets no click.
+ */
 async function swipe(dy: number): Promise<void> {
   const b = (await screenOf().boundingBox())!;
   const from = { x: b.x + 150, y: b.y + b.height / 2 - dy / 2 };
-  await touch(page, from, { path: Array.from({ length: 12 }, (_, i) => ({ x: from.x, y: from.y + (dy * (i + 1)) / 12 })) });
+  await touch(page, from, { path: Array.from({ length: 12 }, (_, i) => ({ x: from.x, y: from.y + (dy * (i + 1)) / 12 })), holdMs: 150 });
 }
 /** The first number of a `line-<n>` row in view. */
 const firstLine = async () => Number(/line-(\d+)/.exec((await rows()).join('\n'))?.[1]);

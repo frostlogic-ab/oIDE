@@ -1016,7 +1016,8 @@ test('Settings, every section', async () => {
   // Turned and back, a section is open (card c_acw1symb06).
   if (await back.isVisible()) await back.tap();
   const list = page.getByRole('navigation', { name: 'Settings' });
-  const sections = await list.getByRole('button').allTextContents();
+  // The label alone: Setup also shows how many steps are done, which is not in the button's name and changes meanwhile.
+  const sections = await list.getByRole('button').evaluateAll((all) => all.map((el) => el.firstChild!.textContent!));
   expect(sections.length).toBeGreaterThan(15);
   for (const section of sections) {
     await button(section, list).tap();
