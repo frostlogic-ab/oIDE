@@ -59,7 +59,7 @@ function SetupPages({ page, facts }: { page: SetupPage; facts: SetupFacts }) {
       )}
       <main className="flex-1 min-w-0 min-h-0 flex flex-col">
         {/* A step starts at its top, and one that fails leaves the list and the bar: the others still open. */}
-        <div key={page} className="relative flex-1 min-h-0 overflow-y-auto px-8 py-8 phone:px-4 phone:py-5">
+        <div key={page} className="relative flex-1 min-h-0 overflow-y-auto [scrollbar-gutter:stable_both-edges] px-8 py-8 phone:px-4 phone:py-5">
           <div className="max-w-[740px] mx-auto flex flex-col">
             <ScreenErrorBoundary screen="setup">
               <Page />

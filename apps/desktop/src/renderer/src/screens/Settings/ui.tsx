@@ -147,7 +147,7 @@ export function Row({
       {...(setting ? { 'data-setting': setting } : {})}
       tabIndex={-1}
       className={cn(
-        'flex items-center border-b border-line-6 flex-wrap scroll-mt-4 rounded-md outline-hidden',
+        'flex items-center border-b border-line-6 flex-wrap scroll-mt-4 data-found:rounded-md outline-hidden',
         compact ? 'gap-x-3 gap-y-2 py-2.5' : 'gap-4 py-3.5 phone:gap-y-2.5',
         'phone:*:max-w-full',
         // Landed on by Search settings: the accent outline for a moment (index.tsx `FOUND_MS`), fading
