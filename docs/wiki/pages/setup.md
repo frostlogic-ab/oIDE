@@ -89,6 +89,8 @@ Skip setup is in the frame's top bar (`SetupHeader.tsx`), so there is a way out 
 - **The bar**: Back, then Continue, or Skip this step while the step still asks for something (`goesOn`). Suggested settings, Agents
   with a CLI that can start, and Voice while it downloads go on with Continue.
 - **Leaving** (`useSetupVisit.ts`): going away from a step marks it visited. Any other screen, whichever way it opens, sets `left`.
+  The screen saves this itself. While it has not loaded, or after it failed, Skip setup (`leaveSetup`) saves the same: the step of the
+  route as visited, and `left`. `setup_left` is then not sent.
 - **On a phone** ([phone](phone.md)) it is one column. The list is a sheet behind "Step 2 of 6" in the bar, which stands above the safe area and gives
   way to the on-screen keyboard. Toasts and the voice pills ([voice-in](voice-in.md), [voice-out](voice-out.md)) stand above the bar at every
   width (`--toast-lift`).

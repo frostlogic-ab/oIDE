@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import type { SetupStep } from '@oide/protocol';
+import { setupRecording } from '../../lib/setup/open';
 import { SETUP_STEPS, doneCount, stepsDone, type SetupFacts, type SetupPage, type StepsDone } from '../../lib/setup/steps';
 import { trackSetupLeft, trackSetupStepDone } from '../../lib/telemetry';
 import { useRouter } from '../../stores/router';
@@ -12,7 +13,8 @@ function withVisited(facts: SetupFacts, step: SetupStep): SetupFacts {
 
 /**
  * What is kept of a visit to setup: a step the person goes away from is visited, and setup is left when another screen
- * opens, whichever way (Skip setup, Back, the orchestrator). Also sends `setup_step_done` and `setup_left`.
+ * opens, whichever way (Skip setup, Back, the orchestrator). Only while the screen is drawn: before it has loaded, or after
+ * it failed, Skip setup saves it instead (`leaveSetup`). Also sends `setup_step_done` and `setup_left`.
  */
 export function useSetupVisit(page: SetupPage, facts: SetupFacts): void {
   const latest = useRef(facts);
@@ -30,8 +32,10 @@ export function useSetupVisit(page: SetupPage, facts: SetupFacts): void {
 
   useEffect(() => report(stepsDone(facts)));
 
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    setupRecording(true);
+    return () => {
+      setupRecording(false);
       const { route } = useRouter.getState();
       // Still here: React ran the effect twice (development), or the screen is drawn again after an error.
       if (route.screen === 'setup' && route.params.step === page) return;
@@ -46,7 +50,6 @@ export function useSetupVisit(page: SetupPage, facts: SetupFacts): void {
       const done = stepsDone(page === 'finish' ? latest.current : withVisited(latest.current, page));
       report(done);
       trackSetupLeft(page, doneCount(done));
-    },
-    [page, report],
-  );
+    };
+  }, [page, report]);
 }
