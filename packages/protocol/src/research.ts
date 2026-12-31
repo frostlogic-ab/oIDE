@@ -143,7 +143,7 @@ export function researchBrief(input: {
     '',
     ...(input.images ? [imagesLine(input.images), ''] : []),
     ...(from ? [from, ''] : []),
-    ...(input.urls?.length ? ['Links the person gave (read each with WebFetch):', '', ...input.urls.map((u) => `- ${u}`), ''] : []),
+    ...(input.urls?.length ? ['Links the person gave (read each with WebFetch, or with the web-fetch subagent when you have no WebFetch):', '', ...input.urls.map((u) => `- ${u}`), ''] : []),
     '## How to research',
     '',
     ...steps,
