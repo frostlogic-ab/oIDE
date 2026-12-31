@@ -1879,9 +1879,8 @@ export class OideMcpServer {
 
   /**
    * `web_capture` (ADR 0062): only for a subagent of the research agent (amendment 2026-12-31), and the URL must be a
-   * public https page (checked here and again in main), then
-   * main opens it in the research window. The agent gets the image and, between `<page>` tags, what the
-   * page showed, marked as data.
+   * public https page (checked here and again in main). Main opens it in the research window; the subagent gets the
+   * image and, between `<page>` tags, what the page showed, marked as data.
    */
   private async webCapture(agent: AgentEntry, args: unknown, toolUseId: string | undefined, signal?: AbortSignal): Promise<ToolResult> {
     const backend = this.opts.capture!;

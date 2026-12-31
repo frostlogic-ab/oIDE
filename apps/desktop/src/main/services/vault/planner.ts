@@ -22,7 +22,8 @@ export interface PlannerVaultOptions {
 
 /**
  * The Vault's tools, but none of them for the subagents of a board's planning agent or of a research agent (wiki vault.md ›
- * Asking): these see all the tools of their session, and only read the project or web pages. Refused before anything is looked up, so no request is opened.
+ * Asking): these see the tools of their session, and only read the project or web pages. Refused before anything is
+ * looked up, so no request is opened.
  */
 export function noVaultForPlannerSubagents({ vault, vaultRun, vaultSsh }: VaultBackends, o: PlannerVaultOptions): VaultBackends {
   const check = async ({ agentId }: ArtifactContext, call?: VaultCall): Promise<void> => {
