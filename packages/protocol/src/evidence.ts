@@ -100,22 +100,52 @@ export const WEB_CAPTURE_LIMITS = {
   timeoutMs: 20_000,
 } as const;
 
+/**
+ * `web_read` (the web-reading subagents of a research agent only, ADR 0072): the words of a public web page, read by main
+ * without a browser (research.md › The reader).
+ */
+export const WEB_READ_LIMITS = {
+  /** Characters of the page in one answer; one outside ASCII counts double, as it costs a model more. */
+  part: 20_000,
+  /** Characters of the text to look for. */
+  find: 200,
+  /** Places one `find` shows. */
+  places: 10,
+  /** Characters shown before and after each place. */
+  around: 300,
+  /** Characters of the page's title handed back. */
+  title: 300,
+  /** Bytes of a page oIDE reads, unpacked. */
+  bytes: 5_000_000,
+  /** Characters of a page's text oIDE keeps. */
+  text: 1_000_000,
+  redirects: 10,
+  /** Time for one page, redirects included. */
+  timeoutMs: 30_000,
+  /** Pages, parts and searches in one turn of the research agent, all its subagents together. */
+  perTurn: 200,
+} as const;
+
+/** How a `web_read` ended (telemetry `web_page_read`). */
+export const WebReadOutcome = z.enum(['ok', 'little_text', 'unsupported', 'refused', 'not_found', 'sign_in', 'blocked', 'redirects', 'timeout', 'unreachable', 'site_error', 'error']);
+export type WebReadOutcome = z.infer<typeof WebReadOutcome>;
+
 /** Host names that never name a public site: this computer and local-network suffixes. */
 const LOCAL_HOST_SUFFIXES = ['.localhost', '.local', '.internal', '.lan', '.home.arpa', '.localdomain'] as const;
 /** A DNS host name as the URL parser writes it (lower case, punycode): two labels at least, letters, digits and hyphens. */
 const DNS_HOST = /^(?!-)[a-z0-9-]{1,63}(?<!-)(\.(?!-)[a-z0-9-]{1,63}(?<!-))+$/;
 
 /**
- * The URL `web_capture` may open, or why not: https only, on the default port, with no user name or
+ * The URL `web_capture` or `web_read` may open, or why not: https only, on the default port, with no user name or
  * password, on a DNS host name (no IP literal, no `localhost`, no single-label name, no `.local`,
  * `.internal`, `.lan` or `.home.arpa`), at most WEB_CAPTURE_LIMITS.url characters. Checked in oIDE's
- * MCP server, again in main, and on every navigation of the page. Where the name resolves to is the
- * research proxy's check (it refuses any address that is not public).
+ * MCP server, again in main, and on every navigation or redirect of the page. Where the name resolves to is
+ * checked with the connection (the research proxy, web-read.ts): any address that is not public is refused.
  */
-export function publicPageUrl(raw: string): { ok: true; url: URL } | { ok: false; reason: string } {
+export function publicPageUrl(raw: string, tool: 'web_capture' | 'web_read' = 'web_capture'): { ok: true; url: URL } | { ok: false; reason: string } {
   const refused = (why: string) => ({
     ok: false as const,
-    reason: `${why} web_capture opens only public https pages by their host name, such as https://example.com/pricing (no port, user name or IP address, nothing on this computer or the local network).`,
+    reason: `${why} ${tool} opens only public https pages by their host name, such as https://example.com/pricing (no port, user name or IP address, nothing on this computer or the local network).`,
   });
   const s = raw.trim();
   if (!s || s.length > WEB_CAPTURE_LIMITS.url) return refused('The URL is empty or too long.');

@@ -110,6 +110,34 @@ describe('research (main services, fake-claude)', () => {
     await h.call('agents.stop', { agentId: slow!.id }).catch(() => undefined);
   }, 90_000);
 
+  it.each(['in web mode', 'on the desktop'])('web_read is offered %s, and reads only for a subagent (ADR 0072)', async (where) => {
+    const unused = () => Promise.reject(new Error('not used'));
+    const h = await startHarness({ confirm: 'accept', ...(where === 'on the desktop' ? { platform: { capturePage: unused, capturePublicPage: unused } } : {}) });
+    open.push(h);
+    const repo = makeRepo();
+    dirs.push(h.userData, repo);
+    h.allowOpen(repo);
+    const p = (await h.call('projects.open', { path: repo }))!;
+    const { agent } = await h.call('artifacts.startResearch', { projectId: p.id, question: 'What are the limits?', source: 'artifacts' });
+    const reg = await h.services.mcp.registerAgent(agent.id, { onPermissionRequest: () => {}, onPermissionResolved: () => {}, onReview: () => {} }, {}, { projectId: p.id });
+    const client = new Client({ name: 'research', version: '1' });
+    await client.connect(new StreamableHTTPClientTransport(new URL(reg.url), { requestInit: { headers: { 'X-Oide-Secret': reg.secret } } }));
+    const names = (await client.listTools()).tools.map((t) => t.name);
+    expect(names).toContain('web_read');
+    expect(names.includes('web_capture')).toBe(where === 'on the desktop');
+
+    const call = async (by: 'lead' | 'subagent', url: string) => {
+      const toolUseId = `toolu_${by}`;
+      const args = { url };
+      (h.services.agents.supervisor as unknown as { fire(name: 'event', e: unknown): void }).fire('event', { agentId: agent.id, seq: 1000, ts: Date.now(), type: 'tool-use', toolUseId, name: 'mcp__oide__web_read', input: args, ...(by === 'subagent' ? { parentToolUseId: 'toolu_agent' } : {}) });
+      return (await client.callTool({ name: 'web_read', arguments: args, _meta: { 'claudecode/toolUseId': toolUseId } })) as ToolResult;
+    };
+    expect(await call('lead', 'https://example.com/')).toMatchObject({ isError: true, content: [{ text: expect.stringContaining('only for your subagents') }] });
+    // A subagent's call goes on to the address, which is refused before anything is looked up.
+    expect(await call('subagent', 'https://localhost/')).toMatchObject({ isError: true, content: [{ text: expect.stringContaining('names this computer or the local network') }] });
+    await client.close();
+  }, 60_000);
+
   it('hands over when the person allows it: research_handoff starts the planning agent, or a new design and its agent; a Deny starts nothing', async () => {
     const h = await startHarness({ confirm: 'accept' });
     open.push(h);

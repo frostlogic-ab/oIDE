@@ -88,6 +88,10 @@ export function summarizeTool(toolName: string, input: unknown): string {
       return designCaptureSummary(input);
     case 'mcp_oide_web_capture':
       return oneLine(`Open ${str(input, 'url') ?? 'a web page'}`);
+    // A research agent's subagent reads a public page word for word (web_read, ADR 0072): "Read https://example.com/docs".
+    case 'mcp__oide__web_read':
+    case 'mcp_oide_web_read':
+      return oneLine(`Read ${str(input, 'url') ?? 'a web page'}`);
     case 'Bash':
     case 'PowerShell':
       return oneLine(`Run ${str(input, 'command') ?? 'a command'}`);

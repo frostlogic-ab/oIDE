@@ -1,6 +1,7 @@
 import type { AgentArtifactFileInput, ArtifactFile, ArtifactFileContent, ArtifactKind, ArtifactMeta, ArtifactUse, BoardCardMove, BoardOp, BoardOpResult, CheckResult, FileDiff, KanbanBoard, PermissionRequest, PermissionResolvedReason, ProposeCardInput, ProposedBy, ReviewEvidence, ReviewVerdictInput, TriageCardInput, UiOpenInput, UiOpenResult, VideoExportFinish, ListedPrompt, ResearchDocType, ResearchHandoffTo, PromptAnswerInput, PromptAnswerOutcome, CardsApproveAnswer, CardsApproveInput, CommandListing, IpcResult, OideCommandsInput, OideInvokeInput, OrchestratorPresentation, SayInput, BoardTriageScope, OideGuideInput, ProjectStatusAnswer, ProjectStatusInput, PlanUpdateInput, ThreadReadAnswer, ThreadReadInput, ThreadSearchAnswer, ThreadSearchInput, TopicSetAnswer, TopicSetInput, WishKeepAnswer, WishKeepInput, VaultEntryKind, VaultEntrySummary, VaultSecretIn, VaultUseStopped, VaultFetchFailed, VaultUse } from '@oide/protocol';
 import type { VaultFetchInput } from './vault.js';
 import type { VaultSshInput } from './vault-ssh.js';
+import type { WebReadBackend } from './web-read.js';
 
 /**
  * Types shared with @oide/agent-core. They are declared here structurally (no dependency on
@@ -736,6 +737,8 @@ export interface OideMcpServerOptions {
   reviews?: ReviewsBackend;
   /** Screenshots of the agent's dev server (ADR 0041): `capture_page`, and `evidence` on submit_for_review. Desktop only, but for `web_capture` (ADR 0062). */
   capture?: CaptureBackend;
+  /** The web pages a research agent's subagents read word for word (ADR 0072): `web_read`. Desktop and web mode. */
+  webRead?: WebReadBackend;
   /** What the other agents of the caller's project are changing (ADR 0049): `peers`. */
   peers?: PeersBackend;
   /** A short note to a peer of the same project (ADR 0049 amendment 2026-12-09): `message_agent`. */

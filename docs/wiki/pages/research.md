@@ -149,14 +149,14 @@ possible, no project files** ([security](security.md#web-pages-in-a-research), w
 
 | | Tools | Vault |
 | --- | --- | --- |
-| The lead | All, but `web_capture` is refused to it | Yes, the person answers |
-| `web-researcher` | `RESEARCH_PAGE_TOOLS`: WebSearch, WebFetch, ToolSearch, `mcp__oide__web_capture` (where it is offered) | Refused |
+| The lead | All, but `web_read` and `web_capture` are refused to it | Yes, the person answers |
+| `web-researcher` | `RESEARCH_PAGE_TOOLS`: WebSearch, `mcp__oide__web_read`, WebFetch, ToolSearch, `mcp__oide__web_capture` (where it is offered) | Refused |
 | `fact-checker` | The same, and Read, Grep, Glob | Refused |
 | `code-researcher` | The lead's (a shell for read-only git); it gets no web task | Refused |
 
 - The first two have a `tools` list in `--agents`, the same on every model strategy. The CLI keeps to it, also for MCP tools: recorded on
   2.1.358 ([cli-integration](cli-integration.md#the-tools-of-the-research-subagents)).
-- Main refuses the Vault's tools to every subagent (`noVaultForPlannerSubagents`, [vault](vault.md#asking-vault_list-and-vault_ask)), and `web_capture` to the
+- Main refuses the Vault's tools to every subagent (`noVaultForPlannerSubagents`, [vault](vault.md#asking-vault_list-and-vault_ask)), and `web_read` and `web_capture` to the
   lead. Both ask `ToolUseOrigins.originOf` who made the call; one that cannot be told is refused.
 
 ## What it reaches
@@ -168,6 +168,8 @@ possible, no project files** ([security](security.md#web-pages-in-a-research), w
 - **Subagents** (the CLI's Agent tool): its own `code-researcher`, `web-researcher` and `fact-checker`, and the
   built-in ones.
 - **Servers and services the person has a credential for in the Vault**, once they allow it ([above](#the-launch-and-its-rules)).
+- **oIDE's reader**, `mcp__oide__web_read`, on the desktop and in web mode ([below](#the-reader-web_read)): the words of a
+  public page, for its subagents.
 - **oIDE's research browser**, `mcp__oide__web_capture`, on the desktop and on a web server with a sandboxed Chromium ([below](#the-browser-web_capture)): a
   public page as a person sees it.
 
@@ -182,13 +184,42 @@ cannot be read. The brief's line on the person's links and the refusal of `web_c
 
 | Mode | The lead | Its subagents | Who answers a search or a page |
 | --- | --- | --- | --- |
-| Edit automatically | WebSearch; WebFetch or the `web-fetch` subagent | `web-researcher`, `fact-checker`: WebSearch and WebFetch. `web-fetch`: WebFetch only | oIDE allows it (`researchWebRead`) |
+| Edit automatically | WebSearch; WebFetch or the `web-fetch` subagent | `web-researcher`, `fact-checker`: WebSearch, `web_read` and WebFetch. `web-fetch`: WebFetch only | oIDE allows it (`researchWebRead`) |
 | Auto | the same | the same | oIDE allows what reaches it; Claude Code's own check can block a call first |
 | Manual, Plan | the same | the same | the person, each time; the ask names the subagent |
 
 `researchWebRead` looks at the tool and the mode, not at who asks, so an ask from `web-fetch` is answered like one from
 `web-researcher`. **Never deny `Agent(web-fetch)`**: that would give the lead WebFetch back, but the subagent keeps the
 page's text out of the conversation that can use the Vault and SSH.
+
+## The reader (`web_read`)
+
+[ADR 0072](../../adr/0072-research-agents-read-web-pages-word-for-word.md), [security › Web reader](security.md#web-reader-the-words-of-a-page).
+WebFetch answers a question about a page, in a model's words. `web_read { url, from?, find? }` gives the page's own words, so a quote is a
+quote. Main reads the page without a browser, on the desktop and in web mode alike.
+
+- **Who:** only the subagents of a research agent (`WebReadBackend.offered` and `.caller`, the rule of `web_capture`). The contract
+  (`RESEARCH_WEB_READ_CONTRACT`, whenever the subagents are offered) sends the lead to `web-researcher` for exact words. The prompts of
+  `web-researcher` and `fact-checker` say: find pages with WebSearch, read and quote them with `web_read`, and fall back to WebFetch when it fails.
+- **What it returns:** a JSON line with oIDE's words (`status`, `readOn`, `length`, `from`, `to`, `next`, `notes`), then between `<page>` tags the final URL,
+  the title, the date and the text as Markdown. The date is the page's own (`Published`, `Modified`: meta tags, JSON-LD, microdata), else the server's
+  `Last-Modified`, else "undated".
+- **The Markdown** (`web-read-text.ts`, with `parse5`): headings, lists, tables, code blocks with their language, links with absolute addresses, images by their alt
+  text. A struck-out price is `~~$20~~`, 10 to the 6th `10^6`. Cells covered by a `rowspan` or `colspan` stay empty, so columns hold.
+- **Left out:** comments, scripts, `<noscript>`, closed dialogs, invisible characters, and elements hidden by `hidden` or their own `style`. A note counts the
+  characters of the last. Rules in a stylesheet are not looked up. The content of closed `<details>` stays: a reader can open it.
+- **Long pages:** parts of up to 20,000 characters (one outside ASCII counts double). `from` goes on at the `next` of the last answer. The page is
+  kept until the agent's turn ends (20 pages for all agents), so parts and `find` ask the site once; a call without them reads it anew. After a long
+  menu a note says where the page's `<main>` starts.
+- **`find`:** up to 10 places with 300 characters around each. Case, white space, and kinds of quotes and dashes do not matter, and it looks
+  past the Markdown of links.
+- **Kinds:** HTML; plain text, Markdown, JSON, XML and YAML as they are, comments included. For anything else, such as a PDF, the type and size.
+- **Errors** say what happened and what to try next: no such page, a sign-in needed, blocked by the site, too many redirects, timed out, not reachable.
+  Nothing is tried twice.
+- **What it cannot do:** pages drawn by script give little or no text (a note says so), and sites behind a sign-in or a bot check stay closed. It does not work on a
+  computer that reaches the web only through a proxy.
+- **Limits:** `WEB_READ_LIMITS` in `packages/protocol/src/evidence.ts`. Permission as for `web_capture`; the prompt reads "Read <url>".
+- **Code:** the tool and its output in `packages/mcp-server/src/web-read.ts`, the reading in `apps/desktop/src/main/services/web-read.ts` and `web-read-text.ts`.
 
 ## The browser (`web_capture`)
 
@@ -435,7 +466,9 @@ that is not research unchanged; without the `agents` feature the warning and no 
 delegation lines; `subagentTiers`); `subagents.test.ts` replays `real-research-subagents.jsonl` (both subagents with
 their names, reports and models, their web calls and the refused Edit attributed to them);
 Who reads web pages: `args.test.ts` (the two `tools` lists), `record.test.ts` (`real-research-tools.jsonl`), `tool-use-origins.test.ts`, `server.test.ts`
-(`web_capture`), `server/web-capture.test.ts` and `test/integration/web-capture.test.ts` (web mode, [testing](testing.md)), `services/vault/planner.test.ts`, and `test/security/vault.test.ts` (a planted page).
+(`web_capture`, `web_read`), `server/web-capture.test.ts` and `test/integration/web-capture.test.ts` (web mode, [testing](testing.md)), `services/vault/planner.test.ts`, and `test/security/vault.test.ts` (a planted page).
+The reader: `apps/desktop/src/main/services/web-read.test.ts` (a server of the test and an injected lookup, never the network),
+`test/integration/research.test.ts` (offered in web mode and on the desktop), `supervisor.test.ts` (which modes ask).
 The Vault: `args.test.ts` (its socket, the contract's lines only with a Vault), `supervisor.test.ts` (read at every launch), `server.test.ts` (the four tools),
 and `ask.test.ts`, `run.test.ts` and `ssh/agent-sockets.test.ts` in `apps/desktop/src/main/services/vault`.
 `tools/fake-claude/test/record.test.ts` keeps the recorder's definitions and path rules equal to `buildLaunch`'s.
