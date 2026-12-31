@@ -52,8 +52,10 @@ const SEEN = 'If you have web_capture, it shows the page as a person sees it.';
 const MAX_KEPT = 20;
 /** Pages read at once; the rest wait their turn. */
 const MAX_AT_ONCE = 8;
-/** Less than this from a page with scripts: they probably draw it. */
+/** Less than this from a page with scripts: they may draw the rest. */
 const LITTLE_TEXT = 200;
+/** With more than this before a page's main part, the answer says where that part starts. */
+const LONG_MENU = 1000;
 const HEADERS = {
   accept: 'text/html,application/xhtml+xml,text/markdown;q=0.9,text/plain;q=0.9,application/json;q=0.8,application/xml;q=0.8,*/*;q=0.5',
   'accept-encoding': 'gzip, deflate, br',
@@ -235,13 +237,14 @@ export class WebReadService {
     const page: Page = { url: url.href, title: '', status, readOn: (this.o.now?.() ?? new Date()).toISOString().slice(0, 10), text: '', marks: [], notes, outcome: 'ok' };
     let cut = bytesCut;
     if (kind === 'html') {
-      const { hidden, scripts, cut: textCut, ...rest } = await pageText(raw, url, this.limits.text, signal);
+      const { hidden, scripts, main, cut: textCut, ...rest } = await pageText(raw, url, this.limits.text, signal);
       Object.assign(page, rest);
       cut ||= textCut;
       if (hidden) notes.push(`${hidden} characters are left out: they are in elements the page hides. ${SEEN}`);
+      if (main && main > LONG_MENU && main < page.text.length) notes.push(`The main part of the page starts at ${main}; what comes before is mostly menus. To skip them, call web_read with from: ${main}.`);
       if (page.text.length < LITTLE_TEXT && scripts) {
         page.outcome = 'little_text';
-        notes.push(`This page gives little or no text because scripts seem to draw it, and web_read runs none. ${SEEN} Otherwise look for another page that says the same.`);
+        notes.push(`This page gave little or no text. It has scripts, which may draw the rest, and web_read runs none. ${SEEN} Otherwise look for another page that says the same.`);
       }
     } else {
       const all = visible(raw);

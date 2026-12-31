@@ -209,7 +209,8 @@ quote. Main reads the page without a browser, on the desktop and in web mode ali
 - **Left out:** comments, scripts, `<noscript>`, closed dialogs, invisible characters, and elements hidden by `hidden` or their own `style`. A note counts the
   characters of the last. Rules in a stylesheet are not looked up. The content of closed `<details>` stays: a reader can open it.
 - **Long pages:** parts of up to 20,000 characters (one outside ASCII counts double). `from` goes on at the `next` of the last answer. The page is
-  kept until the agent's turn ends (20 pages for all agents), so parts and `find` ask the site once; a call without them reads it anew.
+  kept until the agent's turn ends (20 pages for all agents), so parts and `find` ask the site once; a call without them reads it anew. After a long
+  menu a note says where the page's `<main>` starts.
 - **`find`:** up to 10 places with 300 characters around each. Case, white space, and kinds of quotes and dashes do not matter, and it looks
   past the Markdown of links.
 - **Kinds:** HTML; plain text, Markdown, JSON, XML and YAML as they are, comments included. For anything else, such as a PDF, the type and size.

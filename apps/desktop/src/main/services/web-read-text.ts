@@ -35,6 +35,8 @@ export interface PageText {
   modified?: string;
   /** Characters in elements the page hides. */
   hidden: number;
+  /** Where the page's main part starts in `text`, when it marks one. */
+  main?: number;
   /** The page has scripts, so it may draw more than its HTML holds. */
   scripts: boolean;
 }
@@ -295,6 +297,7 @@ const holds = (e: Element, tags: ReadonlySet<string>): boolean => {
 class PageWriter {
   readonly w: Writer;
   hidden = 0;
+  main: number | undefined;
   private inLink = false;
   private inCode = false;
   private inSup = false;
@@ -334,6 +337,7 @@ class PageWriter {
       for (const n of below(e, (x) => !SKIPPED.has(x.tagName))) if (isText(n)) this.hidden += n.value.trim().length;
       return;
     }
+    if (tag === 'main' || attr(e, 'role') === 'main') this.main ??= this.w.length;
     if (BLOCKS.has(tag)) return this.block(tag === 'p' || tag === 'figure' ? 2 : 1, () => this.children(e));
     switch (tag) {
       case 'h1':
@@ -632,5 +636,5 @@ export async function pageText(html: string, base: URL, maxText: number, signal?
   const page = new PageWriter(from, maxText);
   page.children(doc);
   const { text, marks } = page.w.done();
-  return { title, text, marks, cut: page.w.full, ...(published ? { published } : {}), ...(modified ? { modified } : {}), hidden: page.hidden, scripts };
+  return { title, text, marks, cut: page.w.full, ...(published ? { published } : {}), ...(modified ? { modified } : {}), hidden: page.hidden, ...(page.main === undefined ? {} : { main: page.main }), scripts };
 }

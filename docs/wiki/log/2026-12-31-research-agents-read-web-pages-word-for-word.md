@@ -8,4 +8,5 @@ WebFetch answers with what a model says about a page, so a research record could
 - `web-researcher` and `fact-checker` read with it first and fall back to WebFetch. Telemetry `web_page_read` ([telemetry](../pages/telemetry.md)).
 - Seen on the way: `https.request` with a `createConnection` of its own takes port 80 for the usual one and sends `Host: example.com:80`, unless `defaultPort` is given.
 
-Not tried yet: a real research on the open web with it. The tests never reach the network.
+Tried by hand on 14 public addresses (Wikipedia, MDN, GitHub, Hacker News, excalidraw.com, localtest.me, a PDF, an expired certificate, a redirect that sets a
+cookie): each gave its words or the right error. Not tried yet: a real research by an agent with it. The tests never reach the network.

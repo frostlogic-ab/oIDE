@@ -226,7 +226,7 @@ describe('Markdown', () => {
 
   it('says when a page is drawn by script, and when words were hidden', async () => {
     const app = await setup(send('<title>App</title><div id=root></div><script src=/app.js></script>'));
-    expect((await app.read()).notes).toEqual([expect.stringMatching(/scripts seem to draw it, and web_read runs none/)]);
+    expect((await app.read()).notes).toEqual([expect.stringMatching(/has scripts, which may draw the rest, and web_read runs none/)]);
     expect(app.tracked).toEqual([['little_text', 'page']]);
     expect((await (await setup(send('<p>a</p><p hidden>word</p>'))).read()).notes).toEqual([expect.stringMatching(/^4 characters are left out/)]);
   });
@@ -258,6 +258,14 @@ describe('long pages', () => {
     // From the top it is read anew.
     await read();
     expect(requests).toHaveLength(2);
+  });
+
+  it('says where the main part starts after a long menu', async () => {
+    const { read } = await setup(send(`<nav>${'<a href="/menu">Menu entry</a> '.repeat(50)}</nav><main><h1>Limits</h1><p>Five.</main>`));
+    const { notes } = await read();
+    const from = Number(/from: (\d+)\.$/.exec(notes[0]!)![1]);
+    expect((await read({ from })).part!.text.trim()).toBe('# Limits\n\nFive.');
+    expect((await (await setup(send('<nav>Menu</nav><main><p>Five.</main>'))).read()).notes).toEqual([]);
   });
 
   it('one long line is cut without breaking a letter', async () => {
