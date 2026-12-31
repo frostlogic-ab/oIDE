@@ -18,7 +18,7 @@ import { BUILTIN_HUMAN_PATHS } from './human-paths.js';
 import type { CommandOutput } from './ipc.js';
 import { MAIN_CI_REASON_TEXT } from './main-ci.js';
 import { readyWorktreesText, type ReadyWorktrees } from './ready-worktrees.js';
-import { FAST_CHECK_MS, fixMainOn, landingModeOf, type CliInfo, type ProjectCheck, type Settings } from './settings.js';
+import { FAST_CHECK_MS, fixMainOn, landingModeOf, reviewerCandidates, type CliInfo, type ProjectCheck, type Settings } from './settings.js';
 
 function plural(n: number, one: string, many = `${one}s`): string {
   return `${n} ${n === 1 ? one : many}`;
@@ -212,7 +212,7 @@ export interface ReadinessInput {
   guard: AutoMergeGuard | null | undefined;
   /** Main stays green: the project's main CI as main last saw it (`git.mainCi`). */
   mainCi: MainCiInfo | null | undefined;
-  /** Accounts: the Claude Code accounts' usage and which CLIs were found (`undefined` while detecting). */
+  /** Accounts and the Gate's reviewer: the Claude Code accounts' usage and which CLIs were found (`undefined` while detecting). */
   pool?: PoolInfo | undefined;
   /** Warm worktrees: how many wait for the next agents, and whether one is being prepared. */
   readyWorktrees?: ReadyWorktrees | null;
@@ -223,6 +223,27 @@ const loading = (id: StationId, name: string): Station => ({ id, name, state: 'l
 /** The Merge station's actions, each named after what the person finds there (Settings › Projects). */
 const CHOOSE_LANDING: StationAction = { label: 'Choose how work lands…', do: { kind: 'landing' } };
 const OPEN_AUTO_MERGE: StationAction = { label: 'Open Ask the forge to merge', do: { kind: 'merge' } };
+
+/**
+ * "Reviewer: Codex (Antigravity is not found)": the CLI that will review work built on `builder`, chosen as main's
+ * `ReviewerService.reviewerCli` does (the first candidate that was found, else the builder's own, which is not checked)
+ * and with the skipped ones in the verdict's words. Until detection has answered for each CLI it has to look at, the
+ * one the settings ask for.
+ */
+function reviewerLine(v: Settings['agents']['verification'], builder: AgentProvider, pool: PoolInfo | undefined): string {
+  const line = (provider: AgentProvider, skipped: readonly AgentProvider[] = []) =>
+    `Reviewer: ${AGENT_PROVIDER_LABELS[provider]}${skipped.length ? ` (${skipped.map((p) => `${AGENT_PROVIDER_LABELS[p]} is not found`).join('; ')})` : ''}`;
+  const skipped: AgentProvider[] = [];
+  for (const provider of reviewerCandidates(v.reviewerCli, builder, v.reviewerOrder)) {
+    if (provider === builder) break;
+    const cli = pool?.[provider];
+    if (cli === undefined) return line(reviewingCli(v.reviewerCli, builder, v.reviewerOrder));
+    // No answer (`null`) counts as not found, except for Claude Code (`PoolInfo`).
+    if (cli ? cli.found : provider === 'claude') return line(provider, skipped);
+    skipped.push(provider);
+  }
+  return line(builder, skipped);
+}
 
 export function readinessStations(input: ReadinessInput): Station[] {
   const { board, project, settings, checks, humanPaths, pr, guard, mainCi, projectId } = input;
@@ -285,7 +306,7 @@ export function readinessStations(input: ReadinessInput): Station[] {
   if (!settings || !v) out.push(loading('gate', 'Gate'));
   else {
     const builder = settings.spawn.defaultProvider;
-    const detail = v.reviewer ? `Reviewer: ${AGENT_PROVIDER_LABELS[reviewingCli(v.reviewerCli, builder, v.reviewerOrder)]}` : 'Reviewer off: you review the work yourself';
+    const detail = v.reviewer ? reviewerLine(v, builder, input.pool) : 'Reviewer off: you review the work yourself';
     out.push(
       v.checks
         ? { id: 'gate', name: 'Gate', state: 'ready', text: 'Checks run when an agent submits', detail, action: { label: 'Open Verify work before review', do: { kind: 'gate' } } }
