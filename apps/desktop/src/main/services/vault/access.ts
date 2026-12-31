@@ -255,9 +255,10 @@ export class VaultAccess {
   /**
    * One login of this agent with an SSH key, at the server that proved it holds `hostKey` (base64). Uses the access there
    * is, and never opens a request: the agent asks with `vault_ask`. `done` logs whether it was signed. `only`: the one host
-   * it may be, where that is known; two hosts can be one server with one key.
+   * it may be, where that is known; two hosts can be one server with one key. `reason`: why, where main knows it for this
+   * login; else the last one asked with for that host.
    */
-  useSshKey({ agent: agentId, entry: id, hostKey, only }: { agent: string; entry: string; hostKey: string; only?: string }): VaultSshUse {
+  useSshKey({ agent: agentId, entry: id, hostKey, only, reason: given }: { agent: string; entry: string; hostKey: string; only?: string; reason?: string }): VaultSshUse {
     const agent = this.liveAgent(agentId);
     const entry = this.entry(id);
     const hostOf = (keys: VaultHostKey[] = []) => keys.find((k) => k.key === hostKey && (only === undefined || k.host === only))?.host;
@@ -271,11 +272,13 @@ export class VaultAccess {
     if (!access || host === undefined) return { refused: standing || once.length ? 'host_key' : 'no_access' };
 
     const said = this.sshReasons.get(agentId);
-    const reason = said?.get(reasonKey(id, host));
+    const last = said?.get(reasonKey(id, host));
+    const reason = given ?? last;
     const ask = (reason !== undefined && this.takeGranted(agentId, id, { host }, reason, access.id)) || randomUUID();
     const facts = { ask, ...this.agentFacts(agentId, agent), ...(reason !== undefined ? { reason } : {}), target: { host }, decision: access.how, decidedBy: 'grant' as const, access: logAccess(this.named(access)) };
     this.log(id, facts);
-    said?.delete(reasonKey(id, host));
+    // Another call's reason stays for its own login.
+    if (reason === last) said?.delete(reasonKey(id, host));
     if (access.how === 'once') {
       this.inMemory.delete(access.id);
       this.o.changed(id);

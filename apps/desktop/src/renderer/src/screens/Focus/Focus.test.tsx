@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { AgentSummary, InstalledExtension, KEEP_PLANNING_MESSAGE, TIP_IDS, type AgentVerification, type OideBridge } from '@oide/protocol';
+import { AgentSummary, InstalledExtension, KEEP_PLANNING_MESSAGE, summarizeTool, TIP_IDS, type AgentVerification, type OideBridge } from '@oide/protocol';
 import { installFallbackBridge } from '../../lib/bridge';
 import { keymap } from '../../lib/keymap';
 import { artifacts, projects, settings } from '../../lib/mock/fixtures';
@@ -131,6 +131,17 @@ describe('PermissionPrompt', () => {
     fireEvent.click(screen.getByRole('button', { name: /Deny/ }));
     await waitFor(() => expect(calls('agents.answerPermission')).toHaveLength(3));
     expect(calls('agents.answerPermission')[2]).toEqual({ agentId: 'a-bridge', answer: { requestId: 'perm-44', behavior: 'deny', message: 'Denied by user' } });
+  });
+
+  it.each([
+    ['a second line', 'uptime #\nsudo rm -rf /srv/data'],
+    ['a long command', `${'journalctl -u nginx | tail; '.repeat(20)}sudo systemctl stop nginx`],
+  ])('shows all of what a planning agent runs on a server: %s', (_what, command) => {
+    const input = { entry: 'Server key', host: 'web.example.com', user: 'deploy', command, reason: 'To plan the update' };
+    const { suggestedRule: _none, subagentId: _sub, ...lead } = request;
+    render(<PermissionPrompt agentId="a-bridge" request={{ ...lead, toolName: 'mcp__oide__vault_ssh', input, summary: summarizeTool('mcp__oide__vault_ssh', input) }} projectName="oide" />);
+    expect(screen.getByText('Wants to run on a server')).toBeTruthy();
+    expect(screen.getByLabelText('What it asks for').textContent).toBe(`deploy@web.example.com:22\n${command}`);
   });
 
   it('offers no "Always" when the request carries no rule to save', () => {

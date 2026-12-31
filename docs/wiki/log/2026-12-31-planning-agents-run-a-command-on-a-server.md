@@ -10,3 +10,5 @@ A board's planning agent has no shell, so it could not use the Vault's SSH keys.
 
 Tried with a real `sshd` on Linux only. Updated [vault](../pages/vault.md), [mcp-server](../pages/mcp-server.md), [kanban-boards](../pages/kanban-boards.md), [security](../pages/security.md),
 [screen-focus](../pages/screen-focus.md), [telemetry](../pages/telemetry.md) and the guide.
+
+After review: the permission prompt in Focus and on the Wall shows `user@host:port` and the whole command (`lib/serverCommand.ts`) instead of the cut one-line summary, and each login is logged with the reason of its own call.

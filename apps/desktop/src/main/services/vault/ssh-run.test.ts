@@ -214,6 +214,21 @@ describe('with a real sshd', () => {
     expect(readdirSync(t.dir)).toEqual([]);
   });
 
+  it('two calls at the same time are each in the log with their own reason', async () => {
+    const t = await setup([servers[0]!.host]);
+    const first = t.call('echo first');
+    await t.answer('session');
+    await first;
+    const reasons = ['To check nginx', 'To check the disk'];
+    await Promise.all(reasons.map((reason) => t.call('echo in', { reason })));
+    const logged = t.rows().slice(-6);
+    const logins = logged.filter((e) => e.result);
+    expect(logins.map((e) => e.reason).sort()).toEqual(reasons);
+    // And beside what was asked for with that reason.
+    for (const e of logins) expect(logged.find((r) => r.ask === e.ask && !r.result)?.reason).toBe(e.reason);
+    expect(new Set(logins.map((e) => e.ask)).size).toBe(2);
+  });
+
   it('once is one login: a second call asks again', async () => {
     const t = await setup([servers[0]!.host]);
     const first = t.call('echo one');

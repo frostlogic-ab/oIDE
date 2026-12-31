@@ -47,6 +47,8 @@ interface Login {
 export interface MainSsh {
   entry: string;
   host: string;
+  /** Why the agent runs this one, for the log: others at the same host can have other reasons. */
+  reason: string;
   /** Set at its login: the access that was used. */
   access?: string;
   signed?: boolean;
@@ -244,7 +246,7 @@ export class AgentSockets {
     const tries: Array<{ entry: string; main?: MainSsh }> =
       main.length === ssh.length ? main.filter((m) => m.access === undefined && entries.includes(m.entry)).map((m) => ({ entry: m.entry, main: m })) : entries.map((entry) => ({ entry }));
     for (const { entry, main: own } of tries) {
-      const use = this.o.access.useSshKey({ agent: agentId, entry, hostKey: hostKey.blob.toString('base64'), ...(own ? { only: own.host } : {}) });
+      const use = this.o.access.useSshKey({ agent: agentId, entry, hostKey: hostKey.blob.toString('base64'), ...(own ? { only: own.host, reason: own.reason } : {}) });
       if ('refused' in use) {
         if (use.refused === 'host_key') refused = 'host_key';
         continue;

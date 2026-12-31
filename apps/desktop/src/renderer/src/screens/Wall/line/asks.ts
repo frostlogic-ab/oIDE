@@ -386,7 +386,7 @@ export function reasonsText(missed: ReadonlyArray<{ title: string; why: string }
 /** "pnpm install", "Editing src/a.ts", or the tool's name: on one line, and cut when it is long. */
 function shortRequest(request: PermissionRequest): string {
   const { does, target } = requestText(request);
-  return !does ? cut(target) : does === 'to edit' ? `Editing ${cut(target)}` : does === 'to fetch' ? `Fetching ${cut(target)}` : does.replace(/^to use /, '');
+  return !does ? cut(target) : does === 'to edit' ? `Editing ${cut(target)}` : does === 'to fetch' ? `Fetching ${cut(target)}` : does === 'to run on a server' ? `Running on ${cut(target)}` : does.replace(/^to use /, '');
 }
 
 /** The toast after Allow or Deny: how many got it, and why the others did not. */

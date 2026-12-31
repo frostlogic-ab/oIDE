@@ -85,7 +85,7 @@ export class VaultSshRuns implements VaultSshBackend {
       // Revoked or used up in the meantime: asks again.
       if (!found) continue;
       if (!found.hostKeys.length) throw refused('The Vault has no key of that server any more. Make the same call again.');
-      return this.start({ agent, entry, ...found }, to, command, socket, signal);
+      return this.start({ agent, entry, reason, ...found }, to, command, socket, signal);
     }
   }
 
@@ -100,8 +100,8 @@ export class VaultSshRuns implements VaultSshBackend {
     this.remove(this.o.dir);
   }
 
-  private start(by: { agent: string; entry: string; access: string; hostKeys: VaultHostKey[] }, to: Target, command: string, socket: string, signal?: AbortSignal): Promise<VaultSshOutcome> {
-    const own: MainSsh = { entry: by.entry, host: to.host };
+  private start(by: { agent: string; entry: string; reason: string; access: string; hostKeys: VaultHostKey[] }, to: Target, command: string, socket: string, signal?: AbortSignal): Promise<VaultSshOutcome> {
+    const own: MainSsh = { entry: by.entry, host: to.host, reason: by.reason };
     const dir = join(this.o.dir, randomUUID());
     let child: ChildProcess;
     try {

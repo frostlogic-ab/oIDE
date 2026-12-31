@@ -328,14 +328,14 @@ describe('with a real sshd', () => {
       unfollow?.();
       return code;
     };
-    const own: MainSsh = { entry: t.entry.id, host: t.first.host };
+    const own: MainSsh = { entry: t.entry.id, host: t.first.host, reason: 'To look' };
     expect(await ssh(own)).toBe(0);
     expect(own).toMatchObject({ signed: true, access: t.access.list(desktop).access[0]!.id });
     expect(await ssh()).toBe(255);
     expect(t.outcomes).toEqual(['signed', 'no_process']);
     // It is for the entry and the host it was started for, though the agent may use the key at this server.
-    expect(await ssh({ entry: t.entry.id, host: 'elsewhere.example' })).toBe(255);
-    expect(await ssh({ entry: 'another', host: t.first.host })).toBe(255);
+    expect(await ssh({ entry: t.entry.id, host: 'elsewhere.example', reason: 'To look' })).toBe(255);
+    expect(await ssh({ entry: 'another', host: t.first.host, reason: 'To look' })).toBe(255);
     expect(t.outcomes.slice(2)).toEqual(['host_key', 'no_access']);
   });
 
