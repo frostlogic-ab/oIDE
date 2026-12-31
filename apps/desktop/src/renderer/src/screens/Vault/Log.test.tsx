@@ -87,6 +87,7 @@ beforeEach(() => {
 });
 afterEach(async () => {
   cleanup();
+  useAgents.setState({ byId: {} });
   await new Promise((done) => setTimeout(done, 0));
 });
 
@@ -246,15 +247,11 @@ describe('an open row', () => {
 
   it('Open agent goes to the artifact of a research or planning agent, not to Focus', async () => {
     useAgents.setState({ byId: { [PUBLISH.id]: { id: PUBLISH.id, projectId: OIDE.id, artifactId: 'rec-1', purpose: 'research' } as AgentSummary } });
-    try {
-      use();
-      const panel = await openEntry();
-      fireEvent.click(rowOf(panel, /Publish version/));
-      fireEvent.click(within(panel).getByRole('button', { name: 'Open agent' }));
-      expect(useRouter.getState().route).toEqual({ screen: 'artifacts', params: { artifactId: 'rec-1', open: true } });
-    } finally {
-      useAgents.setState({ byId: {} });
-    }
+    use();
+    const panel = await openEntry();
+    fireEvent.click(rowOf(panel, /Publish version/));
+    fireEvent.click(within(panel).getByRole('button', { name: 'Open agent' }));
+    expect(useRouter.getState().route).toEqual({ screen: 'artifacts', params: { artifactId: 'rec-1', open: true } });
   });
 
   it('an agent that is gone cannot be opened', async () => {

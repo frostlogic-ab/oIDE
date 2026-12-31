@@ -464,6 +464,9 @@ the card matches every spec.
   `node tools/voice-check/run.mjs`, where a skip is a failure ([release-pipeline](release-pipeline.md#the-voice-check)).
 - `voice-pause.spec.ts` ([voice-out](voice-out.md#tests)): pausing notifications from the bell stops the orchestrator's
   voice at once and Resume brings it back, with the real Kokoro model. Skipped without `OIDE_TTS_MODEL_DIR` too.
+- `vault-artifact-agents.spec.ts` ([vault-security-review](vault-security-review.md#research-and-planning-agents-2026-12-31)): a research agent and a board's planning agent, started
+  through their dialogs, ask for an SSH key, also while the Vault is locked; the person gets there from the message, the mark on Artifacts and the Vault, and
+  the log names each. The planning agent logs in to a local `sshd`; without one its `ssh` finds no server and only that end differs.
 - `research.spec.ts` (ADR 0056, [research](research.md) › Tests): Artifacts › Research… with fake-claude's `research`
   scenario: the record opens on its research conversation, then shows its Summary, `sources.md` in Files and
   "Research record · v2", and the grid's Research tab lists it with its badge; both boards of the project keep their
