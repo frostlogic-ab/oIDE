@@ -593,6 +593,9 @@ describe('rules', () => {
     expect(summarizeTool('mcp__github__create_pr', {})).toBe('Use create_pr (github)');
     expect(suggestRule('Bash', { command: 'npm test' })).toBe('Bash(npm test)');
     expect(suggestRule('Bash', { command: 'a\nb' })).toBeUndefined();
+    // For the tool as a whole it would be every command on every server.
+    for (const t of ['mcp__oide__vault_ssh', 'mcp_oide_vault_ssh']) expect(suggestRule(t, { host: 'web.example.com', command: 'uptime' })).toBeUndefined();
+    expect(summarizeTool('mcp__oide__vault_ssh', { user: 'deploy', host: 'web.example.com', port: 2222, command: 'df -h' })).toBe('Run on deploy@web.example.com:2222: df -h');
     expect(suggestRule('WebFetch', { url: 'https://docs.example.com/x' })).toBe('WebFetch(domain:docs.example.com)');
     expect(suggestRule('Edit', { file_path: 'x' })).toBe('Edit');
   });
