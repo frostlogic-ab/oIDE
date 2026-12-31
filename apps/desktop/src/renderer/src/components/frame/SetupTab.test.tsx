@@ -118,6 +118,41 @@ describe('the Setup tab', () => {
     expect(screen.getByRole('button', { name: 'Setup, 0 of 6 done' }).title).toBe('Go on with setup');
   });
 
+  describe('when Skip setup is pressed without setup\'s screen, which has not loaded or failed', () => {
+    function Window() {
+      return useRouter((s) => s.route.screen === 'setup') ? <SetupHeader title="Set up oIDE" /> : <SetupTab />;
+    }
+    beforeEach(() => {
+      seedSetup({ left: false });
+      useRouter.setState({ route: { screen: 'setup', params: { step: 'how' } } });
+    });
+
+    it('is saved and shows all the same', async () => {
+      render(<Window />);
+      await press('Skip setup');
+      expect(updates).toEqual([{ visited: ['how'], left: true }]);
+      expect(useSetup.getState().state).toMatchObject({ visited: ['how'], left: true });
+      expect(tab()!.textContent).toBe('Setup0 of 6 done');
+    });
+
+    it('is saved once when the screen was drawn and then failed', async () => {
+      const setup = render(<SetupScreen />);
+      setup.unmount();
+      expect(updates).toEqual([]);
+      render(<Window />);
+      await press('Skip setup');
+      expect(updates).toEqual([{ visited: ['how'], left: true }]);
+    });
+
+    it('leaves setup also when that cannot be saved', async () => {
+      failUpdate = true;
+      render(<Window />);
+      await press('Skip setup');
+      expect(route().screen).toBe('wall');
+      expect(toasts()).toEqual([]);
+    });
+  });
+
   it('is not there before setup was left once', () => {
     seedSetup({ left: false });
     render(<SetupTab />);
