@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentEvent, AgentEventDraft, ModelStrategy } from '@oide/protocol';
-import { fixtureEvents } from '../test/helpers.js';
+import { fixture, fixtureEvents } from '../test/helpers.js';
 import { RESEARCH_AGENT_NAMES, subagentTiers } from './args.js';
 import { SubagentTracker } from './subagents.js';
 
@@ -75,6 +75,27 @@ describe('SubagentTracker', () => {
       expect(result.isError).toBe(true);
       expect(JSON.stringify(result.content)).toContain('denied by your permission settings');
     });
+  });
+
+  it("a page read without WebFetch (real-research-web-fetch.jsonl, CLI 2.1.358): the lead's call fails, the web-fetch subagent reads the page", () => {
+    const events = fixtureEvents('real-research-web-fetch.jsonl');
+    const init = JSON.parse(fixture('real-research-web-fetch.jsonl').split('\n')[0]!) as { tools: string[]; agents: string[] };
+    expect(init.tools).toContain('WebSearch');
+    expect(init.tools).not.toContain('WebFetch');
+    expect(init.agents).toEqual(expect.arrayContaining(['web-fetch', RESEARCH_AGENT_NAMES.web]));
+    const t = new SubagentTracker('agent-1');
+    for (const e of events) t.onEvent(e);
+    const fetches = events.filter((e) => e.type === 'tool-use' && e.name === 'WebFetch') as { toolUseId: string; parentToolUseId?: string }[];
+    expect(fetches).toHaveLength(2);
+    const [lead, inside] = fetches;
+    const failed = events.find((e) => e.type === 'tool-result' && e.toolUseId === lead!.toolUseId) as { isError: boolean; content: unknown };
+    expect(failed.isError).toBe(true);
+    expect(JSON.stringify(failed.content)).toContain('No such tool available: WebFetch');
+    expect(t.ownerOfToolUse(lead!.toolUseId)).toBeUndefined();
+    const [sub] = t.list();
+    expect(sub).toMatchObject({ subagentType: 'web-fetch', name: 'Read example.com', status: 'done' });
+    expect(t.ownerOfToolUse(inside!.toolUseId)).toBe(sub!.id);
+    expect(sub!.report).toContain('documentation examples');
   });
 
   it('foreground subagent: report is the Task tool_result; permission and stop', () => {

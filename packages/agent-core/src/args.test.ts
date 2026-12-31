@@ -1163,6 +1163,23 @@ describe('research agent launch (ADR 0056)', () => {
     expect(buildLaunch(spec({ artifactId: 'art-r', workIn: 'artifact-folder', mode: 'acceptEdits' }), ctx({ ...record, researchHandoff: true })).appendSystemPrompt).not.toContain('research_handoff');
   });
 
+  it('says how to read a page with WebFetch and without it, and leaves the web-fetch subagent on', () => {
+    const p = buildLaunch(researchSpec(), ctx(record)).appendSystemPrompt;
+    expect(p).toContain('Search the web with WebSearch.');
+    expect(p).toMatch(/To read a page, call WebFetch if you have it\. If you do not, .* start the Agent tool with subagent_type "web-fetch" and give it the URL and your question/);
+    expect(p).toMatch(/For a whole question rather than one page, use "web-researcher"/);
+    expect(p).toMatch(/A missing WebFetch never means that the web cannot be read/);
+    // Denying the subagent would give the lead WebFetch back, and with it the page's text beside the Vault.
+    for (const mode of ['default', 'acceptEdits', 'auto', 'plan'] as const) {
+      const args = buildLaunch(researchSpec({ mode }), ctx({ ...record, vault: true })).args;
+      const flags = args.filter((_, i) => args[i - 1] !== '--append-system-prompt').join('\n');
+      expect(flags).not.toMatch(/(?:Agent|Task)\(web-fetch\)/);
+      expect((flagValue(args, '--disallowedTools') ?? '').split(',')).not.toContain('Agent');
+    }
+    // No other agent's contract names it.
+    for (const other of [spec(), spec({ artifactId: 'art-r', workIn: 'artifact-folder', mode: 'acceptEdits' })]) expect(buildLaunch(other, ctx(record)).appendSystemPrompt).not.toContain('web-fetch');
+  });
+
   it('says when to open a page in the research browser only when web_capture is offered (desktop, ADR 0062)', () => {
     const line = "- To see a page as a person does (an app's interface, a page WebFetch cannot read), call mcp__oide__web_capture { url }; follow a link by calling it again with that link.";
     expect(buildLaunch(researchSpec(), ctx({ ...record, capturePages: true })).appendSystemPrompt).toContain(line);

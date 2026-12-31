@@ -127,6 +127,7 @@ describe('researchBrief', () => {
     const b = researchBrief({ ...base, images: 2, urls: ['https://example.com/a'], from: { id: 'board-1', title: 'Roadmap', kind: 'board' } });
     expect(b).toContain('2 screenshots');
     expect(b).toContain('- https://example.com/a');
+    expect(b).toContain('read each with WebFetch, or with the web-fetch subagent when you have no WebFetch');
     expect(b).toContain('the board "Roadmap" (artifact id board-1)');
   });
 });

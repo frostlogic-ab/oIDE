@@ -21,6 +21,13 @@ describe('record.mjs sanitizer', () => {
     expect(s.line(line)).not.toMatch(/Ada/i);
   });
 
+  it("replaces the CLI's config folder, whose name can identify an account, and drops usage per account scope", () => {
+    const s = createSanitizer({ home: '/home/ada', user: 'ada', config: '/home/ada/.oide-web/claude-accounts/acc-1a2b3c' });
+    expect(s.text('under /home/ada/.oide-web/claude-accounts/acc-1a2b3c/projects/x/')).toBe(`under ${PLACEHOLDER.config}/projects/x/`);
+    const usage = { type: 'rate_limit_event', rate_limit_info: { status: 'allowed', usageScopes: { others: { '0a1b2c3d4e5f': { utilization: 0 } } } } };
+    expect(JSON.parse(trimFixtureLine(JSON.stringify(usage))!)).toEqual({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed' } });
+  });
+
   it('maps uuids and tool/message ids to stable placeholders', () => {
     const s = createSanitizer(ctx);
     const a = JSON.parse(s.line(JSON.stringify({ uuid: 'AAAAAAAA-1111-4111-8111-111111111111', message: { id: 'msg_01XyZ', content: [{ type: 'tool_use', id: 'toolu_01Abc' }] } })));
