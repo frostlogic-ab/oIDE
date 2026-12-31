@@ -42,7 +42,7 @@ the build stage loads there. Without Docker, run it on `apps/desktop/out/server/
 | `OIDE_INSTALL_CLAUDE_CLI` / `OIDE_CLAUDE_CLI_VERSION` | `true` / `latest` | Build args: install `@anthropic-ai/claude-code` from npm, unmodified. |
 | `OIDE_INSTALL_GH` | `false` | Build arg: install the GitHub CLI (pull requests). |
 | `OIDE_INSTALL_CHROMIUM` | `true` | Build arg: install Debian's `chromium` (and fonts, about 300 MB) so a design's Export downloads a PNG or PDF ([Design export](#design-export)). `false`: Export stays hidden. |
-| `OIDE_WEB_CHROMIUM_SANDBOX` | `off` | `off` runs that Chromium with `--no-sandbox`: Docker's default seccomp profile refuses the user namespaces its sandbox needs. Set `on` when the container runs with a profile that allows them. |
+| `OIDE_WEB_CHROMIUM_SANDBOX` | `off` | `off` runs that Chromium with `--no-sandbox`: Docker's default seccomp profile refuses the user namespaces its sandbox needs. Set `on` when the container runs with a profile that allows them; only then can research agents [open web pages](#web-pages-for-a-research). |
 
 Basic auth sends the password with every request. Over the internet, put HTTPS in front of `web` (a
 TLS-terminating proxy, which must pass the `Host` header through; for the Vault also [the protocol](#https-or-localhost-for-the-vault)).
@@ -88,7 +88,22 @@ with a warning in the server log (`design-render.ts` reads Chromium's stderr for
 other failure keeps the general message, and Chromium's stderr stays at debug level). Fix it on the
 server: set `OIDE_WEB_CHROMIUM_SANDBOX=off` (the Docker image's default; the design page is still
 locked down by its CSP, the dead proxy and the request rules above), or allow user namespaces for that
-Chromium (an AppArmor profile with `userns`, or Chrome's own `chrome-sandbox` set-uid helper).
+Chromium (an AppArmor profile with `userns`, or Chrome's own `chrome-sandbox` set-uid helper). With it off, a
+research has no browser ([next](#web-pages-for-a-research)).
+
+## Web pages for a research
+
+A research agent's subagents can open a page drawn by script ([`web_capture`](research.md#the-browser-web_capture)) in the same Chromium
+([ADR 0025](../../adr/0025-web-mode.md) and [ADR 0062](../../adr/0062-research-agents-open-public-web-pages-in-a.md), amendments
+2026-12-31), **only while its sandbox is on**. `webPageCapturer(config, log)` (`server/web-capture.ts`) returns nothing without a Chromium or with
+`OIDE_WEB_CHROMIUM_SANDBOX=off`; `index.ts` then passes no `capturePublicPage`, so the tool is not listed and no prompt names it. The log says which it
+is at start. `capture_page` stays desktop only.
+
+- **Rules and network:** [security › On a web server](security.md#on-a-web-server).
+- **Time limits:** 60 s for Chromium to start, then 20 s for the page, as on the desktop. One page at a time.
+- **In Docker** the sandbox is off by default. [The guide](../../site/guide/run-on-a-server.md#let-research-agents-open-web-pages) turns it on with
+  Docker's own seccomp profile plus `clone`, `setns` and `unshare`.
+- **On but unusable** (the cases above): each call fails with a sentence that sends the agent to WebFetch and names the guide, and the log has a warning.
 
 ## Speech and voice helpers
 

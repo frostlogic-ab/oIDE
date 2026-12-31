@@ -96,7 +96,11 @@ function below(pid: number): string[] {
     });
   const out: string[] = [];
   const walk = (p: number) => {
-    for (const x of all) if (x.parent === p) (out.push(x.key), walk(x.id));
+    for (const x of all) {
+      if (x.parent !== p) continue;
+      out.push(x.key);
+      walk(x.id);
+    }
   };
   walk(pid);
   return out;

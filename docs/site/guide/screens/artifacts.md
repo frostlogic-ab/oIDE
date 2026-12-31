@@ -213,6 +213,10 @@ subagent, which you see as a subagent in the conversation. Its other subagents h
 the same in every mode; the mode only decides who is asked. It is told never to put your code, file contents or
 secrets into a search or a URL. Research runs on Claude Code only.
 
+**Pages drawn by script.** Some pages, such as price tables and app interfaces, show little when they are only read. Its subagents
+can open those in a hidden browser of oIDE and get a picture, the visible text and the links. The desktop app has that browser built in. A server
+needs [a browser with its sandbox on](/guide/run-on-a-server#let-research-agents-open-web-pages).
+
 **Web pages are kept away from your secrets.** A web page can hold text written to give an agent orders. So the
 subagents that read web pages have no terminal and cannot use your [vault](/guide/screens/vault#research-agents), and the one
 that searches the web cannot read your project either. The research agent itself does not open pages in oIDE's

@@ -190,7 +190,8 @@ export async function launchChromium(o: { path: string; hosts: readonly string[]
   try {
     child = spawn(o.path, chromiumArgs({ profileDir, hosts: o.hosts, noSandbox: o.noSandbox, ...(o.proxyPort === undefined ? {} : { proxyPort: o.proxyPort }) }), {
       stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'],
-      env: chromiumEnv(o.env ?? process.env),
+      // Without a user session (Docker) the audio library makes a folder in the temp folder and leaves it: keep it in the profile.
+      env: { ...chromiumEnv(o.env ?? process.env), PULSE_RUNTIME_PATH: join(profileDir, 'pulse') },
       windowsHide: true,
       shell: false,
     });
