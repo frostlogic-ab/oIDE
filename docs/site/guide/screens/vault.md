@@ -102,16 +102,23 @@ A [research agent](/guide/screens/artifacts#research-with-an-agent) can use the 
   before research agents could use the vault. If you do not want that, revoke it and give access to single agents instead.
 - **On a server it is told to run only commands that read**, unless you ask for more. oIDE cannot enforce that. To be sure, give the entry an
   account that has only the rights to read on that server.
+- **Allow once is the safest answer in a research.** The agent works with text from web pages, and a page can hold orders for an agent. Once means
+  you are asked again each time. The agents it hands work to cannot ask for entries at all, but the one that reads your code can use an SSH key you allowed for the session.
 - **A research agent that started before you made the vault** cannot use SSH keys yet: stop it and resume it.
 
 ## Planning agents
 
-An agent you start with [Plan with an agent…](/guide/screens/artifacts#plan-with-an-agent) can use tokens, logins and files from the vault, for example to read an API that needs a token. It asks you in the same way.
+An agent you start with [Plan with an agent…](/guide/screens/artifacts#plan-with-an-agent) can use the vault, for example to read an API that needs a token or to look at a server. It asks you in the same way.
 
 - **It can run a command with a secret on this computer**, which it otherwise cannot. You see the exact command each time, unless you gave lasting access for it.
 - **An entry with Always for a whole project covers its planning agents too**, without a new question, also when you gave that access earlier.
 - **It is told to change nothing at the service.** oIDE cannot enforce that. To be sure, give the entry a credential that can only read.
-- **It cannot use SSH keys yet.** If it tries, it is told so, and you are not asked. The agents it hands reading to cannot use the vault at all.
+- **It can run a command on a server with an SSH key.** It has no terminal of its own, so oIDE runs `ssh` for it. You allow the key at that server as for any agent, and **Once** is one command.
+  Depending on its [permission mode](/guide/agents-and-permissions) you are also asked about the command itself.
+- **On a server it is told to run only commands that read**, unless you ask for more. oIDE cannot enforce that. To be sure, use an account that can only read on that server.
+- **Your `~/.ssh/config` does not count there.** The agent needs the full address of the server. Short names from that file and servers behind a jump host do not work.
+- **Revoke, lock and archive close the connection.** What a command had already started on the server can go on there.
+- **The agents it hands reading to** cannot use the vault at all.
 
 ## Revoke access
 

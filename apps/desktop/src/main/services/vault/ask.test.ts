@@ -62,7 +62,7 @@ async function overHttp(specs: Record<string, Partial<VaultAgent['spec']>>) {
   const waits: Record<string, VaultWait | undefined> = {};
   const t = await vaultWith((id) => specs[id] && { title: `Agent ${id}`, live: true, spec: { projectId: 'p1', ...specs[id] } }, (id, w) => void (waits[id] = w));
   // No role is told to the server here: main's own check must be enough.
-  const mcp = new OideMcpServer({ appDataDir: mkdtempSync(join(tmpdir(), 'oide-vault-')), vault: t.asks });
+  const mcp = new OideMcpServer({ appDataDir: mkdtempSync(join(tmpdir(), 'oide-vault-')), vault: t.asks, vaultSsh: { available: ({ agentId }) => specs[agentId]?.boardPlan === true, run: () => Promise.reject(new Error('ssh-run.test.ts is for this')) } });
   await mcp.start();
   cleanups.push(() => mcp.close());
   const connect = async (id: string) => {
@@ -108,9 +108,13 @@ describe('who gets the tools', () => {
     for (const { tools } of agents) expect(await tools()).toEqual([]);
     expect((await agents[0]!.call('vault_ask', PUBLISH)).isError).toBe(true);
     await t.make();
-    for (const { tools } of agents) expect(await tools()).toEqual(['vault_list', 'vault_ask', 'vault_fetch']);
+    const offered = async () => Promise.all(agents.map(({ tools }) => tools()));
+    const three = ['vault_list', 'vault_ask', 'vault_fetch'];
+    // Only the planning agent has no shell to run `ssh` in.
+    const each = [three, three, three, three, [...three, 'vault_ssh']];
+    expect(await offered()).toEqual(each);
     t.vault.lock();
-    for (const { tools } of agents) expect(await tools()).toEqual(['vault_list', 'vault_ask', 'vault_fetch']);
+    expect(await offered()).toEqual(each);
   });
 });
 
@@ -249,35 +253,21 @@ describe('asking', () => {
     expect((await call('vault_ask', PUBLISH)).isError).toBe(false);
   });
 
-  it('a planning agent is told at once that it cannot log in with an SSH key yet, and nobody is asked', async () => {
+  it('a planning agent that asks for an SSH key waits for the person, and is told to call vault_ssh; a code agent runs ssh', async () => {
     const t = await overHttp({ p: PLANNER, a: {} });
     await t.make();
-    const { id } = t.entries.makeSshKey({ name: 'Deploy key', note: '', hosts: ['github.com'] });
+    t.entries.makeSshKey({ name: 'Deploy key', note: '', hosts: ['github.com'] });
     const SSH = { entry: 'Deploy key', host: 'github.com', reason: 'To look at the server.' };
-    const refused = { text: expect.stringMatching(/You cannot log in over SSH yet: .*The user was not asked\./), isError: true };
-    const { call } = await t.connect('p');
-    const answer = await call('vault_ask', SSH);
-    expect(answer).toEqual(refused);
-    expect(answer.text).not.toMatch(/just work|before there was a Vault/);
-    // Also with access: that of its project, or its own.
-    await t.access.give({ how: 'session', entry: id, agent: 'p' }, desktop);
-    expect(await call('vault_ask', SSH)).toEqual(refused);
-    expect(t.requests()).toEqual([]);
-    expect(t.waits.p).toBeUndefined();
-
-    // While locked nothing can be looked up: it hears so right after the unlock.
-    t.vault.lock();
-    const asked = call('vault_ask', SSH);
-    await until(() => t.waits.p?.locked, 'the wait');
-    await t.vault.unlock(PASS);
-    expect(await asked).toEqual(refused);
-    expect(t.requests()).toEqual([]);
-    expect(t.waits.p).toBeUndefined();
-
-    // Any other agent is asked about as before.
-    void (await t.connect('a')).call('vault_ask', SSH).catch(() => {});
-    await until(() => t.requests().length, 'the request');
-    expect(t.requests()).toMatchObject([{ agent: { id: 'a' } }]);
+    for (const [id, words] of [['p', /call vault_ssh\. .*Once is one login/], ['a', /git and ssh to that host now just work/]] as const) {
+      const asked = (await t.connect(id)).call('vault_ask', SSH);
+      await until(() => t.requests().length, 'the request');
+      expect(t.requests()).toMatchObject([{ agent: { id }, use: { host: 'github.com' } }]);
+      await t.answer('once');
+      const { text, isError } = await asked;
+      expect(isError).toBe(false);
+      expect(text).toMatch(words);
+      expect(/vault_ssh/.test(text)).toBe(id === 'p');
+    }
   });
 
   it('says so when the entry is removed, is not there, or has the name of another', async () => {

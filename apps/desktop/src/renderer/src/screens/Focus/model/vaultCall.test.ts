@@ -39,6 +39,16 @@ describe('a call of a Vault tool in the transcript', () => {
     expect(meta(formatVaultRun({ ...ran, stopped: 'revoked' }))).toEqual({ text: 'allowed, then stopped', tone: 'bad' });
   });
 
+  it('a command on a server also says when ssh did not log in', async () => {
+    const { formatVaultSsh } = (await tools('vault-ssh')) as { formatVaultSsh: (outcome: object) => Answer };
+    const ssh = { ...ran, command: 'deploy@web.example.com: uptime' };
+    const label = (o: object) => toolMeta({ key: 't1', calls: [call(formatVaultSsh(o), NAME, 'mcp__oide__vault_ssh')] });
+    expect(label({ ...ssh, code: 0, signed: true })).toEqual({ text: 'allowed, exit 0', tone: 'ok' });
+    expect(label({ ...ssh, code: 255, signed: false })).toEqual({ text: 'allowed, not logged in', tone: 'bad' });
+    expect(label({ ...ssh, code: 255, signed: true })).toEqual({ text: 'allowed, exit 255', tone: 'bad' });
+    expect(label({ ...ssh, signed: true, stopped: 'locked' })).toEqual({ text: 'allowed, then stopped', tone: 'bad' });
+  });
+
   it('a web request says what the service answered, or why there is no answer', () => {
     const answered = { outcome: 'answered', headers: [], cookiesLeftOut: false, body: { text: 'You can use x at y, once. It ended with exit code 0.' } };
     expect(meta(formatVaultFetch({ ...answered, status: 200 }))).toEqual({ text: 'allowed, answer 200', tone: 'ok' });

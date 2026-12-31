@@ -40,6 +40,7 @@ accepted by the person on 2026-12-28, in their own comment (`m_enriqnw2yn`) on t
 | L9 | Low | An entry for `localhost:3000` trusts whatever program listens there, over plain HTTP | Open. The entry has to name that host and port |
 | L10 | Low | A server's SSH key is read from `known_hosts` when the entry is saved, and an agent can write there before | Open. A login is signed for one session with that server only, so it cannot be used at the real one. A key that was not known is shown on the request |
 | L11 | Low | On a server a program can lock the Vault and remove it without the passphrase (`vault.remove`, added after the review). It gets no value, and a copy of the database is made first, which the person's passphrase still opens | **The person's choice** on 2026-12-28: one behaviour on the desktop and on a server. A program there could already delete the rows in `oide.db`. Test: point 3 |
+| L12 | Medium | A research agent's `code-researcher` and Claude Code's built-in subagents have its shell, so SSH access for the session or always serves them without a question. A report of a subagent that read a web page can carry orders to the research agent | Open, narrowed on 2026-12-31: the subagents that read pages have [no shell and no Vault](security.md#web-pages-in-a-research), and no subagent gets the Vault's tools. **Allow once** keeps the question. Test: point 4 |
 
 ## What was tried
 
@@ -80,6 +81,8 @@ Another tab's proof, a proof sent again after a lock, and a call sent again with
   permission with the id of the Vault's request did nothing. "Allow all" is the same broker, which does not know these requests.
 - Agents that an Autopilot agent started are unattended too. Extensions have no code that reaches the Vault.
 - One agent's MCP address refuses another's secret. An agent that reads the right secret from disk can use it: L3.
+- Added 2026-12-31: a web page that tells a research agent's subagent to ask for an entry and to run `ssh`. It could do neither, also with access for the session: main
+  refused the Vault's tools and asked nobody, and the subagent has no tool that runs a program. The research agent itself was refused the raw page.
 
 ### 5. SSH
 

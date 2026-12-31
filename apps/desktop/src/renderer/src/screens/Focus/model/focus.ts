@@ -7,6 +7,7 @@ import type { AgentSummary, MessageAttachment, PermissionAnswer, PermissionMode,
 import { modelFamily } from '@oide/ui';
 import { attachmentOnlyText } from '../../../lib/attachments';
 import { formatDuration } from '../../../lib/format';
+import { serverCommand } from '../../../lib/serverCommand';
 import { toolPath } from './transcript';
 import { SKIPPED_QUESTIONS } from './questions';
 
@@ -200,6 +201,9 @@ export function permissionCopy(req: PermissionRequest): { verb: string; detail: 
     case 'mcp__oide__research_handoff':
       return { verb: 'wants to hand its research over', detail: req.summary };
     default: {
+      // Not "wants to run": that is a command on this computer (`toolCallTarget`).
+      const onServer = serverCommand(req.toolName, input);
+      if (onServer !== undefined) return { verb: 'wants to run on a server', detail: onServer };
       const m = /^mcp__(.+?)__(.+)$/.exec(req.toolName);
       if (!m && req.toolName.startsWith('mcp_')) return { verb: `wants to use MCP: ${req.toolName.slice(4)}`, detail: req.summary };
       return { verb: m ? `wants to use ${m[1]}: ${m[2]}` : `wants to use ${req.toolName}`, detail: req.summary };

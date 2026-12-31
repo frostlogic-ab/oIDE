@@ -39,6 +39,7 @@ async function setup() {
         fetch: async () => (used.push('fetch'), undefined as never),
       },
       vaultRun: { run: async () => (used.push('run'), undefined as never) },
+      vaultSsh: { available: () => true, run: async () => (used.push('ssh'), undefined as never) },
     },
     {
       isPlanner: (id) => specs[id]?.boardPlan === true,
@@ -62,13 +63,14 @@ async function setup() {
       ['ask', async () => guarded.vault.ask(c, { entry: 'npm', use, reason: 'x' } as never, undefined, call())],
       ['fetch', async () => guarded.vault.fetch(c, { entry: 'npm' } as never, undefined, call())],
       ['run', async () => guarded.vaultRun.run(c, { entry: 'npm' } as never, undefined, call())],
+      ['ssh', async () => guarded.vaultSsh.run(c, { entry: 'npm' } as never, undefined, call())],
     ];
   };
   return { access, entry, guarded, callOf, all, used, requests: () => access.listRequests(desktop) };
 }
 
 describe('the Vault and the subagents of a research agent', () => {
-  it("refuses all four tools to a subagent and to a call of unknown origin, also with access, and opens no request", async () => {
+  it("refuses all five tools to a subagent and to a call of unknown origin, also with access, and opens no request", async () => {
     const t = await setup();
     const refused = async () => {
       for (const call of [() => t.callOf('research', 'subagent'), () => t.callOf('research', 'unknown'), () => ({}), () => undefined]) {
@@ -90,7 +92,7 @@ describe('the Vault and the subagents of a research agent', () => {
     t.access.answer({ id: t.requests()[0]!.id, decision: 'denied' }, desktop);
     await asked;
     for (const [name, run] of t.all('research', () => t.callOf('research', 'lead'))) if (name !== 'ask') await run();
-    expect(t.used).toEqual(['list', 'fetch', 'run']);
+    expect(t.used).toEqual(['list', 'fetch', 'run', 'ssh']);
   });
 });
 

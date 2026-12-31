@@ -239,13 +239,29 @@ export class VaultAccess {
   }
 
   /**
-   * One login of this agent with an SSH key, at the server that proved it holds `hostKey` (base64). Uses the access there
-   * is, and never opens a request: the agent asks with `vault_ask`. `done` logs whether it was signed.
+   * With what the agent could log in at `host` now, and the keys that server may have. For main's own `ssh` (`vault_ssh`),
+   * which knows no others. Uses nothing.
    */
-  useSshKey({ agent: agentId, entry: id, hostKey }: { agent: string; entry: string; hostKey: string }): VaultSshUse {
+  sshAccess({ agent: agentId, entry: id, host }: { agent: string; entry: string; host: string }): { access: string; hostKeys: VaultHostKey[] } | undefined {
     const agent = this.liveAgent(agentId);
     const entry = this.entry(id);
-    const hostOf = (keys: VaultHostKey[] = []) => keys.find((k) => k.key === hostKey)?.host;
+    const use = { host };
+    const saved = savedKeys(entry, use);
+    const standing = allowsUse(entry, use) && saved.length ? this.standing(agentId, agent, id) : undefined;
+    const access = standing ?? this.sshOnce(agentId, id).find((a) => a.use && covers(a.use, use));
+    return access && { access: access.id, hostKeys: access.hostKeys ?? saved };
+  }
+
+  /**
+   * One login of this agent with an SSH key, at the server that proved it holds `hostKey` (base64). Uses the access there
+   * is, and never opens a request: the agent asks with `vault_ask`. `done` logs whether it was signed. `only`: the one host
+   * it may be, where that is known; two hosts can be one server with one key. `reason`: why, where main knows it for this
+   * login; else the last one asked with for that host.
+   */
+  useSshKey({ agent: agentId, entry: id, hostKey, only, reason: given }: { agent: string; entry: string; hostKey: string; only?: string; reason?: string }): VaultSshUse {
+    const agent = this.liveAgent(agentId);
+    const entry = this.entry(id);
+    const hostOf = (keys: VaultHostKey[] = []) => keys.find((k) => k.key === hostKey && (only === undefined || k.host === only))?.host;
     const standing = this.standing(agentId, agent, id);
     const once = this.sshOnce(agentId, id);
     let access = standing;
@@ -256,11 +272,13 @@ export class VaultAccess {
     if (!access || host === undefined) return { refused: standing || once.length ? 'host_key' : 'no_access' };
 
     const said = this.sshReasons.get(agentId);
-    const reason = said?.get(reasonKey(id, host));
+    const last = said?.get(reasonKey(id, host));
+    const reason = given ?? last;
     const ask = (reason !== undefined && this.takeGranted(agentId, id, { host }, reason, access.id)) || randomUUID();
     const facts = { ask, ...this.agentFacts(agentId, agent), ...(reason !== undefined ? { reason } : {}), target: { host }, decision: access.how, decidedBy: 'grant' as const, access: logAccess(this.named(access)) };
     this.log(id, facts);
-    said?.delete(reasonKey(id, host));
+    // Another call's reason stays for its own login.
+    if (reason === last) said?.delete(reasonKey(id, host));
     if (access.how === 'once') {
       this.inMemory.delete(access.id);
       this.o.changed(id);

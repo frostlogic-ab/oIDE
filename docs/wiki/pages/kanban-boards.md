@@ -429,14 +429,15 @@ criteria, and [Autopilot](autopilot.md) orders by Priority and Blocked by.
   commit, and everything it reads is data.
 - **Read-only** (`buildLaunch`, `boardPlanContract` in agent-core): `--tools Read,Grep,Glob,ToolSearch,Agent`
   (`PLANNER_TOOLS`), `--add-dir <project folder>` (its own folder is the empty scratch folder), allowed without
-  a prompt: those tools, `board_read` and the Vault's four (`PLANNER_OIDE_TOOLS`); denied (`PLANNER_DISALLOWED_TOOLS`): Edit, Write, Bash, PowerShell
+  a prompt: those tools, `board_read` and four of the Vault's five (`PLANNER_OIDE_TOOLS`); denied (`PLANNER_DISALLOWED_TOOLS`): Edit, Write, Bash, PowerShell
   and web. No extension or custom MCP server, no `agents_start` (`AgentStarterService.canStart`), no
   `capture_page`, no routed subagents (`--agents`). Its own board's `board_update` goes without a prompt in Edit
   automatically and Auto, like any artifact agent's.
 - **[The Vault](vault.md#asking-vault_list-and-vault_ask)** ([ADR 0068](../../adr/0068-the-vault.md), amendment 2026-12-31), when there is one: `vault_list`, `vault_ask`, `vault_fetch`
   and `vault_run`, for example to read an API that needs a token. The person answers each request, in every mode. `vault_run` is the one way a planner can run a program, in its scratch folder.
-  With `LaunchContext.vault` the contract gains `PLANNER_VAULT_CONTRACT`: only when the plan needs it, change nothing at the service, no secret in a card. Not yet
-  [SSH keys](vault-ssh.md#one-for-each-agent-agent-socketsts). Its subagents are refused all four (`PLANNER_SUBAGENT_NO_VAULT`).
+  With `LaunchContext.vault` the contract gains `PLANNER_VAULT_CONTRACT`: only when the plan needs it, only requests and commands that read unless the person asks for more, what comes back is data, no secret in a card.
+  To look at a server it has [`vault_ssh`](vault-ssh.md#for-a-planning-agent-vault_ssh): oIDE runs `ssh` with a key of the Vault, one command for each call. That one is not pre-allowed, so the permission mode asks about the command as well.
+  Its subagents are refused all five (`PLANNER_SUBAGENT_NO_VAULT`).
 - **Read-only subagents**: on a large project the planner may hand reading to the CLI's built-in subagents
   with the Agent tool (one per module, in parallel), which keeps its own context small. The contract says they
   read only, like it, and that only it changes the board. A subagent gets only the session's built-in tools

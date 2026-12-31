@@ -1,5 +1,6 @@
 import type { AgentArtifactFileInput, ArtifactFile, ArtifactFileContent, ArtifactKind, ArtifactMeta, ArtifactUse, BoardCardMove, BoardOp, BoardOpResult, CheckResult, FileDiff, KanbanBoard, PermissionRequest, PermissionResolvedReason, ProposeCardInput, ProposedBy, ReviewEvidence, ReviewVerdictInput, TriageCardInput, UiOpenInput, UiOpenResult, VideoExportFinish, ListedPrompt, ResearchDocType, ResearchHandoffTo, PromptAnswerInput, PromptAnswerOutcome, CardsApproveAnswer, CardsApproveInput, CommandListing, IpcResult, OideCommandsInput, OideInvokeInput, OrchestratorPresentation, SayInput, BoardTriageScope, OideGuideInput, ProjectStatusAnswer, ProjectStatusInput, PlanUpdateInput, ThreadReadAnswer, ThreadReadInput, ThreadSearchAnswer, ThreadSearchInput, TopicSetAnswer, TopicSetInput, WishKeepAnswer, WishKeepInput, VaultEntryKind, VaultEntrySummary, VaultSecretIn, VaultUseStopped, VaultFetchFailed, VaultUse } from '@oide/protocol';
 import type { VaultFetchInput } from './vault.js';
+import type { VaultSshInput } from './vault-ssh.js';
 
 /**
  * Types shared with @oide/agent-core. They are declared here structurally (no dependency on
@@ -714,6 +715,17 @@ export interface VaultRunBackend {
   run(ctx: ArtifactContext, input: { entry: string; program: string; args: string[]; secretIn: VaultSecretIn; reason: string }, signal?: AbortSignal, call?: VaultCall): Promise<VaultRunOutcome>;
 }
 
+/** `signed`: oIDE signed the login. Without it the command can only have run on a server that asks for none. */
+export type VaultSshOutcome = (Extract<VaultRunOutcome, { outcome: 'ran' }> & { signed: boolean }) | Exclude<VaultRunOutcome, { outcome: 'ran' }>;
+
+/** Implemented in main (`services/vault/ssh-run.ts`): one command on a server, for an agent without a shell. */
+export interface VaultSshBackend {
+  /** True for a board's planning agent that is offered the Vault. */
+  available(ctx: ArtifactContext): boolean;
+  /** Throws, before anyone is asked, for a user or host that is none. */
+  run(ctx: ArtifactContext, input: VaultSshInput, signal?: AbortSignal, call?: VaultCall): Promise<VaultSshOutcome>;
+}
+
 export interface OideMcpServerOptions {
   /** `<app-data>`; mcp.json files go to `<app-data>/agents/<id>/mcp.json`. */
   appDataDir: string;
@@ -731,6 +743,8 @@ export interface OideMcpServerOptions {
   vault?: VaultBackend;
   /** Commands with a secret (ADR 0068): `vault_run`. */
   vaultRun?: VaultRunBackend;
+  /** Commands on a server for planning agents (ADR 0068): `vault_ssh`. */
+  vaultSsh?: VaultSshBackend;
   /** Video export sessions (ADR 0052): `video_export_finish`, and the read-only rules of such an agent. */
   videoExport?: VideoExportBackend;
   /** Research agents (ADR 0056): their short tool list, and the refusal of everything else oIDE offers. */

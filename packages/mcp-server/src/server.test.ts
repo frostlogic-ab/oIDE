@@ -10,7 +10,7 @@ import { ARTIFACT_FOLDER_LIMITS, criteriaAnswersProblem, normalizeVerdict, PROPO
 import { ArtifactStore, openStore } from '@oide/store';
 import { applyTextEdits, formatReviewDiff, OideMcpServer } from './server.js';
 import { ArtifactWriteConflict } from './conflict.js';
-import type { AgentsBackend, AgentToolHandlers, ArtifactsBackend, CaptureBackend, ResearchHandoffBackend, ResearchHandoffRequest, ReviewsBackend, StartAgentRequest, VaultAskOutcome, VaultBackend, VaultFetchOutcome, VaultRunBackend, VideoExportBackend } from './types.js';
+import type { AgentsBackend, AgentToolHandlers, ArtifactsBackend, CaptureBackend, ResearchHandoffBackend, ResearchHandoffRequest, ReviewsBackend, StartAgentRequest, VaultAskOutcome, VaultBackend, VaultFetchOutcome, VaultRunBackend, VaultSshBackend, VaultSshOutcome, VideoExportBackend } from './types.js';
 import { suggestRule, summarizeTool } from './rules.js';
 
 const servers: OideMcpServer[] = [];
@@ -593,6 +593,9 @@ describe('rules', () => {
     expect(summarizeTool('mcp__github__create_pr', {})).toBe('Use create_pr (github)');
     expect(suggestRule('Bash', { command: 'npm test' })).toBe('Bash(npm test)');
     expect(suggestRule('Bash', { command: 'a\nb' })).toBeUndefined();
+    // For the tool as a whole it would be every command on every server.
+    for (const t of ['mcp__oide__vault_ssh', 'mcp_oide_vault_ssh']) expect(suggestRule(t, { host: 'web.example.com', command: 'uptime' })).toBeUndefined();
+    expect(summarizeTool('mcp__oide__vault_ssh', { user: 'deploy', host: 'web.example.com', port: 2222, command: 'df -h' })).toBe('Run on deploy@web.example.com:2222: df -h');
     expect(suggestRule('WebFetch', { url: 'https://docs.example.com/x' })).toBe('WebFetch(domain:docs.example.com)');
     expect(suggestRule('Edit', { file_path: 'x' })).toBe('Edit');
   });
@@ -2405,6 +2408,41 @@ describe('the Vault: vault_list, vault_ask and vault_fetch (ADR 0068)', () => {
     expect(ran).toHaveLength(1);
   });
 
+  it('vault_ssh: offered to a planning agent only, checked before main sees it, and answered with the output', async () => {
+    const SSH = { entry: 'web', host: 'web.example.com', port: 2222, user: 'deploy', command: 'uptime; df -h', reason: 'To plan the update.' };
+    const ran: unknown[] = [];
+    const none = { text: '', cut: false };
+    let outcome: VaultSshOutcome = { outcome: 'ran', command: 'deploy@web.example.com:2222: uptime; df -h', code: 0, signed: true, stdout: { text: 'up 3 days\n', cut: false }, stderr: none };
+    const vaultSsh = (planner: boolean): VaultSshBackend => ({
+      available: () => planner,
+      run: async (ctx, input) => (ran.push([ctx.agentId, input]), outcome),
+    });
+    const t = await vaultSetup({}, { vaultSsh: vaultSsh(true) });
+    expect(await t.names()).toEqual(['vault_list', 'vault_ask', 'vault_fetch', 'vault_ssh']);
+    expect(await t.call('vault_ssh', SSH)).toEqual({ text: 'deploy@web.example.com:2222: uptime; df -h\nIt ended with exit code 0.\n\nOutput:\nup 3 days', isError: false });
+    expect(ran).toEqual([['agent-1', SSH]]);
+    // Its own permission request comes from the CLI, which is not told to allow it: none from here.
+    expect(t.rec.requests).toEqual([]);
+    for (const over of [{ options: ['-A'] }, { proxyCommand: 'x' }, { port: '22' }, { port: 0 }, { command: ' ' }, { command: 'a\0b' }, { user: undefined }, { reason: '' }]) {
+      expect(await t.call('vault_ssh', { ...SSH, ...over }), JSON.stringify(over)).toEqual({ text: expect.stringMatching(/^Invalid input/), isError: true });
+    }
+    // Main hears a host with a space as it was sent, and refuses it.
+    await t.call('vault_ssh', { ...SSH, host: ' web.example.com' });
+    expect(ran.at(-1)).toMatchObject(['agent-1', { host: ' web.example.com' }]);
+
+    outcome = { ...outcome, code: 255, signed: false, stdout: none, stderr: { text: 'Host key verification failed.', cut: false } };
+    expect((await t.call('vault_ssh', SSH)).text).toMatch(/\nssh did not log in, so the command did not run\.\n\nErrors:\nHost key/);
+    outcome = { outcome: 'denied', name: 'web' };
+    expect((await t.call('vault_ssh', SSH)).text).toMatch(/^web was denied\. Do not ask/);
+
+    const before = ran.length;
+    for (const other of [await vaultSetup({}, { vaultSsh: vaultSsh(false) }), await vaultSetup({ available: () => false }, { vaultSsh: vaultSsh(true) }), await vaultSetup({}, { vaultSsh: vaultSsh(false), research: { isResearch: () => true } })]) {
+      expect(await other.names()).not.toContain('vault_ssh');
+      expect((await other.call('vault_ssh', SSH)).isError).toBe(true);
+    }
+    expect(ran).toHaveLength(before);
+  });
+
   it("hands main the CLI's id of each call, so that it can tell a planner's subagent", async () => {
     const calls: unknown[] = [];
     const denied = { outcome: 'denied', name: 'npm' } as const;
@@ -2414,19 +2452,20 @@ describe('the Vault: vault_list, vault_ask and vault_fetch (ADR 0068)', () => {
       ask: async (_c, _i, _s, call) => (calls.push(call), denied),
       fetch: async (_c, _i, _s, call) => (calls.push(call), denied),
     };
-    const server = new OideMcpServer({ appDataDir: mkdtempSync(join(tmpdir(), 'oide-mcp-')), vault, vaultRun: { run: async (_c, _i, _s, call) => (calls.push(call), denied) } });
+    const server = new OideMcpServer({ appDataDir: mkdtempSync(join(tmpdir(), 'oide-mcp-')), vault, vaultRun: { run: async (_c, _i, _s, call) => (calls.push(call), denied) }, vaultSsh: { available: () => true, run: async (_c, _i, _s, call) => (calls.push(call), denied) } });
     servers.push(server);
     await server.start();
-    // As main registers a planning agent: an ordinary one to the server, all four offered.
+    // As main registers a planning agent: an ordinary one to the server, all five offered.
     const reg = await server.registerAgent('planner', recorder().handlers, {}, { projectId: 'p1' });
     const client = await connect(reg.url, reg.secret);
-    expect((await client.listTools()).tools.map((t) => t.name).filter((n) => n.startsWith('vault_'))).toEqual(['vault_list', 'vault_ask', 'vault_fetch', 'vault_run']);
+    expect((await client.listTools()).tools.map((t) => t.name).filter((n) => n.startsWith('vault_'))).toEqual(['vault_list', 'vault_ask', 'vault_fetch', 'vault_run', 'vault_ssh']);
+    const SSH = { entry: 'web', host: 'web.example.com', user: 'deploy', command: 'uptime', reason: 'To look.' };
     const RUN = { entry: 'npm', program: 'npm', secretIn: { way: 'stdin' }, reason: 'To look.' };
-    for (const [name, args] of [['vault_list', {}], ['vault_ask', ASK], ['vault_fetch', FETCH], ['vault_run', RUN]] as const) {
+    for (const [name, args] of [['vault_list', {}], ['vault_ask', ASK], ['vault_fetch', FETCH], ['vault_run', RUN], ['vault_ssh', SSH]] as const) {
       await client.callTool({ name, arguments: args, _meta: { 'claudecode/toolUseId': `toolu_${name}` } });
     }
     await client.callTool({ name: 'vault_list', arguments: {} });
-    expect(calls).toEqual([{ toolUseId: 'toolu_vault_list' }, { toolUseId: 'toolu_vault_ask' }, { toolUseId: 'toolu_vault_fetch' }, { toolUseId: 'toolu_vault_run' }, {}]);
+    expect(calls).toEqual([{ toolUseId: 'toolu_vault_list' }, { toolUseId: 'toolu_vault_ask' }, { toolUseId: 'toolu_vault_fetch' }, { toolUseId: 'toolu_vault_run' }, { toolUseId: 'toolu_vault_ssh' }, {}]);
   });
 
   it('offers all four to a research agent when there is a Vault, locked or not, beside its own tools', async () => {

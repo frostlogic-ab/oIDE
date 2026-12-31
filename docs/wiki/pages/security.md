@@ -95,8 +95,9 @@ wrote, in a hidden window (`services/page-capture-window.ts`), treated as hostil
 web for a research agent ([research](research.md#the-browser-web_capture)). The page is a stranger's code; the rule
 is the opposite of the capture window's: public pages only, nothing local reachable.
 
-- **Who:** listed and accepted only for a research agent on the desktop (`CaptureBackend.research(ctx)`, and main's
-  `PageCaptureService.mayCaptureWeb` checks `purpose: 'research'` again). Every other agent's call is refused.
+- **Who:** listed only for a research agent on the desktop (`CaptureBackend.research(ctx)`, and main's
+  `PageCaptureService.mayCaptureWeb` checks `purpose: 'research'` again), and accepted only from [its subagents](#web-pages-in-a-research). Every other
+  agent's call is refused.
 - **What:** `publicPageUrl` (`@oide/protocol`): https, the default port, no credentials, a DNS host name of two labels
   at least (no IP literal, `localhost`, `.local`, `.internal`, `.lan`, `.home.arpa`, `.localdomain`), at most 2000
   characters. Checked in the MCP server, in main, in `capturePublicPage`, on every top-level navigation and redirect
@@ -127,6 +128,27 @@ Tests: `apps/desktop/src/main/security/research-proxy.test.ts` (public address c
 10/8, metadata, `::1`, IPv4-mapped private and a mixed public/private name refused; port 80/8443 and plain http
 refused; nothing reaches the network), `packages/protocol/src/evidence.test.ts`,
 `apps/desktop/src/main/services/page-capture.test.ts`, `packages/mcp-server/src/server.test.ts`.
+
+## Web pages in a research
+
+A web page can hold text written to give an agent orders, and a [research agent](research.md) may use the Vault and SSH. The contract says that a page
+is data; that is a request to the model. The barrier is that **whoever reads raw page text has no secret, no shell and, where possible, no project files**:
+
+- **`web-researcher` and `fact-checker` have a fixed `tools` list** (`RESEARCH_PAGE_TOOLS`): search, fetch and `web_capture`, and Read, Grep and Glob for
+  `fact-checker` only. No shell, so no SSH key either, no edits, no Agent, none of the Vault's tools. The CLI enforces the list ([recorded](cli-integration.md#the-tools-of-the-research-subagents)).
+- **Main refuses the Vault's tools to every subagent of a research agent**, before a request is opened, also when the research agent has access.
+- **Main refuses `web_capture` to the lead**: raw pages go to subagents only, which report back.
+- For both, a call whose origin main cannot tell (`ToolUseOrigins.originOf` answers `unknown`) is refused.
+
+**Limits:**
+
+- **A subagent's report can carry a planted instruction to the lead**, which has a shell and the Vault. What stands behind that is the person's yes for each
+  entry, so **Allow once** is the safest answer in a research. **This session** and **Always** remove that question.
+- **`code-researcher` keeps its shell**, for read-only git, so SSH access given for the session serves it too. It gets no web task.
+- **`fact-checker` reads both project files and pages**, so a page could trick it into putting project text into a URL.
+- **Claude Code's built-in subagents**, such as `general-purpose`, still have the lead's tools, and so have the routed ones (`simple-task`, …). The contract says to give
+  them no web page. Main refuses them the Vault's tools, not a shell or `web_capture`.
+- **The lead still has WebSearch, and WebFetch where the CLI gives it that.** WebFetch answers with what a model of the CLI says about the page, which a page can influence too.
 
 ## Board sources (GitHub issues)
 
@@ -865,6 +887,8 @@ on, text from agents, cards and files that steers the orchestrator meets no coun
 - **Web requests** ([`vault_fetch`](vault.md#web-requests-vault_fetch)) are the one place where main itself sends a value over the network: over HTTPS, to the entry's hosts or one
   the person allowed for that one request, with no redirect and no proxy. The agent gets the answer with the value removed. This keeps it from accidents and echoing services;
   a service at an allowed host that hides it on purpose can still pass it on, and an agent can misuse what a request may do.
+- **Commands on a server** ([`vault_ssh`](vault-ssh.md#for-a-planning-agent-vault_ssh)): main runs `ssh` for a planning agent, which has no shell. It takes no option, no config file and only the server keys the person
+  allowed, since options of `ssh` run programs on this computer. The access is for a key at a host; the permission mode decides on the command. oIDE cannot enforce that it only reads.
 - **Commands with a secret** ([`vault_run`](vault.md#commands-with-a-secret-vault_run)): main runs the command the person allowed, without a shell, and removes the value
   from the output. This keeps a value out of the conversation by accident only; a hostile command, or another program of the same OS
   user, can still get it ([limits](vault.md#what-vault_run-does-not-protect-against)).

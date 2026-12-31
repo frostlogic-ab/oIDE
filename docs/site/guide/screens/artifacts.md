@@ -207,8 +207,15 @@ new record with its Agent panel on the research conversation; the strip under th
 **What the agent reads.** The project, **read-only** (it can never edit a file, commit or run your
 checks), the web through your own Claude Code CLI (WebSearch and WebFetch), and its own subagents
 working in parallel: one reads the code, one searches the web, one checks claims against their
-sources. It never puts your code, file contents or secrets into a search or a URL. Research runs on
+sources. It is told never to put your code, file contents or secrets into a search or a URL. Research runs on
 Claude Code only.
+
+**Web pages are kept away from your secrets.** A web page can hold text written to give an agent orders. So the
+subagents that read web pages have no terminal and cannot use your [vault](/guide/screens/vault#research-agents), and the one
+that searches the web cannot read your project either. The research agent itself does not open pages in oIDE's
+hidden browser; it gets a report. Such a report can still carry an order from a page, so when the research agent
+asks for an entry of your vault, **Allow once** is the safest answer: you are asked again each time. With **This session** or
+**Always** you are not.
 
 **When it asks you.** In **Edit automatically** and **Auto** it searches and reads pages without asking.
 In **Manual** and **Plan** it asks before every search and every page it opens. It **never runs in

@@ -104,6 +104,7 @@ import { AgentSockets } from './vault/ssh/agent-sockets.js';
 import { VaultPerson } from './vault/person.js';
 import { noVaultForPlannerSubagents } from './vault/planner.js';
 import { VaultRuns } from './vault/run.js';
+import { VaultSshRuns } from './vault/ssh-run.js';
 import { VaultService } from './vault/vault.js';
 import { WorktreePool } from './worktree-pool.js';
 import { OrphanSweep } from './orphan-sweep.js';
@@ -806,6 +807,9 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     ran: (id, { ms, ...run }) => void ctx.telemetry?.service.track('vault_command_run', { provider: providerOf(vaultAgent(id)?.spec ?? {}), ...run, took: durationBucket(ms) }),
     log: ctx.log,
   });
+  // `vault_ssh`, for planning agents: they have no shell.
+  const isPlanner = (id: string) => late.agents?.supervisor.spec(id)?.boardPlan === true;
+  const vaultSshRuns = new VaultSshRuns({ store: store.vault, vault, access: vaultAccess, asks: vaultAsks, sockets: vaultSockets, isPlanner, dir: join(ctx.userDataDir, 'vault-ssh'), log: ctx.log });
   // Do not disturb: while notifications are paused the orchestrator says nothing aloud (read at each line).
   const paused = () => notificationsPausedUntil(settings.get().agents.notifications) !== undefined;
 
@@ -1120,9 +1124,10 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
           fetch: (c, input, signal) => vaultFetches.fetch(c, input, signal),
         },
         vaultRun: vaultRuns,
+        vaultSsh: vaultSshRuns,
       },
       {
-        isPlanner: (id) => late.agents?.supervisor.spec(id)?.boardPlan === true,
+        isPlanner,
         fromSubagent: (id, toolUseId) => toolUseOrigins.fromSubagent(id, toolUseId),
         isResearch: (id) => late.agents?.supervisor.spec(id)?.purpose === 'research',
         originOf: (id, toolUseId) => toolUseOrigins.originOf(id, toolUseId),
@@ -1929,6 +1934,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   // Before its access ends: always access does not end with the agent, but its commands and web requests do.
   agents.supervisor.on('removed', (id) => vaultRuns.agentGone(id));
   agents.supervisor.on('archived', (s) => vaultRuns.agentGone(s.id));
+  agents.supervisor.on('removed', (id) => vaultSshRuns.agentGone(id));
+  agents.supervisor.on('archived', (s) => vaultSshRuns.agentGone(s.id));
   agents.supervisor.on('removed', (id) => vaultFetches.agentGone(id));
   agents.supervisor.on('archived', (s) => vaultFetches.agentGone(s.id));
   agents.supervisor.on('removed', (id) => (vaultAccess.agentRemoved(id), vaultAsks.agentGone(id)));
@@ -3321,6 +3328,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       if (disposed) return;
       disposed = true;
       vaultRuns.dispose();
+      vaultSshRuns.dispose();
       vaultFetches.dispose();
       vault.dispose();
       await vaultClipboard.dispose();

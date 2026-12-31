@@ -177,13 +177,53 @@ describe('readinessStations (autopilot.md › Setup)', () => {
     });
   });
 
-  it('Gate: checks off is missing; the reviewer line names the CLI that would review', () => {
+  it('Gate: checks off is missing', () => {
     const st = fresh();
     st.agents.verification.checks = false;
     expect(byId(readinessStations(input({ settings: st })), 'gate')).toMatchObject({ state: 'missing', action: { label: 'Open Verify work before review' } });
-    st.agents.verification.checks = true;
-    st.agents.verification.reviewer = true;
-    expect(byId(readinessStations(input({ settings: st })), 'gate').detail).toBe('Reviewer: Antigravity');
+  });
+
+  describe('Gate: the reviewer line names the CLI that will review', () => {
+    type Pool = NonNullable<ReadinessInput['pool']>;
+    const found: NonNullable<Pool['codex']> = { found: true, signedIn: 'yes', inTestedRange: true, features: {} };
+    const missing = { ...found, found: false };
+    /** The reviewer on, with the default settings but `over`; `pool` over Claude Code found, Codex and Antigravity not. */
+    const gate = (pool: Partial<Pool> | null, over: Partial<Settings['agents']['verification']> = {}, builder: Settings['spawn']['defaultProvider'] = 'claude') => {
+      const st = fresh();
+      st.spawn.defaultProvider = builder;
+      Object.assign(st.agents.verification, { reviewer: true }, over);
+      const s = byId(readinessStations(input({ settings: st, pool: pool ? { ...signedIn, ...pool } : undefined })), 'gate');
+      // A missing reviewer CLI is no fault: the review falls back.
+      expect(s.state).toBe('ready');
+      return s.detail;
+    };
+
+    it('the first CLI in the preference order that was found, and which ones were not', () => {
+      expect(gate({ antigravity: found })).toBe('Reviewer: Antigravity');
+      expect(gate({ antigravity: found, codex: found })).toBe('Reviewer: Antigravity');
+      expect(gate({ antigravity: null, codex: found })).toBe('Reviewer: Codex (Antigravity is not found)');
+      expect(gate({ antigravity: missing, codex: found })).toBe('Reviewer: Codex (Antigravity is not found)');
+      expect(gate({ antigravity: found }, { reviewerOrder: ['codex', 'antigravity', 'claude'] })).toBe('Reviewer: Antigravity (Codex is not found)');
+    });
+
+    it("none found, or the pinned one not found: the builder's own CLI", () => {
+      expect(gate({ antigravity: null, codex: null })).toBe('Reviewer: Claude Code (Antigravity is not found; Codex is not found)');
+      expect(gate({ antigravity: found, codex: null }, { reviewerCli: 'codex' })).toBe('Reviewer: Claude Code (Codex is not found)');
+      expect(gate({}, { reviewerCli: 'same' })).toBe('Reviewer: Claude Code');
+    });
+
+    it('Claude Code is skipped only when it is known to be missing', () => {
+      expect(gate({ codex: found, claude: null }, {}, 'codex')).toBe('Reviewer: Claude Code');
+      expect(gate({ codex: found, claude: missing }, {}, 'codex')).toBe('Reviewer: Codex (Claude Code is not found; Antigravity is not found)');
+    });
+
+    it("the settings' choice while detection has not answered", () => {
+      expect(gate(null)).toBe('Reviewer: Antigravity');
+      expect(gate({ antigravity: undefined, codex: found })).toBe('Reviewer: Antigravity');
+      expect(gate({ antigravity: null, codex: undefined })).toBe('Reviewer: Antigravity');
+      expect(gate({ codex: undefined }, { reviewerCli: 'codex' })).toBe('Reviewer: Codex');
+      expect(gate({ codex: found, claude: undefined }, {}, 'codex')).toBe('Reviewer: Claude Code');
+    });
   });
 
   it('Human paths: built-ins, the global list and the project list, counted', () => {

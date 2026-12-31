@@ -421,6 +421,24 @@ research agent (`researchWebRead`), and denies the rest. The lead runs one WebSe
    `permission_decision {decision:"accept", source:"user_temporary"}`. Both tools are deferred: each caller loads
    them with `ToolSearch` first (accepted by `config`, no ask).
 
+### The tools of the research subagents
+
+Recorded 2026-12-31 from the real CLI **2.1.358** on Linux (`--model haiku`) by `node tools/fake-claude/record.mjs --out <dir> --research tools`
+(`RESEARCH_TOOLS_SCENARIO`), launched as above. The `oide` server also offers a stand-in `vault_list` and `web_capture`, which log the call. `web-researcher`,
+`fact-checker` (both with `tools` in `--agents`) and `general-purpose` (without) each try the same calls. Fixtures: `real-research-tools.jsonl` and
+`real-research-tools-prompt-calls.jsonl`; `record.test.ts` checks them.
+
+| Call | `web-researcher` | `fact-checker` | `general-purpose` |
+| --- | --- | --- | --- |
+| Bash | No such tool available | No such tool available | ran |
+| `mcp__oide__vault_list` | No such tool available | No such tool available | reached the permission prompt |
+| `mcp__oide__web_capture` | ran | ran | ran |
+| Read of a project file | No such tool available | ran | ran |
+
+- **A `tools` list in `--agents` keeps built-in and MCP tools out**, though the session has them: the CLI answers `No such tool available`, and nothing reaches the
+  prompt tool or the MCP server. `ToolSearch` with `select:` does not load them either; it returned `web_capture` only.
+- The main conversation's `init.tools` had no WebFetch in this session, but WebFetch in the `tools` list still gave both subagents the tool (their own lists name it).
+
 ## Permission prompt tool contract
 
 The CLI calls the MCP tool named in `--permission-prompt-tool` (oIDE: `mcp__oide__permission_prompt`):

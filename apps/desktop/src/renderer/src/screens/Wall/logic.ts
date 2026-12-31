@@ -5,6 +5,7 @@ import { ASK_USER_QUESTION_TOOL, askedQuestions, EXIT_PLAN_TOOL, isOverBudget, t
 import { modelFamily } from '@oide/ui';
 import { formatDuration } from '../../lib/format';
 import { matchesWords, queryWords } from '../../lib/search';
+import { serverCommand } from '../../lib/serverCommand';
 import { firstOfLine, isNeedsYou, isReview, isRunning, isVerifying, onWall } from '../../stores/agents';
 import { projectName } from '../../stores/projects';
 import { heldByVault } from '../../stores/vaultRequests';
@@ -215,6 +216,8 @@ export function permissionView(req: PermissionRequest, subagents: SubagentInfo[]
   const tool = req.toolName.replace(/^mcp__([^_]+)__/, '$1: ');
   let verb = `wants to use ${tool}:`;
   let target = req.summary;
+  const onServer = serverCommand(req.toolName, input);
+  if (onServer !== undefined) return { subagent: sub?.name, verb: 'wants to run on a server:', target: onServer, note: str(input.reason) };
   if ((req.toolName === 'Bash' || req.toolName === 'PowerShell') && str(input.command)) {
     verb = 'wants to run:';
     target = str(input.command)!;
