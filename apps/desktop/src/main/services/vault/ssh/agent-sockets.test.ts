@@ -103,7 +103,7 @@ describe('a socket for each agent', () => {
     expect(existsSync(socket)).toBe(true);
   });
 
-  it('is not made for agents that never use the Vault, for an archived one, or without a Vault', async () => {
+  it('is not made for agents that never use the Vault, for a planning agent, for an archived one, or without a Vault', async () => {
     const t = await setup(['github.com']);
     for (const patch of [{ kind: 'orchestrator' }, { reviewOf: 'b' }, { boardPlan: true, artifactId: 'art' }, { boardTriage: true, artifactId: 'art' }, { purpose: 'video-export', artifactId: 'art' }] as const) {
       expect(await t.open('a', patch), JSON.stringify(patch)).toBeUndefined();

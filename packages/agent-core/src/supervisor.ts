@@ -10,6 +10,7 @@ import {
   DEFAULT_ACCOUNT,
   isRpcProvider,
   mayUseVault,
+  mayUseVaultSsh,
   providerOf,
   RUNNING_SLOT_STATUSES,
   startsAfterUnlock,
@@ -804,7 +805,7 @@ export class Supervisor {
         throw new LaunchError('Its Claude Code account was removed in Settings > Claude Code. Spawn a new agent on another account.');
       }
       // An agent starts without it rather than not at all: `vault_ask` then says that git and ssh cannot use the Vault.
-      const sshAgent = mayUseVault(rec.spec)
+      const sshAgent = mayUseVaultSsh(rec.spec)
         ? await this.deps.settings.sshAgent?.(rec.spec, rec.id, rec.worktree.path).catch((e: unknown) => void this.deps.log?.('no SSH agent for this agent', (e as { code?: unknown }).code))
         : undefined;
       // The Vault was locked since.

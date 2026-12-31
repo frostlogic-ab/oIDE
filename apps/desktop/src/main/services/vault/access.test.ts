@@ -35,6 +35,7 @@ const AGENTS: Record<string, VaultAgent> = {
   reviewer: agent('Reviewer of an Autopilot agent', { reviewOf: 'auto' }),
   triage: agent('Triage', { boardTriage: true }),
   orch: agent('Orchestrator', { kind: 'orchestrator' }),
+  planner: agent('Plan: add SSO', { boardPlan: true }),
 };
 
 async function setup() {
@@ -513,6 +514,17 @@ describe('the audit log', () => {
     ]);
     expect(t.logged()[2]!.ask).toBe(t.logged()[3]!.ask);
     expect(t.store.log.check()).toEqual([]);
+  });
+
+  it('shows the requests and uses of a planning agent with its name and project', async () => {
+    const t = await setup();
+    const id = t.ask('planner', t.entry);
+    await t.answer({ id, decision: 'once' });
+    const r = t.access.request({ agent: 'planner', entry: t.entry, use: GITHUB, reason: 'To read the API' });
+    if (r.state === 'allowed') r.done({ ok: true, code: 200 });
+    const rows = t.logged();
+    expect(rows.map((e) => [e.decision, e.result])).toEqual([[undefined, undefined], ['once', undefined], ['once', undefined], ['once', { ok: true, code: 200 }]]);
+    for (const e of rows) expect(e).toMatchObject({ agent: { id: 'planner', name: 'Plan: add SSO' }, project: { id: 'p1', name: 'Project one' }, startedBy: { kind: 'person' }, entry: entryOf(t) });
   });
 
   it('gives the last use with the name the agent has now, tells the windows, and says when the agent is gone', async () => {

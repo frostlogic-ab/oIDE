@@ -2444,7 +2444,7 @@ it('gives an agent what built-in extensions say about their servers, and a triag
   expect(launches.map((l) => l.appendSystemPrompt.includes('THE INDEX TEXT'))).toEqual([true, false]);
 }, 30_000);
 
-it('gives an agent its own SSH agent, starts it without one when that fails, and never asks for one for a reviewer or a triage agent', async () => {
+it('gives an agent its own SSH agent, starts it without one when that fails, and never asks for one for a reviewer, a triage or a planning agent', async () => {
   const launches: Array<DriverStartOptions['launch']> = [];
   const asked: string[] = [];
   let fails = false;
@@ -2464,6 +2464,7 @@ it('gives an agent its own SSH agent, starts it without one when that fails, and
   expect(agent.sock).toBe(`/run/${agent.id}.sock`);
   expect((await start({ reviewOf: agent.id, title: 'Review: x' })).sock).toBeUndefined();
   expect((await start({ artifactId: 'board-1', workIn: 'artifact-folder', boardTriage: true })).sock).toBeUndefined();
+  expect((await start({ artifactId: 'board-1', workIn: 'artifact-folder', boardPlan: true })).sock).toBeUndefined();
   expect(asked).toEqual([agent.id]);
   fails = true;
   expect((await start()).sock).toBeUndefined();
@@ -2484,19 +2485,22 @@ it('getsServers: which agents get MCP servers does not follow who may use the Va
   for (const [who, of, gets] of kinds) expect(getsServers(of), who).toBe(gets);
 });
 
-it('tells a research agent about the Vault in its contract from the next launch on after there is one', async () => {
+it.each([
+  ['a research', { artifactId: 'rec-1', purpose: 'research' }, 'mcp__oide__vault_list and ask'],
+  ['a planning', { artifactId: 'board-1', boardPlan: true }, 'mcp__oide__vault_list, then call mcp__oide__vault_fetch'],
+] as Array<[string, Partial<AgentSpecInput>, string]>)('tells %s agent about the Vault in its contract from the next launch on after there is one', async (_who, role, words) => {
   const launches: Array<DriverStartOptions['launch']> = [];
   let vault = false;
   const h = await harness({ extraFlags: '--fake-scenario basic', vault: () => vault, onLaunch: (l) => void launches.push(l) });
   const prompt = async () => {
     const n = launches.length;
-    await h.sup.spawn(spec({ title: 'Research', artifactId: 'rec-1', workIn: 'artifact-folder', purpose: 'research', mode: 'acceptEdits' }));
+    await h.sup.spawn(spec({ title: 'One of oIDE', workIn: 'artifact-folder', mode: 'acceptEdits', ...role }));
     await waitFor(() => launches.length === n + 1, 10_000, 'the agent launched');
     return launches[n]!.args.join(' ');
   };
-  expect(await prompt()).not.toContain('mcp__oide__vault_list and ask');
+  expect(await prompt()).not.toContain(words);
   vault = true;
-  expect(await prompt()).toContain('mcp__oide__vault_list and ask');
+  expect(await prompt()).toContain(words);
 }, 30_000);
 
 describe('a board triage agent (AgentSpec.boardTriage, ADR 0057)', () => {

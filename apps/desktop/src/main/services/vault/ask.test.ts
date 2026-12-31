@@ -80,12 +80,12 @@ async function overHttp(specs: Record<string, Partial<VaultAgent['spec']>>) {
 }
 
 const RESEARCH = { purpose: 'research' } as const;
+const PLANNER = { boardPlan: true } as const;
 
 describe('who gets the tools', () => {
   const ROLES: Record<string, Partial<VaultAgent['spec']>> = {
     orchestrator: { kind: 'orchestrator' },
     reviewer: { reviewOf: 'builder' },
-    planner: { boardPlan: true },
     triage: { boardTriage: true },
     'video-export': { purpose: 'video-export' },
   };
@@ -101,8 +101,8 @@ describe('who gets the tools', () => {
     expect(t.requests()).toEqual([]);
   });
 
-  it('an ordinary, an Autopilot, a scheduled and a research agent do, once there is a Vault, locked or not', async () => {
-    const specs = { a: {}, auto: { autopilot: { boardId: 'b1', cardId: 'c1', cardTitle: 'Publish' } }, sched: { schedule: 's1' }, research: RESEARCH };
+  it('an ordinary, an Autopilot, a scheduled, a research and a planning agent do, once there is a Vault, locked or not', async () => {
+    const specs = { a: {}, auto: { autopilot: { boardId: 'b1', cardId: 'c1', cardTitle: 'Publish' } }, sched: { schedule: 's1' }, research: RESEARCH, planner: PLANNER };
     const t = await overHttp(specs as never);
     const agents = await Promise.all(Object.keys(specs).map((id) => t.connect(id)));
     for (const { tools } of agents) expect(await tools()).toEqual([]);
@@ -215,8 +215,8 @@ describe('asking', () => {
     expect(t.asks.reasons()).toEqual([]);
   });
 
-  it('a research agent waits for the person like the others, and gets nothing after a no', async () => {
-    const t = await overHttp({ r: RESEARCH });
+  it.each([['research', RESEARCH], ['planning', PLANNER]])('a %s agent waits for the person like the others, and gets nothing after a no', async (_who, spec) => {
+    const t = await overHttp({ r: spec });
     const entry = await t.make();
     const { call } = await t.connect('r');
     let over = false;
@@ -247,6 +247,37 @@ describe('asking', () => {
     expect(t.waits.r).toBeUndefined();
     // The same connection goes on.
     expect((await call('vault_ask', PUBLISH)).isError).toBe(false);
+  });
+
+  it('a planning agent is told at once that it cannot log in with an SSH key yet, and nobody is asked', async () => {
+    const t = await overHttp({ p: PLANNER, a: {} });
+    await t.make();
+    const { id } = t.entries.makeSshKey({ name: 'Deploy key', note: '', hosts: ['github.com'] });
+    const SSH = { entry: 'Deploy key', host: 'github.com', reason: 'To look at the server.' };
+    const refused = { text: expect.stringMatching(/You cannot log in over SSH yet: .*The user was not asked\./), isError: true };
+    const { call } = await t.connect('p');
+    const answer = await call('vault_ask', SSH);
+    expect(answer).toEqual(refused);
+    expect(answer.text).not.toMatch(/just work|before there was a Vault/);
+    // Also with access: that of its project, or its own.
+    await t.access.give({ how: 'session', entry: id, agent: 'p' }, desktop);
+    expect(await call('vault_ask', SSH)).toEqual(refused);
+    expect(t.requests()).toEqual([]);
+    expect(t.waits.p).toBeUndefined();
+
+    // While locked nothing can be looked up: it hears so right after the unlock.
+    t.vault.lock();
+    const asked = call('vault_ask', SSH);
+    await until(() => t.waits.p?.locked, 'the wait');
+    await t.vault.unlock(PASS);
+    expect(await asked).toEqual(refused);
+    expect(t.requests()).toEqual([]);
+    expect(t.waits.p).toBeUndefined();
+
+    // Any other agent is asked about as before.
+    void (await t.connect('a')).call('vault_ask', SSH).catch(() => {});
+    await until(() => t.requests().length, 'the request');
+    expect(t.requests()).toMatchObject([{ agent: { id: 'a' } }]);
   });
 
   it('says so when the entry is removed, is not there, or has the name of another', async () => {

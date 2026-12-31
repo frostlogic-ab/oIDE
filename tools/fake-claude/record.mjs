@@ -401,7 +401,7 @@ export const AUTO_SCENARIOS = {
  */
 export const PLANNER_LAUNCH = {
   tools: ['Read', 'Grep', 'Glob', 'ToolSearch', 'Agent'],
-  allowed: ['Read', 'Grep', 'Glob', 'ToolSearch', 'Agent', 'mcp__oide__board_read'],
+  allowed: ['Read', 'Grep', 'Glob', 'ToolSearch', 'Agent', 'mcp__oide__board_read', 'mcp__oide__vault_list', 'mcp__oide__vault_ask', 'mcp__oide__vault_fetch', 'mcp__oide__vault_run'],
   disallowed: ['Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'Bash', 'PowerShell', 'WebFetch', 'WebSearch'],
 };
 /**

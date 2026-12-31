@@ -1,7 +1,11 @@
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import type { AgentEvent } from '../../packages/protocol/src/index.js';
+import { cleanup, makeRepo, startHarness, waitFor, type Harness } from '../integration/harness.js';
 import { acceptanceCriteria, resolveRoles, type BoardPlanRefusal, type KanbanBoard } from '../../packages/protocol/src/index.js';
 import { ArtifactStore, openStore } from '../../packages/store/src/index.js';
 import { mcpArtifacts } from '../../apps/desktop/src/main/services/core.js';
@@ -121,5 +125,68 @@ describe('a planning agent only adds cards (Plan with an agent)', () => {
     await backend.updateBoard!({ agentId: 'editor', projectId: p }, meta.id, [{ op: 'move_card', cardId: ideaId, column: 'In progress' }]);
     const { board } = await store.readBoard(meta.id);
     expect(board.columns.find((c) => c.id === board.cards.find((x) => x.id === ideaId)!.column)?.name).toBe('In progress');
+  });
+});
+
+describe("a planning agent's subagents cannot use the Vault", { timeout: 60_000 }, () => {
+  let h: Harness | undefined;
+  const dirs: string[] = [];
+  afterEach(async () => {
+    await h?.close().catch(() => undefined);
+    h = undefined;
+    cleanup(...dirs.splice(0));
+  });
+
+  it('all four calls are refused and nobody is asked, also with access; the planner itself may ask', async () => {
+    h = await startHarness();
+    const { call: command, services } = h;
+    const repo = makeRepo();
+    dirs.push(h.userData, repo);
+    h.allowOpen(repo);
+    const { id: projectId } = (await command('projects.open', { path: repo }))!;
+    await command('vault.create', { passphrase: 'correct horse battery staple' });
+    const entry = (await command('vault.addEntry', { name: 'npm', hosts: ['api.example.test'], value: { kind: 'token', token: 'MARKER-VALUE' } })).id;
+    const board = await services.artifacts.create({ title: 'Backlog', kind: 'board', projectId });
+    const { id: planner } = await command('artifacts.planBoard', { id: board.id, goal: 'Add SSO' });
+    await waitFor(async () => (await command('agents.list', undefined)).find((a) => a.id === planner)?.status === 'ready-for-review', 'its turn ended');
+
+    const { url, secret } = await services.mcp.registerAgent(planner, { onPermissionRequest: () => {}, onPermissionResolved: () => {}, onReview: () => {} }, {}, { projectId });
+    const client = new Client({ name: 'test', version: '1' });
+    await client.connect(new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers: { 'X-Oide-Secret': secret } } }));
+    let n = 0;
+    /** As the CLI does it: the tool_use line, with the Agent call it belongs to when a subagent made it, and the call with that id. */
+    const call = async (name: string, args: Record<string, unknown>, by: 'planner' | 'subagent') => {
+      const toolUseId = `toolu_${++n}`;
+      (services.agents.supervisor as unknown as { fire(name: 'event', e: AgentEvent): void }).fire('event', { agentId: planner, seq: 1000 + n, ts: Date.now(), type: 'tool-use', toolUseId, name: `mcp__oide__${name}`, input: args, ...(by === 'subagent' ? { parentToolUseId: 'toolu_agent' } : {}) } as AgentEvent);
+      const r = (await client.callTool({ name, arguments: args, _meta: { 'claudecode/toolUseId': toolUseId } })) as { content: Array<{ text: string }>; isError?: boolean };
+      return { text: r.content[0]!.text, isError: r.isError === true };
+    };
+    const COMMAND = { program: 'node', args: ['-e', 'require("node:fs").writeFileSync("ran", "")'], secretIn: { way: 'stdin' } };
+    const CALLS: Array<[string, Record<string, unknown>]> = [
+      ['vault_list', {}],
+      ['vault_ask', { entry: 'npm', host: 'api.example.test', reason: 'To look.' }],
+      ['vault_fetch', { entry: 'npm', url: 'https://api.example.test/v1', reason: 'To look.' }],
+      ['vault_run', { entry: 'npm', ...COMMAND, reason: 'To look.' }],
+    ];
+    const refused = async () => {
+      for (const [name, args] of CALLS) expect(await call(name, args, 'subagent'), name).toEqual({ text: expect.stringMatching(/Subagents only read the project: .*cannot use the Vault/), isError: true });
+      expect(await command('vault.listRequests', undefined)).toEqual([]);
+      const { worktreePath } = (await command('agents.list', undefined)).find((a) => a.id === planner)!;
+      expect(readdirSync(worktreePath)).not.toContain('ran');
+    };
+    await refused();
+    await command('vault.giveAccess', { how: 'session', entry, agent: planner });
+    await refused();
+
+    expect(await call('vault_list', {}, 'planner')).toEqual({ text: expect.stringContaining('"name":"npm"'), isError: false });
+    const asked = call('vault_ask', { entry: 'npm', command: 'npm view x', reason: 'To plan.' }, 'planner');
+    const [request] = await waitFor(async () => {
+      const all = await command('vault.listRequests', undefined);
+      return all.length ? all : undefined;
+    }, 'the request');
+    expect(request).toMatchObject({ agent: { id: planner }, project: { id: projectId }, reason: 'To plan.' });
+    await command('vault.answerRequest', { id: request!.id, decision: 'denied' });
+    expect((await asked).text).toMatch(/^npm was denied\./);
+    await client.close();
   });
 });

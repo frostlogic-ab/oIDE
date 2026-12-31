@@ -357,6 +357,23 @@ describe('asking', () => {
     expect(server.requests.map((r) => r.method)).toEqual(['DELETE', 'DELETE']);
   });
 
+  it('a planning agent waits for the person too, and nothing is sent after a no', async () => {
+    const server = await serve(ok);
+    const t = await vaultWith({ hosts: [`127.0.0.1:${server.port}`] }, {}, (id) => (id === 'a' ? { title: 'Plan: add SSO', live: true, spec: { projectId: 'p1', boardPlan: true } } : undefined));
+    const url = `http://127.0.0.1:${server.port}/items`;
+    const denied = t.fetch({ url });
+    await until(() => t.requests().length, 'the request');
+    expect(t.requests()).toMatchObject([{ agent: { id: 'a', name: 'Plan: add SSO' }, use: { method: 'GET', url } }]);
+    await t.answer('denied');
+    expect(await denied).toEqual({ outcome: 'denied', name: 'api' });
+    expect(server.connections()).toBe(0);
+    const allowed = t.fetch({ url });
+    await until(() => t.requests().length, 'the second request');
+    await t.answer('once');
+    expect(await allowed).toMatchObject({ outcome: 'answered', status: 200 });
+    expect(server.requests).toHaveLength(1);
+  });
+
   it('a yes still counts when the entry was renamed during the wait', async () => {
     const server = await serve(ok);
     const t = await vaultWith({ hosts: [`127.0.0.1:${server.port}`] });

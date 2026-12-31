@@ -860,8 +860,8 @@ on, text from agents, cards and files that steers the orchestrator meets no coun
   Bypass answers a request, and nothing about it is in `.oide/permissions.json`. An answer counts for one open request id. A use
   outside the entry's hosts and commands always asks. Agents that work with nobody watching need a mark of their own.
 - **Agents ask** with [`vault_list` and `vault_ask`](vault.md#asking-vault_list-and-vault_ask), which are pre-allowed because main asks the person itself. No answer
-  holds a value. Who asks comes from the endpoint and oIDE's records. The orchestrator, reviewers, planning and triage agents have
-  neither. The reason is the agent's own text: show it as such.
+  holds a value. Who asks comes from the endpoint and oIDE's records. The orchestrator, reviewers and triage agents have
+  neither, and a planning agent's subagents are refused all of the Vault's tools. The reason is the agent's own text: show it as such.
 - **Web requests** ([`vault_fetch`](vault.md#web-requests-vault_fetch)) are the one place where main itself sends a value over the network: over HTTPS, to the entry's hosts or one
   the person allowed for that one request, with no redirect and no proxy. The agent gets the answer with the value removed. This keeps it from accidents and echoing services;
   a service at an allowed host that hides it on purpose can still pass it on, and an agent can misuse what a request may do.

@@ -1,5 +1,5 @@
 import type { AgentSummary, VaultEntryKind, VaultHostKey, VaultNotice, VaultNotWoken, VaultStatus, VaultUnlocked, VaultUse, VaultWait, VaultWaitReason } from '@oide/protocol';
-import { mayUseVault, startsAfterUnlock, VAULT_ACCESS_LIMITS, VAULT_ANSWER_WAIT_MS, VAULT_WORDS } from '@oide/protocol';
+import { mayUseVault, mayUseVaultSsh, startsAfterUnlock, VAULT_ACCESS_LIMITS, VAULT_ANSWER_WAIT_MS, VAULT_WORDS } from '@oide/protocol';
 import type { VaultAskOutcome, VaultBackend, VaultListing } from '@oide/mcp-server';
 import type { VaultOpenRequest, VaultStore } from '@oide/store';
 import { IpcError, type Logger } from '../../ipc/router.js';
@@ -258,8 +258,8 @@ export class VaultAsks implements Omit<VaultBackend, 'fetch'> {
 
   /** Asks for what the call wants, now that the Vault is open. Undefined: it waits, for the answer to its request or for `prepare`. */
   private lookUp(call: Call): VaultAskOutcome | undefined {
-    const entry = this.checkedEntry(call.asked);
-    const ssh = 'host' in call.asked.use && this.o.store.listEntries().entries.find((e) => e.id === entry)?.kind === 'ssh-key';
+    const entry = this.checkedEntry(call.agent, call.asked);
+    const ssh = 'host' in call.asked.use && this.isSshKey(entry);
     if (!ssh || !this.o.prepareSsh) return this.request(call, entry);
     call.preparing = true;
     void this.prepare(call, entry, this.o.prepareSsh);
@@ -366,7 +366,7 @@ export class VaultAsks implements Omit<VaultBackend, 'fetch'> {
         if (answer) this.end(call, answer);
         else if (call.request) this.takeLeft(call.agent, (l) => l.request === call.request!.id);
         // Its request comes in a moment.
-        else if (!this.o.access.isAllowed({ agent: call.agent, entry: this.checkedEntry(call.asked), use: call.asked.use, reason: call.asked.reason })) needAnswer.add(call.agent);
+        else if (!this.o.access.isAllowed({ agent: call.agent, entry: this.checkedEntry(call.agent, call.asked), use: call.asked.use, reason: call.asked.reason })) needAnswer.add(call.agent);
       } catch (e) {
         this.end(call, Promise.reject(e as Error));
       }
@@ -398,7 +398,7 @@ export class VaultAsks implements Omit<VaultBackend, 'fetch'> {
   private accessFor(agent: string, { asked }: Left): LateYes['msg'] | 'none' | 'unknown' {
     if (!asked) return 'unknown';
     try {
-      const a = this.o.access.askIfAllowed({ agent, entry: this.checkedEntry(asked), use: asked.use, reason: asked.reason });
+      const a = this.o.access.askIfAllowed({ agent, entry: this.checkedEntry(agent, asked), use: asked.use, reason: asked.reason });
       return a ? { kind: 'oide-notice', notice: 'vault-allowed', name: a.name, how: a.how, use: a.use } : 'none';
     } catch {
       return 'unknown';
@@ -444,10 +444,17 @@ export class VaultAsks implements Omit<VaultBackend, 'fetch'> {
     );
   }
 
-  private checkedEntry({ entry, check }: Asked): string {
+  /** Throws, before anyone is asked, when this agent could not use the entry like that. */
+  private checkedEntry(agent: string, { entry, check }: Asked): string {
     const id = this.entryId(entry);
     check?.(id);
+    const spec = this.o.agent(agent)?.spec;
+    if (spec && !mayUseVaultSsh(spec) && this.isSshKey(id)) throw new IpcError(NO_SSH_YET, 'no_ssh_agent');
     return id;
+  }
+
+  private isSshKey(id: string): boolean {
+    return this.o.store.listEntries().entries.find((e) => e.id === id)?.kind === 'ssh-key';
   }
 
   /** By id, or by name without regard to case. Names are the person's, so two entries can have the same one. */
@@ -461,6 +468,9 @@ export class VaultAsks implements Omit<VaultBackend, 'fetch'> {
       : new IpcError('The Vault has no such entry. Call vault_list to see what there is.', 'not_found');
   }
 }
+
+/** For a board's planning agent. */
+const NO_SSH_YET = 'You cannot log in over SSH yet: a planning agent has no way to use an SSH key from the Vault. The user was not asked. Plan without it, or say what is blocked.';
 
 const answered = ({ id: _id, ...about }: NonNullable<Call['request']>, end: VaultRequestEnd): VaultAskOutcome =>
   end === 'denied' || end === 'gone' ? { outcome: end, name: about.name } : { outcome: 'allowed', how: end, ...about };

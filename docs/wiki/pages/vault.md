@@ -291,9 +291,12 @@ Two tools of [oIDE's MCP server](mcp-server.md); a third, [`vault_fetch`](#web-r
 - **`vault_ask { entry, host | command, reason }`**: `entry` is a name (upper or lower case) or an id; a name that two entries share needs the id. It
   waits for the person and says whether the agent may use the entry, for how long and how. **No answer holds a value.** With access given
   before, it answers at once. It uses nothing: an allowed `once` is there for the use that follows.
-- **Offered to** code agents, the agents of an artifact and [research agents](research.md#the-launch-and-its-rules), locked or not. The rule is `mayUseVault`
-  (`packages/protocol/src/vault.ts`), also for the [SSH agent](vault-ssh.md#one-for-each-agent-agent-socketsts) and for Give access.
-- **Not offered, and refused when called**: the orchestrator, reviewers, a board's planning and triage agents, and video export and retrieval agents.
+- **Offered to** code agents, the agents of an artifact, [research agents](research.md#the-launch-and-its-rules) and a board's [planning agent](kanban-boards.md#plan-with-an-agent), locked or not.
+  The rule is `mayUseVault` (`packages/protocol/src/vault.ts`), also for Give access. `mayUseVaultSsh`, for the [SSH agent](vault-ssh.md#one-for-each-agent-agent-socketsts), leaves out planning agents.
+- **Not a planning agent's subagents.** They see its MCP tools, so `noVaultForPlannerSubagents` (`services/vault/planner.ts`) refuses all four tools, before anything is looked up, when
+  `ToolUseOrigins.fromSubagent` says a subagent called or cannot tell. The MCP server hands main the call's tool use id for that (`VaultCall`).
+- **A planning agent and an SSH key**: `vault_ask` answers at once that it cannot log in over SSH yet (`no_ssh_agent`), also with access, and asks nobody. While locked, it hears so after the unlock.
+- **Not offered, and refused when called**: the orchestrator, reviewers, a board's triage agent, and video export and retrieval agents.
   A retrieval agent's spec does not tell what it is, so the MCP server and `AgentSockets` ask main (`isRetrievalAgent`). To nobody while there is no Vault. An agent that started
   before the Vault was made sees the tools when its CLI asks for the list again.
 - **No permission prompt.** They are pre-allowed in every CLI, and `vault_ask` waits for the person in every mode, Auto and Bypass too.
@@ -580,5 +583,5 @@ Revoke, archive and lock also end the `ssh` that logged in with the key. It need
 
 Tests: `packages/store/test/vault-log.test.ts` for the log, and `packages/store/test/vault.test.ts`, which also searches the raw bytes of the database, its WAL file and a
 `VACUUM INTO` copy for texts, passphrases, codes and the key. For the commands: `services/vault/vault.test.ts`,
-`services/vault/entries.test.ts`, `services/vault/access.test.ts` (who is let in, as a table), `services/vault/ask.test.ts` (`vault_list` and `vault_ask` over HTTP, with a real supervisor and the fake CLI), `services/vault/waiting.test.ts` (no answer in time, late answers, unlock, restart, Max running, with a fake clock), `services/vault/push.test.ts` (the alerts on a phone, through the real sender), `services/vault/fetch.test.ts` (against servers on this computer that echo the credential), `services/vault/run.test.ts` (real processes) and `services/vault/redact.test.ts`, `services/vault/ssh/*.test.ts` (real `git`, `ssh` and `sshd`), `services/vault/person.test.ts`, `server/http.test.ts`, `handlers/vault.test.ts` (which searches the
+`services/vault/entries.test.ts`, `services/vault/access.test.ts` (who is let in, as a table), `services/vault/ask.test.ts` (`vault_list` and `vault_ask` over HTTP, with a real supervisor and the fake CLI), `services/vault/waiting.test.ts` (no answer in time, late answers, unlock, restart, Max running, with a fake clock), `services/vault/push.test.ts` (the alerts on a phone, through the real sender), `services/vault/fetch.test.ts` (against servers on this computer that echo the credential), `services/vault/run.test.ts` (real processes), `test/security/board-plan.test.ts` (a planning agent's subagents, through the main services) and `services/vault/redact.test.ts`, `services/vault/ssh/*.test.ts` (real `git`, `ssh` and `sshd`), `services/vault/person.test.ts`, `server/http.test.ts`, `handlers/vault.test.ts` (which searches the
 answers, events, logs and errors for passphrases, codes and values) and `test/integration/vault.test.ts`.

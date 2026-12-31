@@ -102,6 +102,7 @@ import { VaultSystem } from './vault/move.js';
 import { WatcherProcess } from '../watcher/watcher-process.js';
 import { AgentSockets } from './vault/ssh/agent-sockets.js';
 import { VaultPerson } from './vault/person.js';
+import { noVaultForPlannerSubagents } from './vault/planner.js';
 import { VaultRuns } from './vault/run.js';
 import { VaultService } from './vault/vault.js';
 import { WorktreePool } from './worktree-pool.js';
@@ -1110,13 +1111,21 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       available: (c) => agentMessages.available(c.agentId),
       send: (c, input) => agentMessages.send(c.agentId, input),
     },
-    vault: {
-      available: (c) => vaultAsks.available(c),
-      list: () => vaultAsks.list(),
-      ask: (c, input, signal) => vaultAsks.ask(c, input, signal),
-      fetch: (c, input, signal) => vaultFetches.fetch(c, input, signal),
-    },
-    vaultRun: vaultRuns,
+    ...noVaultForPlannerSubagents(
+      {
+        vault: {
+          available: (c) => vaultAsks.available(c),
+          list: () => vaultAsks.list(),
+          ask: (c, input, signal) => vaultAsks.ask(c, input, signal),
+          fetch: (c, input, signal) => vaultFetches.fetch(c, input, signal),
+        },
+        vaultRun: vaultRuns,
+      },
+      {
+        isPlanner: (id) => late.agents?.supervisor.spec(id)?.boardPlan === true,
+        fromSubagent: (id, toolUseId) => toolUseOrigins.fromSubagent(id, toolUseId),
+      },
+    ),
     // Video export sessions (ADR 0052): the design of a video-export agent on the Wall (archived ones are not in
     // the supervisor), and its takes saved by the video export service.
     videoExport: {
