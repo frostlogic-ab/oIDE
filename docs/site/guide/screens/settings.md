@@ -101,14 +101,17 @@ The choice is kept on this computer; nothing in the repository can change it. Se
 | --- | --- |
 | Channel | **Stable** (default) or **Beta**. Beta also receives stable releases. |
 | Check automatically | On by default: looks 15 seconds after startup and every 6 hours. |
+| Download automatically | On by default: a new version downloads in the background as soon as it is found. Off: the **Update** button next to the logo downloads it. |
+| Install when oIDE closes | On by default: a downloaded update installs when you quit oIDE, after agents stop. Off: it waits for **Restart to update**. |
 | Check now | Looks for a newer release on GitHub Releases. |
 | Current version | The version you are running. |
 | Last check | When oIDE last looked. |
 
-oIDE looks for updates on its own, but it only **downloads** an update when you click to download,
-and it only **installs** it when you click **Restart to update** and confirm (running agents stop and
-resume after the restart). It never installs without your consent. Moving from Beta back to Stable
-keeps your version until a newer stable release ships; oIDE never downgrades.
+By default, an update that oIDE finds downloads in the background and installs when you quit oIDE. To
+move to the new version at once, click **Restart to update** here, or the **Update** button next to the
+logo, and confirm: running agents stop and resume after the restart. oIDE never restarts by itself to
+update. Moving from Beta back to Stable keeps your version until a newer stable release ships; oIDE
+never downgrades.
 Updates are off in development builds and portable zips. Releases are published as drafts first, so
 an update reaches you only after a maintainer publishes the release.
 
