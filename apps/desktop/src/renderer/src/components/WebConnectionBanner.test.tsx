@@ -81,4 +81,17 @@ describe('WebConnectionBanner', () => {
     expect(banner.className).toContain('phone:relative');
     vi.useRealTimers();
   });
+
+  it('is 38 px from the bottom, plus what the screen has there, and in the column of lines on a phone', () => {
+    render(<WebConnectionBanner />);
+    const es = FakeEventSource.last!;
+    es.fire('hello', '{}');
+    es.fire('error');
+    es.fire('hello', '{}');
+    const banner = screen.getByRole('status');
+    expect(banner.textContent).toContain('Reconnected');
+    expect(banner.classList).toContain('bottom-[calc(38px+var(--toast-lift,0px))]');
+    expect(banner.classList).toContain('phone:relative');
+    expect(banner.classList).toContain('phone:bottom-0');
+  });
 });

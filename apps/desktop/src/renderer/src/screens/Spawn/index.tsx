@@ -200,8 +200,9 @@ export default function SpawnScreen() {
 
   // Settings / projects may arrive after the dialog opened (cold start): re-derive until the user
   // edits. The project's own defaults (mode, preset) apply too, unless the user already chose them.
+  // An edited draft without a project (none was open) takes one as soon as there is one; one that has a project keeps it.
   useEffect(() => {
-    setForm((f) => {
+    setForm((prev) => {
       const forProject = (id: string) =>
         projectDefaults?.projectId === id ? { defaultMode: projectDefaults.defaultMode, presetId: projectDefaults.presetId, ...(projectDefaults.projectMode ? { projectMode: projectDefaults.projectMode } : {}) } : undefined;
       if (!touched.current) {
@@ -211,10 +212,12 @@ export default function SpawnScreen() {
         // Keep what the async loaders below already filled in.
         return {
           ...next,
-          techniques: Object.keys(f.techniques).length ? f.techniques : next.techniques,
-          extensions: next.projectId === f.projectId ? f.extensions : next.extensions,
+          techniques: Object.keys(prev.techniques).length ? prev.techniques : next.techniques,
+          extensions: next.projectId === prev.projectId ? prev.extensions : next.extensions,
         };
       }
+      const projectId = prev.projectId || initialForm({ settings, projects, scope, params, cli, agy, codex }).projectId;
+      const f = projectId === prev.projectId ? prev : { ...prev, projectId };
       const pd = forProject(f.projectId);
       if (!pd || (modeTouched.current && strategyTouched.current)) return f;
       const next = initialForm({ settings, projects, scope, params, cli, agy, codex, projectDefaults: pd });
@@ -225,6 +228,11 @@ export default function SpawnScreen() {
       };
     });
   }, [settings, projects, scope, params, cli, agy, codex, projectDefaults]);
+
+  // "Pick a project." goes away once the draft has one, also when it was not picked by hand.
+  useEffect(() => {
+    if (form.projectId) setErrors((e) => (e.projectId ? { ...e, projectId: undefined } : e));
+  }, [form.projectId]);
 
   // Techniques and defaults: global + the project's .oide/ (config.json, techniques.json).
   useEffect(() => {
