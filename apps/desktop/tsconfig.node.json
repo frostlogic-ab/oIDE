@@ -17,6 +17,7 @@
     "vite.runtime.config.ts",
     "vite.server.config.ts",
     "excalidraw-assets.ts",
+    "pdf-cmaps.ts",
     "vitest.config.ts",
     "src/main/**/*",
     "src/preload/**/*",

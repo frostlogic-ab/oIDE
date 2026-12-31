@@ -560,7 +560,7 @@ const RESEARCH_TOOLS: Partial<Record<keyof typeof RESEARCH_AGENT_NAMES, readonly
 
 /** `web_read` (ADR 0072) gives the page's own words; WebFetch what a model says about them. */
 const RESEARCH_READ_PAGE =
-  'To read or quote a page, call mcp__oide__web_read { url } (load it with ToolSearch first when it is deferred): it returns the words of the page itself, with its date. For a long page, find the place with { url, find }, or go on with { url, from } where the last answer ended. Quote only words it returned. When it fails, do what its error says; WebFetch is the fallback, and it returns a summary, so do not present that as a quote.';
+  'To read or quote a page, call mcp__oide__web_read { url } (load it with ToolSearch first when it is deferred): it returns the words of the page itself, with its date. For a long page, find the place with { url, find }, or go on with { url, from } where the last answer ended. It reads PDFs too, page by page: name the page of each quote. Quote only words it returned. When it fails, do what its error says; WebFetch is the fallback, and it returns a summary, so do not present that as a quote.';
 
 /** In the prompts of the two that read web pages, only where `web_capture` is offered. */
 const RESEARCH_SEE_PAGE =

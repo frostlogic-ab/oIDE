@@ -5,9 +5,12 @@ import type { Duplex, Readable } from 'node:stream';
 import { connect as tlsConnect } from 'node:tls';
 import { createBrotliDecompress, createGunzip, createInflate } from 'node:zlib';
 import type { WebReadInput, WebReadResult } from '@oide/mcp-server';
-import { publicPageUrl, WEB_READ_LIMITS, type WebReadOutcome } from '@oide/protocol';
+import { publicPageUrl, WEB_READ_LIMITS, type WebReadKind, type WebReadOutcome } from '@oide/protocol';
+import type { PdfText } from '../pdf/pdf-messages.js';
+import { type ForkPdfHelper, type PdfFailure, PdfReadError, readPdf } from '../pdf/pdf-process.js';
 import { isPublicAddress, type ResolvedAddress } from '../security/research-proxy.js';
-import { dayOf, PageTooComplex, pageText, visible } from './web-read-text.js';
+import { visible } from './visible.js';
+import { dayOf, PageTooComplex, pageText } from './web-read-text.js';
 
 /**
  * `web_read` (ADR 0072, security.md › Web reader): a subagent of a research agent reads a public web page word for word.
@@ -16,6 +19,7 @@ import { dayOf, PageTooComplex, pageText, visible } from './web-read-text.js';
  * - Public https pages only (`publicPageUrl`), and only when every address of the host is public. The connection goes to
  *   the addresses that were checked, with no second lookup. Each redirect is checked the same way.
  * - Nothing of the person's is sent: no cookies, no sign-in, no proxy. Cookies a site sets live until the call ends.
+ * - A PDF is parsed in a process of its own, never in main (main/pdf/).
  * - A page read for one call is kept until the agent's turn ends, so that its parts and `find` fit together.
  *
  * Neither the URL nor anything of the page reaches telemetry or logs.
@@ -23,15 +27,20 @@ import { dayOf, PageTooComplex, pageText, visible } from './web-read-text.js';
 
 export type WebReadHow = 'page' | 'part' | 'find';
 
+type Limits = Record<'bytes' | 'text' | 'timeoutMs' | 'perTurn' | 'pdfBytes' | 'pdfPages' | 'pdfMs' | 'pdfMemory', number>;
+
 export interface WebReadOptions {
   /** True for a research agent (ADR 0056). */
   isResearch(agentId: string): boolean;
-  track?(outcome: WebReadOutcome, how: WebReadHow): void;
+  track?(outcome: WebReadOutcome, how: WebReadHow, kind: WebReadKind): void;
+  /** Starts the process that parses a PDF. None: PDFs are refused as not readable. */
+  forkPdf?: ForkPdfHelper;
+  log?: { warn(...a: unknown[]): void };
   /** Every address of a host name. Default: the system resolver. */
   lookup?(host: string): Promise<ResolvedAddress[]>;
   /** Opens the connection to one of the checked `addresses`. Default: TLS on port 443, with the certificate checked for `host`. */
   connect?(host: string, addresses: ResolvedAddress[]): Duplex;
-  limits?: Partial<Record<'bytes' | 'text' | 'timeoutMs' | 'perTurn', number>>;
+  limits?: Partial<Limits>;
   now?(): Date;
 }
 
@@ -40,24 +49,29 @@ export class WebReadError extends Error {
   constructor(
     readonly outcome: WebReadOutcome | 'cancelled',
     message: string,
+    readonly kind: WebReadKind = 'page',
   ) {
     super(message);
   }
 }
 
 const OTHERWISE = 'Try WebFetch, or find another source with WebSearch.';
+/** WebFetch hands over a PDF's bytes, not its words. */
+const NOT_THIS_PDF = 'Look for the same content as a web page or in another file with WebSearch; WebFetch does not read PDFs.';
 const SEEN = 'If you have web_capture, it shows the page as a person sees it.';
 
 /** Pages kept for `from` and `find`, over all agents. */
 const MAX_KEPT = 20;
 /** Pages read at once; the rest wait their turn. */
 const MAX_AT_ONCE = 8;
+/** PDFs parsed at once: each has a process of its own, which can take a lot of memory. */
+const MAX_PDFS_AT_ONCE = 2;
 /** Less than this from a page with scripts: they may draw the rest. */
 const LITTLE_TEXT = 200;
 /** With more than this before a page's main part, the answer says where that part starts. */
 const LONG_MENU = 1000;
 const HEADERS = {
-  accept: 'text/html,application/xhtml+xml,text/markdown;q=0.9,text/plain;q=0.9,application/json;q=0.8,application/xml;q=0.8,*/*;q=0.5',
+  accept: 'text/html,application/xhtml+xml,application/pdf;q=0.9,text/markdown;q=0.9,text/plain;q=0.9,application/json;q=0.8,application/xml;q=0.8,*/*;q=0.5',
   'accept-encoding': 'gzip, deflate, br',
   // Honest about what it is; nothing about the person.
   'user-agent': 'Mozilla/5.0 (compatible; oIDE-web-read; +https://github.com/frostlogic-ab/oIDE)',
@@ -67,6 +81,13 @@ interface Page extends Pick<WebReadResult, 'url' | 'title' | 'status' | 'publish
   text: string;
   marks: number[];
   outcome: 'ok' | 'little_text';
+  /** `starts`: where each page that was read starts in `text`, and its number, in order. */
+  pdf?: { count: number; starts: Array<{ at: number; page: number }> };
+}
+
+/** A PDF that arrived and is not parsed yet. */
+interface PdfFile extends Pick<Page, 'url' | 'status' | 'served' | 'readOn'> {
+  pdf: Buffer;
 }
 
 const systemLookup = (host: string): Promise<ResolvedAddress[]> => dns.lookup(host, { all: true, verbatim: true });
@@ -90,9 +111,9 @@ export class WebReadService {
   private readonly turnCount = new Map<string, number>();
   /** By agent and the URL it asked for, the one used last at the end. */
   private readonly kept = new Map<string, Page>();
-  private running = 0;
-  private readonly waiting: Array<() => void> = [];
-  private readonly limits: { bytes: number; text: number; timeoutMs: number; perTurn: number };
+  private readonly loading = new Places(MAX_AT_ONCE);
+  private readonly parsing = new Places(MAX_PDFS_AT_ONCE);
+  private readonly limits: Limits;
 
   constructor(private readonly o: WebReadOptions) {
     this.limits = { ...WEB_READ_LIMITS, ...o.limits };
@@ -110,18 +131,18 @@ export class WebReadService {
 
   /** The MCP server refused a call before it reached main. */
   refused(input?: WebReadInput): void {
-    this.o.track?.('refused', howOf(input));
+    this.o.track?.('refused', howOf(input), 'page');
   }
 
   async read(agentId: string, input: WebReadInput, signal?: AbortSignal): Promise<WebReadResult> {
     try {
       const page = await this.page(agentId, input, signal);
       const result = answer(page, input);
-      this.o.track?.(page.outcome, howOf(input));
+      this.o.track?.(page.outcome, howOf(input), page.pdf ? 'pdf' : 'page');
       return result;
     } catch (e) {
       const err = e instanceof WebReadError ? e : new WebReadError('error', `oIDE could not read this page. ${OTHERWISE}`);
-      if (err.outcome !== 'cancelled') this.o.track?.(err.outcome, howOf(input));
+      if (err.outcome !== 'cancelled') this.o.track?.(err.outcome, howOf(input), err.kind);
       throw err;
     }
   }
@@ -138,29 +159,32 @@ export class WebReadService {
     const key = `${agentId}\n${url.url.href}`;
     const kept = this.kept.get(key);
     // From the top it is read anew.
-    const page = kept && (input.from || input.find) ? kept : await this.inTurn(() => this.fetch(url.url, signal), signal);
+    const page = kept && (input.from || input.find) ? kept : await this.load(url.url, signal);
     this.kept.delete(key);
     this.kept.set(key, page);
     if (this.kept.size > MAX_KEPT) this.kept.delete(this.kept.keys().next().value!);
     return page;
   }
 
-  private async inTurn<T>(run: () => Promise<T>, signal?: AbortSignal): Promise<T> {
-    if (this.running >= MAX_AT_ONCE) await new Promise<void>((r) => this.waiting.push(r));
-    else this.running++;
+  private async load(url: URL, signal?: AbortSignal): Promise<Page> {
+    const got = await this.loading.run(() => this.fetch(url, signal), signal);
+    return Buffer.isBuffer(got.pdf) ? this.parsing.run(() => this.parse(got as PdfFile, signal), signal) : (got as Page);
+  }
+
+  private async parse({ pdf, ...about }: PdfFile, signal?: AbortSignal): Promise<Page> {
+    const { pdfMs: ms, pdfPages: pages, pdfMemory: memory, text } = this.limits;
     try {
+      const read = await readPdf(pdf, { fork: this.o.forkPdf!, limits: { ms, pages, text, memory }, ...(signal ? { signal } : {}), ...(this.o.log ? { log: this.o.log } : {}) });
+      return { ...about, ...pdfPage(read, text), ...(read.modified ? { served: undefined } : {}) };
+    } catch (e) {
       if (signal?.aborted) throw cancelled();
-      return await run();
-    } finally {
-      // The place goes straight to the next one that waits.
-      const next = this.waiting.shift();
-      if (next) next();
-      else this.running--;
+      if (e instanceof PdfReadError) throw pdfError(e.why, ms);
+      throw e;
     }
   }
 
   /** Read one page within the time limit, redirects included. */
-  private async fetch(first: URL, outer?: AbortSignal): Promise<Page> {
+  private async fetch(first: URL, outer?: AbortSignal): Promise<Page | PdfFile> {
     const timeout = AbortSignal.timeout(this.limits.timeoutMs);
     const signal = outer ? AbortSignal.any([outer, timeout]) : timeout;
     const cookies = new Cookies();
@@ -220,13 +244,30 @@ export class WebReadService {
     });
   }
 
-  private async readPage(url: URL, status: number, res: IncomingMessage, signal: AbortSignal): Promise<Page> {
+  private async readPage(url: URL, status: number, res: IncomingMessage, signal: AbortSignal): Promise<Page | PdfFile> {
     const declared = /^\s*([a-z0-9][a-z0-9.+-]{0,60}\/[a-z0-9][a-z0-9.+-]{0,80})\s*(?:;|$)/i.exec(res.headers['content-type'] ?? '')?.[1]?.toLowerCase();
     let kind = declared ? kindOf(declared) : undefined;
-    if (declared && !kind) throw unsupported(declared, Number(res.headers['content-length']) || undefined);
+    const size = Number(res.headers['content-length']) || undefined;
+    // Many servers send a PDF as a file of no particular type.
+    if (declared && !kind && (!ANY_FILE.test(declared) || !this.o.forkPdf)) throw unsupported(declared, size);
+    if (kind === 'pdf' && !this.o.forkPdf) throw unsupported(declared, size);
 
-    const { bytes, cut: bytesCut } = await readBody(res, this.limits.bytes);
+    const { bytes, cut: bytesCut } = await readBody(res, (start) => {
+      const at = this.o.forkPdf ? start.subarray(0, 1024).indexOf('%PDF-') : -1;
+      if (kind === 'pdf' && at < 0) throw new WebReadError('damaged', `The site calls this a PDF, but what it sent is not one. ${NOT_THIS_PDF}`, 'pdf');
+      if (at === 0 || (at > 0 && !kind)) kind = 'pdf';
+      if (declared && !kind) throw unsupported(declared, size);
+      if (kind !== 'pdf') return this.limits.bytes;
+      if (size && size > this.limits.pdfBytes) throw tooLarge(this.limits.pdfBytes, size);
+      return this.limits.pdfBytes;
+    });
     signal.throwIfAborted();
+    const readOn = (this.o.now?.() ?? new Date()).toISOString().slice(0, 10);
+    const served = dayOf(res.headers['last-modified']);
+    if (kind === 'pdf') {
+      if (bytesCut) throw tooLarge(this.limits.pdfBytes);
+      return { pdf: bytes, url: url.href, status, readOn, ...(served ? { served } : {}) };
+    }
     // No type given: look at how it starts.
     if (!kind) {
       if (bytes.subarray(0, 1024).includes(0) && !bom(bytes)) throw unsupported(undefined, bytes.length);
@@ -234,7 +275,7 @@ export class WebReadService {
     }
     const raw = decode(bytes, res.headers['content-type'], kind === 'html');
     const notes: string[] = [];
-    const page: Page = { url: url.href, title: '', status, readOn: (this.o.now?.() ?? new Date()).toISOString().slice(0, 10), text: '', marks: [], notes, outcome: 'ok' };
+    const page: Page = { url: url.href, title: '', status, readOn, text: '', marks: [], notes, outcome: 'ok' };
     let cut = bytesCut;
     if (kind === 'html') {
       const { hidden, scripts, main, cut: textCut, ...rest } = await pageText(raw, url, this.limits.text, signal);
@@ -257,11 +298,30 @@ export class WebReadService {
     }
     if (cut) notes.push('The page is longer than oIDE reads: the end of it is missing. Look for a page that holds only the part you need.');
     if (/\/(?:log-?in|sign-?in|sso)(?:[/.]|$)/i.test(url.pathname)) notes.push('The site seems to have sent this to its sign-in page: the page you asked for may need a sign-in.');
-    if (!page.published && !page.modified) {
-      const served = dayOf(res.headers['last-modified']);
-      if (served) page.served = served;
-    }
+    if (served && !page.published && !page.modified) page.served = served;
     return page;
+  }
+}
+
+/** At most `max` at once; the rest wait their turn. */
+class Places {
+  private running = 0;
+  private readonly waiting: Array<() => void> = [];
+
+  constructor(private readonly max: number) {}
+
+  async run<T>(work: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+    if (this.running >= this.max) await new Promise<void>((r) => this.waiting.push(r));
+    else this.running++;
+    try {
+      if (signal?.aborted) throw cancelled();
+      return await work();
+    } finally {
+      // The place goes straight to the next one that waits.
+      const next = this.waiting.shift();
+      if (next) next();
+      else this.running--;
+    }
   }
 }
 
@@ -307,18 +367,91 @@ function redirectTo(from: URL, location: string | undefined): URL {
   return checked.url;
 }
 
+const inBytes = (n: number): string => (n < 1000 ? `${n} bytes` : n < 1_000_000 ? `${Math.round(n / 1000)} kB` : `${(n / 1_000_000).toFixed(1)} MB`);
+
 function unsupported(type: string | undefined, size: number | undefined): WebReadError {
-  const much = size === undefined ? 'of a size the site does not give' : size < 1000 ? `${size} bytes` : size < 1_000_000 ? `${Math.round(size / 1000)} kB` : `${(size / 1_000_000).toFixed(1)} MB`;
-  return new WebReadError('unsupported', `This is not a page web_read can read: ${type ?? 'a binary file of unknown type'}, ${much}. It reads HTML, plain text, Markdown, JSON and XML. Try WebFetch, or look for a page with the same content.`);
+  const much = size === undefined ? 'of a size the site does not give' : inBytes(size);
+  return new WebReadError('unsupported', `This is not a page web_read can read: ${type ?? 'a binary file of unknown type'}, ${much}. It reads HTML, plain text, Markdown, JSON, XML and PDF. Try WebFetch, or look for a page with the same content.`);
+}
+
+function tooLarge(max: number, size?: number): WebReadError {
+  return new WebReadError('too_large', `This PDF is too large: ${size ? inBytes(size) : `more than ${inBytes(max)}`}, and web_read reads PDFs of up to ${inBytes(max)}. Look for its chapters as separate files, or for the part you need as a web page.`, 'pdf');
+}
+
+function pdfError(why: PdfFailure, ms: number): WebReadError {
+  const fail = (outcome: WebReadOutcome, message: string) => new WebReadError(outcome, `${message} ${NOT_THIS_PDF}`, 'pdf');
+  if (why === 'encrypted') return fail('encrypted', 'This PDF is locked with a password, so its text cannot be read.');
+  if (why === 'damaged') return fail('damaged', 'This PDF is damaged or incomplete, so its text cannot be read.');
+  if (why === 'slow') return fail('too_costly', `This PDF was not read within ${Math.round(ms / 1000)} seconds, so oIDE stopped.`);
+  if (why === 'stopped') return fail('too_costly', 'This PDF made the PDF reader stop: it takes more memory than oIDE allows, or it breaks the reader.');
+  return fail('error', "oIDE's PDF reader did not start, so the PDF was not read.");
+}
+
+// ------------------------------------------------------------------ a PDF's pages
+
+/** `3, 5-7` */
+function ranges(pages: readonly number[]): string {
+  const runs: Array<[number, number]> = [];
+  for (const p of pages) {
+    const run = runs.at(-1);
+    if (run && run[1] === p - 1) run[1] = p;
+    else runs.push([p, p]);
+  }
+  const more = runs.length > 20 ? ` and ${runs.length - 20} more` : '';
+  return runs.slice(0, 20).map(([a, b]) => (a === b ? `${a}` : `${a}-${b}`)).join(', ') + more;
+}
+
+/** One text of all pages, each after a line with its number. `find` looks past those lines, so it finds a sentence that goes over two pages. */
+function pdfPage(read: PdfText, maxText: number): Pick<Page, 'title' | 'text' | 'marks' | 'notes' | 'outcome' | 'pdf' | 'modified'> {
+  const { pageCount: count, pages, broken } = read;
+  const empty = pages.filter((p) => !p.text).map((p) => p.number);
+  if (empty.length === pages.length) {
+    throw new WebReadError('scanned', `This PDF has ${count} ${count === 1 ? 'page' : 'pages'} and no text: it seems to be scanned, so its pages are pictures. web_read does not recognise text in pictures. ${NOT_THIS_PDF}`, 'pdf');
+  }
+  const marks: number[] = [];
+  const starts: Array<{ at: number; page: number }> = [];
+  let text = '';
+  for (const p of pages) {
+    if (text.length >= maxText) break;
+    const at = text.length;
+    starts.push({ at, page: p.number });
+    if (text) text += '\n\n';
+    const line = `--- Page ${p.number} of ${count}${p.label ? ` (numbered ${p.label})` : ''} ---`;
+    marks.push(text.length, text.length + line.length);
+    text += `${line}\n\n`;
+    for (const m of p.marks) marks.push(text.length + m);
+    text += p.text;
+  }
+  const last = Math.max(starts.at(-1)!.page, broken.at(-1) ?? 0);
+  const cut = text.length > maxText;
+  const notes = [
+    ...(last < count || cut ? [`The PDF has ${count} pages, and oIDE read it up to page ${last}${cut ? ', not to the end of that page' : ''}. Look for a file that holds only the part you need.`] : []),
+    ...(empty.length ? [`No text on page ${ranges(empty)}: empty, or a picture such as a scan or a chart. web_read does not recognise text in pictures.`] : []),
+    ...(broken.length ? [`Page ${ranges(broken)} could not be read.`] : []),
+    ...(read.unfinished ? ['The file does not end as a PDF does: it may be cut off, with pages or text missing.'] : []),
+  ];
+  return {
+    title: read.title.slice(0, WEB_READ_LIMITS.title),
+    text: text.slice(0, maxText),
+    marks: marks.filter((m) => m <= maxText),
+    notes,
+    outcome: 'ok',
+    pdf: { count, starts },
+    ...(read.modified ? { modified: read.modified } : {}),
+  };
 }
 
 // ------------------------------------------------------------------ the answer's body
 
-type Kind = 'html' | 'text';
+type Kind = 'html' | 'text' | 'pdf';
 
-/** Undefined: not text. */
+/** Types that say no more than "a file". */
+const ANY_FILE = /^(?:application|binary)\/(?:octet-stream|x-download|download|force-download)$/;
+
+/** Undefined: not one oIDE reads. */
 function kindOf(type: string): Kind | undefined {
   if (type === 'text/html' || type === 'application/xhtml+xml') return 'html';
+  if (type === 'application/pdf' || type === 'application/x-pdf') return 'pdf';
   return type.startsWith('text/') || /^application\/(?:[a-z0-9.-]+\+)?(?:json|xml|yaml)$/.test(type) || /^application\/(?:x-)?(?:ndjson|yaml|markdown)$/.test(type) || type === 'image/svg+xml' ? 'text' : undefined;
 }
 
@@ -336,8 +469,11 @@ function startsAsHtml(text: string): boolean {
   return /^<(?:!doctype\s+html|html|head|body)\b/i.test(rest);
 }
 
-/** At most `max` bytes, counted unpacked, so a small file that unpacks to a huge one stops there. */
-async function readBody(res: IncomingMessage, max: number): Promise<{ bytes: Buffer; cut: boolean }> {
+/**
+ * At most so many bytes, counted unpacked, so a small file that unpacks to a huge one stops there. `limit` says how many, from
+ * the first 1,024 bytes or more (all of a shorter body), or throws when the rest is not worth reading.
+ */
+async function readBody(res: IncomingMessage, limit: (start: Buffer) => number): Promise<{ bytes: Buffer; cut: boolean }> {
   const coding = (res.headers['content-encoding'] ?? '').trim().toLowerCase();
   let body: Readable = res;
   if (coding && coding !== 'identity') {
@@ -348,11 +484,16 @@ async function readBody(res: IncomingMessage, max: number): Promise<{ bytes: Buf
   }
   const chunks: Buffer[] = [];
   let size = 0;
+  let max: number | undefined;
   for await (const chunk of body as AsyncIterable<Buffer>) {
     chunks.push(chunk);
     size += chunk.length;
+    if (size < 1024) continue;
+    max ??= limit(Buffer.concat(chunks));
     if (size > max) return { bytes: Buffer.concat(chunks).subarray(0, max), cut: true };
   }
+  max ??= limit(Buffer.concat(chunks));
+  if (size > max) return { bytes: Buffer.concat(chunks).subarray(0, max), cut: true };
   return { bytes: Buffer.concat(chunks), cut: false };
 }
 
@@ -419,13 +560,18 @@ class Cookies {
 // ------------------------------------------------------------------ parts and places
 
 function answer(page: Page, input: WebReadInput): WebReadResult {
-  const { text, marks, outcome: _, ...about } = page;
+  const { text, marks, outcome: _, pdf, ...about } = page;
   const from = input.from ?? 0;
   if (from && from >= text.length) throw new WebReadError('refused', `The page has ${text.length} characters, so nothing starts at ${from}.`);
-  const result = { ...about, length: text.length };
-  if (input.find) return { ...result, places: placesOf(text, marks, input.find, from) };
+  const result = { ...about, length: text.length, ...(pdf ? { pageCount: pdf.count } : {}) };
+  /** The page of a PDF that holds the character at `i`. */
+  const pageAt = (i: number): number => pdf!.starts.findLast((s) => s.at <= i)!.page;
+  if (input.find) {
+    const places = placesOf(text, marks, input.find, from, !!pdf);
+    return { ...result, places: pdf ? { ...places, shown: places.shown.map((p) => ({ ...p, page: pageAt(p.at) })) } : places };
+  }
   const to = partEnd(text, from);
-  return { ...result, part: { from, to, text: text.slice(from, to) } };
+  return { ...result, part: { from, to, text: text.slice(from, to), ...(pdf ? { pages: [pageAt(from), pageAt(to - 1)] as [number, number] } : {}) } };
 }
 
 /** Where the part that starts at `from` ends: after a paragraph, a line or a word when one ends near the limit, never inside a letter. */
@@ -475,28 +621,30 @@ function plainOf(text: string, marks: readonly number[]): { plain: string; back(
   return { plain: pieces.join(''), back };
 }
 
-/** `wanted` with any white space between its words, any case, and quotes and dashes in any of their forms. */
-function searchFor(wanted: string): RegExp {
+/**
+ * `wanted` with any white space between its words, any case, and quotes and dashes in any of their forms. `broken`: the lines of a
+ * PDF end where they end on paper, so a word may go on in the next line, after a hyphen of its own or one of the line break.
+ */
+function searchFor(wanted: string, broken: boolean): RegExp {
   const source = visible(wanted)
     .trim()
     .split(/\s+/)
-    .map((word) =>
-      word
-        .replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&')
-        .replace(/['’‘ʼ]/g, "['’‘ʼ]")
-        .replace(/["“”„]/g, '["“”„]')
-        .replace(/[-‐‑‒–—]/g, '[-‐‑‒–—]'),
-    )
+    .map((word) => {
+      const letters = [...word].map((c) => (/['’‘ʼ]/.test(c) ? "['’‘ʼ]" : /["“”„]/.test(c) ? '["“”„]' : DASH.test(c) ? '[-‐‑‒–—]' : c.replace(/[\\^$.*+?()[\]{}|/]/, '\\$&')));
+      return letters.map((c, i) => (!broken || i === letters.length - 1 ? c : c + (DASH.test(c) ? '\\s*' : '(?:[-‐]\\n+)?'))).join('');
+    })
     .join('\\s+');
   return new RegExp(source, 'giu');
 }
 
+const DASH = /[-‐‑‒–—]/;
+
 /** Characters shown of one match. */
 const MAX_MATCH = 1000;
 
-function placesOf(text: string, marks: readonly number[], find: string, from: number): NonNullable<WebReadResult['places']> {
+function placesOf(text: string, marks: readonly number[], find: string, from: number, broken: boolean): NonNullable<WebReadResult['places']> {
   const { plain, back } = plainOf(text, marks);
-  const re = searchFor(find);
+  const re = searchFor(find, broken);
   const spots = (s: string, to: (i: number) => number) => {
     const all: Array<[number, number]> = [];
     for (const m of s.matchAll(re)) {

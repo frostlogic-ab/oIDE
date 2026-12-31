@@ -10,6 +10,7 @@ import type { CapturePageFn } from '../main/services/page-capture.js';
 import type { Platform } from '../main/services/platform.js';
 import type { TerminalService } from '../main/services/terminals.js';
 import { nodeSttHelper, nodeTtsHelper } from '../main/voice/index.js';
+import { nodePdfHelper } from '../main/pdf/pdf-process.js';
 import { nodeWatcherHelper } from '../main/watcher/watcher-process.js';
 import { fileKeyCipher } from './cipher.js';
 import type { WebConfig } from './config.js';
@@ -55,6 +56,7 @@ export function webPlatform(o: { config: WebConfig; broker: WebDialogBroker; emi
     forkHost: nodeFork({ onStderr: (c) => log.debug('[extension host]', c.trimEnd()) }),
     hostEntry: config.hostEntry,
     forkWatcher: nodeWatcherHelper(config.watcherEntry),
+    forkPdf: nodePdfHelper(config.pdfEntry),
     // In their own processes: a crash of the native engine must never stop the server and its agents.
     forkStt: nodeSttHelper(config.sttEntry),
     ...(config.scriptedStt ? { scriptedStt: config.scriptedStt } : {}),
