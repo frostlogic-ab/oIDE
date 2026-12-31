@@ -70,3 +70,18 @@ behind Chrome's security fixes, which oIDE's update cadence keeps short.
 - Sites that need a sign-in, a cookie banner click or a client certificate show what an anonymous visitor
   sees. Pages behind bot checks may show the check.
 - Telemetry `page_captured.source` gains `web`; never a URL or a host.
+
+## Amendment (2026-12-31): only its subagents open pages
+
+Research agents may use the Vault and SSH since today (ADR 0068, amendment 2026-12-31). The page's text went straight to the
+agent that has them, and "it is data" is only a request to the model.
+
+- `web_capture` is accepted only from a **subagent** of the research agent. The lead is told to start `web-researcher`; a call whose
+  origin main cannot tell is refused too. The tool stays listed for the whole session, since the CLI has one list for the lead and its subagents.
+- `web-researcher` and `fact-checker` get a fixed `tools` list: search, fetch and `web_capture`, and for `fact-checker` also Read,
+  Grep and Glob. No shell, no edits, no Agent. A recording of the real CLI shows that such a list keeps MCP tools out as well.
+- The Vault's tools are refused to every subagent of a research agent.
+
+The cost: the lead no longer looks at a page itself; it gets a report, and the screenshot is in the subagent's transcript. Rejected:
+taking the shell or the Vault from the lead, which research needs to look at a server. What this does not stop is in
+[security](../wiki/pages/security.md#web-pages-in-a-research).

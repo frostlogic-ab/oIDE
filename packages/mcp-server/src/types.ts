@@ -316,7 +316,12 @@ export interface CaptureBackend {
    * throws with a reason the agent can act on.
    */
   captureWeb?(ctx: ArtifactContext, input: WebCaptureInput, signal?: AbortSignal): Promise<WebCaptureResult>;
-  /** The server refused a `web_capture` before main saw it (not a public https URL): telemetry only. */
+  /**
+   * Who made this `web_capture` call, from its tool_use id (`ToolUseOrigins.originOf`). Only a subagent's call goes
+   * through: the lead has the Vault and a shell, so it gets no raw page. Without it every call counts as `unknown`.
+   */
+  webCaller?(ctx: ArtifactContext, toolUseId: string | undefined): Promise<'lead' | 'subagent' | 'unknown'>;
+  /** The server refused a `web_capture` before main saw it (not a subagent's call, not a public https URL): telemetry only. */
   refusedWeb?(ctx: ArtifactContext): void;
 }
 

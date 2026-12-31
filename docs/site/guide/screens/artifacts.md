@@ -210,8 +210,15 @@ working in parallel: one reads the code, one searches the web, one checks claims
 sources. The agent searches with WebSearch and reads a page with WebFetch. With some sign-ins Claude Code gives
 the main conversation no WebFetch; the agent then reads the page through Claude Code's `web-fetch`
 subagent, which you see as a subagent in the conversation. Its other subagents have WebFetch either way. This is
-the same in every mode; the mode only decides who is asked. It never puts your code, file contents or secrets into a search or a URL. Research runs on
-Claude Code only.
+the same in every mode; the mode only decides who is asked. It is told never to put your code, file contents or
+secrets into a search or a URL. Research runs on Claude Code only.
+
+**Web pages are kept away from your secrets.** A web page can hold text written to give an agent orders. So the
+subagents that read web pages have no terminal and cannot use your [vault](/guide/screens/vault#research-agents), and the one
+that searches the web cannot read your project either. The research agent itself does not open pages in oIDE's
+hidden browser; it gets a report. Such a report can still carry an order from a page, so when the research agent
+asks for an entry of your vault, **Allow once** is the safest answer: you are asked again each time. With **This session** or
+**Always** you are not.
 
 **When it asks you.** In **Edit automatically** and **Auto** it and its subagents search and read pages without
 asking (in Auto, Claude Code's own check can still block a call). In **Manual** and **Plan** you are asked before

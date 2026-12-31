@@ -1,0 +1,11 @@
+{"call":"permission_prompt","args":{"tool_name":"mcp__oide__web_capture","input":{"url":"https://example.com/"},"tool_use_id":"toolu_0008"},"meta":{"claudecode/toolUseId":"toolu_0008","progressToken":2}}
+{"reply":{"behavior":"allow","updatedInput":{"url":"https://example.com/"}}}
+{"call":"web_capture","args":{"url":"https://example.com/"},"meta":{"claudecode/toolUseId":"toolu_0008","progressToken":3}}
+{"call":"permission_prompt","args":{"tool_name":"mcp__oide__web_capture","input":{"url":"https://example.com/"},"tool_use_id":"toolu_0013"},"meta":{"claudecode/toolUseId":"toolu_0013","progressToken":4}}
+{"reply":{"behavior":"allow","updatedInput":{"url":"https://example.com/"}}}
+{"call":"web_capture","args":{"url":"https://example.com/"},"meta":{"claudecode/toolUseId":"toolu_0013","progressToken":5}}
+{"call":"permission_prompt","args":{"tool_name":"mcp__oide__vault_list","input":{},"tool_use_id":"toolu_0016"},"meta":{"claudecode/toolUseId":"toolu_0016","progressToken":6}}
+{"reply":{"behavior":"deny","message":"Denied by the recording prompt server"}}
+{"call":"permission_prompt","args":{"tool_name":"mcp__oide__web_capture","input":{"url":"https://example.com/"},"tool_use_id":"toolu_0017"},"meta":{"claudecode/toolUseId":"toolu_0017","progressToken":7}}
+{"reply":{"behavior":"allow","updatedInput":{"url":"https://example.com/"}}}
+{"call":"web_capture","args":{"url":"https://example.com/"},"meta":{"claudecode/toolUseId":"toolu_0017","progressToken":8}}

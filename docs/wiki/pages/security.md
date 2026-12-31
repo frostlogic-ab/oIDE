@@ -95,8 +95,9 @@ wrote, in a hidden window (`services/page-capture-window.ts`), treated as hostil
 web for a research agent ([research](research.md#the-browser-web_capture)). The page is a stranger's code; the rule
 is the opposite of the capture window's: public pages only, nothing local reachable.
 
-- **Who:** listed and accepted only for a research agent on the desktop (`CaptureBackend.research(ctx)`, and main's
-  `PageCaptureService.mayCaptureWeb` checks `purpose: 'research'` again). Every other agent's call is refused.
+- **Who:** listed only for a research agent on the desktop (`CaptureBackend.research(ctx)`, and main's
+  `PageCaptureService.mayCaptureWeb` checks `purpose: 'research'` again), and accepted only from [its subagents](#web-pages-in-a-research). Every other
+  agent's call is refused.
 - **What:** `publicPageUrl` (`@oide/protocol`): https, the default port, no credentials, a DNS host name of two labels
   at least (no IP literal, `localhost`, `.local`, `.internal`, `.lan`, `.home.arpa`, `.localdomain`), at most 2000
   characters. Checked in the MCP server, in main, in `capturePublicPage`, on every top-level navigation and redirect
@@ -127,6 +128,28 @@ Tests: `apps/desktop/src/main/security/research-proxy.test.ts` (public address c
 10/8, metadata, `::1`, IPv4-mapped private and a mixed public/private name refused; port 80/8443 and plain http
 refused; nothing reaches the network), `packages/protocol/src/evidence.test.ts`,
 `apps/desktop/src/main/services/page-capture.test.ts`, `packages/mcp-server/src/server.test.ts`.
+
+## Web pages in a research
+
+A web page can hold text written to give an agent orders, and a [research agent](research.md) may use the Vault and SSH. The contract says that a page
+is data; that is a request to the model. The barrier is that **whoever reads raw page text has no secret, no shell and, where possible, no project files**:
+
+- **`web-researcher` and `fact-checker` have a fixed `tools` list** (`RESEARCH_PAGE_TOOLS`): search, fetch and `web_capture`, and Read, Grep and Glob for
+  `fact-checker` only. No shell, so no SSH key either, no edits, no Agent, none of the Vault's tools. The CLI enforces the list ([recorded](cli-integration.md#the-tools-of-the-research-subagents)).
+- **Main refuses the Vault's tools to every subagent of a research agent**, before a request is opened, also when the research agent has access.
+- **Main refuses `web_capture` to the lead**: raw pages go to subagents only, which report back.
+- For both, a call whose origin main cannot tell (`ToolUseOrigins.originOf` answers `unknown`) is refused.
+
+**Limits:**
+
+- **A subagent's report can carry a planted instruction to the lead**, which has a shell and the Vault. What stands behind that is the person's yes for each
+  entry, so **Allow once** is the safest answer in a research. **This session** and **Always** remove that question.
+- **`code-researcher` keeps its shell**, for read-only git, so SSH access given for the session serves it too. It gets no web task.
+- **`fact-checker` reads both project files and pages**, so a page could trick it into putting project text into a URL.
+- **Claude Code's built-in subagents**, such as `general-purpose`, still have the lead's tools, and so have the routed ones (`simple-task`, …). The contract says to give
+  them no web page. Main refuses them the Vault's tools, not a shell or `web_capture`.
+- **The lead still has WebSearch, and WebFetch where the CLI gives it that.** WebFetch answers with what a model of the CLI says about the page, which a page can influence too.
+  Where the CLI has no WebFetch for the lead, its built-in [`web-fetch`](research.md#reading-a-page-with-and-without-webfetch) subagent reads the page; the CLI gives it WebFetch only.
 
 ## Board sources (GitHub issues)
 

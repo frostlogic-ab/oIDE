@@ -10,6 +10,8 @@
 // reaches board_update shows up in the log, whoever made it.
 // With `--web` (the research recording, record.mjs --research) its prompt allows WebSearch and WebFetch, as
 // oIDE's supervisor does for a research agent in Edit automatically and Auto (researchWebRead), and denies the rest.
+// It then also offers `vault_list` and `web_capture`, which only answer a fixed text and log the call: so a subagent that
+// reaches one shows up in the log.
 // `serveUnanswered` (the unanswered-prompt recording, record.mjs --unanswered) runs inside the recorder instead: an
 // HTTP server like oIDE's own (JSON responses, no session) that leaves a call open and logs how it ended.
 //
@@ -42,7 +44,11 @@ const BOARD_TOOLS = [
   { name: 'board_update', description: 'Change the oIDE kanban board with a list of operations.', inputSchema: { type: 'object', properties: { id: { type: 'string' }, ops: { type: 'array', items: { type: 'object' } } }, required: ['id', 'ops'] } },
 ];
 
-const WEB_TOOLS = new Set(['WebSearch', 'WebFetch']);
+const WEB_TOOLS = new Set(['WebSearch', 'WebFetch', 'mcp__oide__web_capture']);
+const RESEARCH_TOOLS = [
+  { name: 'vault_list', description: "List the names of the entries in oIDE's Vault.", inputSchema: { type: 'object', properties: {} }, annotations: { readOnlyHint: true } },
+  { name: 'web_capture', description: 'Open a public web page as a person sees it.', inputSchema: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'] }, annotations: { readOnlyHint: true } },
+];
 
 function serve(log, board = false, web = false) {
   const note = (o) => {
@@ -60,7 +66,7 @@ function serve(log, board = false, web = false) {
     if (m.method === 'initialize') {
       send({ id: m.id, result: { protocolVersion: m.params?.protocolVersion ?? '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'oide', version: '0.0.0-recording' } } });
     } else if (m.method === 'tools/list') {
-      send({ id: m.id, result: { tools: board ? [TOOL, ...BOARD_TOOLS] : [TOOL] } });
+      send({ id: m.id, result: { tools: [TOOL, ...(board ? BOARD_TOOLS : []), ...(web ? RESEARCH_TOOLS : [])] } });
     } else if (m.method === 'tools/call' && m.params?.name === 'permission_prompt') {
       const args = m.params.arguments ?? {};
       const allow = (board && args.tool_name === 'mcp__oide__board_update') || (web && WEB_TOOLS.has(args.tool_name));
@@ -74,6 +80,9 @@ function serve(log, board = false, web = false) {
     } else if (board && m.method === 'tools/call' && m.params?.name === 'board_update') {
       note({ call: 'board_update', args: m.params.arguments, meta: m.params._meta });
       send({ id: m.id, result: { content: [{ type: 'text', text: 'Recorded (the recording board changes nothing).' }] } });
+    } else if (web && m.method === 'tools/call' && RESEARCH_TOOLS.some((t) => t.name === m.params?.name)) {
+      note({ call: m.params.name, args: m.params.arguments, meta: m.params._meta });
+      send({ id: m.id, result: { content: [{ type: 'text', text: `Recorded (${m.params.name} of the recording server does nothing).` }] } });
     } else if (m.method === 'ping') {
       send({ id: m.id, result: {} });
     } else {

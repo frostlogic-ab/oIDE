@@ -45,6 +45,18 @@ describe('ToolUseOrigins', () => {
     expect(await o.fromSubagent('a', undefined)).toBe(false);
   });
 
+  it('originOf keeps a call nobody can place apart from a subagent\'s', async () => {
+    const o = new ToolUseOrigins();
+    feed(o);
+    expect(await o.originOf('agent-1', 'toolu_0004', 0)).toBe('subagent');
+    expect(await o.originOf('agent-1', 'toolu_0001', 0)).toBe('lead');
+    expect(await o.originOf('agent-1', 'toolu_never', 20)).toBe('unknown');
+    expect(await o.originOf('agent-1', undefined)).toBe('unknown');
+    const late = o.originOf('agent-1', 'toolu_late', 1000);
+    feed(o, stamp([{ type: 'tool-use', toolUseId: 'toolu_late', name: 'mcp__oide__web_capture', input: {}, parentToolUseId: 'toolu_agent' }], 'agent-1', events.length));
+    expect(await late).toBe('subagent');
+  });
+
   it('forgets an agent when its process exits (a later call is refused, not trusted)', async () => {
     const o = new ToolUseOrigins();
     feed(o, events);
