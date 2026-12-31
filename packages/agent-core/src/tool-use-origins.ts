@@ -12,6 +12,9 @@ interface Origins {
   waiters: Map<string, Array<() => void>>;
 }
 
+/** Who made a tool call: the lead, one of its subagents, or `unknown` when that cannot be told. */
+export type ToolUseOrigin = 'lead' | 'subagent' | 'unknown';
+
 /**
  * Which agent of a session made a tool call: the lead or one of its subagents (cli-integration.md ›
  * A planner's subagents). An MCP tool call carries its tool_use id in `_meta["claudecode/toolUseId"]`; the
@@ -57,6 +60,15 @@ export class ToolUseOrigins {
    */
   async fromSubagent(agentId: string, toolUseId: string | undefined, waitMs = 3000): Promise<boolean> {
     if (!toolUseId) return (this.agents.get(agentId)?.open.size ?? 0) > 0;
+    return (await this.originOf(agentId, toolUseId, waitMs)) !== 'lead';
+  }
+
+  /**
+   * Who made the call, with `unknown` kept apart: no tool_use id, or one whose tool_use line did not come within
+   * `waitMs`. For a rule that lets only one of the two through (a research agent's `web_capture` and Vault calls).
+   */
+  async originOf(agentId: string, toolUseId: string | undefined, waitMs = 3000): Promise<ToolUseOrigin> {
+    if (!toolUseId) return 'unknown';
     const known = () => this.agents.get(agentId)?.byId.get(toolUseId);
     if (known() === undefined && waitMs > 0) {
       let o = this.agents.get(agentId);
@@ -77,6 +89,7 @@ export class ToolUseOrigins {
         waiters.set(toolUseId, [...(waiters.get(toolUseId) ?? []), finish]);
       });
     }
-    return known() !== null;
+    const parent = known();
+    return parent === undefined ? 'unknown' : parent === null ? 'lead' : 'subagent';
   }
 }

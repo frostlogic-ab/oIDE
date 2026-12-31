@@ -1719,8 +1719,10 @@ describe('web_capture (ADR 0062)', () => {
   /** agent-research is a research agent; agent-plain a builder; agent-doc a doc's artifact agent. */
   const AGENTS = ['agent-research', 'agent-plain', 'agent-doc'] as const;
   const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  /** A call that a subagent of the research agent made. */
+  const SUB = { _meta: { 'claudecode/toolUseId': 'toolu_sub' } };
 
-  async function setupWeb(opts: { capture?: 'none' | 'no-web' | 'web'; mainSaysResearch?: boolean } = {}) {
+  async function setupWeb(opts: { capture?: 'none' | 'no-web' | 'web'; mainSaysResearch?: boolean; noCaller?: boolean } = {}) {
     const appDataDir = mkdtempSync(join(tmpdir(), 'oide-mcp-web-'));
     const calls: Array<{ agentId: string; input: unknown }> = [];
     const refused: string[] = [];
@@ -1733,6 +1735,7 @@ describe('web_capture (ADR 0062)', () => {
     const web: CaptureBackend = {
       ...base,
       research: () => opts.mainSaysResearch ?? true,
+      ...(opts.noCaller ? {} : { webCaller: async (_ctx: unknown, id: string | undefined) => (id === 'toolu_sub' ? ('subagent' as const) : id === 'toolu_lead' ? ('lead' as const) : ('unknown' as const)) }),
       refusedWeb: (ctx) => void refused.push(ctx.agentId),
       captureWeb: async (ctx, input) => {
         calls.push({ agentId: ctx.agentId, input });
@@ -1783,10 +1786,28 @@ describe('web_capture (ADR 0062)', () => {
     expect(calls).toEqual([]);
   });
 
+  it("opens nothing for the research agent itself, nor for a call whose origin is unknown", async () => {
+    const { clients, calls, refused } = await setupWeb();
+    const page = { name: 'web_capture', arguments: { url: 'https://example.com/' } };
+    const lead = await clients['agent-research'].callTool({ ...page, _meta: { 'claudecode/toolUseId': 'toolu_lead' } });
+    expect(lead.isError).toBe(true);
+    expect(textOf(lead)).toMatch(/only for your subagents: .*Start the subagent "web-researcher" with the URL/);
+    for (const extra of [{}, { _meta: { 'claudecode/toolUseId': 'toolu_other' } }, { _meta: { 'claudecode/toolUseId': 7 } }]) {
+      const res = await clients['agent-research'].callTool({ ...page, ...extra });
+      expect(res.isError, JSON.stringify(extra)).toBe(true);
+      expect(textOf(res), JSON.stringify(extra)).toMatch(/could not tell whether a subagent made this call, so it opened nothing/);
+    }
+    // A backend that cannot tell at all opens nothing either.
+    const blind = await setupWeb({ noCaller: true });
+    expect((await blind.clients['agent-research'].callTool({ ...page, ...SUB })).isError).toBe(true);
+    expect([...calls, ...blind.calls]).toEqual([]);
+    expect(refused).toHaveLength(4);
+  });
+
   it('refuses a URL that is not a public https page, before main', async () => {
     const { clients, calls, refused } = await setupWeb();
     for (const url of ['http://example.com/', 'https://localhost/', 'https://10.0.0.5/', 'https://example.com:8443/', 'https://intranet/']) {
-      const res = await clients['agent-research'].callTool({ name: 'web_capture', arguments: { url } });
+      const res = await clients['agent-research'].callTool({ name: 'web_capture', arguments: { url }, ...SUB });
       expect(res.isError, url).toBe(true);
       expect(textOf(res), url).toMatch(/web_capture opens only public https pages/);
     }
@@ -1794,9 +1815,9 @@ describe('web_capture (ADR 0062)', () => {
     expect(refused).toHaveLength(5);
   });
 
-  it('returns the page between <page> tags, marked as data, and the image', async () => {
+  it('returns the page to a subagent between <page> tags, marked as data, and the image', async () => {
     const { clients, calls } = await setupWeb();
-    const res = (await clients['agent-research'].callTool({ name: 'web_capture', arguments: { url: 'https://example.com/pricing', width: 390, fullPage: true } })) as { content: Array<{ type: string; text?: string; data?: string; mimeType?: string }>; isError?: boolean };
+    const res = (await clients['agent-research'].callTool({ name: 'web_capture', arguments: { url: 'https://example.com/pricing', width: 390, fullPage: true }, ...SUB })) as { content: Array<{ type: string; text?: string; data?: string; mimeType?: string }>; isError?: boolean };
     expect(res.isError).toBeFalsy();
     expect(calls).toEqual([{ agentId: 'agent-research', input: { url: 'https://example.com/pricing', width: 390, fullPage: true } }]);
     expect(JSON.parse(res.content[0]!.text!)).toMatchObject({ ok: true, id: 'ev-0123456789abcdef01234567', url: 'https://www.example.com/pricing' });

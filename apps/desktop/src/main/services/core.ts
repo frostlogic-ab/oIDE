@@ -1124,6 +1124,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       {
         isPlanner: (id) => late.agents?.supervisor.spec(id)?.boardPlan === true,
         fromSubagent: (id, toolUseId) => toolUseOrigins.fromSubagent(id, toolUseId),
+        isResearch: (id) => late.agents?.supervisor.spec(id)?.purpose === 'research',
+        originOf: (id, toolUseId) => toolUseOrigins.originOf(id, toolUseId),
       },
     ),
     // Video export sessions (ADR 0052): the design of a video-export agent on the Wall (archived ones are not in
@@ -1172,6 +1174,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
               ? {
                   research: (c: { agentId: string }) => capture.mayCaptureWeb(c.agentId),
                   captureWeb: (c: { agentId: string }, input: { url: string; width?: number; height?: number; fullPage?: boolean }, signal?: AbortSignal) => capture.captureWeb(c.agentId, input, signal),
+                  webCaller: (c: { agentId: string }, toolUseId: string | undefined) => toolUseOrigins.originOf(c.agentId, toolUseId),
                   refusedWeb: () => capture.refused('web'),
                 }
               : {}),
