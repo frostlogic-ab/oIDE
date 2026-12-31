@@ -142,6 +142,10 @@ through the gate, so the suite must pass under load.
   12–28 s on ubuntu-latest, the next ones 2–3 s, and once it passed the export's 30 s limit. Chromium's start now has
   its own limit ([web-mode](web-mode.md#design-export)). To reproduce, point the renderer at a script that sleeps
   35 s and then runs Chromium.
+- **`web_capture` on the web server** has `server/web-capture.test.ts` and `test/integration/web-capture.test.ts`. Their "public" web is
+  `web-capture-test-site.ts`: names from a table, every connection to a public address sent to one local HTTPS server, and a TCP and a UDP port on
+  loopback that note every contact. Without a Chromium (`OIDE_TEST_CHROMIUM`, or an installed one) those tests are skipped with a warning. They
+  start Chromium once to see whether its sandbox runs, and go without it only where it cannot. On Linux they also look for processes left behind.
 - **The M2 soak starved the test file beside it** (2026-12-11): on windows-latest (4 CPUs, 2 workers)
   `base-merge.test.ts` took 85-93 s instead of 40 s in four of the five runs read where `m2-soak.test.ts` was in the
   other worker, and twice one of its tests hit the 20 s timeout. The soak now lowers its own priority, which the CLIs

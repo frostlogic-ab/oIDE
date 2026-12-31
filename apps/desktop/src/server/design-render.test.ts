@@ -45,6 +45,8 @@ describe('chromiumArgs / chromiumEnv / findChromium', () => {
     const args = chromiumArgs({ profileDir: '/tmp/p', hosts: ['b.example.com', 'a.example.com', 'bad host;x', 'a.example.com'], noSandbox: false });
     expect(args).toContain('--proxy-server=http://127.0.0.1:9');
     expect(args).toContain('--proxy-bypass-list=<-loopback>;a.example.com;b.example.com');
+    // The name with `force-` alone does nothing in Chrome 159.
+    expect(args).toContain('--webrtc-ip-handling-policy=disable_non_proxied_udp');
     expect(args).toContain('--remote-debugging-pipe');
     expect(args).toContain('--user-data-dir=/tmp/p');
     expect(args.some((a) => a.startsWith('--remote-debugging-port'))).toBe(false);

@@ -38,7 +38,8 @@ services:
       OIDE_LOG_LEVEL: ${OIDE_LOG_LEVEL:-info}
       # A design's Export renders in the image's Chromium. Docker's default seccomp profile refuses the
       # user namespaces Chromium's sandbox needs, so it runs without (ADR 0025, amendment 2026-12-08).
-      # Set to "on" when the container runs with a seccomp profile that allows them.
+      # Set to "on" when the container runs with a seccomp profile that allows them; only then can research agents
+      # open web pages (docs/site/guide/run-on-a-server.md, Let research agents open web pages).
       OIDE_WEB_CHROMIUM_SANDBOX: ${OIDE_WEB_CHROMIUM_SANDBOX:-off}
       TZ: ${TZ:-UTC}
     volumes:

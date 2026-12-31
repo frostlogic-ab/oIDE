@@ -69,6 +69,8 @@ Set these in `.env` next to `docker-compose.yml`.
 | `OIDE_INSTALL_CLAUDE_CLI` | `true` | Build option: install the Claude Code CLI from npm. |
 | `OIDE_CLAUDE_CLI_VERSION` | `latest` | Build option: the CLI version to install. |
 | `OIDE_INSTALL_GH` | `false` | Build option: install the GitHub CLI, for pull requests. |
+| `OIDE_INSTALL_CHROMIUM` | `true` | Build option: install Chromium (about 300 MB), to download a design as PNG or PDF and for [web pages in a research](#let-research-agents-open-web-pages). |
+| `OIDE_WEB_CHROMIUM_SANDBOX` | `off` | Chromium's own sandbox. `on` needs [a changed Docker profile](#let-research-agents-open-web-pages). |
 
 ## Security
 
@@ -223,6 +225,45 @@ What to know:
 - **If you refused them**, allow them again: on an iPhone in the Settings app under **Notifications > oIDE**, in Chrome on Android with
   the icon left of the address > **Permissions**.
 - A device that no longer takes notifications disappears from the list. Turn it on again there.
+
+## Let research agents open web pages
+
+A [research agent](/guide/screens/artifacts#research-with-an-agent) can search the web and read pages on any server. To also open pages that are
+drawn by script (price tables, app interfaces), it needs a browser: Chromium, **with Chromium's own sandbox on**. The pages come from
+strangers, and the sandbox keeps one that breaks out of the browser away from your server. Without it oIDE does not offer the browser to agents.
+
+**In Docker** the image has Chromium, but the sandbox is off, because Docker's default rules (its seccomp profile) block what it needs. To turn it on:
+
+1. Make a copy of Docker's own profile that also allows the three calls Chromium's sandbox makes. You need `curl` and `jq`:
+
+   ```sh
+   curl -fsSL https://raw.githubusercontent.com/moby/profiles/main/seccomp/default.json \
+     | jq '.syscalls += [{"names": ["clone", "setns", "unshare"], "action": "SCMP_ACT_ALLOW"}]' \
+     > docker/seccomp-chromium.json
+   ```
+
+2. Create `docker-compose.override.yml` next to `docker-compose.yml`:
+
+   ```yaml
+   services:
+     oide:
+       security_opt:
+         - seccomp=./docker/seccomp-chromium.json
+   ```
+
+3. Add `OIDE_WEB_CHROMIUM_SANDBOX=on` to `.env` and run `docker compose up -d`.
+
+The profile counts for the whole container, so the commands your agents run may then make these calls too. Do not use `seccomp=unconfined` instead: that
+switches off all of Docker's rules.
+
+**Without Docker** the sandbox is on by default and oIDE uses the Chrome, Chromium or Edge it finds. If it is somewhere else, set `OIDE_WEB_CHROMIUM` to its
+full path. Do not run oIDE as root: Chromium's sandbox does not start then.
+
+**To check**, look in the server's log (`docker compose logs oide`) for "research agents can open web pages in Chromium". If a research says that Chromium
+could not start its sandbox, the server still blocks it. On Ubuntu 23.10 and later, use Google Chrome from its own package: Ubuntu allows its sandbox, but not that of a
+Chromium you unpacked yourself.
+
+Agents reach only public websites this way, never your server or its network.
 
 ## Use a cloud voice
 

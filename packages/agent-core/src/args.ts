@@ -75,9 +75,13 @@ export interface LaunchContext {
   startAgents?: boolean;
   /**
    * `mcp__oide__capture_page` is offered (desktop only, ADR 0041): the contract asks for screenshots as evidence.
-   * For a research agent: `mcp__oide__web_capture` is offered (ADR 0062), and its contract says when to use it.
    */
   capturePages?: boolean;
+  /**
+   * `mcp__oide__web_capture` is offered to this research agent's subagents (ADR 0062: the desktop, or a web server with a
+   * sandboxed Chromium). Only then do its contract and its subagents' prompts and tools name it.
+   */
+  webCapture?: boolean;
   /** There is a Vault, locked or not, and this agent may use it (`mayUseVault`, ADR 0068): the contract of a research agent and of a board's planning agent then says how. */
   vault?: boolean;
   /** A research agent is offered `mcp__oide__research_handoff` (ADR 0056): its contract then says when to call it. */
@@ -546,7 +550,7 @@ const RESEARCH_SLOT: Record<keyof typeof RESEARCH_AGENT_NAMES, 'standard' | 'com
  * The only tools of the two research subagents that read web pages. A page can hold text written to give an agent
  * orders, so whoever reads one has no shell, no edit tool, no subagents and none of the Vault's tools (security.md ›
  * Web pages in a research). `web-researcher` has no project files either; `fact-checker` also checks claims about the
- * project. A tool the session lacks (web_capture in web mode) is left out by the CLI.
+ * project. `web_capture` is on the list only where oIDE offers it (`researchAgents`).
  */
 export const RESEARCH_PAGE_TOOLS = ['WebSearch', 'WebFetch', 'ToolSearch', 'mcp__oide__web_capture'] as const;
 const RESEARCH_TOOLS: Partial<Record<keyof typeof RESEARCH_AGENT_NAMES, readonly string[]>> = {
@@ -554,7 +558,7 @@ const RESEARCH_TOOLS: Partial<Record<keyof typeof RESEARCH_AGENT_NAMES, readonly
   check: [...RESEARCH_PAGE_TOOLS, 'Read', 'Grep', 'Glob'],
 };
 
-/** Only on the desktop is there a `web_capture`; the definitions are the same everywhere. */
+/** In the prompts of the two that read web pages, only where `web_capture` is offered. */
 const RESEARCH_SEE_PAGE =
   "To see a page as a person does (an app's interface, a page WebFetch cannot read), call mcp__oide__web_capture { url } if you have it (load it with ToolSearch first when it is deferred); follow a link by calling it again with that link.";
 
@@ -591,14 +595,16 @@ const RESEARCH_TEXT: Record<keyof typeof RESEARCH_AGENT_NAMES, { description: st
 /**
  * The `--agents` definitions of a research agent (code-researcher, web-researcher, fact-checker). On a routed
  * strategy each takes its slot's model and effort; on `single` and `subagent-model` none has a `model`, so each
- * inherits (and `CLAUDE_CODE_SUBAGENT_MODEL` applies).
+ * inherits (and `CLAUDE_CODE_SUBAGENT_MODEL` applies). `webCapture` false (oIDE offers no `web_capture` here): no prompt
+ * and no tools list names it.
  */
-export function researchAgents(strategy: ModelStrategy): Record<string, SubagentDefinition> {
+export function researchAgents(strategy: ModelStrategy, webCapture = true): Record<string, SubagentDefinition> {
   const out: Record<string, SubagentDefinition> = {};
   for (const k of ['code', 'web', 'check'] as const) {
     const slot = strategy.kind === 'routed' ? strategy[RESEARCH_SLOT[k]] : undefined;
-    const tools = RESEARCH_TOOLS[k];
-    out[RESEARCH_AGENT_NAMES[k]] = { ...RESEARCH_TEXT[k], ...(tools ? { tools: [...tools] } : {}), ...(slot ? { model: slot.model, ...(slot.effort ? { effort: slot.effort } : {}) } : {}) };
+    const tools = RESEARCH_TOOLS[k]?.filter((t) => webCapture || t !== 'mcp__oide__web_capture');
+    const { description, prompt } = RESEARCH_TEXT[k];
+    out[RESEARCH_AGENT_NAMES[k]] = { description, prompt: webCapture ? prompt : prompt.replace(`${RESEARCH_SEE_PAGE}\n`, ''), ...(tools ? { tools: [...tools] } : {}), ...(slot ? { model: slot.model, ...(slot.effort ? { effort: slot.effort } : {}) } : {}) };
   }
   return out;
 }
@@ -1004,7 +1010,7 @@ function researchWebLines(webResearcher?: string): string[] {
 }
 
 /**
- * The research contract's browser line, only when `mcp__oide__web_capture` (desktop, ADR 0062) and the research
+ * The research contract's browser line, only when `mcp__oide__web_capture` (ADR 0062) and the research
  * subagents are offered: main refuses it to the lead, so a raw page never reaches the agent that has the Vault and a shell.
  */
 export const RESEARCH_WEB_CAPTURE_CONTRACT =
@@ -1563,7 +1569,7 @@ export function buildLaunch(spec: AgentSpec, ctx: LaunchContext): LaunchPlan {
   // Subagents for --agents: the routed task sizes on a routed strategy, and a research agent's own researchers
   // on every strategy (research.md › Its subagents). Without the CLI's `agents` feature none is offered.
   const routedDefs = reviewer || planner || triage ? undefined : routedAgents(spec.strategy);
-  const defs = research ? { ...routedDefs, ...researchAgents(spec.strategy) } : orchestrator ? { ...routedDefs, ...orchestratorAgents() } : routedDefs;
+  const defs = research ? { ...routedDefs, ...researchAgents(spec.strategy, ctx.webCapture === true) } : orchestrator ? { ...routedDefs, ...orchestratorAgents() } : routedDefs;
   const agentsFlag = !!defs && hasFeature(cli, 'agents');
   const systemParts = reviewer
     ? [reviewerContract({ agentName, agentId: ctx.agentId, cwd: ctx.cwd, ...(ctx.branch ? { branch: ctx.branch } : {}), builderId: spec.reviewOf! })]
@@ -1578,7 +1584,7 @@ export function buildLaunch(spec: AgentSpec, ctx: LaunchContext): LaunchPlan {
     videoExport
       ? videoExportContract({ agentName, agentId: ctx.agentId, cwd: ctx.cwd, artifactId: spec.artifactId!, routed })
       : research
-      ? researchContract({ agentName, agentId: ctx.agentId, cwd: ctx.cwd, artifactId: spec.artifactId!, ...(projectRead ? { projectPath: ctx.projectPath!, ...(ctx.projectName ? { projectName: ctx.projectName } : {}) } : {}), ...(agentsFlag ? { subagents: true } : {}), ...(ctx.researchHandoff ? { handoff: true } : {}), ...(ctx.capturePages ? { webCapture: true } : {}), ...(ctx.vault ? { vault: true } : {}) })
+      ? researchContract({ agentName, agentId: ctx.agentId, cwd: ctx.cwd, artifactId: spec.artifactId!, ...(projectRead ? { projectPath: ctx.projectPath!, ...(ctx.projectName ? { projectName: ctx.projectName } : {}) } : {}), ...(agentsFlag ? { subagents: true } : {}), ...(ctx.researchHandoff ? { handoff: true } : {}), ...(ctx.webCapture ? { webCapture: true } : {}), ...(ctx.vault ? { vault: true } : {}) })
       : spec.artifactId
       ? artifactContract({ agentName, agentId: ctx.agentId, cwd: ctx.cwd, artifactId: spec.artifactId, routed, startAgents, ...(ctx.capturePages ? { capturePages: true } : {}), ...artifactRefOpts(ctx, spec.artifactId, !!projectRead), ...(projectRead ? { projectPath: ctx.projectPath!, ...(ctx.projectName ? { projectName: ctx.projectName } : {}) } : {}) })
       : oideContract({ agentName, agentId: ctx.agentId, cwd: ctx.cwd, ...(ctx.branch ? { branch: ctx.branch } : {}), ...(ctx.baseRef ? { baseRef: ctx.baseRef } : {}), routed, startAgents, ...(spec.autoTitle ? { autoTitle: true } : {}), ...(ctx.capturePages ? { capturePages: true } : {}), ...(ctx.linkedDesigns?.length ? { linkedDesigns: ctx.linkedDesigns } : {}), ...(gateChecks?.length ? { gateChecks } : {}), ...(ctx.prDraft === false ? { prDraft: false } : {}), ...(ctx.conventionalCommits ? { conventionalCommits: true } : {}) }),

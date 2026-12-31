@@ -95,7 +95,8 @@ wrote, in a hidden window (`services/page-capture-window.ts`), treated as hostil
 web for a research agent ([research](research.md#the-browser-web_capture)). The page is a stranger's code; the rule
 is the opposite of the capture window's: public pages only, nothing local reachable.
 
-- **Who:** listed only for a research agent on the desktop (`CaptureBackend.research(ctx)`, and main's
+- **Where:** the desktop, and a web server whose Chromium runs in its own sandbox ([below](#on-a-web-server)).
+- **Who:** listed only for a research agent (`CaptureBackend.research(ctx)`, and main's
   `PageCaptureService.mayCaptureWeb` checks `purpose: 'research'` again), and accepted only from [its subagents](#web-pages-in-a-research). Every other
   agent's call is refused.
 - **What:** `publicPageUrl` (`@oide/protocol`): https, the default port, no credentials, a DNS host name of two labels
@@ -128,6 +129,26 @@ Tests: `apps/desktop/src/main/security/research-proxy.test.ts` (public address c
 10/8, metadata, `::1`, IPv4-mapped private and a mixed public/private name refused; port 80/8443 and plain http
 refused; nothing reaches the network), `packages/protocol/src/evidence.test.ts`,
 `apps/desktop/src/main/services/page-capture.test.ts`, `packages/mcp-server/src/server.test.ts`.
+
+### On a web server
+
+`server/web-capture.ts` keeps the same rules in a headless Chromium ([ADR 0062](../../adr/0062-research-agents-open-public-web-pages-in-a.md),
+amendment 2026-12-31; the shared ones are in `services/research-page.ts`):
+
+- **Only with Chromium's own sandbox.** `webPageCapturer` gives nothing with `OIDE_WEB_CHROMIUM_SANDBOX=off` or without a Chromium, and never passes
+  `--no-sandbox`: a page that broke out would run as oIDE's user.
+- **Nothing is kept:** a new browser and temporary profile per capture, driven over a pipe, with an allow-listed environment. Both are gone after a
+  capture, a timeout, a cancel and the server's stop.
+- **Its network** is the research proxy and nothing else: loopback is not bypassed, WebRTC is held to the proxy
+  (`--webrtc-ip-handling-policy`; Chrome ignores the older name with `force-`), and Chromium resolves no name itself (`--host-resolver-rules`). The
+  proxy answers only from the navigation to the end of the capture.
+- **Every request** of the page, its frames and workers is paused at browser level and checked with `researchRequestAllowed`; the top page also with
+  `publicPageUrl` when it goes somewhere without a request (`about:`, `blob:`). A service worker's script never loads.
+- **Every document** gets `CAPTURE_SANDBOX_CSP`. Downloads and permission prompts are denied, a site's password prompt is cancelled, another tab is closed.
+- **Logs** say that a capture failed, never the page; Chromium's own output is not logged.
+
+Tests: `server/web-capture.test.ts`, with a real Chromium and a local site: a page that tries loopback, private addresses and the metadata address by
+link, redirect, script, frame, WebSocket, WebRTC and WebTransport; what is left after each end.
 
 ## Web pages in a research
 

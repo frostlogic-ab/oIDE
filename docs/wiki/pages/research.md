@@ -150,7 +150,7 @@ possible, no project files** ([security](security.md#web-pages-in-a-research), w
 | | Tools | Vault |
 | --- | --- | --- |
 | The lead | All, but `web_capture` is refused to it | Yes, the person answers |
-| `web-researcher` | `RESEARCH_PAGE_TOOLS`: WebSearch, WebFetch, ToolSearch, `mcp__oide__web_capture` | Refused |
+| `web-researcher` | `RESEARCH_PAGE_TOOLS`: WebSearch, WebFetch, ToolSearch, `mcp__oide__web_capture` (where it is offered) | Refused |
 | `fact-checker` | The same, and Read, Grep, Glob | Refused |
 | `code-researcher` | The lead's (a shell for read-only git); it gets no web task | Refused |
 
@@ -168,7 +168,7 @@ possible, no project files** ([security](security.md#web-pages-in-a-research), w
 - **Subagents** (the CLI's Agent tool): its own `code-researcher`, `web-researcher` and `fact-checker`, and the
   built-in ones.
 - **Servers and services the person has a credential for in the Vault**, once they allow it ([above](#the-launch-and-its-rules)).
-- **oIDE's research browser**, `mcp__oide__web_capture`, on the desktop ([below](#the-browser-web_capture)): a
+- **oIDE's research browser**, `mcp__oide__web_capture`, on the desktop and on a web server with a sandboxed Chromium ([below](#the-browser-web_capture)): a
   public page as a person sees it.
 
 ## Reading a page, with and without WebFetch
@@ -195,10 +195,11 @@ page's text out of the conversation that can use the Vault and SSH.
 [ADR 0062](../../adr/0062-research-agents-open-public-web-pages-in-a.md), [security › Research browser](security.md#research-browser-public-pages-for-research-agents).
 WebFetch gives the text the CLI fetched, not what a person sees: an app's interface, a pricing table drawn by script,
 a docs site that renders only in a browser. `web_capture { url, width?, height?, fullPage? }` opens the page in
-oIDE's hidden research window and hands back the screenshot and what the page showed.
+oIDE's hidden research window (in web mode: the server's headless Chromium) and hands back the screenshot and what the page showed.
 
-- **Who:** only the subagents of a research agent, only on the desktop (web mode has no capture backend, so the tool is not
-  offered). Listed when `CaptureBackend.research(ctx)` says so; any other agent's call is refused. `CaptureBackend.webCaller`
+- **Where:** the desktop, and a web server that has a Chromium with its own sandbox on ([web-mode](web-mode.md#web-pages-for-a-research)).
+  Elsewhere the tool is not listed, and neither the contract nor a subagent's prompt or `tools` list names it.
+- **Who:** only the subagents of a research agent. Listed when `CaptureBackend.research(ctx)` says so; any other agent's call is refused. `CaptureBackend.webCaller`
   says who called: the lead is told to start `web-researcher`, and a call of unknown origin opens nothing.
 - **Which pages:** public https pages by host name (`publicPageUrl`: the default port, no credentials, no IP
   address, `localhost` or local-network name, at most 2000 characters). The page may redirect and navigate to other
@@ -215,7 +216,8 @@ oIDE's hidden research window and hands back the screenshot and what the page sh
   page as a person does", with the URL and what to look for. The prompts of `web-researcher` and `fact-checker` say how to call it.
 - **Code:** `publicPageUrl` (`packages/protocol/src/evidence.ts`), the tool (`packages/mcp-server/src/server.ts`),
   `PageCaptureService.captureWeb` and `cleanWebPage` (`apps/desktop/src/main/services/page-capture.ts`),
-  `capturePublicPage` (`page-capture-window.ts`), `ResearchProxy` (`apps/desktop/src/main/security/research-proxy.ts`).
+  `capturePublicPage` (`page-capture-window.ts`; in web mode `server/web-capture.ts`; the rules both share are in `services/research-page.ts`),
+  `ResearchProxy` (`apps/desktop/src/main/security/research-proxy.ts`). `agents.webCapture` (`core.ts`) tells `buildLaunch` that it is offered.
 
 ### Checking a real capture
 
@@ -229,7 +231,8 @@ Edit automatically), or drive `capturePublicPage` from a scratch Electron script
 5. `http://example.com/`: refused before anything renders ("This URL is not https").
 
 Last run: 2026-12-21 on Windows 11, all five as expected (wiki log
-[2026-12-21 research browser](../log/2026-12-21-research-browser-web-capture-for-research-agents.md)).
+[2026-12-21 research browser](../log/2026-12-21-research-browser-web-capture-for-research-agents.md)). The web server's capturer: 2026-12-31 on
+Ubuntu with Chrome 159, all five as expected.
 
 ## What it writes
 
@@ -432,7 +435,7 @@ that is not research unchanged; without the `agents` feature the warning and no 
 delegation lines; `subagentTiers`); `subagents.test.ts` replays `real-research-subagents.jsonl` (both subagents with
 their names, reports and models, their web calls and the refused Edit attributed to them);
 Who reads web pages: `args.test.ts` (the two `tools` lists), `record.test.ts` (`real-research-tools.jsonl`), `tool-use-origins.test.ts`, `server.test.ts`
-(`web_capture`), `services/vault/planner.test.ts`, and `test/security/vault.test.ts` (a planted page).
+(`web_capture`), `server/web-capture.test.ts` and `test/integration/web-capture.test.ts` (web mode, [testing](testing.md)), `services/vault/planner.test.ts`, and `test/security/vault.test.ts` (a planted page).
 The Vault: `args.test.ts` (its socket, the contract's lines only with a Vault), `supervisor.test.ts` (read at every launch), `server.test.ts` (the four tools),
 and `ask.test.ts`, `run.test.ts` and `ssh/agent-sockets.test.ts` in `apps/desktop/src/main/services/vault`.
 `tools/fake-claude/test/record.test.ts` keeps the recorder's definitions and path rules equal to `buildLaunch`'s.
