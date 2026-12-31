@@ -180,6 +180,8 @@ describe('helpers', () => {
     expect(toolLabel('mcp__oide__artifact_capture', {})).toBe('Capture the design');
     expect(toolLabel('mcp__oide__capture_page', { url: 'http://localhost:5173/' })).toBe('Capture http://localhost:5173/');
     expect(toolLabel('mcp__oide__web_capture', { url: 'https://example.com/pricing' })).toBe('Open https://example.com/pricing');
+    expect(toolLabel('mcp__oide__web_read', { url: 'https://example.com/pricing' })).toBe('Read https://example.com/pricing');
+    expect(toolLabel('mcp__oide__web_read', { url: 'https://example.com/pricing', find: 'per seat' })).toBe('Find "per seat" in https://example.com/pricing');
   });
 
   it('finds the take a finished video_export_finish delivered, for every CLI naming', () => {

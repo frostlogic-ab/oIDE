@@ -208,6 +208,10 @@ export function toolLabel(name: string, input: unknown, max = 120): string {
     case 'mcp__oide__web_capture':
     case 'mcp_oide_web_capture':
       return cut(`Open ${str(input, 'url') ?? 'a web page'}`);
+    // Or reads its words (ADR 0072).
+    case 'mcp__oide__web_read':
+    case 'mcp_oide_web_read':
+      return cut(str(input, 'find') ? `Find "${str(input, 'find')}" in ${str(input, 'url') ?? 'a web page'}` : `Read ${str(input, 'url') ?? 'a web page'}`);
     case 'mcp__oide__artifact_capture':
     case 'mcp_oide_artifact_capture': {
       const width = input && typeof input === 'object' ? (input as Record<string, unknown>).width : undefined;

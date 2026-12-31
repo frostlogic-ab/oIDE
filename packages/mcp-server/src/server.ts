@@ -23,6 +23,7 @@ import { idsIn, limitResult, ORCHESTRATOR_RESULT_ONLY, readResult, RESULT_TOOL_D
 import { askedUse, formatVaultAnswer, formatVaultFetch, formatVaultList, VAULT_TOOL_DEFS, VAULT_UNAVAILABLE, VaultAskInput, VaultFetchInput } from './vault.js';
 import { formatVaultRun, VAULT_RUN_TOOL_DEF, VaultRunInput } from './vault-run.js';
 import { formatVaultSsh, VAULT_SSH_TOOL_DEF, VAULT_SSH_UNAVAILABLE, VaultSshInput } from './vault-ssh.js';
+import { formatWebRead, WEB_READ_NOT_LEAD, WEB_READ_ONLY, WEB_READ_TOOL_DEF, WEB_READ_UNKNOWN, WebReadInput } from './web-read.js';
 import type { AcpMcpServer, AgentArtifactFolder, AgentToolHandlers, ArtifactContext, CaptureBackend, McpServerEntry, OideMcpServerOptions, ProposeCardResult, RegisteredAgent, RegisterOptions, ResearchHandoffRequest, ReviewsBackend, StartAgentRequest, VaultCall } from './types.js';
 
 /**
@@ -1261,6 +1262,8 @@ export class OideMcpServer {
               ...(this.opts.research?.handoff ? [TOOLS.research_handoff] : []),
               // It opens public pages in oIDE's research window (ADR 0062): desktop only.
               ...(this.webCaptureFor(agent) ? [TOOLS.web_capture] : []),
+              // Its subagents read pages word for word (ADR 0072): no browser needed, so in web mode too.
+              ...(this.webReadFor(agent) ? [WEB_READ_TOOL_DEF] : []),
               ...this.vaultTools(agent),
             ]
         : this.videoExportOf(agent)
@@ -1353,6 +1356,9 @@ export class OideMcpServer {
           case 'web_capture':
             if (!this.webCaptureFor(agent)) return text(WEB_CAPTURE_ONLY, true);
             return await this.webCapture(agent, args, vaultCall(meta).toolUseId, signal);
+          case 'web_read':
+            if (!this.webReadFor(agent)) return text(WEB_READ_ONLY, true);
+            return await this.webRead(agent, args, vaultCall(meta).toolUseId, signal);
           case 'artifact_capture':
             if (!this.ownsDesign(agent)) return text(ARTIFACT_CAPTURE_UNAVAILABLE, true);
             return await this.captureArtifact(agent, args, signal);
@@ -1937,6 +1943,34 @@ export class OideMcpServer {
       this.opts.log?.('capture.research threw', err);
       return false;
     }
+  }
+
+  /** `web_read` (ADR 0072): who may call it and which addresses it opens are the rules of `web_capture`. */
+  private async webRead(agent: AgentEntry, args: unknown, toolUseId: string | undefined, signal?: AbortSignal): Promise<ToolResult> {
+    const backend = this.opts.webRead!;
+    const ctx = this.ctx(agent);
+    const r = WebReadInput.safeParse(args);
+    const refuse = (reason: string): ToolResult => {
+      backend.refused?.(ctx, r.data);
+      return text(reason, true);
+    };
+    const caller = await backend.caller(ctx, toolUseId);
+    if (caller !== 'subagent') return refuse(caller === 'lead' ? WEB_READ_NOT_LEAD : WEB_READ_UNKNOWN);
+    if (!r.success) return text(`Invalid input: ${r.error.message}`, true);
+    const url = publicPageUrl(r.data.url, 'web_read');
+    if (!url.ok) return refuse(url.reason);
+    const [about, page] = formatWebRead(await backend.read(ctx, { ...r.data, url: url.url.href }, signal));
+    return {
+      content: [
+        { type: 'text', text: about },
+        { type: 'text', text: page },
+      ],
+    };
+  }
+
+  /** `web_read` is offered to a research agent only. */
+  private webReadFor(agent: AgentEntry): boolean {
+    return !!this.opts.webRead && !this.isReviewer(agent) && !this.isRetrievalAgent(agent) && this.isResearch(agent) && this.opts.webRead.offered(this.ctx(agent));
   }
 
   /** `artifact_capture` is offered to the artifact agent of a design, where main can render one (desktop). */

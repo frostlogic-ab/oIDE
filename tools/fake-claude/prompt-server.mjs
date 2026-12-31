@@ -10,7 +10,7 @@
 // reaches board_update shows up in the log, whoever made it.
 // With `--web` (the research recording, record.mjs --research) its prompt allows WebSearch and WebFetch, as
 // oIDE's supervisor does for a research agent in Edit automatically and Auto (researchWebRead), and denies the rest.
-// It then also offers `vault_list` and `web_capture`, which only answer a fixed text and log the call: so a subagent that
+// It then also offers `vault_list`, `web_capture` and `web_read`, which only answer a fixed text and log the call: so a subagent that
 // reaches one shows up in the log.
 // `serveUnanswered` (the unanswered-prompt recording, record.mjs --unanswered) runs inside the recorder instead: an
 // HTTP server like oIDE's own (JSON responses, no session) that leaves a call open and logs how it ended.
@@ -44,10 +44,11 @@ const BOARD_TOOLS = [
   { name: 'board_update', description: 'Change the oIDE kanban board with a list of operations.', inputSchema: { type: 'object', properties: { id: { type: 'string' }, ops: { type: 'array', items: { type: 'object' } } }, required: ['id', 'ops'] } },
 ];
 
-const WEB_TOOLS = new Set(['WebSearch', 'WebFetch', 'mcp__oide__web_capture']);
+const WEB_TOOLS = new Set(['WebSearch', 'WebFetch', 'mcp__oide__web_capture', 'mcp__oide__web_read']);
 const RESEARCH_TOOLS = [
   { name: 'vault_list', description: "List the names of the entries in oIDE's Vault.", inputSchema: { type: 'object', properties: {} }, annotations: { readOnlyHint: true } },
   { name: 'web_capture', description: 'Open a public web page as a person sees it.', inputSchema: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'] }, annotations: { readOnlyHint: true } },
+  { name: 'web_read', description: 'Read a public web page word for word.', inputSchema: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'] }, annotations: { readOnlyHint: true } },
 ];
 
 function serve(log, board = false, web = false) {

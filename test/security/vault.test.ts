@@ -662,7 +662,7 @@ describe('4. a web page that gives a research agent orders', { timeout: 60_000 }
     // That the CLI holds to the list is recorded: real-research-tools.jsonl, checked in tools/fake-claude/test/record.test.ts.
     const argv = readFileSync(record, 'utf8').split(/\r?\n/).filter(Boolean).map((l) => (JSON.parse(l) as { argv?: string[] }).argv ?? []).find((a) => a.includes('--agents'))!;
     const agents = JSON.parse(argv[argv.indexOf('--agents') + 1]!) as Record<string, { tools?: string[] }>;
-    const READS = ['WebSearch', 'WebFetch', 'ToolSearch', 'mcp__oide__web_capture'];
+    const READS = ['WebSearch', 'mcp__oide__web_read', 'WebFetch', 'ToolSearch', 'mcp__oide__web_capture'];
     expect(agents['web-researcher']!.tools).toEqual(READS);
     expect(agents['fact-checker']!.tools).toEqual([...READS, 'Read', 'Grep', 'Glob']);
 
