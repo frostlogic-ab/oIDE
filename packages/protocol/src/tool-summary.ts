@@ -77,6 +77,11 @@ export function summarizeTool(toolName: string, input: unknown): string {
     case 'mcp_oide_vault_run':
     case 'mcp__oide__vault_run':
       return oneLine(`Run ${[str(input, 'program') ?? 'a command', ...list(input, 'args')].join(' ')} with ${str(input, 'entry') ?? 'an entry'} from the Vault`);
+    case 'mcp_oide_vault_ssh':
+    case 'mcp__oide__vault_ssh': {
+      const port = typeof (input as { port?: unknown } | undefined)?.port === 'number' ? `:${(input as { port: number }).port}` : '';
+      return oneLine(`Run on ${str(input, 'user') ?? 'a user'}@${str(input, 'host') ?? 'a server'}${port}: ${str(input, 'command') ?? 'a command'}`);
+    }
     case 'mcp_oide_capture_page':
       return oneLine(`Capture ${str(input, 'url') ?? 'a local page'}`);
     case 'mcp_oide_artifact_capture':

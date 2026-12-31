@@ -1,6 +1,5 @@
-import { spawn, type ChildProcess } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { createServer, type AddressInfo } from 'node:net';
 import { tmpdir, userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -12,10 +11,11 @@ import { VaultAsks } from '../ask.js';
 import { VaultEntries } from '../entries.js';
 import { VaultPerson } from '../person.js';
 import { VaultService } from '../vault.js';
-import { AgentSockets, type AgentSocketsOptions, type SshLoginOutcome } from './agent-sockets.js';
+import { AgentSockets, type AgentSocketsOptions, type MainSsh, type SshLoginOutcome } from './agent-sockets.js';
 import { findHostKeys } from './host-keys.js';
 import { generateSshKey } from './keys.js';
-import { bindsSessions, noPenalties, openssh, run, type Ran } from './openssh.fixtures.js';
+import { sshProcesses } from './processes.js';
+import { NO_SSHD, openssh, run, startSshd, type Ran, type Sshd } from './openssh.fixtures.js';
 
 const windows = process.platform === 'win32';
 const PASS = 'correct horse battery staple';
@@ -116,6 +116,18 @@ describe('a socket for each agent', () => {
     expect(await retrieval.open('b', { artifactId: 'art' })).toBeDefined();
   });
 
+  it('is made for a planning agent when main needs it, not when its CLI starts, and not once it is archived', async () => {
+    const t = await setup(['github.com']);
+    const planner: VaultAgent = { ...t.agents.get('a')!, spec: { projectId: 'p1', boardPlan: true } };
+    t.agents.set('a', planner);
+    const socket = await t.sockets.socketFor('a');
+    expect(await t.sockets.socketFor('a')).toBe(socket);
+    expect(await t.open('a', { boardPlan: true, artifactId: 'art' })).toBeUndefined();
+    await t.sockets.close('a');
+    t.agents.set('a', { ...planner, live: false });
+    await expect(t.sockets.socketFor('a')).rejects.toMatchObject({ code: 'no_ssh_agent' });
+  });
+
   it('is made for a research agent, also while the Vault is locked', async () => {
     const t = await setup(['github.com']);
     const research = { purpose: 'research', artifactId: 'rec', workIn: 'artifact-folder' } as const;
@@ -197,46 +209,21 @@ describe('asking for an SSH key', () => {
   });
 });
 
-const NO_SSHD = windows
-  ? 'sshd needs an administrator on Windows'
-  : !openssh.sshd || !openssh.ssh || !openssh.keygen || !openssh.keyscan
-    ? 'OpenSSH (ssh, ssh-keygen, ssh-keyscan, sshd) is not installed'
-    : !bindsSessions
-      ? 'this ssh is older than 8.9'
-      : undefined;
-
 describe('with a real sshd', () => {
   const user = userInfo().username;
   const authorized = join(home, 'authorized');
   const known = join(home, 'known');
-  const servers: Array<{ host: string; port: number; child: ChildProcess }> = [];
+  const servers: Sshd[] = [];
 
-  async function startSshd(name: string) {
-    const file = join(home, name);
-    await run(openssh.keygen!, ['-q', '-t', 'ed25519', '-N', '', '-f', file]);
-    const probe = createServer().listen(0, '127.0.0.1');
-    await new Promise((resolve) => probe.once('listening', resolve));
-    const { port } = probe.address() as AddressInfo;
-    await new Promise((resolve) => probe.close(resolve));
-    const lines = [`HostKey ${file}`, `AuthorizedKeysFile ${authorized}`, 'StrictModes no', 'PidFile none', `Port ${port}`, 'ListenAddress 127.0.0.1', 'PasswordAuthentication no', 'KbdInteractiveAuthentication no', ...noPenalties];
-    writeFileSync(`${file}.conf`, `${lines.join('\n')}\n`);
-    const child = spawn(openssh.sshd!, ['-D', '-e', '-f', `${file}.conf`], { stdio: ['ignore', 'ignore', 'pipe'] });
-    await new Promise<void>((resolve, reject) => {
-      let said = '';
-      child.stderr.on('data', (d) => {
-        said += String(d);
-        if (said.includes('Server listening')) resolve();
-      });
-      child.once('error', reject);
-      child.once('exit', () => reject(new Error(`sshd stopped: ${said}`)));
-    });
-    writeFileSync(known, `[127.0.0.1]:${port} ${readFileSync(`${file}.pub`, 'utf8')}`, { flag: 'a' });
-    servers.push({ host: `127.0.0.1:${port}`, port, child });
+  async function start(name: string) {
+    const server = await startSshd(home, name, authorized);
+    writeFileSync(known, `[127.0.0.1]:${server.port} ${readFileSync(server.publicKeyFile, 'utf8')}`, { flag: 'a' });
+    servers.push(server);
   }
 
   beforeAll(async () => {
     if (NO_SSHD) return;
-    await Promise.all([startSshd('first'), startSshd('second')]);
+    await Promise.all([start('first'), start('second')]);
   }, 60_000);
   afterAll(() => servers.forEach((s) => s.child.kill()));
   beforeEach((ctx) => ctx.skip(!!NO_SSHD, NO_SSHD));
@@ -326,6 +313,30 @@ describe('with a real sshd', () => {
     const t = await agent({ pid: () => 999_999_999 });
     await t.allow('session');
     expect((await t.ssh(t.first, 'echo in')).stdout).toBe('in\n');
+  });
+
+  it('signs for an ssh that main started, by its process, on a system that tells neither variables nor its parent; not for another one', async () => {
+    const real = sshProcesses();
+    const bare = (all: Awaited<ReturnType<typeof real.list>>) => all.map(({ socket: _socket, ...p }) => ({ ...p, parents: [] }));
+    const t = await agent({ pid: () => undefined, processes: { ...real, list: async () => bare(await real.list()), listNow: () => bare(real.listNow()) } });
+    await t.allow('session');
+    /** As main starts it, or as any program with the path of the socket does. */
+    const ssh = async (main?: MainSsh) => {
+      const child = spawn(openssh.ssh!, t.args(t.first, 'echo in'), { env: { ...process.env, ...t.env }, stdio: ['ignore', 'pipe', 'ignore'] });
+      const unfollow = main && t.sockets.follow('a', child.pid!, main);
+      const code = await new Promise((resolve) => child.once('close', resolve));
+      unfollow?.();
+      return code;
+    };
+    const own: MainSsh = { entry: t.entry.id, host: t.first.host };
+    expect(await ssh(own)).toBe(0);
+    expect(own).toMatchObject({ signed: true, access: t.access.list(desktop).access[0]!.id });
+    expect(await ssh()).toBe(255);
+    expect(t.outcomes).toEqual(['signed', 'no_process']);
+    // It is for the entry and the host it was started for, though the agent may use the key at this server.
+    expect(await ssh({ entry: t.entry.id, host: 'elsewhere.example' })).toBe(255);
+    expect(await ssh({ entry: 'another', host: t.first.host })).toBe(255);
+    expect(t.outcomes.slice(2)).toEqual(['host_key', 'no_access']);
   });
 
   /** An `ssh` that is logged in and stays so, and a promise of its end. */

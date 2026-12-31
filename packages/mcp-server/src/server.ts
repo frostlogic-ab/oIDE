@@ -22,6 +22,7 @@ import { ORCHESTRATOR_WISH_TOOL_DEFS, ORCHESTRATOR_WISHES_ONLY } from './orchest
 import { idsIn, limitResult, ORCHESTRATOR_RESULT_ONLY, readResult, RESULT_TOOL_DEF, ResultReadInput, ResultStore } from './result-limit.js';
 import { askedUse, formatVaultAnswer, formatVaultFetch, formatVaultList, VAULT_TOOL_DEFS, VAULT_UNAVAILABLE, VaultAskInput, VaultFetchInput } from './vault.js';
 import { formatVaultRun, VAULT_RUN_TOOL_DEF, VaultRunInput } from './vault-run.js';
+import { formatVaultSsh, VAULT_SSH_TOOL_DEF, VAULT_SSH_UNAVAILABLE, VaultSshInput } from './vault-ssh.js';
 import type { AcpMcpServer, AgentArtifactFolder, AgentToolHandlers, ArtifactContext, CaptureBackend, McpServerEntry, OideMcpServerOptions, ProposeCardResult, RegisteredAgent, RegisterOptions, ResearchHandoffRequest, ReviewsBackend, StartAgentRequest, VaultCall } from './types.js';
 
 /**
@@ -1398,6 +1399,9 @@ export class OideMcpServer {
           case 'vault_run':
             if (!this.opts.vaultRun || !this.vaultFor(agent)) return text(VAULT_UNAVAILABLE, true);
             return await this.vaultRun(agent, args, signal, vaultCall(meta));
+          case 'vault_ssh':
+            if (!this.vaultSshFor(agent)) return text(VAULT_SSH_UNAVAILABLE, true);
+            return await this.vaultSsh(agent, args, signal, vaultCall(meta));
           case ORCHESTRATOR_PROMPT_TOOLS.list:
           case ORCHESTRATOR_PROMPT_TOOLS.answer:
             return await this.promptTool(agent, req.params.name, args, signal);
@@ -2122,7 +2126,19 @@ export class OideMcpServer {
 
   private vaultTools(agent: AgentEntry) {
     if (!this.vaultFor(agent)) return [];
-    return [...VAULT_TOOL_DEFS, ...(this.opts.vaultRun ? [VAULT_RUN_TOOL_DEF] : [])];
+    return [...VAULT_TOOL_DEFS, ...(this.opts.vaultRun ? [VAULT_RUN_TOOL_DEF] : []), ...(this.vaultSshFor(agent) ? [VAULT_SSH_TOOL_DEF] : [])];
+  }
+
+  /** `vault_ssh` is offered: only to an agent that main runs `ssh` for, a board's planning agent. */
+  private vaultSshFor(agent: AgentEntry): boolean {
+    const b = this.opts.vaultSsh;
+    if (!b || !this.vaultFor(agent)) return false;
+    try {
+      return b.available(this.ctx(agent));
+    } catch (err) {
+      this.opts.log?.('vaultSsh.available threw', err);
+      return false;
+    }
   }
 
   /** The Vault's tools are offered: main says so, and the agent is not one that does a single job of oIDE's own. Research agents have them. */
@@ -2141,7 +2157,7 @@ export class OideMcpServer {
   private async vaultAsk(agent: AgentEntry, args: unknown, signal: AbortSignal | undefined, call: VaultCall): Promise<ToolResult> {
     const r = VaultAskInput.safeParse(args);
     if (!r.success) return text(`Invalid input: ${r.error.issues.map((i) => `${i.path.join('.') || 'input'}: ${i.message}`).join('; ')}`, true);
-    const answer = formatVaultAnswer(await this.opts.vault!.ask(this.ctx(agent), { entry: r.data.entry, use: askedUse(r.data), reason: r.data.reason }, signal, call));
+    const answer = formatVaultAnswer(await this.opts.vault!.ask(this.ctx(agent), { entry: r.data.entry, use: askedUse(r.data), reason: r.data.reason }, signal, call), this.vaultSshFor(agent));
     return text(answer.text, answer.isError);
   }
 
@@ -2158,6 +2174,14 @@ export class OideMcpServer {
     const r = VaultRunInput.safeParse(args);
     if (!r.success) return text(`Invalid input: ${r.error.issues.map((i) => `${i.path.join('.') || 'input'}: ${i.message}`).join('; ')}`, true);
     const answer = formatVaultRun(await this.opts.vaultRun!.run(this.ctx(agent), r.data, signal, call));
+    return text(answer.text, answer.isError);
+  }
+
+  /** `vault_ssh`: as `vault_run`, on a server. */
+  private async vaultSsh(agent: AgentEntry, args: unknown, signal: AbortSignal | undefined, call: VaultCall): Promise<ToolResult> {
+    const r = VaultSshInput.safeParse(args);
+    if (!r.success) return text(`Invalid input: ${r.error.issues.map((i) => `${i.path.join('.') || 'input'}: ${i.message}`).join('; ')}`, true);
+    const answer = formatVaultSsh(await this.opts.vaultSsh!.run(this.ctx(agent), r.data, signal, call));
     return text(answer.text, answer.isError);
   }
 

@@ -59,10 +59,11 @@ const STOPPED: Record<VaultUseStopped, string> = {
   quit: 'oIDE stopped it: oIDE is closing.',
 };
 
-export function formatVaultRun(r: VaultRunOutcome): { text: string; isError: boolean } {
+/** `how`: instead of how it ended. `note`: a line after that. */
+export function formatVaultRun(r: VaultRunOutcome, over: { how?: string; note?: string } = {}): { text: string; isError: boolean } {
   if (r.outcome !== 'ran') return formatVaultAnswer(r);
-  const how = r.stopped ? STOPPED[r.stopped] : r.code === undefined ? 'It was ended by a signal.' : `It ended with exit code ${r.code}.`;
+  const how = over.how ? over.how : r.stopped ? STOPPED[r.stopped] : r.code === undefined ? 'It was ended by a signal.' : `It ended with exit code ${r.code}.`;
   const part = (name: string, { text, cut }: { text: string; cut: boolean }) => (text.trim() ? [`${name}${cut ? ' (only the end of it)' : ''}:\n${text.trimEnd()}`] : []);
   const output = [...part('Output', r.stdout), ...part('Errors', r.stderr)];
-  return { text: [`${r.command}\n${how}`, ...(output.length ? output : ['It printed nothing.'])].join('\n\n'), isError: r.code !== 0 || r.stopped !== undefined };
+  return { text: [[r.command, how, ...(over.note ? [over.note] : [])].join('\n'), ...(output.length ? output : ['It printed nothing.'])].join('\n\n'), isError: r.code !== 0 || r.stopped !== undefined };
 }

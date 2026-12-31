@@ -1,5 +1,6 @@
-import { execFile, spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { execFile, spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { existsSync, writeFileSync } from 'node:fs';
+import { createServer, type AddressInfo } from 'node:net';
 import { delimiter, join } from 'node:path';
 
 /** The real OpenSSH programs, for the tests. On Windows only its own, not the ones inside Git (see agent.ts). */
@@ -42,4 +43,45 @@ export function run(program: string, args: string[], options: { env?: Record<str
     child.stdin?.on('error', () => {});
     child.stdin?.end(options.input ?? '');
   });
+}
+
+/** Why the tests with a real `sshd` cannot run here. */
+export const NO_SSHD =
+  process.platform === 'win32'
+    ? 'sshd needs an administrator on Windows'
+    : !openssh.sshd || !openssh.ssh || !openssh.keygen || !openssh.keyscan
+      ? 'OpenSSH (ssh, ssh-keygen, ssh-keyscan, sshd) is not installed'
+      : !bindsSessions
+        ? 'this ssh is older than 8.9'
+        : undefined;
+
+export interface Sshd {
+  /** `127.0.0.1:<port>`, as an entry names it. */
+  host: string;
+  port: number;
+  publicKeyFile: string;
+  child: ChildProcess;
+}
+
+/** An `sshd` on a free port of this computer, with a host key of its own; its files are `<dir>/<name>…`. */
+export async function startSshd(dir: string, name: string, authorized: string, config: string[] = []): Promise<Sshd> {
+  const file = join(dir, name);
+  await run(openssh.keygen!, ['-q', '-t', 'ed25519', '-N', '', '-f', file]);
+  const probe = createServer().listen(0, '127.0.0.1');
+  await new Promise((resolve) => probe.once('listening', resolve));
+  const { port } = probe.address() as AddressInfo;
+  await new Promise((resolve) => probe.close(resolve));
+  const lines = [`HostKey ${file}`, `AuthorizedKeysFile ${authorized}`, 'StrictModes no', 'PidFile none', `Port ${port}`, 'ListenAddress 127.0.0.1', 'PasswordAuthentication no', 'KbdInteractiveAuthentication no', ...noPenalties, ...config];
+  writeFileSync(`${file}.conf`, `${lines.join('\n')}\n`);
+  const child = spawn(openssh.sshd!, ['-D', '-e', '-f', `${file}.conf`], { stdio: ['ignore', 'ignore', 'pipe'] });
+  await new Promise<void>((resolve, reject) => {
+    let said = '';
+    child.stderr.on('data', (d) => {
+      said += String(d);
+      if (said.includes('Server listening')) resolve();
+    });
+    child.once('error', reject);
+    child.once('exit', () => reject(new Error(`sshd stopped: ${said}`)));
+  });
+  return { host: `127.0.0.1:${port}`, port, publicKeyFile: `${file}.pub`, child };
 }
