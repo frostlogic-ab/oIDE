@@ -3,6 +3,9 @@
 An encrypted place for the credentials your agents need: tokens, logins, SSH keys and small files. An agent can use an entry only
 when you allow it. It cannot ask for the value: oIDE signs in, sends the web request or runs the command for it.
 
+Agents that write code, agents of an artifact (a design, a doc, a whiteboard or a board) and [research agents](#research-agents) can ask.
+Reviewers, a board's planning and triage agents, video export agents and the orchestrator cannot.
+
 The Vault is in the left rail under Source control (on a phone: **More › Vault**).
 
 **Before you put a key in**, read [what the Vault protects against and what it does not](/guide/security-model#the-vault). In short:
@@ -90,6 +93,16 @@ Every agent in that project can then use the entry without asking, for its addre
 whose misuse you could live with.
 
 In the same place you can give a project access without the tick, or give one agent access for this session or always.
+
+## Research agents
+
+A [research agent](/guide/screens/artifacts#research-with-an-agent) can use the vault like an agent that writes code, for example to look at a server over SSH. It asks you in the same way.
+
+- **An entry with Always for a whole project covers that project's research agents too**, without a new question. That includes access you gave
+  before research agents could use the vault. If you do not want that, revoke it and give access to single agents instead.
+- **On a server it is told to run only commands that read**, unless you ask for more. oIDE cannot enforce that. To be sure, give the entry an
+  account that has only the rights to read on that server.
+- **A research agent that started before you made the vault** cannot use SSH keys yet: stop it and resume it.
 
 ## Revoke access
 

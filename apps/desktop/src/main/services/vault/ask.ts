@@ -1,6 +1,5 @@
 import type { AgentSummary, VaultEntryKind, VaultHostKey, VaultNotice, VaultNotWoken, VaultStatus, VaultUnlocked, VaultUse, VaultWait, VaultWaitReason } from '@oide/protocol';
-import { startsAfterUnlock, VAULT_ACCESS_LIMITS, VAULT_ANSWER_WAIT_MS, VAULT_WORDS } from '@oide/protocol';
-import { mayUseVault } from '@oide/agent-core';
+import { mayUseVault, startsAfterUnlock, VAULT_ACCESS_LIMITS, VAULT_ANSWER_WAIT_MS, VAULT_WORDS } from '@oide/protocol';
 import type { VaultAskOutcome, VaultBackend, VaultListing } from '@oide/mcp-server';
 import type { VaultOpenRequest, VaultStore } from '@oide/store';
 import { IpcError, type Logger } from '../../ipc/router.js';

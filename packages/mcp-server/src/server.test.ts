@@ -2384,6 +2384,22 @@ describe('the Vault: vault_list, vault_ask and vault_fetch (ADR 0068)', () => {
     expect(ran).toHaveLength(1);
   });
 
+  it('offers all four to a research agent when there is a Vault, locked or not, beside its own tools', async () => {
+    const vaultRun: VaultRunBackend = { run: async () => ({ outcome: 'denied', name: 'npm' }) };
+    const research = { isResearch: () => true };
+    for (const list of [{ locked: true } as const, { locked: false, entries: [ENTRY] } as const]) {
+      const t = await vaultSetup({ list: () => list as never }, { research, vaultRun });
+      expect(await t.names()).toEqual(['vault_list', 'vault_ask', 'vault_fetch', 'vault_run']);
+      expect((await t.call('vault_list')).isError).toBe(false);
+      expect((await t.call('vault_ask', ASK)).isError).toBe(false);
+      expect(t.asked).toHaveLength(1);
+      for (const [name, args] of [['vault_fetch', FETCH], ['vault_run', { entry: 'npm', program: 'npm', secretIn: { way: 'stdin' }, reason: 'To look.' }]] as const) {
+        expect((await t.call(name, args)).text, name).toMatch(/was denied\. Do not ask/);
+      }
+      expect((await t.call('agents_start', { goal: 'Do it.' })).text).toMatch(/^You research and write only your research record/);
+    }
+  });
+
   it.each([
     ['neither host nor command', { host: undefined }],
     ['both', { command: 'git push' }],
@@ -2419,7 +2435,8 @@ describe('the Vault: vault_list, vault_ask and vault_fetch (ADR 0068)', () => {
     ['the orchestrator', {}, { orchestrator: { isOrchestrator: () => true, uiOpen: () => ({ ok: true }) as never } }],
     ['a reviewer', {}, { reviews: { isReviewer: () => true } as never }],
     ['a triage agent', {}, { artifacts: { ...memoryArtifacts(), isTriageAgent: () => true, triageCard: async () => ({}) as never } }],
-    ['a research agent', {}, { research: { isResearch: () => true } }],
+    ['a retrieval agent', {}, { artifacts: { ...memoryArtifacts(), isRetrievalAgent: () => true } }],
+    ['a research agent without a Vault', { available: () => false }, { research: { isResearch: () => true } }],
     ['a video export agent', {}, { videoExport: { artifactOf: () => 'art-1' } as never }],
   ])('%s can neither see nor call them', async (_who, vault, more) => {
     const t = await vaultSetup({ list: () => { throw new Error('reached main'); }, ...vault }, more);

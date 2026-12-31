@@ -110,3 +110,17 @@ As the model keys, with an offer of their own. What is different:
 - **An agent waits for the unlock before it starts, but does not stop for a missing token.** Without its model's key it cannot work at all, and could end up on another plan; without a server it has fewer tools.
 - **The proxy answers 423, not 401**, while the Vault is locked, as the CLI answers a 401 with a sign-in of its own.
 - **The secrets of extensions, the voice keys and the push key stay in `SecretStore`**: they are needed when nobody is there to unlock.
+
+## Amendment (2026-12-31): research agents may use the Vault
+Research agents were left out with the other agents that do one job for oIDE. But what they study can be on a server, or behind an API with a token.
+One that had to run read-only checks on a server had no SSH agent and no way to ask, though the key was in the Vault. So this reverses their exclusion:
+
+- **They get what code agents get**: `vault_list`, `vault_ask`, `vault_fetch`, `vault_run` and an SSH agent of their own. The four answers, the host key check, the
+  rules for unattended agents and the log are the same. No permission mode answers a request.
+- **One rule**, `mayUseVault` in `packages/protocol/src/vault.ts`, for the tools, the SSH agent and Give access. An agent with a purpose may not, unless the rule names it.
+  Retrieval agents cannot be told from their spec, so main and the MCP server check them. Which agents get MCP servers is a rule of its own (`getsServers`).
+- **Their contract** says, when there is a Vault, to run only commands that read on a server unless the person asks for more. **oIDE cannot enforce that.**
+  An account with few rights on the server does.
+- **Always for a whole project now also covers its research agents**, without a new question, also where it was given before this change.
+
+Still without the Vault: the orchestrator, reviewers, a board's planning and triage agents, and video export and retrieval agents.

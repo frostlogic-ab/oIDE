@@ -1250,6 +1250,7 @@ export class OideMcpServer {
               ...(this.opts.research?.handoff ? [TOOLS.research_handoff] : []),
               // It opens public pages in oIDE's research window (ADR 0062): desktop only.
               ...(this.webCaptureFor(agent) ? [TOOLS.web_capture] : []),
+              ...this.vaultTools(agent),
             ]
         : this.videoExportOf(agent)
           ? // A video export agent (ADR 0052) reads its design, captures its pages and hands back takes: nothing that writes an artifact or starts agents.
@@ -1278,8 +1279,7 @@ export class OideMcpServer {
             // A note to a peer (ADR 0049 amendment 2026-12-09): branch agents of trusted projects only.
             ...(this.messagesFor(agent) ? [TOOLS.message_agent] : []),
             // The Vault (ADR 0068), once there is one: main decides.
-            ...(this.vaultFor(agent) ? VAULT_TOOL_DEFS : []),
-            ...(this.opts.vaultRun && this.vaultFor(agent) ? [VAULT_RUN_TOOL_DEF] : []),
+            ...this.vaultTools(agent),
             // Only for the orchestrator (ADR 0059): it moves the window for the person.
             ...(this.isOrchestrator(agent) ? [TOOLS.ui_open, ...(this.opts.orchestrator?.setPresentation ? [TOOLS.set_presentation] : [])] : []),
             // Voice approvals (ADR 0059): the orchestrator answers the other agents' prompts through a countdown.
@@ -2114,10 +2114,15 @@ export class OideMcpServer {
     );
   }
 
-  /** The Vault's tools are offered: main says so, and the agent is not one that does a single job of oIDE's own. */
+  private vaultTools(agent: AgentEntry) {
+    if (!this.vaultFor(agent)) return [];
+    return [...VAULT_TOOL_DEFS, ...(this.opts.vaultRun ? [VAULT_RUN_TOOL_DEF] : [])];
+  }
+
+  /** The Vault's tools are offered: main says so, and the agent is not one that does a single job of oIDE's own. Research agents have them. */
   private vaultFor(agent: AgentEntry): boolean {
     const b = this.opts.vault;
-    if (!b || this.isOrchestrator(agent) || this.isReviewer(agent) || this.isTriageAgent(agent) || this.isRetrievalAgent(agent) || this.videoExportOf(agent) || this.isResearch(agent)) return false;
+    if (!b || this.isOrchestrator(agent) || this.isReviewer(agent) || this.isTriageAgent(agent) || this.isRetrievalAgent(agent) || this.videoExportOf(agent)) return false;
     try {
       return b.available(this.ctx(agent));
     } catch (err) {

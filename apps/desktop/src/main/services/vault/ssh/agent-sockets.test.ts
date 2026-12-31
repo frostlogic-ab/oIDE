@@ -105,12 +105,25 @@ describe('a socket for each agent', () => {
 
   it('is not made for agents that never use the Vault, for an archived one, or without a Vault', async () => {
     const t = await setup(['github.com']);
-    for (const patch of [{ kind: 'orchestrator' }, { reviewOf: 'b' }, { boardPlan: true, artifactId: 'art' }, { boardTriage: true, artifactId: 'art' }, { purpose: 'research' }] as const) {
+    for (const patch of [{ kind: 'orchestrator' }, { reviewOf: 'b' }, { boardPlan: true, artifactId: 'art' }, { boardTriage: true, artifactId: 'art' }, { purpose: 'video-export', artifactId: 'art' }] as const) {
       expect(await t.open('a', patch), JSON.stringify(patch)).toBeUndefined();
     }
     t.agents.set('b', { ...t.agents.get('b')!, live: false });
     expect(await t.open('b')).toBeUndefined();
     expect(await (await setup(['github.com'], { available: () => false })).open('a')).toBeUndefined();
+    const retrieval = await setup(['github.com'], { isRetrievalAgent: (id) => id === 'a' });
+    expect(await retrieval.open('a', { artifactId: 'art' })).toBeUndefined();
+    expect(await retrieval.open('b', { artifactId: 'art' })).toBeDefined();
+  });
+
+  it('is made for a research agent, also while the Vault is locked', async () => {
+    const t = await setup(['github.com']);
+    const research = { purpose: 'research', artifactId: 'rec', workIn: 'artifact-folder' } as const;
+    t.vault.lock();
+    const { socket } = (await t.open('a', research))!;
+    await t.vault.unlock(PASS);
+    expect((await t.open('a', research))!.socket).toBe(socket);
+    expect((await t.open('b'))!.socket).not.toBe(socket);
   });
 
   it('gives git an SSH command without shared connections, unless the project has its own', async () => {
