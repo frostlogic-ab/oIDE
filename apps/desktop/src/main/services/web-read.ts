@@ -27,7 +27,7 @@ import { dayOf, PageTooComplex, pageText } from './web-read-text.js';
 
 export type WebReadHow = 'page' | 'part' | 'find';
 
-type Limits = Record<'bytes' | 'text' | 'timeoutMs' | 'perTurn' | 'pdfBytes' | 'pdfPages' | 'pdfMs' | 'pdfMemory', number>;
+type Limits = Record<'bytes' | 'text' | 'timeoutMs' | 'perTurn' | 'pdfBytes' | 'pdfPages' | 'pdfText' | 'pdfMs' | 'pdfMemory', number>;
 
 export interface WebReadOptions {
   /** True for a research agent (ADR 0056). */
@@ -62,6 +62,8 @@ const SEEN = 'If you have web_capture, it shows the page as a person sees it.';
 
 /** Pages kept for `from` and `find`, over all agents. */
 const MAX_KEPT = 20;
+/** Characters of all kept pages together; the last one stays in any case. */
+const MAX_KEPT_TEXT = 20_000_000;
 /** Pages read at once; the rest wait their turn. */
 const MAX_AT_ONCE = 8;
 /** PDFs parsed at once: each has a process of its own, which can take a lot of memory. */
@@ -137,7 +139,7 @@ export class WebReadService {
   async read(agentId: string, input: WebReadInput, signal?: AbortSignal): Promise<WebReadResult> {
     try {
       const page = await this.page(agentId, input, signal);
-      const result = answer(page, input);
+      const result = await answer(page, input, signal);
       this.o.track?.(page.outcome, howOf(input), page.pdf ? 'pdf' : 'page');
       return result;
     } catch (e) {
@@ -162,7 +164,13 @@ export class WebReadService {
     const page = kept && (input.from || input.find) ? kept : await this.load(url.url, signal);
     this.kept.delete(key);
     this.kept.set(key, page);
-    if (this.kept.size > MAX_KEPT) this.kept.delete(this.kept.keys().next().value!);
+    let text = 0;
+    for (const p of this.kept.values()) text += p.text.length;
+    for (const [k, p] of this.kept) {
+      if (k === key || (this.kept.size <= MAX_KEPT && text <= MAX_KEPT_TEXT)) break;
+      this.kept.delete(k);
+      text -= p.text.length;
+    }
     return page;
   }
 
@@ -172,7 +180,7 @@ export class WebReadService {
   }
 
   private async parse({ pdf, ...about }: PdfFile, signal?: AbortSignal): Promise<Page> {
-    const { pdfMs: ms, pdfPages: pages, pdfMemory: memory, text } = this.limits;
+    const { pdfMs: ms, pdfPages: pages, pdfMemory: memory, pdfText: text } = this.limits;
     try {
       const read = await readPdf(pdf, { fork: this.o.forkPdf!, limits: { ms, pages, text, memory }, ...(signal ? { signal } : {}), ...(this.o.log ? { log: this.o.log } : {}) });
       return { ...about, ...pdfPage(read, text), ...(read.modified ? { served: undefined } : {}) };
@@ -559,7 +567,7 @@ class Cookies {
 
 // ------------------------------------------------------------------ parts and places
 
-function answer(page: Page, input: WebReadInput): WebReadResult {
+async function answer(page: Page, input: WebReadInput, signal?: AbortSignal): Promise<WebReadResult> {
   const { text, marks, outcome: _, pdf, ...about } = page;
   const from = input.from ?? 0;
   if (from && from >= text.length) throw new WebReadError('refused', `The page has ${text.length} characters, so nothing starts at ${from}.`);
@@ -567,7 +575,7 @@ function answer(page: Page, input: WebReadInput): WebReadResult {
   /** The page of a PDF that holds the character at `i`. */
   const pageAt = (i: number): number => pdf!.starts.findLast((s) => s.at <= i)!.page;
   if (input.find) {
-    const places = placesOf(text, marks, input.find, from, !!pdf);
+    const places = await placesOf(text, marks, input.find, from, !!pdf, signal);
     return { ...result, places: pdf ? { ...places, shown: places.shown.map((p) => ({ ...p, page: pageAt(p.at) })) } : places };
   }
   const to = partEnd(text, from);
@@ -641,23 +649,43 @@ const DASH = /[-‐‑‒–—]/;
 
 /** Characters shown of one match. */
 const MAX_MATCH = 1000;
+/** In a PDF, `find` pauses after this many characters: a text built for it can cost most of a second per million. */
+const FIND_WINDOW = 200_000;
+/** A match that starts in one window may go on this far into the next. (In other texts white space can be any length, so they are searched whole.) */
+const FIND_OVER = 5000;
 
-function placesOf(text: string, marks: readonly number[], find: string, from: number, broken: boolean): NonNullable<WebReadResult['places']> {
+/** Every match of `re` in `s`: where it starts and ends. */
+async function* matches(s: string, re: RegExp, window: number, signal?: AbortSignal): AsyncGenerator<[number, number]> {
+  for (let start = 0; start < s.length; ) {
+    const end = Math.min(start + window, s.length);
+    let next = end;
+    for (const m of s.slice(start, end + FIND_OVER).matchAll(re)) {
+      const at = start + m.index;
+      if (at >= end || !m[0]) break;
+      next = Math.max(next, at + m[0].length);
+      yield [at, at + m[0].length];
+    }
+    start = next;
+    if (start < s.length) await new Promise<void>((r) => setImmediate(r));
+    if (signal?.aborted) throw cancelled();
+  }
+}
+
+async function placesOf(text: string, marks: readonly number[], find: string, from: number, broken: boolean, signal?: AbortSignal): Promise<NonNullable<WebReadResult['places']>> {
   const { plain, back } = plainOf(text, marks);
   const re = searchFor(find, broken);
-  const spots = (s: string, to: (i: number) => number) => {
+  const spots = async (s: string, to: (i: number) => number) => {
     const all: Array<[number, number]> = [];
-    for (const m of s.matchAll(re)) {
-      if (!m[0]) break;
-      const at = to(m.index);
+    for await (const [start, end] of matches(s, re, broken ? FIND_WINDOW : s.length, signal)) {
+      const at = to(start);
       // Of a match with a great deal of white space or a long address inside, the start is enough.
-      if (at >= from) all.push([at, Math.min(to(m.index + m[0].length - 1) + 1, at + MAX_MATCH)]);
+      if (at >= from) all.push([at, Math.min(to(end - 1) + 1, at + MAX_MATCH)]);
     }
     return all;
   };
   // An address or a piece of Markdown is found in the text as it is.
-  let all = spots(plain, back);
-  if (!all.length && marks.length) all = spots(text, (i) => i);
+  let all = await spots(plain, back);
+  if (!all.length && marks.length) all = await spots(text, (i) => i);
 
   const shown: Array<{ at: number; from: number; text: string }> = [];
   let end = -1;

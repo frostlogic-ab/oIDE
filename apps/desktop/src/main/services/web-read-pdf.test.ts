@@ -248,7 +248,7 @@ describe('a PDF that cannot be read says why', () => {
     const five = pages(Array.from({ length: 5 }, (_, i) => line(`Sheet ${i + 1}`)));
     const r = await (await setup(five, { limits: { pdfPages: 2 } })).read();
     expect(r).toMatchObject({ pageCount: 5, part: { pages: [1, 2] }, notes: [expect.stringMatching(/has 5 pages, and oIDE read it up to page 2\./)] });
-    const short = await (await setup(five, { limits: { text: 40 } })).read();
+    const short = await (await setup(five, { limits: { pdfText: 40 } })).read();
     expect(short.length).toBeLessThanOrEqual(40);
     expect(short.notes[0]).toMatch(/not to the end of that page/);
   });
@@ -285,6 +285,29 @@ describe('a PDF built to be costly', () => {
     expect(tracked).toEqual([['too_costly', 'page', 'pdf']]);
     await vi.waitFor(() => expect(seen.ended).toBe(1));
     expect(() => process.kill(seen.pids[0]!, 0)).toThrow();
+  });
+
+  it('find in a text built to be costly for it does not hold main up', async () => {
+    // Every letter could start a word that hyphens break two hundred times.
+    const text = 'a-\n'.repeat(900_000);
+    const answers: Array<(m: unknown) => void> = [];
+    const reader: PdfHelper = {
+      onMessage: (cb) => void (answers.push(cb), queueMicrotask(() => cb({ type: 'ready' }))),
+      postMessage: () => answers[0]!({ type: 'text', title: '', pageCount: 1, pages: [{ number: 1, text, marks: [] }], broken: [], unfinished: false }),
+      onExit: () => undefined,
+      kill: () => undefined,
+    };
+    const { read } = await setup(DATA_SHEET, { forkPdf: () => reader });
+    expect((await read()).length).toBeGreaterThan(text.length);
+    let last = performance.now();
+    let longest = 0;
+    const timer = setInterval(() => {
+      longest = Math.max(longest, performance.now() - last);
+      last = performance.now();
+    }, 5);
+    cleanups.push(() => clearInterval(timer));
+    expect((await read({ find: 'a'.repeat(199) + 'b', from: 1 })).places!.found).toBe(0);
+    expect(longest).toBeLessThan(500);
   });
 
   it('a cancelled call ends its process', async () => {

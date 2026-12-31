@@ -7,7 +7,7 @@ import type { ArtifactContext } from './types.js';
 /** The URL rule (public https only) is checked after parsing, with a reason the agent can act on. */
 export const WebReadInput = z.object({
   url: z.string().min(1).max(4000),
-  from: z.number().int().min(0).max(WEB_READ_LIMITS.text * 2).optional(),
+  from: z.number().int().min(0).max(WEB_READ_LIMITS.pdfText).optional(),
   find: z.string().trim().min(2).max(WEB_READ_LIMITS.find).optional(),
 });
 export type WebReadInput = z.infer<typeof WebReadInput>;

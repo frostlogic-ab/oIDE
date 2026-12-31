@@ -126,6 +126,8 @@ export const WEB_READ_LIMITS = {
   pdfBytes: 25_000_000,
   /** Pages of a PDF read, from the first. */
   pdfPages: 1000,
+  /** Characters of a PDF's text oIDE keeps: a standard of a thousand pages has more than two million. */
+  pdfText: 3_000_000,
   /** Time for reading a PDF once it is here, in a process of its own (main/pdf/). */
   pdfMs: 30_000,
   /** Bytes of memory that process may take. */
