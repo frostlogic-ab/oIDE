@@ -209,10 +209,11 @@ export type ArtifactAgentMark = 'needs-you' | 'working';
 
 /**
  * Waits for a permission or an answer, or its turn ended on an action Auto mode blocked (`waitsAfterAutoBlock`,
- * cleared when the person writes): the Artifacts rail item and list mark it "Agent needs you".
+ * cleared when the person writes) or without the Vault's answer (`restsOnVault`): the Artifacts rail item and list
+ * mark it "Agent needs you".
  */
-export function artifactAgentWaits(a: Pick<AgentSummary, 'artifactId' | 'purpose' | 'archived' | 'status' | 'autoBlocked'>): boolean {
-  return isArtifactConversation(a) && !a.archived && (a.status === 'needs-permission' || a.status === 'has-question' || waitsAfterAutoBlock(a));
+export function artifactAgentWaits(a: Pick<AgentSummary, 'artifactId' | 'purpose' | 'archived' | 'status' | 'autoBlocked' | 'vaultWait' | 'budget'>): boolean {
+  return isArtifactConversation(a) && !a.archived && (a.status === 'needs-permission' || a.status === 'has-question' || waitsAfterAutoBlock(a) || restsOnVault(a));
 }
 
 /**

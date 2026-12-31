@@ -1,7 +1,7 @@
 import { useEffect, useRef, type ReactNode, type Ref } from 'react';
 import type { VaultEntrySummary, VaultLastUse, VaultValue } from '@oide/protocol';
 import { Button, Chip, Icon, SectionLabel } from '@oide/ui';
-import { navigate } from '../../stores/router';
+import { openAgent } from '../../lib/openAgent';
 import type { EntryDialogId } from './EntryDialogs';
 import { KINDS, PanelActions, PublicKey } from './parts';
 import { dayAndTime } from './time';
@@ -122,7 +122,7 @@ function LastUse({ use }: { use: VaultLastUse | undefined }) {
         <button
           type="button"
           className="border-0 bg-transparent p-0 text-left text-[13px] text-link hover:text-link-hover hover:underline wrap-anywhere touch:min-h-11"
-          onClick={() => navigate('focus', { agentId: agent.id })}
+          onClick={() => openAgent(agent.id)}
         >
           {agent.name}
         </button>

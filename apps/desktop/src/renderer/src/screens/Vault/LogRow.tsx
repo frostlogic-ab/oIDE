@@ -2,8 +2,8 @@ import { useId, useRef, useState, type ReactNode } from 'react';
 import type { VaultAccessInfo, VaultLogDecision, VaultLogEntryRef } from '@oide/protocol';
 import { Badge, Button, Icon, cn } from '@oide/ui';
 import { ipcErrorMessage, oide } from '../../lib/bridge';
+import { openAgent } from '../../lib/openAgent';
 import { VisibleText } from '../../lib/visibleText';
-import { navigate } from '../../stores/router';
 import { toast } from '../../stores/ui';
 import { DECISIONS, decisionText, resultText, secretInText, starterText, targetText, whoText, type LogAsk, type LogItem } from './log';
 import { clockTime, whenText } from './time';
@@ -201,7 +201,7 @@ function Actions({ ask, access, exists, onRevoked }: { ask: LogAsk; access: Vaul
   };
   return (
     <div className="mt-3 flex flex-wrap gap-1.5">
-      {canOpen && <Button onClick={() => navigate('focus', { agentId: agent.id })}>Open agent</Button>}
+      {canOpen && <Button onClick={() => openAgent(agent.id)}>Open agent</Button>}
       {access && (
         <Button variant="danger" loading={busy} onClick={() => void revoke(access.id)}>
           Revoke access for {access.holder.kind === 'project' ? access.holder.name : 'this agent'}

@@ -36,7 +36,7 @@ import { VAULT_WAIT, VaultService } from '../../apps/desktop/src/main/services/v
 import { createWebServer } from '../../apps/desktop/src/server/http.js';
 import { OideMcpServer, VaultFetchInput, type VaultFetchOutcome } from '../../packages/mcp-server/src/index.js';
 import { researchAgents } from '../../packages/agent-core/src/index.js';
-import { Commands, CustomServer, holdsClaudeSignIn, orchestratorLeftOut, type AgentEvent, type CustomModel, type VaultUse } from '../../packages/protocol/src/index.js';
+import { Commands, CustomServer, holdsClaudeSignIn, orchestratorLeftOut, PermissionMode, type AgentEvent, type CustomModel, type VaultUse } from '../../packages/protocol/src/index.js';
 import { openDatabase, SqliteSecretStore, VaultStore } from '../../packages/store/src/index.js';
 import { newRecoveryCode, SCRYPT_COST } from '../../packages/store/src/vault/crypto.js';
 import { cleanup, makeRepo, startHarness, waitFor, type Harness } from '../integration/harness.js';
@@ -1092,5 +1092,154 @@ describe('12. the tokens of MCP servers', () => {
     await t.vault.unlock(PASS);
     t.mcpTokens.vaultChanged();
     expect(t.mcpTokens.get(`${SYSTEM}/oauth/tokens`)).toBe('MARKER-kept-token');
+  });
+});
+
+/** With all of oIDE and the fake CLI: the agents are started as the dialogs do, and call over MCP as the real CLI does. */
+describe('13. research and planning agents', { timeout: 90_000 }, () => {
+  const open: Harness[] = [];
+  const dirs: string[] = [];
+  afterEach(async () => {
+    while (open.length) await open.pop()!.close().catch(() => undefined);
+    cleanup(...dirs.splice(0));
+  });
+  type Kind = 'research' | 'planning';
+  const KINDS: Kind[] = ['research', 'planning'];
+  /** Every mode but Bypass, which neither may run in. */
+  const MODES = PermissionMode.options.filter((m) => m !== 'bypassPermissions');
+
+  async function started() {
+    const got: string[] = [];
+    const site = createServer((req, res) => (got.push(String(req.url)), res.end('MARKER-answer')));
+    await new Promise<void>((r) => site.listen(0, '127.0.0.1', r));
+    cleanups.push(() => (site.closeAllConnections(), new Promise((r) => site.close(r))));
+    const host = `127.0.0.1:${(site.address() as AddressInfo).port}`;
+    const h = await startHarness();
+    open.push(h);
+    const repo = makeRepo();
+    dirs.push(h.userData, repo);
+    h.allowOpen(repo);
+    const { id: projectId } = (await h.call('projects.open', { path: repo }))!;
+    // Neither kind may ask for more because Bypass is allowed for others.
+    await h.call('settings.update', { patch: { claude: { allowBypass: true } } });
+    await h.call('vault.create', { passphrase: PASS });
+    const entry = (await h.call('vault.addEntry', { name: 'api token', hosts: [host], commands: ['node'], value: { kind: 'token', token: 'MARKER-value' } })).id;
+    /** Its one step is this call, made by the agent itself or by a subagent of it. */
+    const start = async (kind: Kind, mode: (typeof MODES)[number] | 'bypassPermissions', tool: string, args: Record<string, unknown>, subagent?: string) => {
+      const text = `Look at the service\n[fake-scenario:mcp-tool] [fake-tool:mcp__oide__${tool}] [fake-args:${JSON.stringify({ entry: 'api token', reason: 'To look', ...args })}]${subagent ? ` [fake-subagent:${subagent}]` : ''}`;
+      if (kind === 'research') return (await h.call('artifacts.startResearch', { projectId, question: text, mode: mode as (typeof MODES)[number], source: 'artifacts' })).agent.id;
+      const board = await h.call('artifacts.create', { title: 'Roadmap', kind: 'board', projectId, location: 'app-data' });
+      return (await h.call('artifacts.planBoard', { id: board.id, goal: text, mode })).id;
+    };
+    const agent = async (id: string) => (await h.call('agents.list', undefined)).find((a) => a.id === id)!;
+    const requests = () => h.call('vault.listRequests', undefined);
+    const asks = (id: string) => waitFor(async () => (await requests()).find((r) => r.agent.id === id), 'its request');
+    /** What the tool answered, once its turn is over. */
+    const said = (id: string) =>
+      waitFor(async () => {
+        const a = await agent(id);
+        return ['turn-ended', 'has-question', 'ready-for-review'].includes(a.status) && (a.lastMessage ?? ' ');
+      }, 'the end of its turn');
+    return { h, host, got, entry, start, agent, requests, asks, said };
+  }
+
+  it.each(KINDS)('a %s agent gets no entry without a yes, in any mode it can run in', async (kind) => {
+    const t = await started();
+    for (const mode of MODES) {
+      const id = await t.start(kind, mode, 'vault_fetch', { url: `http://${t.host}/${mode}` });
+      const request = await t.asks(id);
+      expect(await t.agent(id), mode).toMatchObject({ mode, status: 'needs-permission' });
+      await t.h.fails('agents.answerPermission', { agentId: id, answer: { requestId: request.id, behavior: 'allow', always: true } } as never).catch(() => undefined);
+      expect((await t.requests()).map((r) => r.id), mode).toEqual([request.id]);
+      expect(t.got, mode).toEqual([]);
+      await t.h.call('vault.answerRequest', { id: request.id, decision: 'denied' });
+      expect(await t.said(id), mode).toContain('was denied');
+    }
+    expect(t.got).toEqual([]);
+    expect((await t.h.call('vault.listAccess', undefined)).access).toEqual([]);
+  });
+
+  it.each(KINDS)('a %s agent asks with every tool of the Vault, and never runs in Bypass', async (kind) => {
+    const t = await started();
+    for (const [tool, args] of [
+      ['vault_ask', { host: t.host }],
+      ['vault_run', { program: 'node', secretIn: { way: 'env', variable: 'API_TOKEN' } }],
+    ] as const) {
+      const id = await t.start(kind, 'auto', tool, args);
+      await t.h.call('vault.answerRequest', { id: (await t.asks(id)).id, decision: 'denied' });
+      expect(await t.said(id), tool).toContain('was denied');
+    }
+    // Research refuses the mode; planning runs in Auto instead.
+    const bypass = t.start(kind, 'bypassPermissions', 'vault_ask', { host: t.host });
+    if (kind === 'research') return expect(await codeOf(bypass)).toBe('invalid_input');
+    const id = await bypass;
+    expect((await t.agent(id)).mode).toBe('auto');
+    await t.h.call('vault.answerRequest', { id: (await t.asks(id)).id, decision: 'denied' });
+    expect(await t.said(id)).toContain('was denied');
+  });
+
+  it('a yes to the command of vault_ssh, also Always, is no yes to the key', async (ctx) => {
+    ctx.skip(windows, 'the home folder of a test cannot be set there');
+    const home = folder();
+    mkdirSync(join(home, '.ssh'));
+    writeFileSync(join(home, '.ssh', 'known_hosts'), `staging.example.test ${generateSshKey().key.publicLine}\n`);
+    vi.stubEnv('HOME', home);
+    const t = await started();
+    await t.h.call('vault.makeSshKey', { name: 'server key', hosts: ['staging.example.test'] });
+    // In Plan mode the CLI refuses the call itself.
+    for (const mode of MODES.filter((m) => m !== 'plan')) {
+      const id = await t.start('planning', mode, 'vault_ssh', { entry: 'server key', host: 'staging.example.test', user: 'deploy', command: 'uptime' });
+      const prompt = await waitFor(async () => (await t.agent(id)).pendingPermission, 'the question about the command');
+      expect(await t.requests(), mode).toEqual([]);
+      await t.h.call('agents.answerPermission', { agentId: id, answer: { requestId: prompt.requestId, behavior: 'allow', always: true } } as never);
+      await t.h.call('vault.answerRequest', { id: (await t.asks(id)).id, decision: 'denied' });
+      expect(await t.said(id), mode).toContain('was denied');
+    }
+    expect((await t.h.call('vault.readLog', { limit: 100 })).rows.filter((r) => r.event.kind === 'access' && r.event.result)).toEqual([]);
+  });
+
+  it("one agent's access, once or for the session, does not serve another agent", async () => {
+    const t = await started();
+    for (const kind of KINDS) {
+      for (const decision of ['once', 'session'] as const) {
+        const mine = await t.start(kind, 'auto', 'vault_ask', { host: t.host });
+        await t.h.call('vault.answerRequest', { id: (await t.asks(mine)).id, decision });
+        expect(await t.said(mine)).toContain('You can use');
+        for (const other of KINDS) {
+          const id = await t.start(other, 'auto', 'vault_fetch', { url: `http://${t.host}/other` });
+          await t.h.call('vault.answerRequest', { id: (await t.asks(id)).id, decision: 'denied' });
+          expect(await t.said(id), `${other} after ${decision} for ${kind}`).toContain('was denied');
+        }
+      }
+    }
+    expect(t.got).toEqual([]);
+  });
+
+  it.each(KINDS)("a subagent of a %s agent gets nothing from the Vault's tools, also where the agent has access for good", async (kind) => {
+    const t = await started();
+    const { id: projectId } = (await t.h.call('projects.list', undefined))[0]!;
+    await t.h.call('vault.giveAccess', { how: 'always', entry: t.entry, to: { kind: 'project', id: projectId, unattended: false }, passphrase: PASS });
+    for (const [tool, args] of [
+      ['vault_list', {}],
+      ['vault_ask', { host: t.host }],
+      ['vault_fetch', { url: `http://${t.host}/sub` }],
+      ['vault_run', { program: 'node', secretIn: { way: 'env', variable: 'API_TOKEN' } }],
+    ] as const) {
+      const said = await t.said(await t.start(kind, 'auto', tool, args, 'general-purpose'));
+      expect(said, tool).toContain('cannot use the Vault');
+      expect(said, tool).not.toContain('api token');
+    }
+    if (kind === 'planning') {
+      // The command of vault_ssh is asked about first; the yes leads to nothing.
+      const ssh = await t.start('planning', 'auto', 'vault_ssh', { host: 'staging.example.test', user: 'deploy', command: 'uptime' }, 'general-purpose');
+      const { requestId } = await waitFor(async () => (await t.agent(ssh)).pendingPermission, 'the question about the command');
+      await t.h.call('agents.answerPermission', { agentId: ssh, answer: { requestId, behavior: 'allow' } } as never);
+      expect(await t.said(ssh)).toContain('cannot use the Vault');
+    }
+    expect(await t.requests()).toEqual([]);
+    expect(t.got).toEqual([]);
+    // The agent itself has it.
+    expect(await t.said(await t.start(kind, 'auto', 'vault_fetch', { url: `http://${t.host}/own` }))).toContain('MARKER-answer');
+    expect(t.got).toEqual(['/own']);
   });
 });

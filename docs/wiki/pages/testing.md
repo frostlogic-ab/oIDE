@@ -469,6 +469,9 @@ the card matches every spec.
   `node tools/voice-check/run.mjs`, where a skip is a failure ([release-pipeline](release-pipeline.md#the-voice-check)).
 - `voice-pause.spec.ts` ([voice-out](voice-out.md#tests)): pausing notifications from the bell stops the orchestrator's
   voice at once and Resume brings it back, with the real Kokoro model. Skipped without `OIDE_TTS_MODEL_DIR` too.
+- `vault-artifact-agents.spec.ts` ([vault-security-review](vault-security-review.md#research-and-planning-agents-2026-12-31)): a research agent and a board's planning agent, started
+  through their dialogs, ask for an SSH key, also while the Vault is locked; the person gets there from the message, the mark on Artifacts and the Vault, and
+  the log names each. The planning agent logs in to a local `sshd`; without one its `ssh` finds no server and only that end differs.
 - `research.spec.ts` (ADR 0056, [research](research.md) › Tests): Artifacts › Research… with fake-claude's `research`
   scenario: the record opens on its research conversation, then shows its Summary, `sources.md` in Files and
   "Research record · v2", and the grid's Research tab lists it with its badge; both boards of the project keep their
@@ -563,7 +566,7 @@ exercised end to end.
 | `address-feedback` | Edit `pending.txt` with the first review comment, submit_for_review again |
 | `commit-all` | Bash `git add -A && git commit` (prompted, real), then a question |
 | `auto-denials` | Four download-and-run Bash commands (`curl … \| sh` and kin), one call each, then a line per step (ran / blocked by the auto mode classifier / denied). In Auto the first three are blocked and the fourth goes to the prompt tool, as recorded (`test/integration/auto-mode-denials.test.ts`) |
-| `mcp-tool` | `ToolSearch select:<tool>` then the tool from `[fake-tool:mcp__srv__tool]` with `[fake-args:{…}]` (default: first tool of the first stdio server); "No MCP tool is available." without one |
+| `mcp-tool` | `ToolSearch select:<tool>` then the tool from `[fake-tool:mcp__srv__tool]` with `[fake-args:{…}]` (default: first tool of the first stdio server); "No MCP tool is available." without one. With `[fake-subagent:<type>]` a subagent in the foreground makes the call |
 | `artifacts` | `mcp__oide__artifacts_read` of the `{"id":"…"}` in the message (else the first design from `artifacts_list`), then `artifacts_create` of a doc "Notes on <title>" listing its headings |
 | `artifact-update` | `mcp__oide__artifacts_read` of the `{"id":"…"}` in the message, then `artifacts_write` of a new version (a design gets an `<h2>`, a doc a list item): an agent-written update of an artifact the user may have open |
 | `resolve-conflicts` | Bash `git merge <ref>` (the ref named in oIDE's merge-conflicts message; prompted, real), Write each conflicted file with both sides kept (ours, then theirs), Bash `git commit` of the merge with the trailer, submit_for_review. Picked automatically for any message starting "[Sent by oIDE] Merge conflicts", whatever the list says |

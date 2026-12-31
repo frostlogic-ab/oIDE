@@ -631,7 +631,7 @@ menu, and a right-click over selected text left to the native menu; `model/focus
 The Vault request: `components/VaultCard.test.tsx` (the whole Focus screen: a command, a web request, an SSH host and its keys, a use outside the entry, hidden characters, a very long
 command, locked, an ended turn, the first 700 ms, keys, both dialogs, the transcript line, the Details row), `model/vaultCall.test.ts`, `lib/visibleText.test.tsx`.
 E2E with fake-claude's `mcp-tool` scenario (`e2e/vault-ask.ts`): `vault-approve.spec.ts` (the desktop app, also in Auto and Bypass), `web-vault.spec.ts` (the passphrase, once per tab)
-and `phone-vault.spec.ts` (390 × 844).
+and `phone-vault.spec.ts` (390 × 844). In a research and a planning conversation: `vault-artifact-agents.spec.ts`, and one research in `phone-vault.spec.ts`.
 
 `SidePanels.test.tsx` (the whole Focus screen): each panel opens from its button, takes the focus, closes with Esc, × or a
 pick, and gives the focus back to its button; Esc leaves Focus only after that; nothing opens in a wide window; Y and D under an open panel; the shell's focus and F6.

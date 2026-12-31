@@ -141,6 +141,16 @@ describe('agent selectors (design fixtures)', () => {
       expect(artifactAgentWaits({ ...art, autoBlocked, archived: { at: 1, reason: 'archived-by-user', worktreeRemoved: false } })).toBe(false);
     });
 
+    it('an artifact agent whose turn ended without the answer of the Vault keeps the needs-you mark until there is one', () => {
+      const art = { ...webhook, artifactId: 'art-1', workIn: 'artifact-folder' as const, vaultWait: { since: 1, locked: false, requestId: 'r1', noAnswer: true as const } };
+      for (const status of ['ready-for-review', 'turn-ended'] as const) {
+        expect(artifactAgentWaits({ ...art, status })).toBe(true);
+        expect(artifactAgentMarks([{ ...art, status }]).get('art-1')).toBe('needs-you');
+        expect(artifactAgentWaits({ ...art, status, vaultWait: undefined })).toBe(false);
+      }
+      expect(artifactAgentWaits({ ...art, status: 'running' })).toBe(false);
+    });
+
     it('counts and N follow the gate', () => {
       const list = fixtureAgents.map((a) => (a.id === 'a-webhook' ? { ...a, verification: gate('failed') } : a));
       expect(countAgents(list)).toMatchObject({ running: 3, needsYou: 3, review: 0 });
