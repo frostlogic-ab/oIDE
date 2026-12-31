@@ -90,7 +90,8 @@ Skip setup is in the frame's top bar (`SetupHeader.tsx`), so there is a way out 
   with a CLI that can start, and Voice while it downloads go on with Continue.
 - **Leaving** (`useSetupVisit.ts`): going away from a step marks it visited. Any other screen, whichever way it opens, sets `left`.
 - **On a phone** ([phone](phone.md)) it is one column. The list is a sheet behind "Step 2 of 6" in the bar, which stands above the safe area and gives
-  way to the on-screen keyboard. Toasts stand above the bar at every width (`--toast-lift`).
+  way to the on-screen keyboard. Toasts and the voice pills ([voice-in](voice-in.md), [voice-out](voice-out.md)) stand above the bar at every
+  width (`--toast-lift`).
 
 `openSetup(from, step?)` (`lib/setup/open.ts`) is what an entry point calls: it opens that step, else the first one that is not done, or Ready, and sends
 `setup_opened`. Where setup is open already it does nothing, so the orchestrator never moves a person to another step.
@@ -358,6 +359,7 @@ In the renderer: `lib/setup/suggestions.test.ts` (each line of the table) and `s
 `apps/desktop/e2e/setup-walkthrough.spec.ts`: [the walkthrough](#the-walkthrough).
 `apps/desktop/e2e/setup.spec.ts`: the first start, up to the tip and a restart; quitting in the middle; a file that opened oIDE; two tabs and a reload in the web app; profiles that were used before.
 `apps/desktop/e2e/setup-voice.spec.ts`: trying voice in a real browser on the built web server, on a profile without a project.
+Also that the voice pill stands above the bar after Continue, and 38 px from the bottom on a screen without one.
 `apps/desktop/e2e/tips.spec.ts`: leaving setup, the tab's tip and its ×, and oIDE started again.
 
 ### The walkthrough

@@ -378,6 +378,29 @@ describe('VoicePillHost', () => {
   });
 });
 
+describe('above the bar of a screen', () => {
+  const place = (el: HTMLElement) => el.closest('[data-orchestrator-ui]')!.className;
+
+  it('the pill is 38 px from the bottom, plus what the screen has there', () => {
+    for (const view of [{ opening: true }, { state: 'listening' }, { state: 'spotting' }, { notices: ['gap'] }] as Partial<VoiceInView>[]) {
+      useVoiceIn.setState({ ...IDLE, ...view });
+      render(<Pill />);
+      expect(place(screen.getByRole('status'))).toContain('bottom-[calc(38px+var(--toast-lift,0px))]');
+      cleanup();
+    }
+  });
+
+  it('its own voice moves up with it, and an offer stays above the pill', () => {
+    const quiet = { speaking: false, model: null, needsModel: false, error: null, blocked: false };
+    const out = (view: object) => render(<VoiceOutPill view={{ ...quiet, ...view } as never} onStop={nothing} onDownload={nothing} onCancelDownload={nothing} onDismiss={nothing} onDismissError={nothing} onShowReply={nothing} onDismissBlocked={nothing} />);
+    out({ speaking: true });
+    expect(place(screen.getByRole('status'))).toContain('bottom-[calc(38px+var(--toast-lift,0px))]');
+    cleanup();
+    out({ blocked: true });
+    expect(place(screen.getByRole('alert'))).toContain('bottom-[calc(84px+var(--toast-lift,0px))]');
+  });
+});
+
 describe('voice lines on a phone', () => {
   const model = { voice: 'af_heart', label: 'Kokoro voice', bytes: 1, installed: false };
   const quiet = { speaking: false, model: null, needsModel: false, error: null, blocked: false };

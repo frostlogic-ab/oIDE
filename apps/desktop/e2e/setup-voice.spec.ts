@@ -77,6 +77,45 @@ test('held with Space it listens until the key is up', async () => {
   await expect(card(page).locator('[data-reply]')).toBeVisible({ timeout: 30_000 });
 });
 
+test('going on while it is sent, the pill stands above the bar; without a bar it is where it always was', async () => {
+  const { page } = ctx;
+  const pill = page.getByRole('status', { name: 'Voice', exact: true });
+  await circle(page).hover();
+  await page.mouse.down();
+  await expect(card(page)).toContainText(`You: ${SAYS}`, { timeout: 20_000 });
+  await page.mouse.up();
+  await page.getByRole('button', { name: 'Continue' }).click();
+  await expect(pill).toContainText(`Sent: ${SAYS}`);
+  // In one go: the pill goes away by itself.
+  const at = await page.evaluate(() => {
+    const button = (name: string) => [...document.querySelectorAll('button')].find((b) => b.textContent === name)!;
+    // The bar's box: the row of Back and Continue (or Skip this step), and the line above it.
+    const bar = button('Back').parentElement!.parentElement!.getBoundingClientRect();
+    const said = [...document.querySelectorAll('[role="status"][aria-label="Voice"]')][0]!.getBoundingClientRect();
+    return { pillTop: said.top, pillBottom: said.bottom, barTop: bar.top, barHeight: bar.height };
+  });
+  await shot(page, 'sent-above-the-bar');
+  expect(at.barHeight).toBeGreaterThan(40);
+  expect(at.pillTop).toBeGreaterThan(0);
+  expect(at.pillBottom).toBeLessThanOrEqual(at.barTop);
+
+  await page.getByRole('button', { name: 'Skip setup' }).click();
+  await expect(page.getByRole('button', { name: 'Back', exact: true })).toHaveCount(0);
+  await page.keyboard.down('Control');
+  await page.keyboard.down('Space');
+  await expect(pill).toContainText('Listening…');
+  const box = (await pill.locator('xpath=..').boundingBox())!;
+  await shot(page, 'no-bar');
+  expect(page.viewportSize()!.height - (box.y + box.height)).toBeCloseTo(38, 0);
+  await page.keyboard.press('Escape');
+  await page.keyboard.up('Space');
+  await page.keyboard.up('Control');
+  await expect(pill).toHaveCount(0);
+
+  await page.reload();
+  await expect(card(page)).toBeVisible({ timeout: 60_000 });
+});
+
 test('a refused microphone has both ways on', async () => {
   const { page } = ctx;
   await page.evaluate(() => {

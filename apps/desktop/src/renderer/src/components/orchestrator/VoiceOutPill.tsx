@@ -29,8 +29,8 @@ function SpeakerIcon({ className = '' }: { className?: string }) {
 }
 
 const SHELL = 'fixed left-1/2 -translate-x-1/2 z-50 flex items-center gap-3 max-w-[min(640px,calc(100vw-32px))] rounded-[10px] border bg-card px-3 py-1.5 shadow-lg text-[13px] text-ink phone:relative phone:left-0 phone:bottom-0 phone:translate-x-0 phone:shrink-0 phone:pointer-events-auto';
-/** Above voice in's pill, which sits at 38px: an offer can show while the person talks. On a phone BottomLines.tsx stacks them. */
-const OFFER = `${SHELL} bottom-[84px]`;
+/** Above voice in's pill, which sits at 38px, both lifted by `--toast-lift`: an offer can show while the person talks. On a phone BottomLines.tsx stacks them. */
+const OFFER = `${SHELL} bottom-[calc(84px+var(--toast-lift,0px))]`;
 /** Lines beside two buttons: on a phone the buttons go under them. */
 const LONG = 'min-w-0 phone:grow phone:basis-[calc(100%-26px)]';
 const BUTTONS = 'flex shrink-0 items-center gap-1.5 phone:ml-auto';
@@ -122,7 +122,7 @@ export function VoiceOutPill({ view, onStop, onDownload, onCancelDownload, onDis
   }
   if (view.speaking) {
     return (
-      <div role="status" aria-label="The orchestrator is speaking" data-orchestrator-ui="" className={`${SHELL} bottom-[38px] border-accent py-1`}>
+      <div role="status" aria-label="The orchestrator is speaking" data-orchestrator-ui="" className={`${SHELL} bottom-[calc(38px+var(--toast-lift,0px))] border-accent py-1`}>
         <SpeakerIcon className="text-accent motion-safe:animate-pulse" />
         <span className="text-ink-2">Speaking</span>
         {!touch && <span className="shrink-0 text-[11.5px] text-ink-4">Esc twice stops</span>}
