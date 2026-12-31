@@ -9,6 +9,7 @@ import {
   CODEX_DEFAULT_MODEL,
   DEFAULT_ACCOUNT,
   isRpcProvider,
+  mayUseVault,
   providerOf,
   RUNNING_SLOT_STATUSES,
   startsAfterUnlock,
@@ -34,7 +35,7 @@ import {
   type UserMessage,
   type VideoExportState,
 } from '@oide/protocol';
-import { askRuleCovers, buildLaunch, cliPermissionMode, editStaysInside, requestTargetsProtectedPath, REVIEWER_CODEX_READ, subagentTiers, LaunchError, mayUseVault, type GateCheck } from './args.js';
+import { askRuleCovers, buildLaunch, cliPermissionMode, editStaysInside, requestTargetsProtectedPath, REVIEWER_CODEX_READ, subagentTiers, LaunchError, type GateCheck } from './args.js';
 import { ClaudeCliDriver, rawJsonOf, type AgentDriver, type AgentHandle } from './driver.js';
 import { AcpDriver } from './acp/driver.js';
 import { agyAskRuleCovers, agyRuleMatches } from './acp/rules.js';
@@ -125,8 +126,9 @@ const RENEWABLE: ReadonlySet<AgentStatus> = new Set(['has-question', 'turn-ended
 /** What an agent starts with and the locked Vault has: its model's key, a token or a variable of its MCP servers, or both. */
 type LockedAway = Pick<NonNullable<AgentSummary['vaultWait']>, 'modelKey' | 'mcpTokens'>;
 
-/** The agents that get extension and custom MCP servers: `launch` gives a reviewer, a planner and the orchestrator none. */
-const getsServers = mayUseVault;
+/** The agents that get extension and custom MCP servers: a reviewer, a board's planning and triage agents and the orchestrator get none. */
+export const getsServers = (spec: Pick<AgentSpec, 'kind' | 'reviewOf' | 'boardPlan' | 'boardTriage'>): boolean =>
+  spec.kind !== 'orchestrator' && spec.reviewOf === undefined && !spec.boardPlan && !spec.boardTriage;
 
 /** A renewal under way (`renewSession`). */
 interface Renewal {
@@ -878,6 +880,7 @@ export class Supervisor {
         ...(reviewer || planner || orchestrator ? { startAgents: false } : this.deps.settings.startAgents ? { startAgents: this.deps.settings.startAgents(rec.spec, rec.id) } : {}),
         ...(firstAttachments ? { firstAttachments } : {}),
         ...(capturePages ? { capturePages: true } : {}),
+        ...(mayUseVault(rec.spec) && this.deps.settings.vault?.() === true ? { vault: true } : {}),
         ...(rec.spec.purpose === 'research' && this.deps.settings.researchHandoff?.() === true ? { researchHandoff: true } : {}),
         ...(linkedDesigns?.length ? { linkedDesigns: linkedDesigns.slice(0, 10) } : {}),
         // A planning agent and an artifact agent read the project folder (artifacts.md › Artifact agents).

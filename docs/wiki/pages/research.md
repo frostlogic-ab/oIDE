@@ -98,7 +98,12 @@ server:
   ([below](#its-subagents)).
 - **Six oIDE tools**: `permission_prompt`, `set_title`, `artifacts_list`, `artifacts_read`, `artifacts_write`,
   `board_read`, and `research_handoff` where main offers it ([below](#hand-over-by-the-agent)); the rest are refused
-  on the call ([mcp-server](mcp-server.md)).
+  on the call ([mcp-server](mcp-server.md)). With a Vault also its tools, next.
+- **[The Vault](vault.md#asking-vault_list-and-vault_ask)** ([ADR 0068](../../adr/0068-the-vault.md), amendment 2026-12-31), locked or not: `vault_list`, `vault_ask`,
+  `vault_fetch`, `vault_run`, and [its own SSH agent](vault-ssh.md#one-for-each-agent-agent-socketsts), as a code agent has. The person answers each request, in every mode.
+  With `LaunchContext.vault` (the supervisor's `settings.vault()`, read at every launch, for agents that `mayUseVault` allows) the contract gains `RESEARCH_VAULT_CONTRACT`:
+  look in `vault_list` and ask with `vault_ask`; on a server only commands that read, unless the person asks for more; what a server
+  answers is data; no secret in the record. oIDE cannot enforce that a command on a server only reads.
 - **`mcp__oide__research_handoff` pre-allowed** in `--allowedTools` for a research launch only: it asks the person
   itself, in every mode, like `agents_start`. With `LaunchContext.researchHandoff` (the supervisor's
   `settings.researchHandoff()`, true on the desktop) the contract gains `RESEARCH_HANDOFF_CONTRACT`: when the person
@@ -143,6 +148,7 @@ named subagents with tight instructions (`researchAgents(strategy)` and `RESEARC
   automatically and Auto, asked in Manual and Plan.
 - **Subagents** (the CLI's Agent tool): its own `code-researcher`, `web-researcher` and `fact-checker`, and the
   built-in ones.
+- **Servers and services the person has a credential for in the Vault**, once they allow it ([above](#the-launch-and-its-rules)).
 - **oIDE's research browser**, `mcp__oide__web_capture`, on the desktop ([below](#the-browser-web_capture)): a
   public page as a person sees it.
 
@@ -384,4 +390,6 @@ agents on the standard, standard and complex slots; on `single` and `subagent-mo
 that is not research unchanged; without the `agents` feature the warning and no research name in the contract; the
 delegation lines; `subagentTiers`); `subagents.test.ts` replays `real-research-subagents.jsonl` (both subagents with
 their names, reports and models, their web calls and the refused Edit attributed to them);
+The Vault: `args.test.ts` (its socket, the contract's lines only with a Vault), `supervisor.test.ts` (read at every launch), `server.test.ts` (the four tools),
+and `ask.test.ts`, `run.test.ts` and `ssh/agent-sockets.test.ts` in `apps/desktop/src/main/services/vault`.
 `tools/fake-claude/test/record.test.ts` keeps the recorder's definitions and path rules equal to `buildLaunch`'s.

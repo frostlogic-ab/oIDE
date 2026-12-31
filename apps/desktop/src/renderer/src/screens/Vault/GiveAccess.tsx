@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import type { AgentSummary, VaultAccessInfo, VaultEntrySummary } from '@oide/protocol';
+import { mayUseVault, type VaultAccessInfo, type VaultEntrySummary } from '@oide/protocol';
 import { Button, Checkbox, IconButton, Select, type SelectOption } from '@oide/ui';
 import { ipcErrorCode, oide } from '../../lib/bridge';
 import { useAgents } from '../../stores/agents';
@@ -14,9 +14,6 @@ import { PassphraseField } from './PassphraseField';
 
 type Who = 'agent' | 'project';
 
-/** Those whose CLI has the Vault's tools: main refuses the others when they ask (`mayUseVault` in agent-core, wiki vault.md › Asking). */
-const canUseVault = (a: AgentSummary): boolean => a.kind !== 'orchestrator' && a.reviewOf === undefined && !a.boardPlan && !a.boardTriage && a.purpose === undefined;
-
 /**
  * Gives an agent or a project access to an entry before it asks. Always takes the passphrase each time. On a server, This
  * session takes it once in a browser tab (`vault.confirmTab`): the field comes when main says so.
@@ -24,8 +21,8 @@ const canUseVault = (a: AgentSummary): boolean => a.kind !== 'orchestrator' && a
 export function GiveAccess({ entry, access, onBack, onGiven }: { entry: VaultEntrySummary; access: readonly VaultAccessInfo[]; onBack: () => void; onGiven: (given: VaultAccessInfo) => void }) {
   const projects = useProjects((s) => s.list);
   const byId = useAgents((s) => s.byId);
-  /** The newest first: they are the ones at work. */
-  const agents = Object.values(byId).filter(canUseVault).sort((a, b) => b.createdAt - a.createdAt);
+  /** Those that main lets ask. The newest first: they are the ones at work. */
+  const agents = Object.values(byId).filter(mayUseVault).sort((a, b) => b.createdAt - a.createdAt);
   const always = access.filter((a) => a.how === 'always');
   const ofProject = (id: string) => always.find(({ holder }) => holder.kind === 'project' && holder.id === id)?.holder;
   const markOf = (id: string) => {

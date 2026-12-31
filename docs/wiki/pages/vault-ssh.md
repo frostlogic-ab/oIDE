@@ -35,8 +35,9 @@ socket (103 bytes). On Windows it is a pipe.
 
 - **The environment.** Claude Code, Antigravity and Codex get `SSH_AUTH_SOCK` and `GIT_SSH_COMMAND` through `LaunchContext.sshAgent`
   (`sshAgentEnv` in `packages/agent-core/src/args.ts`), not through `extraEnv`. The person's own `SSH_AUTH_SOCK` is never passed on.
-- **Who has none**: the orchestrator, reviewers, a board's planning and triage agents (`mayUseVault`, checked by the supervisor and
-  again in the launch), and research, video export and retrieval agents. Nobody while there is no Vault.
+- **Who has none**: the orchestrator, reviewers, a board's planning and triage agents and video export agents (`mayUseVault` in `@oide/protocol`, checked by the
+  supervisor, by `open` and again in the launch), and retrieval agents (`isRetrievalAgent`, from core). Research agents have one. Nobody while there is no Vault:
+  an agent that started before it was made gets its socket at the next stop and resume.
 - **`GIT_SSH_COMMAND`** is `ssh -o ControlMaster=no -o ControlPath=none`, so that a login is not shared with later commands. It is not
   set where git's config has `core.sshCommand`: that one is kept.
 - **Which keys it lists**: those of entries the agent has access to or was allowed once, at that moment. A list opens no request:

@@ -749,12 +749,15 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   });
   store.vault.log.onAdded = () => void ctx.emit('vault.logChanged', {});
   vaultEntries.onRemoved((id) => vaultAccess.entryRemoved(id));
+  /** Locked or not. */
+  const hasVault = () => ['locked', 'unlocked'].includes(vault.status().state);
   // Each agent's own SSH agent, for the Vault's SSH keys.
   const vaultSockets = new AgentSockets({
     store: store.vault,
     access: vaultAccess,
-    available: () => ['locked', 'unlocked'].includes(vault.status().state),
+    available: hasVault,
     agent: vaultAgent,
+    isRetrievalAgent: (id) => late.retrieval?.isRetrievalAgent(id) ?? false,
     pid: (id) => late.agents?.supervisor.pid(id),
     changed: (id) => void ctx.emit('vault.entryChanged', { id }),
     login: (id, outcome) => void ctx.telemetry?.service.track('vault_ssh_login', { provider: providerOf(vaultAgent(id)?.spec ?? {}), outcome }),
@@ -1877,7 +1880,8 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   late.starter = agentStarter;
   agents.canStartAgents = (id) => agentStarter.canStart(id);
   agents.capturePages = () => capture.available;
-  agents.sshAgent = async (spec, id, cwd) => (late.retrieval?.isRetrievalAgent(id) ? undefined : vaultSockets.open(spec, id, cwd));
+  agents.hasVault = hasVault;
+  agents.sshAgent = (spec, id, cwd) => vaultSockets.open(spec, id, cwd);
   // The builder's contract names the designs on its card (ADR 0041 amendment "Review compares with the design").
   agents.linkedDesigns = (spec, agentId) => designCompare.forBuilder(agentId, spec);
   // At most EVIDENCE_LIMITS.perTurn captures per agent turn: the count starts again when a turn ends

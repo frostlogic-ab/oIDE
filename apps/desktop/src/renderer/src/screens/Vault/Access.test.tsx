@@ -31,7 +31,8 @@ const AGENTS = [
   agent('x2', 'Reviewer', 'p-oide', { reviewOf: 'a-guide' }),
   agent('x3', 'Planner', 'p-oide', { boardPlan: true }),
   agent('x4', 'Triage', 'p-oide', { boardTriage: true }),
-  agent('x5', 'Research', 'p-oide', { purpose: 'research' }),
+  agent('x5', 'Video export', 'p-oide', { purpose: 'video-export' }),
+  agent('a-research', 'Research sync engines', 'p-oide', { purpose: 'research', artifactId: 'rec-1', createdAt: 3 }),
 ];
 const today = (h: number, m: number) => new Date().setHours(h, m, 0, 0);
 const project = (more: Partial<VaultAccessListed> = {}, unattended = true): VaultAccessListed => ({ id: 'g-oide', at: new Date(2025, 11, 12).getTime(), entry: 'e-key', how: 'always', holder: { kind: 'project', id: 'p-oide', name: 'oide', unattended }, ...more });
@@ -225,7 +226,7 @@ describe('Give access', () => {
   it('to one agent for this session: no passphrase on the desktop, and only agents that can use the Vault', async () => {
     await openForm();
     pick(/^One agent/);
-    expect(options('Agent')).toEqual(['Rewrite the guide (docs-site)', 'Retry webhooks (billing-api)']);
+    expect(options('Agent')).toEqual(['Rewrite the guide (docs-site)', 'Retry webhooks (billing-api)', 'Research sync engines (oide)']);
     expect(within(panel()).queryByLabelText('Passphrase')).toBeNull();
     expect(within(panel()).getByText('Ends when the agent is archived, when oIDE restarts or when you revoke it.')).toBeTruthy();
     send();

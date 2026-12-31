@@ -79,12 +79,15 @@ async function overHttp(specs: Record<string, Partial<VaultAgent['spec']>>) {
   return { ...t, waits, connect };
 }
 
+const RESEARCH = { purpose: 'research' } as const;
+
 describe('who gets the tools', () => {
   const ROLES: Record<string, Partial<VaultAgent['spec']>> = {
     orchestrator: { kind: 'orchestrator' },
     reviewer: { reviewOf: 'builder' },
     planner: { boardPlan: true },
     triage: { boardTriage: true },
+    'video-export': { purpose: 'video-export' },
   };
 
   it.each(Object.keys(ROLES))('%s can neither see nor call them', async (role) => {
@@ -98,8 +101,8 @@ describe('who gets the tools', () => {
     expect(t.requests()).toEqual([]);
   });
 
-  it('an ordinary, an Autopilot and a scheduled agent do, once there is a Vault, locked or not', async () => {
-    const specs = { a: {}, auto: { autopilot: { boardId: 'b1', cardId: 'c1', cardTitle: 'Publish' } }, sched: { schedule: 's1' } };
+  it('an ordinary, an Autopilot, a scheduled and a research agent do, once there is a Vault, locked or not', async () => {
+    const specs = { a: {}, auto: { autopilot: { boardId: 'b1', cardId: 'c1', cardTitle: 'Publish' } }, sched: { schedule: 's1' }, research: RESEARCH };
     const t = await overHttp(specs as never);
     const agents = await Promise.all(Object.keys(specs).map((id) => t.connect(id)));
     for (const { tools } of agents) expect(await tools()).toEqual([]);
@@ -210,6 +213,40 @@ describe('asking', () => {
     expect(t.waits.a).toBeUndefined();
     expect(t.waited).toEqual([['a', 'allowed', true]]);
     expect(t.asks.reasons()).toEqual([]);
+  });
+
+  it('a research agent waits for the person like the others, and gets nothing after a no', async () => {
+    const t = await overHttp({ r: RESEARCH });
+    const entry = await t.make();
+    const { call } = await t.connect('r');
+    let over = false;
+    const asked = call('vault_ask', PUBLISH).finally(() => (over = true));
+    await until(() => t.requests().length, 'the request');
+    expect(t.requests()).toMatchObject([{ agent: { id: 'r' }, reason: PUBLISH.reason }]);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(over).toBe(false);
+    await t.answer('denied');
+    expect(await asked).toEqual({ text: expect.stringContaining('npm publish token was denied.'), isError: true });
+    expect(t.requests()).toEqual([]);
+    expect(t.access.isAllowed({ agent: 'r', entry, use: { command: PUBLISH.command }, reason: PUBLISH.reason })).toBe(false);
+  });
+
+  it('a call a research agent made while locked carries on after the unlock, in the same session', async () => {
+    const t = await overHttp({ r: RESEARCH });
+    await t.make();
+    t.vault.lock();
+    const { call, tools } = await t.connect('r');
+    expect(await tools()).toEqual(['vault_list', 'vault_ask', 'vault_fetch']);
+    const asked = call('vault_ask', PUBLISH);
+    await until(() => t.waits.r?.locked, 'the wait');
+    expect(() => t.requests()).toThrow();
+    await t.vault.unlock(PASS);
+    await until(() => t.waits.r?.requestId, 'the request');
+    await t.answer('session');
+    expect(await asked).toEqual({ text: expect.stringContaining('You can use npm publish token'), isError: false });
+    expect(t.waits.r).toBeUndefined();
+    // The same connection goes on.
+    expect((await call('vault_ask', PUBLISH)).isError).toBe(false);
   });
 
   it('says so when the entry is removed, is not there, or has the name of another', async () => {

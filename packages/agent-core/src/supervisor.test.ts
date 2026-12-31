@@ -9,7 +9,7 @@ import { ClaudeCliDriver, type AgentHandle, type DriverStartOptions } from './dr
 import { CHECK_FAILURE_HEADER } from './messages.js';
 import type { ExtensionInstructions } from './args.js';
 import type { AttachmentProvider, EventSink, SecretProvider, SettingsProvider, WorktreeProvider } from './ports.js';
-import { ownArtifactWrite, researchWebRead, Supervisor } from './supervisor.js';
+import { getsServers, ownArtifactWrite, researchWebRead, Supervisor } from './supervisor.js';
 
 interface Harness {
   sup: Supervisor;
@@ -31,7 +31,7 @@ afterEach(async () => {
   while (cleanups.length) await cleanups.pop()!();
 });
 
-async function harness(opts: { extraFlags: string; maxRunning?: number; sshAgent?: SettingsProvider['sshAgent']; secrets?: SecretProvider; beforeCreate?: () => Promise<void>; runSetup?: WorktreeProvider['runSetup']; removeWorktree?: WorktreeProvider['remove']; attachments?: AttachmentProvider; ask?: string[]; customModels?: CustomModel[]; accounts?: Record<string, string>; agents?: AgentsBackend; bypass?: () => boolean; extensionInstructions?: ExtensionInstructions[]; extraMcpServers?: SettingsProvider['extraMcpServers']; onLaunch?: (launch: DriverStartOptions['launch']) => void; afterStart?: (handle: AgentHandle) => Promise<void> }): Promise<Harness> {
+async function harness(opts: { extraFlags: string; maxRunning?: number; sshAgent?: SettingsProvider['sshAgent']; vault?: () => boolean; secrets?: SecretProvider; beforeCreate?: () => Promise<void>; runSetup?: WorktreeProvider['runSetup']; removeWorktree?: WorktreeProvider['remove']; attachments?: AttachmentProvider; ask?: string[]; customModels?: CustomModel[]; accounts?: Record<string, string>; agents?: AgentsBackend; bypass?: () => boolean; extensionInstructions?: ExtensionInstructions[]; extraMcpServers?: SettingsProvider['extraMcpServers']; onLaunch?: (launch: DriverStartOptions['launch']) => void; afterStart?: (handle: AgentHandle) => Promise<void> }): Promise<Harness> {
   const settings = testSettings({ extraFlags: opts.extraFlags, maxRunning: opts.maxRunning ?? 3 });
   const mcp = new OideMcpServer({ appDataDir: tempDir('oide-app-'), ...(opts.agents ? { agents: opts.agents } : {}) });
   await mcp.start();
@@ -76,6 +76,7 @@ async function harness(opts: { extraFlags: string; maxRunning?: number; sshAgent
     ...(opts.extraMcpServers ? { extraMcpServers: opts.extraMcpServers } : {}),
     ...(opts.accounts ? { accountConfigDir: (id: string) => opts.accounts![id] } : {}),
     ...(opts.sshAgent ? { sshAgent: opts.sshAgent } : {}),
+    ...(opts.vault ? { vault: opts.vault } : {}),
   };
   // The real Claude Code driver (on fake-claude), seen by the test: the exact launch plan of each start.
   const real = new ClaudeCliDriver();
@@ -2467,6 +2468,35 @@ it('gives an agent its own SSH agent, starts it without one when that fails, and
   fails = true;
   expect((await start()).sock).toBeUndefined();
   expect(asked).toHaveLength(2);
+}, 30_000);
+
+it('getsServers: which agents get MCP servers does not follow who may use the Vault', () => {
+  const kinds: Array<[string, Parameters<typeof getsServers>[0] & Pick<AgentSpecInput, 'purpose' | 'artifactId'>, boolean]> = [
+    ['a code agent', {}, true],
+    ['an artifact agent', { artifactId: 'art' }, true],
+    ['research', { artifactId: 'art', purpose: 'research' }, true],
+    ['video export', { artifactId: 'art', purpose: 'video-export' }, true],
+    ['the orchestrator', { kind: 'orchestrator' }, false],
+    ['a reviewer', { reviewOf: 'agt-1' }, false],
+    ['a planner', { artifactId: 'art', boardPlan: true }, false],
+    ['triage', { artifactId: 'art', boardTriage: true }, false],
+  ];
+  for (const [who, of, gets] of kinds) expect(getsServers(of), who).toBe(gets);
+});
+
+it('tells a research agent about the Vault in its contract from the next launch on after there is one', async () => {
+  const launches: Array<DriverStartOptions['launch']> = [];
+  let vault = false;
+  const h = await harness({ extraFlags: '--fake-scenario basic', vault: () => vault, onLaunch: (l) => void launches.push(l) });
+  const prompt = async () => {
+    const n = launches.length;
+    await h.sup.spawn(spec({ title: 'Research', artifactId: 'rec-1', workIn: 'artifact-folder', purpose: 'research', mode: 'acceptEdits' }));
+    await waitFor(() => launches.length === n + 1, 10_000, 'the agent launched');
+    return launches[n]!.args.join(' ');
+  };
+  expect(await prompt()).not.toContain('mcp__oide__vault_list and ask');
+  vault = true;
+  expect(await prompt()).toContain('mcp__oide__vault_list and ask');
 }, 30_000);
 
 describe('a board triage agent (AgentSpec.boardTriage, ADR 0057)', () => {

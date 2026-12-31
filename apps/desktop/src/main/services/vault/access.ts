@@ -36,7 +36,7 @@ import { allowsUse, logTarget, readUse } from './places.js';
 /** What oIDE knows of an agent, from the agent's own spec: never from what the agent says. */
 export interface VaultAgent {
   title: string;
-  spec: Pick<AgentSpec, 'projectId' | 'autopilot' | 'schedule' | 'startedBy' | 'reviewOf' | 'boardTriage' | 'boardPlan' | 'kind' | 'provider'>;
+  spec: Pick<AgentSpec, 'projectId' | 'autopilot' | 'schedule' | 'startedBy' | 'reviewOf' | 'boardTriage' | 'boardPlan' | 'kind' | 'purpose' | 'provider'>;
   /** False once it is archived: it may not ask, but others may have been started by it. */
   live: boolean;
 }

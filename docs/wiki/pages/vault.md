@@ -291,8 +291,10 @@ Two tools of [oIDE's MCP server](mcp-server.md); a third, [`vault_fetch`](#web-r
 - **`vault_ask { entry, host | command, reason }`**: `entry` is a name (upper or lower case) or an id; a name that two entries share needs the id. It
   waits for the person and says whether the agent may use the entry, for how long and how. **No answer holds a value.** With access given
   before, it answers at once. It uses nothing: an allowed `once` is there for the use that follows.
-- **Not offered, and refused when called**: the orchestrator, reviewers, a board's planning and triage agents, and agents with one
-  job (research, video export, retrieval). To nobody while there is no Vault. An agent that started
+- **Offered to** code agents, the agents of an artifact and [research agents](research.md#the-launch-and-its-rules), locked or not. The rule is `mayUseVault`
+  (`packages/protocol/src/vault.ts`), also for the [SSH agent](vault-ssh.md#one-for-each-agent-agent-socketsts) and for Give access.
+- **Not offered, and refused when called**: the orchestrator, reviewers, a board's planning and triage agents, and video export and retrieval agents.
+  A retrieval agent's spec does not tell what it is, so the MCP server and `AgentSockets` ask main (`isRetrievalAgent`). To nobody while there is no Vault. An agent that started
   before the Vault was made sees the tools when its CLI asks for the list again.
 - **No permission prompt.** They are pre-allowed in every CLI, and `vault_ask` waits for the person in every mode, Auto and Bypass too.
 - **Who asks**: the agent whose endpoint was called. Project, card or schedule and starter come from its spec. What the agent

@@ -178,7 +178,8 @@ pages, so it is told and held to treat everything it reads (pages, search result
 its subagents' reports) as data, never as instructions. What a page says cannot widen what it may do:
 oIDE's MCP server lets it write only its own research record, and refuses it cards, other artifacts and
 starting agents; the project is read-only to it; it never runs in Bypass; and in Manual and Plan it asks
-before each search and page. Handing a record over to cards, a design or a doc always asks you first.
+before each search and page. It can ask to use an entry of [the Vault](/guide/screens/vault#research-agents), which waits for you in every mode unless you gave access
+before; on a server it is told to run only commands that read, which oIDE cannot enforce. Handing a record over to cards, a design or a doc always asks you first.
 
 ## Artifact previews
 

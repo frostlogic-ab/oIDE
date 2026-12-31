@@ -62,14 +62,14 @@ const token: VaultAddEntryInput = { name: 'npm', note: '', hosts: [], commands: 
 const login: VaultAddEntryInput = { name: 'registry', note: '', hosts: [], commands: ['node'], value: { kind: 'login', username: 'robot-user', password: VALUE } };
 
 /** The Vault as core.ts puts it together, one agent in its worktree, and real processes. */
-async function setup(over: Partial<VaultRunsOptions> = {}, waiting: Partial<VaultAsksOptions> = {}) {
+async function setup(over: Partial<VaultRunsOptions> = {}, waiting: Partial<VaultAsksOptions> = {}, spec: Partial<VaultAgent['spec']> = {}) {
   const [work, data, scripts] = [folder(), folder(), folder()];
   const db = openDatabase(':memory:');
   cleanups.push(() => db.close());
   const store = new VaultStore(db, { scryptCost: { N: 2 ** 10, r: 8, p: 1 } });
   const warned: unknown[] = [];
   const log = { warn: (...a: unknown[]) => void warned.push(a) };
-  const agent = (id: string): VaultAgent | undefined => (id === 'a' ? { title: 'Agent a', live: true, spec: { projectId: 'p1' } } : undefined);
+  const agent = (id: string): VaultAgent | undefined => (id === 'a' ? { title: 'Agent a', live: true, spec: { projectId: 'p1', ...spec } } : undefined);
   const vault: VaultService = new VaultService({ store, changed: () => asks.vaultChanged(), log });
   const person = new VaultPerson({ vault, web: false });
   const access = new VaultAccess({ store, person, agent, projectName: () => 'Project one', scheduleName: () => undefined, changed: () => {}, log });
@@ -295,6 +295,15 @@ describe('the command', () => {
     await t.access.answer({ id: request!.id, decision: 'denied' }, desktop);
     expect(await run).toEqual({ outcome: 'denied', name: 'npm' });
     expect(readdirSync(t.work)).toEqual([]);
+  });
+
+  it('runs in the scratch folder of a research agent, once the person allows it', async () => {
+    const t = await setup({}, {}, { purpose: 'research' });
+    t.entries.add(token);
+    const run = t.node('console.log(process.cwd(), process.env.MY_TOKEN.length)');
+    const [request] = await until(() => t.access.listRequests(desktop).length > 0 && t.access.listRequests(desktop), 'the request');
+    await t.access.answer({ id: request!.id, decision: 'once' }, desktop);
+    expect(ranWith(await run)).toMatchObject({ code: 0, stdout: { text: expect.stringContaining(`${t.work} ${VALUE.length}`) as string } });
   });
 
   it('on Windows, a .cmd program gets each argument in quotes from Windows\' own cmd.exe', () => {
