@@ -149,6 +149,7 @@ is data; that is a request to the model. The barrier is that **whoever reads raw
 - **Claude Code's built-in subagents**, such as `general-purpose`, still have the lead's tools, and so have the routed ones (`simple-task`, …). The contract says to give
   them no web page. Main refuses them the Vault's tools, not a shell or `web_capture`.
 - **The lead still has WebSearch, and WebFetch where the CLI gives it that.** WebFetch answers with what a model of the CLI says about the page, which a page can influence too.
+  Where the CLI has no WebFetch for the lead, its built-in [`web-fetch`](research.md#reading-a-page-with-and-without-webfetch) subagent reads the page; the CLI gives it WebFetch only.
 
 ## Board sources (GitHub issues)
 

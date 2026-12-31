@@ -389,7 +389,7 @@ neither edit, run commands nor change the board. Reviewers still deny `Agent` an
 ## A research agent's subagents
 
 Recorded 2026-12-21 from the real CLI **2.1.333** on Windows 11 (`--model haiku`, init model `claude-haiku-5-5`) by
-`node tools/fake-claude/record.mjs --out <dir> --research`, to check the subagents a research agent gets
+`node tools/fake-claude/record.mjs --out <dir> --research` (now `--research subagents`), to check the subagents a research agent gets
 ([research](research.md) › Its subagents). The session is launched like a research agent in Edit automatically:
 `--permission-mode acceptEdits`, the project's path rules in `--settings` (`readOnlyRules` in the recorder, equal to
 `projectReadOnlyRules` by a test: `Read(//<project>/**)` allowed, `Edit`, `Write`, `MultiEdit`, `NotebookEdit` on it
@@ -438,6 +438,35 @@ Recorded 2026-12-31 from the real CLI **2.1.358** on Linux (`--model haiku`) by 
 - **A `tools` list in `--agents` keeps built-in and MCP tools out**, though the session has them: the CLI answers `No such tool available`, and nothing reaches the
   prompt tool or the MCP server. `ToolSearch` with `select:` does not load them either; it returned `web_capture` only.
 - The main conversation's `init.tools` had no WebFetch in this session, but WebFetch in the `tools` list still gave both subagents the tool (their own lists name it).
+
+## Reading a page without WebFetch
+
+Since 2.1.287 a session signed in with a claude.ai account may read pages through a built-in `web-fetch` subagent; the
+main conversation then has no WebFetch, while other subagents keep it. It is off through an LLM gateway (since 2.1.330),
+on Amazon Bedrock and with `DISABLE_TELEMETRY`
+([Claude Code's documentation](https://code.claude.com/docs/en/tools-reference#web-fetch-subagent)).
+
+Recorded 2026-12-31 from the real CLI **2.1.358** on Linux (`--model haiku`, init model `claude-haiku-5-5`) by
+`node tools/fake-claude/record.mjs --out <dir> --research web-fetch`, launched like the recording above. The person asks
+the lead to call WebFetch itself, then to use the subagent. Fixtures: `real-research-web-fetch.jsonl` and
+`real-research-web-fetch-prompt-calls.jsonl` in `tools/fake-claude/fixtures/`.
+
+1. **`init` shows it.** `tools` has `WebSearch` and no `WebFetch`; `agents` has `web-fetch` beside the built-in ones and
+   oIDE's three. No setting or flag of ours caused it.
+2. **The lead's own call fails without an ask.** The tool_result is an error: `No such tool available: WebFetch. WebFetch
+   is not available directly in this context — use the Agent tool with subagent_type: "web-fetch" to read web pages
+   instead.` (`tool_result_meta` `call_ended: "target_unavailable"`). The prompt tool never sees it.
+3. **The subagent's WebFetch asks like any other.** `Agent {subagent_type: "web-fetch"}` runs in the foreground; its
+   WebFetch reaches `mcp__oide__permission_prompt` with its own `tool_use_id`, whose `assistant` line has the Agent call
+   as `parent_tool_use_id`. After the allow it reads the page and reports; the report is the Agent call's tool_result.
+
+Seen the same day in two runs of a real research agent (oIDE's supervisor and MCP server, `opus`, Auto and Edit
+automatically; not kept as fixtures), asked to read one named page itself: the lead started `web-fetch` at once, with no
+failed call and no prompt, and got the page's content. The subagent quotes at most 125 characters at a time from a site
+that is not pre-approved: in one run the lead asked it for the rest with SendMessage, in the other it reported one
+sentence word for word and the rest in other words.
+
+What a research agent is told about it: [research](research.md#reading-a-page-with-and-without-webfetch).
 
 ## Permission prompt tool contract
 
