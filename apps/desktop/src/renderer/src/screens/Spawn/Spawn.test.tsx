@@ -9,6 +9,7 @@ import { useAccounts } from '../../stores/accounts';
 import { useAgents } from '../../stores/agents';
 import { useCli } from '../../stores/cli';
 import { useCodex } from '../../stores/codex';
+import { openNewProject } from '../../stores/newProject';
 import { useProjects } from '../../stores/projects';
 import { useRouter } from '../../stores/router';
 import { useScope } from '../../stores/scope';
@@ -682,11 +683,19 @@ describe('Spawn › Minimize', () => {
 });
 
 describe('Spawn › a project added from it', () => {
-  it('leaves the draft as it was, also when the toast then opens the setup list', async () => {
-    const shop = { id: 'shop', name: 'shop', path: '/code/shop', trusted: false, createdAt: 0 };
-    useProjects.setState({ list: [], loaded: true });
-    useRouter.setState({ route: { screen: 'spawn', params: {} } });
-    useUi.setState({ toasts: [] });
+  const shop = { id: 'shop', name: 'shop', path: '/code/shop', trusted: false, createdAt: 0 };
+  const project = () => screen.getByLabelText('Project') as HTMLSelectElement;
+  /** From the notice in Spawn, which only shows while no project is open; else as the rest of oIDE opens it. */
+  const addShop = async () => {
+    const button = screen.queryByRole('button', { name: 'New project' });
+    if (button) fireEvent.click(button);
+    else act(() => openNewProject('open'));
+    const choose = await screen.findByRole('button', { name: 'Choose folder…' });
+    invoke.mockImplementationOnce(async () => shop.path).mockImplementationOnce(async () => shop);
+    fireEvent.click(choose);
+    await screen.findByText('Opened shop');
+  };
+  const open = () =>
     render(
       <>
         <SpawnScreen />
@@ -694,14 +703,18 @@ describe('Spawn › a project added from it', () => {
         <Toasts />
       </>,
     );
+
+  it('leaves the draft as it was, also when the toast then opens the setup list', async () => {
+    useProjects.setState({ list: [], loaded: true });
+    useRouter.setState({ route: { screen: 'spawn', params: {} } });
+    useUi.setState({ toasts: [] });
+    open();
     const goal = () => screen.getByLabelText('Goal') as HTMLTextAreaElement;
     fireEvent.change(goal(), { target: { value: 'Half a goal' } });
     fireEvent.click(screen.getByRole('button', { name: 'More attempts' }));
 
-    fireEvent.click(screen.getByRole('button', { name: 'New project' }));
-    invoke.mockImplementationOnce(async () => shop.path).mockImplementationOnce(async () => shop);
-    fireEvent.click(await screen.findByRole('button', { name: 'Choose folder…' }));
-    await screen.findByText('Opened shop');
+    await addShop();
+    expect(project().value).toBe('shop');
     expect(screen.queryByRole('dialog', { name: 'New project' })).toBeNull();
     expect(useRouter.getState().route).toEqual({ screen: 'spawn', params: {} });
     expect(goal().value).toBe('Half a goal');
@@ -714,6 +727,55 @@ describe('Spawn › a project added from it', () => {
     act(() => useSpawnDock.getState().docked!.restore());
     expect(goal().value).toBe('Half a goal');
     expect(screen.getByRole('button', { name: /Spawn 2 agents/ })).toBeTruthy();
+  });
+
+  it('gives the first project to a typed draft that has none, clears "Pick a project." and spawns in it', async () => {
+    projectDefaults = { shop: { defaultMode: 'plan', presetId: 'quality' } };
+    useProjects.setState({ list: [], loaded: true });
+    useRouter.setState({ route: { screen: 'spawn', params: {} } });
+    useUi.setState({ toasts: [] });
+    open();
+    fireEvent.change(screen.getByLabelText('Goal'), { target: { value: 'Half a goal' } });
+    fireEvent.click(screen.getByRole('button', { name: 'More attempts' }));
+    // The button is off without a project; the shortcut says why.
+    await act(async () => void fireEvent.keyDown(screen.getByLabelText('Goal'), { key: 'Enter', ctrlKey: true }));
+    expect(screen.getByText('Pick a project.')).toBeTruthy();
+    expect(spawnCall()).toBeUndefined();
+
+    await addShop();
+    // The browser shows the only option even while the draft has no project: the spawn call below is the proof.
+    expect(project().value).toBe('shop');
+    expect(screen.queryByText('Pick a project.')).toBeNull();
+    // Its own defaults load as when it is picked by hand.
+    await waitFor(() => expect(screen.getByRole('radio', { name: /^Plan/ }).getAttribute('aria-checked')).toBe('true'));
+    await act(async () => void fireEvent.click(screen.getByRole('button', { name: /Spawn 2 agents/ })));
+    expect(screen.queryByText('Pick a project.')).toBeNull();
+    expect(spawnCall()).toMatchObject({ projectId: 'shop', goal: 'Half a goal', attempts: 2, mode: 'plan' });
+  });
+
+  it('keeps the mode the person picked before there was a project', async () => {
+    projectDefaults = { shop: { defaultMode: 'plan', presetId: 'quality' } };
+    useProjects.setState({ list: [], loaded: true });
+    useRouter.setState({ route: { screen: 'spawn', params: {} } });
+    useUi.setState({ toasts: [] });
+    open();
+    fireEvent.change(screen.getByLabelText('Goal'), { target: { value: 'Half a goal' } });
+    fireEvent.click(screen.getByRole('radio', { name: /^Edit automatically/ }));
+    await addShop();
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('settings.forProject', { projectId: 'shop' }));
+    await act(async () => void fireEvent.click(screen.getByRole('button', { name: /^Spawn agent/ })));
+    expect(spawnCall()).toMatchObject({ projectId: 'shop', mode: 'acceptEdits' });
+  });
+
+  it('leaves a typed draft that has a project on it', async () => {
+    useRouter.setState({ route: { screen: 'spawn', params: {} } });
+    useUi.setState({ toasts: [] });
+    open();
+    fireEvent.change(screen.getByLabelText('Goal'), { target: { value: 'Half a goal' } });
+    fireEvent.change(project(), { target: { value: 'billing-api' } });
+    await addShop();
+    expect([...project().options].map((o) => o.value)).toContain('shop');
+    expect(project().value).toBe('billing-api');
   });
 });
 
