@@ -210,7 +210,15 @@ working in parallel: one reads the code, one searches the web, one checks claims
 sources. The agent searches with WebSearch and reads a page with WebFetch. With some sign-ins Claude Code gives
 the main conversation no WebFetch; the agent then reads the page through Claude Code's `web-fetch`
 subagent, which you see as a subagent in the conversation. Its other subagents have WebFetch either way. This is
-the same in every mode; the mode only decides who is asked. It is told never to put your code, file contents or
+the same in every mode; the mode only decides who is asked.
+
+The subagents that search the web and check claims also have a reader of oIDE's own, in the desktop app and when you use oIDE in a browser.
+It gives them the page word for word, with its headings, tables and links, instead of a summary, so quotes in the record are the
+page's own words. A long page is read in parts. Pages that a script draws, that need a sign-in or that keep automated readers out
+do not open this way; the subagent then tries WebFetch or another source. The reader does not work on a computer that
+reaches the web only through a proxy.
+
+The agent is told never to put your code, file contents or
 secrets into a search or a URL. Research runs on Claude Code only.
 
 **Pages drawn by script.** Some pages, such as price tables and app interfaces, show little when they are only read. Its subagents
@@ -219,8 +227,8 @@ needs [a browser with its sandbox on](/guide/run-on-a-server#let-research-agents
 
 **Web pages are kept away from your secrets.** A web page can hold text written to give an agent orders. So the
 subagents that read web pages have no terminal and cannot use your [vault](/guide/screens/vault#research-agents), and the one
-that searches the web cannot read your project either. The research agent itself does not open pages in oIDE's
-hidden browser; it gets a report. Such a report can still carry an order from a page, so when the research agent
+that searches the web cannot read your project either. The research agent itself does not open pages with oIDE's
+reader or hidden browser; it gets a report. Such a report can still carry an order from a page, so when the research agent
 asks for an entry of your vault, **Allow once** is the safest answer: you are asked again each time. With **This session** or
 **Always** you are not.
 

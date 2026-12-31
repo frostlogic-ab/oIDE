@@ -5,6 +5,7 @@ export * from './server.js';
 export * from './launcher.js';
 export * from './peers.js';
 export * from './vault.js';
+export * from './web-read.js';
 export * from './vault-run.js';
 export * from './vault-ssh.js';
 export * from './orchestrator-agents.js';

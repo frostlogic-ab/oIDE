@@ -69,6 +69,7 @@ import { ownDesign, ownDesignPageUrl, type OwnDesignDeps } from './artifact-capt
 import { PreviewDrafts, previewUrlOf } from './artifact-preview.js';
 import { ARTIFACT_SCHEME } from './artifact-scheme.js';
 import { PageCaptureService } from './page-capture.js';
+import { WebReadService } from './web-read.js';
 import { PeersService } from './peers.js';
 import { OverlapNoticeService } from './overlap-notice.js';
 import { AgentMessageService } from './agent-message.js';
@@ -936,6 +937,12 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     track: (outcome, source) => void ctx.telemetry?.service.track('page_captured', { outcome, source }),
     log: ctx.log,
   });
+  // The subagents of research agents read public pages word for word (web_read, ADR 0072). No browser, so in web mode too.
+  const webRead = new WebReadService({
+    isResearch: (agentId) => late.agents?.supervisor.spec(agentId)?.purpose === 'research',
+    // The outcome only: never the URL, the host or the text.
+    track: (outcome, how) => void ctx.telemetry?.service.track('web_page_read', { outcome, how }),
+  });
   // Review › Compare with design (ADR 0041 amendment): only designs linked on the agent's own card(s),
   // rendered like artifact_capture (same hidden window, the artifact's CSP).
   const designCompare = new DesignCompareService({
@@ -1161,6 +1168,12 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
           return late.research.handoff(c.agentId, request, approved);
         },
       },
+    },
+    webRead: {
+      offered: (c) => webRead.mayRead(c.agentId),
+      caller: (c, toolUseId) => toolUseOrigins.originOf(c.agentId, toolUseId),
+      read: (c, input, signal) => webRead.read(c.agentId, input, signal),
+      refused: (_c, input) => webRead.refused(input),
     },
     // A web server has no capture_page, and web_capture when it has a sandboxed Chromium (ADR 0062).
     ...(capture.available || capture.webAvailable
@@ -1907,10 +1920,13 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   // (its top-level result) or its process ends (Stop, Pause, a crash). Not on user text: the CLI writes
   // some itself mid-turn (auto-compaction, interrupts).
   agents.supervisor.on('event', (e) => {
-    if ((e.type === 'result' && !e.parentToolUseId) || e.type === 'exit') capture.endTurn(e.agentId);
+    if ((e.type === 'result' && !e.parentToolUseId) || e.type === 'exit') {
+      capture.endTurn(e.agentId);
+      webRead.endTurn(e.agentId);
+    }
   });
-  agents.supervisor.on('removed', (id) => capture.forget(id));
-  agents.supervisor.on('archived', (s) => capture.forget(s.id));
+  agents.supervisor.on('removed', (id) => (capture.forget(id), webRead.endTurn(id)));
+  agents.supervisor.on('archived', (s) => (capture.forget(s.id), webRead.endTurn(s.id)));
   // Which of an agent's tool calls its subagents made: a planner's subagents may not change the board.
   agents.supervisor.on('event', (e) => toolUseOrigins.observe(e));
   agents.supervisor.on('removed', (id) => toolUseOrigins.forget(id));

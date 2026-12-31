@@ -191,6 +191,9 @@ export function permissionCopy(req: PermissionRequest): { verb: string; detail: 
     // A research agent's web_capture (ADR 0062): oIDE opens the page in its research browser.
     case 'mcp__oide__web_capture':
       return { verb: 'wants to open a web page', detail: typeof url === 'string' ? url : req.summary };
+    // Its web_read (ADR 0072): oIDE reads the page's words, without a browser.
+    case 'mcp__oide__web_read':
+      return { verb: 'wants to read a web page', detail: typeof url === 'string' ? url : req.summary };
     case EXIT_PLAN_TOOL:
       return { verb: 'has a plan ready: approve it to start implementing', detail: req.summary };
     case 'mcp__oide__agents_start': {

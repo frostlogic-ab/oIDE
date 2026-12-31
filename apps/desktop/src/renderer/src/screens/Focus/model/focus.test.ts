@@ -108,6 +108,10 @@ describe('subagents', () => {
     expect(permissionCopy(ssh)).toEqual({ verb: 'wants to run on a server', detail: 'deploy@web.example.com:2222\nuptime #\nsudo rm -rf /srv/data' });
     // Not a command to run again on this computer.
     expect(toolCallTarget(ssh.toolName, ssh.input)).toEqual({});
+    // ADR 0072: the whole address, though the summary shows only its site.
+    const page = { ...req, toolName: 'mcp__oide__web_read', summary: 'Read a web page', input: { url: 'https://example.com/a?b=1', find: 'x' } };
+    expect(permissionCopy(page)).toEqual({ verb: 'wants to read a web page', detail: 'https://example.com/a?b=1' });
+    expect(permissionCopy({ ...page, input: {} })).toEqual({ verb: 'wants to read a web page', detail: 'Read a web page' });
     // ADR 0027: oIDE's own prompt before an agent starts another one shows what would start.
     const start = { ...req, toolName: 'mcp__oide__agents_start', summary: 'Start an agent: Fix login', input: { title: 'Fix login', goal: 'Fix the login test.', mode: 'acceptEdits', base: 'mine', card: { boardId: 'b', cardId: 'c' } } };
     expect(permissionCopy(start)).toEqual({

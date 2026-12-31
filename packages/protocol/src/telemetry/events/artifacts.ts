@@ -6,6 +6,7 @@ import { CountBucket } from '../buckets.js';
 import { Ms, SmallCount, def } from '../define.js';
 import { VideoAspect } from '../../video-export.js';
 import { VideoVoiceId } from '../../video-voices.js';
+import { WebReadOutcome } from '../../evidence.js';
 import { ResearchDepth, ResearchHandoffTo, ResearchSource } from '../../research.js';
 import { ModelFamilyValue } from '../values.js';
 
@@ -197,6 +198,12 @@ export const ARTIFACT_EVENTS = {
     question:
       "Does research lead to work (ADR 0056): is a research record turned into cards, a design or a doc, started from its buttons or by its research agent when asked, and does the person accept the agent's request (started), decline it, or does oIDE refuse it?",
     props: z.object({ to: ResearchHandoffTo, via: z.enum(['button', 'agent']), outcome: z.enum(['started', 'declined', 'refused']) }),
+  }),
+  web_page_read: def({
+    from: 'main',
+    question:
+      "Do the subagents of research agents read public pages word for word (web_read, ADR 0072), a whole page, a further part of a long one or the places where a text occurs, and how often does that fail, and why (drawn by script, not text, refused, no such page, a sign-in, blocked by the site, too many redirects, timed out, unreachable)? Never a URL, a host, the text looked for or anything of the page.",
+    props: z.object({ outcome: WebReadOutcome, how: z.enum(['page', 'part', 'find']) }),
   }),
   artifact_committed: def({
     from: 'main',

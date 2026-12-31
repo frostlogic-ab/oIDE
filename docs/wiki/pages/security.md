@@ -150,15 +150,41 @@ amendment 2026-12-31; the shared ones are in `services/research-page.ts`):
 Tests: `server/web-capture.test.ts`, with a real Chromium and a local site: a page that tries loopback, private addresses and the metadata address by
 link, redirect, script, frame, WebSocket, WebRTC and WebTransport; what is left after each end.
 
+## Web reader (the words of a page)
+
+[ADR 0072](../../adr/0072-research-agents-read-web-pages-word-for-word.md). `web_read` gives a subagent of a research agent the words of a
+public web page ([research](research.md#the-reader-web_read)). Main asks for the page itself, on the desktop and in web mode.
+
+- **Who:** by the same rule as `web_capture` ([below](#web-pages-in-a-research)). The server checks it, and main checks `purpose: 'research'` again.
+- **Where:** `publicPageUrl` (https, the default port, a public host name), in the MCP server, in main and for each redirect (at most 10).
+  Main resolves the name and refuses unless **every** address is public (`isPublicAddress`, as in the research proxy). The connection gets the
+  checked addresses instead of a second lookup, so DNS rebinding gains nothing, and the certificate is checked for the host.
+- **What is sent:** a GET with fixed headers. No cookie, sign-in or client certificate of the person, no proxy from the environment, no header from the
+  agent. Cookies a site sets live in memory until the call ends and go back only to the host or domain that set them.
+- **What comes back:** Markdown between `<page>` tags after a line that says it is data. Any `<page` or `</page` in it, also with spaces or invisible
+  characters in between, loses its `<` (`&lt;`). Control and format characters are removed: some of them can carry text only a model sees. Everything
+  outside the tags is oIDE's own; an error never repeats words or addresses of the page.
+- **Limits:** 5 MB after unpacking (so no compression bomb), 1,000,000 characters, 30 seconds in all, 200 calls per turn of the agent with its
+  subagents, 8 pages at once. The parser stops at 512 levels, 300,000 elements or 3 seconds, and writing the Markdown at 3 seconds.
+  Both work in short pieces with a pause after each, where the 30 seconds and a cancel take effect. Every regular expression used on a page takes linear
+  time, since nothing can stop one. A page built to be costly can hold oIDE up for about half a second at worst (measured, ADR 0072). A title is cut at
+  300 characters, one match of `find` at 1,000.
+- **Telemetry and logs:** `web_page_read { outcome, how }` only.
+
+**Limits of this:** text hidden by a stylesheet, or by its colour, comes through. An agent can put text into the address it asks for, as with WebFetch;
+`fact-checker`, which reads project files, could be tricked into that.
+
+Tests: `apps/desktop/src/main/services/web-read.test.ts`, `packages/mcp-server/src/server.test.ts`, `test/integration/research.test.ts`.
+
 ## Web pages in a research
 
 A web page can hold text written to give an agent orders, and a [research agent](research.md) may use the Vault and SSH. The contract says that a page
 is data; that is a request to the model. The barrier is that **whoever reads raw page text has no secret, no shell and, where possible, no project files**:
 
-- **`web-researcher` and `fact-checker` have a fixed `tools` list** (`RESEARCH_PAGE_TOOLS`): search, fetch and `web_capture`, and Read, Grep and Glob for
+- **`web-researcher` and `fact-checker` have a fixed `tools` list** (`RESEARCH_PAGE_TOOLS`): search, fetch, `web_read` and `web_capture`, and Read, Grep and Glob for
   `fact-checker` only. No shell, so no SSH key either, no edits, no Agent, none of the Vault's tools. The CLI enforces the list ([recorded](cli-integration.md#the-tools-of-the-research-subagents)).
 - **Main refuses the Vault's tools to every subagent of a research agent**, before a request is opened, also when the research agent has access.
-- **Main refuses `web_capture` to the lead**: raw pages go to subagents only, which report back.
+- **Main refuses `web_read` and `web_capture` to the lead**: raw pages go to subagents only, which report back.
 - For both, a call whose origin main cannot tell (`ToolUseOrigins.originOf` answers `unknown`) is refused.
 
 **Limits:**
@@ -168,7 +194,7 @@ is data; that is a request to the model. The barrier is that **whoever reads raw
 - **`code-researcher` keeps its shell**, for read-only git, so SSH access given for the session serves it too. It gets no web task.
 - **`fact-checker` reads both project files and pages**, so a page could trick it into putting project text into a URL.
 - **Claude Code's built-in subagents**, such as `general-purpose`, still have the lead's tools, and so have the routed ones (`simple-task`, …). The contract says to give
-  them no web page. Main refuses them the Vault's tools, not a shell or `web_capture`.
+  them no web page. Main refuses them the Vault's tools, not a shell, `web_read` or `web_capture`.
 - **The lead still has WebSearch, and WebFetch where the CLI gives it that.** WebFetch answers with what a model of the CLI says about the page, which a page can influence too.
   Where the CLI has no WebFetch for the lead, its built-in [`web-fetch`](research.md#reading-a-page-with-and-without-webfetch) subagent reads the page; the CLI gives it WebFetch only.
 
