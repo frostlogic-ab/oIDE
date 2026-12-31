@@ -12,6 +12,8 @@
 // - typescript-language-server, shipped by @oide/language-servers, runs the tsserver.js next to the
 //   `typescript` it resolves from its own folder. It gets its own TypeScript 5.9.
 //
+// It also leaves out a native library that a dependency only needs for drawing (see readPackage).
+//
 // Drop the typescript-eslint part once typescript-eslint supports TypeScript 7 (typescript-eslint
 // issue 10940).
 
@@ -37,6 +39,8 @@ function readPackage(pkg) {
     if (pkg.peerDependenciesMeta) delete pkg.peerDependenciesMeta.typescript;
     pkg.dependencies = { ...pkg.dependencies, typescript: TS_API };
   }
+  // pdf.js reads text only here (web_read, ADR 0072), and never draws: without its canvas, a native library of 35 MB per CPU.
+  if (pkg.name === 'pdfjs-dist') delete pkg.optionalDependencies;
   if (pkg.name === 'typescript-language-server') {
     pkg.dependencies = { ...pkg.dependencies, typescript: TS_SERVER };
   }

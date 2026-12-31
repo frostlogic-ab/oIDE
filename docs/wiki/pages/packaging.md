@@ -17,6 +17,11 @@ libraries are **devDependencies** of `@oide/desktop`, so they are bundled and ne
 | `@parcel/watcher` | Native N-API prebuild per platform, loaded only by `watch-worker.js`, an entry of its own in `out/main` and `out/server` ([the file watcher process](reliability.md#the-file-watcher-process)) |
 | `electron-updater` | Auto-update runtime |
 
+**The PDF reader** ([research](research.md#the-reader-web_read)) is bundled: `pdfjs-dist` is a devDependency, and only `pdf-worker.js`, an entry of its own in `out/main` and
+`out/server`, holds it (3.1 MB). `apps/desktop/pdf-cmaps.ts` puts its character maps next to it as `pdf-cmaps/` (1.2 MB, with Adobe's licence); the process reads
+them from inside the asar. Together 4.3 MB in each, about 1.7 MB of an installer or the server image. `.pnpmfile.cjs` leaves out pdf.js's optional `@napi-rs/canvas`, which only
+drawing needs (35 MB of native code per CPU).
+
 `asarUnpack` keeps `@lydell/node-pty*`, `@parcel/watcher*` and any `*.node` outside the asar so they
 can be loaded. `npmRebuild: false`: both natives are N-API prebuilds and work in Electron unchanged.
 

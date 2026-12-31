@@ -4,6 +4,7 @@ import type { Cipher } from '@oide/store';
 import type { ForkDeleteHelper } from '../reliability/tree-deleter.js';
 import type { ForkSttHelper } from '../voice/stt-engine.js';
 import type { ForkTtsHelper } from '../voice/tts-engine.js';
+import type { ForkPdfHelper } from '../pdf/pdf-process.js';
 import type { ForkWatcherHelper } from '../watcher/watcher-process.js';
 import type { SnapshotPage } from './artifact-thumbnails.js';
 import type { CapturePageFn } from './page-capture.js';
@@ -71,6 +72,11 @@ export interface Platform {
    * native watcher runs only there, because it can block its thread forever. None = checkouts are not watched.
    */
   forkWatcher?: ForkWatcherHelper;
+  /**
+   * Starts the PDF reader process (`pdf-worker.js` in a `utilityProcess`, or a Node child process in web mode; ADR 0072), one for
+   * each PDF `web_read` gets: pdf.js runs only there. None = `web_read` reads no PDF.
+   */
+  forkPdf?: ForkPdfHelper;
   /**
    * Starts the speech helper (`stt-worker.js` in a `utilityProcess`, or a Node child process in web mode; ADR 0060): the on-device Whisper
    * model loads and decodes there, never in main. None = it loads in this process (plain-Node tests).

@@ -128,7 +128,7 @@ The domain layer runs in plain Node so `test/integration` can drive it without E
 ```
 services/index.ts             createServices(ctx): TerminalService + electronPlatform(ctx) → createCoreServices, artifact protocol, onQuit(dispose)
 services/platform.ts          Platform: cipher (safeStorage), pickFolder/pickFile, confirmTrust, notify, openExternal,
-                              forkHost + hostEntry, forkWatcher (out/main/watch-worker.js), builtinExtensionDirs, bundledIndexPath, cliPathOverride, terminals, background
+                              forkHost + hostEntry, forkWatcher (out/main/watch-worker.js), forkPdf (out/main/pdf-worker.js), builtinExtensionDirs, bundledIndexPath, cliPathOverride, terminals, background
 services/electron-platform.ts the Electron Platform; registerArtifactScheme / handleArtifactScheme (oide-artifact://)
 services/core.ts              createCoreServices(opts) → Services; resolveArtifactUrl, ARTIFACT_CSP
 services/projects.ts          ProjectsService: open (picker, must be a git repo → top level, trust dialog on first open), trust, remove, roots

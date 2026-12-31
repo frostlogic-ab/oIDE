@@ -169,12 +169,27 @@ public web page ([research](research.md#the-reader-web_read)). Main asks for the
   Both work in short pieces with a pause after each, where the 30 seconds and a cancel take effect. Every regular expression used on a page takes linear
   time, since nothing can stop one. A page built to be costly can hold oIDE up for about half a second at worst (measured, ADR 0072). A title is cut at
   300 characters, one match of `find` at 1,000.
-- **Telemetry and logs:** `web_page_read { outcome, how }` only.
+- **Telemetry and logs:** `web_page_read { outcome, how, kind }` only.
+
+### PDFs
+
+A PDF is a stranger's file in a complicated format, so main only downloads it (the same checks as above, at most 25 MB) and never parses it.
+
+- **A process of its own for each PDF** (`main/pdf/pdf-worker.ts`), started with an environment of at most two variables (`helperEnv`) and killed with SIGKILL when it has answered, after
+  30 seconds or when the call is cancelled. Main checks its answer with Zod. It is the only place pdf.js is loaded; a test holds that.
+- **No files, network, programs or threads:** `lockDown()` closes them in Node's modules, in the socket classes and on `process` before the process says it is ready, and main sends the PDF only
+  then. The parser and its character maps are loaded before.
+- **No code from the file:** pdf.js runs no script of a PDF here and opens no attachment, and V8 runs with `--disallow-code-generation-from-strings`. On the server Node's `--permission` also limits
+  the process to reading the folder of its code. Electron's utility process ignores that flag.
+- **Limits:** 1000 pages, 3,000,000 characters, 512 MB of V8 heap, and 1 GB of memory in all, watched by a thread of its own that also ends the process when oIDE is gone. Two PDFs at once.
+- **What comes out** is treated as a page's words: invisible characters removed, between `<page>` tags. Errors and notes name page numbers only, never words of the file.
+
+The closing is done in JavaScript, not by the operating system: a flaw in V8 that gives a PDF machine code would get past it, with the rights of the person's own programs.
 
 **Limits of this:** text hidden by a stylesheet, or by its colour, comes through. An agent can put text into the address it asks for, as with WebFetch;
 `fact-checker`, which reads project files, could be tricked into that.
 
-Tests: `apps/desktop/src/main/services/web-read.test.ts`, `packages/mcp-server/src/server.test.ts`, `test/integration/research.test.ts`.
+Tests: `apps/desktop/src/main/services/web-read.test.ts`, `web-read-pdf.test.ts` and `e2e/pdf-reader.spec.ts` (code in the PDF process that tries to get out), `packages/mcp-server/src/server.test.ts`, `test/integration/research.test.ts`.
 
 ## Web pages in a research
 

@@ -9,6 +9,7 @@ import type { MainContext } from '../context.js';
 import { utilityProcessDeleteHelper } from '../reliability/tree-deleter.js';
 import { utilityProcessSttHelper } from '../voice/stt-engine.js';
 import { utilityProcessTtsHelper } from '../voice/tts-engine.js';
+import { utilityProcessPdfHelper } from '../pdf/pdf-process.js';
 import { utilityProcessWatcherHelper } from '../watcher/watcher-process.js';
 import { TRUST_DETAIL, trustPromptText } from '../security/confirm.js';
 import { blockExternalOpen } from '../security/hardening.js';
@@ -306,6 +307,8 @@ export function electronPlatform(ctx: MainContext, terminals: TerminalService): 
     forkTreeDelete: utilityProcessDeleteHelper(utilityProcess, join(import.meta.dirname, 'tree-delete.js')),
     // Checkouts are watched in their own utility process, which main can kill (watcher/watcher-process.ts, ADR 0071).
     forkWatcher: utilityProcessWatcherHelper(utilityProcess, join(import.meta.dirname, 'watch-worker.js')),
+    // web_read's PDFs, strangers' files, are parsed in a utility process each (pdf/pdf-process.ts, ADR 0072).
+    forkPdf: utilityProcessPdfHelper(utilityProcess, join(import.meta.dirname, 'pdf-worker.js')),
     // Voice in: the on-device speech model runs in its own utility process (voice/stt-engine.ts, ADR 0060).
     forkStt: utilityProcessSttHelper(utilityProcess, join(import.meta.dirname, 'stt-worker.js')),
     // E2E only (unpackaged builds): a scripted transcript stands in for the speech model (voice/index.ts).

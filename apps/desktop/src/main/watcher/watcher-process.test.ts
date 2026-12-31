@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, onTestFinished, type TestContext, vi } from 'vitest';
+import type { UtilityProcessLike } from '../utility-helper.js';
 import { isRunning } from '../voice/node-helper.testing.js';
 import type { WatchReply, WatchRequest } from './watch-messages.js';
 import {
@@ -12,7 +13,6 @@ import {
   WatcherLostError,
   WatcherProcess,
   type WatcherProcessOptions,
-  type WatcherUtilityProcessLike,
 } from './watcher-process.js';
 import { sourceWatcherHelper, TS_ARGV, WORKER } from './watcher-process.testing.js';
 
@@ -455,7 +455,7 @@ describe('utilityProcessWatcherHelper', () => {
     const on = new Map<string, (arg: never) => void>();
     const child = { pid, postMessage: vi.fn(), on: (event: string, cb: (arg: never) => void) => void on.set(event, cb) };
     const fork = vi.fn(() => child);
-    return { up: { fork } as unknown as WatcherUtilityProcessLike, fork, child, spawned: () => on.get('spawn')?.(undefined as never) };
+    return { up: { fork } as unknown as UtilityProcessLike, fork, child, spawned: () => on.get('spawn')?.(undefined as never) };
   }
 
   afterEach(() => void vi.restoreAllMocks());

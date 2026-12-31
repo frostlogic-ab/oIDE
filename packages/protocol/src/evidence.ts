@@ -122,13 +122,27 @@ export const WEB_READ_LIMITS = {
   redirects: 10,
   /** Time for one page, redirects included. */
   timeoutMs: 30_000,
+  /** Bytes of a PDF; a larger one is not read at all, since a PDF cut short is worth nothing. */
+  pdfBytes: 25_000_000,
+  /** Pages of a PDF read, from the first. */
+  pdfPages: 1000,
+  /** Characters of a PDF's text oIDE keeps: a standard of a thousand pages has more than two million. */
+  pdfText: 3_000_000,
+  /** Time for reading a PDF once it is here, in a process of its own (main/pdf/). */
+  pdfMs: 30_000,
+  /** Bytes of memory that process may take. */
+  pdfMemory: 1_000_000_000,
   /** Pages, parts and searches in one turn of the research agent, all its subagents together. */
   perTurn: 200,
 } as const;
 
 /** How a `web_read` ended (telemetry `web_page_read`). */
-export const WebReadOutcome = z.enum(['ok', 'little_text', 'unsupported', 'refused', 'not_found', 'sign_in', 'blocked', 'redirects', 'timeout', 'unreachable', 'site_error', 'error']);
+export const WebReadOutcome = z.enum(['ok', 'little_text', 'unsupported', 'refused', 'not_found', 'sign_in', 'blocked', 'redirects', 'timeout', 'unreachable', 'site_error', 'error', 'too_large', 'damaged', 'encrypted', 'scanned', 'too_costly']);
 export type WebReadOutcome = z.infer<typeof WebReadOutcome>;
+
+/** What a `web_read` read; `page` too when it ended before that was known. */
+export const WebReadKind = z.enum(['page', 'pdf']);
+export type WebReadKind = z.infer<typeof WebReadKind>;
 
 /** Host names that never name a public site: this computer and local-network suffixes. */
 const LOCAL_HOST_SUFFIXES = ['.localhost', '.local', '.internal', '.lan', '.home.arpa', '.localdomain'] as const;

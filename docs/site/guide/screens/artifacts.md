@@ -214,7 +214,8 @@ the same in every mode; the mode only decides who is asked.
 
 The subagents that search the web and check claims also have a reader of oIDE's own, in the desktop app and when you use oIDE in a browser.
 It gives them the page word for word, with its headings, tables and links, instead of a summary, so quotes in the record are the
-page's own words. A long page is read in parts. Pages that a script draws, that need a sign-in or that keep automated readers out
+page's own words. A long page is read in parts. PDFs, such as standards, papers and data sheets, are read page by page, so the
+record can name the page of a quote. A scanned PDF, which holds only pictures of its pages, cannot be read, and neither can one that is locked with a password or larger than 25 MB. Pages that a script draws, that need a sign-in or that keep automated readers out
 do not open this way; the subagent then tries WebFetch or another source. The reader does not work on a computer that
 reaches the web only through a proxy.
 

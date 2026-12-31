@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { builtinModules } from 'node:module';
 import { resolve } from 'node:path';
 import { defineConfig } from 'vite';
+import { pdfCharacterMaps } from './pdf-cmaps';
 
 /**
  * The web server (ADR 0025, src/server): plain Node, written to out/server/. Like the Electron main
@@ -20,6 +21,7 @@ const isExternal = (id: string) =>
 export default defineConfig({
   root,
   publicDir: false,
+  plugins: [pdfCharacterMaps()],
   // What's new after an update (src/main/services/whats-new.ts), as in the Electron main build.
   define: { __OIDE_CHANGELOG__: JSON.stringify(readFileSync(resolve(root, '../../CHANGELOG.md'), 'utf8')) },
   ssr: { noExternal: true, target: 'node' },
@@ -38,6 +40,8 @@ export default defineConfig({
         'host-process': resolve(root, '../../packages/extension-host/src/host-process.ts'),
         // Checkouts are watched in a child process (out/server/watch-worker.js).
         'watch-worker': resolve(root, 'src/main/watcher/watch-worker.ts'),
+        // web_read parses each PDF in a child process of its own (out/server/pdf-worker.js).
+        'pdf-worker': resolve(root, 'src/main/pdf/pdf-worker.ts'),
         // On-device speech to text and the voice run in child processes too (out/server/stt-worker.js, tts-worker.js).
         'stt-worker': resolve(root, 'src/main/voice/stt-worker.ts'),
         'tts-worker': resolve(root, 'src/main/voice/tts-worker.ts'),

@@ -213,13 +213,19 @@ quote. Main reads the page without a browser, on the desktop and in web mode ali
   menu a note says where the page's `<main>` starts.
 - **`find`:** up to 10 places with 300 characters around each. Case, white space, and kinds of quotes and dashes do not matter, and it looks
   past the Markdown of links.
-- **Kinds:** HTML; plain text, Markdown, JSON, XML and YAML as they are, comments included. For anything else, such as a PDF, the type and size.
+- **Kinds:** HTML; plain text, Markdown, JSON, XML and YAML as they are, comments included. PDFs (below). For anything else the type and size.
+- **PDFs** ([ADR 0072](../../adr/0072-research-agents-read-web-pages-word-for-word.md), amendment 2026-12-31; WebFetch gives only a PDF's raw bytes): the text page by page, each page after
+  a line `--- Page 3 of 12 ---`, with `(numbered iv)` when the file prints another number. The JSON line adds `pageCount` and `pages` (the first and last page in
+  a part), and each place of `find` names its page, so a source can too. `find` also looks past a hyphen at the end of a line. The date is the file's own. Tabs stand
+  between columns; an empty cell leaves none, and columns of text can come out mixed. Also recognised when the site sends it as a file of no particular type.
+  A damaged, locked, scanned (no text recognition), too large (over 25 MB) or too costly one is an error that says so; pages without text are named in a note.
 - **Errors** say what happened and what to try next: no such page, a sign-in needed, blocked by the site, too many redirects, timed out, not reachable.
   Nothing is tried twice.
 - **What it cannot do:** pages drawn by script give little or no text (a note says so), and sites behind a sign-in or a bot check stay closed. It does not work on a
   computer that reaches the web only through a proxy.
 - **Limits:** `WEB_READ_LIMITS` in `packages/protocol/src/evidence.ts`. Permission as for `web_capture`; the prompt reads "Read <url>".
-- **Code:** the tool and its output in `packages/mcp-server/src/web-read.ts`, the reading in `apps/desktop/src/main/services/web-read.ts` and `web-read-text.ts`.
+- **Code:** the tool and its output in `packages/mcp-server/src/web-read.ts`, the reading in `apps/desktop/src/main/services/web-read.ts` and `web-read-text.ts`,
+  PDFs in `apps/desktop/src/main/pdf/`: `pdf-process.ts` is main's side, `pdf-worker.ts` the process with pdf.js, `pdf-lockdown.ts` what it closes, `pdf-text.ts` pieces to lines.
 
 ## The browser (`web_capture`)
 
@@ -468,6 +474,7 @@ their names, reports and models, their web calls and the refused Edit attributed
 Who reads web pages: `args.test.ts` (the two `tools` lists), `record.test.ts` (`real-research-tools.jsonl`), `tool-use-origins.test.ts`, `server.test.ts`
 (`web_capture`, `web_read`), `server/web-capture.test.ts` and `test/integration/web-capture.test.ts` (web mode, [testing](testing.md)), `services/vault/planner.test.ts`, and `test/security/vault.test.ts` (a planted page).
 The reader: `apps/desktop/src/main/services/web-read.test.ts` (a server of the test and an injected lookup, never the network),
+`web-read-pdf.test.ts` beside it (the real PDF process from source, hostile PDFs, an attacker's code in that process) and `e2e/pdf-reader.spec.ts` (the built one in Electron and Node),
 `test/integration/research.test.ts` (offered in web mode and on the desktop), `supervisor.test.ts` (which modes ask).
 The Vault: `args.test.ts` (its socket, the contract's lines only with a Vault), `supervisor.test.ts` (read at every launch), `server.test.ts` (the four tools),
 and `ask.test.ts`, `run.test.ts` and `ssh/agent-sockets.test.ts` in `apps/desktop/src/main/services/vault`.

@@ -941,7 +941,9 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   const webRead = new WebReadService({
     isResearch: (agentId) => late.agents?.supervisor.spec(agentId)?.purpose === 'research',
     // The outcome only: never the URL, the host or the text.
-    track: (outcome, how) => void ctx.telemetry?.service.track('web_page_read', { outcome, how }),
+    track: (outcome, how, kind) => void ctx.telemetry?.service.track('web_page_read', { outcome, how, kind }),
+    ...(platform.forkPdf ? { forkPdf: platform.forkPdf } : {}),
+    log: ctx.log,
   });
   // Review › Compare with design (ADR 0041 amendment): only designs linked on the agent's own card(s),
   // rendered like artifact_capture (same hidden window, the artifact's CSP).
