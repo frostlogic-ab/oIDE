@@ -52,3 +52,33 @@ own (ADR 0071) would add a start and a protocol for no more safety: the parser i
 - A page now reaches a subagent unfiltered, where WebFetch put a model in between. The barrier is what ADR 0062 set up: that subagent has no
   shell and no Vault ([security](../wiki/pages/security.md#web-reader-the-words-of-a-page)).
 - Telemetry `web_page_read { outcome, how }`; never a URL, a host or the text looked for.
+
+## Amendment (2026-12-31): PDFs, read in a process of their own
+Many primary sources are PDFs. We gave WebFetch three (a paper on arXiv, a NIST standard, an RFC): each time it answered with the file's raw bytes, cut
+after about 40,000 characters, and no text. So nothing in a research could read a PDF.
+
+1. **`web_read` reads PDFs** and gives their text in the order the file has it. A line `--- Page 3 of 12 ---` starts each page, with the number printed on it when
+   the file names another (`(numbered iv)`). The answer says how many pages there are and which ones a part holds, and `find` names the page of each place.
+   It looks past those lines and past hyphens at the end of a line. Tabs stand between columns, and a raised number after a digit gets a `^` (10^20, not 1020).
+2. **pdf.js** (`pdfjs-dist`, Apache-2.0) parses. Mozilla maintains it for Firefox, it is JavaScript, so a broken file cannot corrupt memory, and it runs the same in
+   Electron and Node. Rejected: MuPDF (AGPL), `pdftotext` (a program the person would have to install), PDFium as WebAssembly (its npm builds come from small
+   projects), and `unpdf` and `pdf-parse` (pdf.js again, repackaged).
+3. **One process for each PDF** (`main/pdf/`): `pdf-worker.js` in an Electron `utilityProcess`, or in a Node child process in web mode. Main starts it, hands
+   over the bytes, takes the text and kills it. Unlike HTML, a PDF cannot be parsed in slices, so only a kill ends one that never finishes.
+4. **What that process can reach.** Before it gets the PDF it closes files, network, other programs and threads for itself (`pdf-lockdown.ts`). V8 refuses to make
+   code from strings, so a file cannot bring code to get around that. On the server Node's `--permission` limits files to the folder of the code as well; Electron's
+   utility process ignores that flag. This is a wall in JavaScript, not one of the operating system: a flaw in V8 itself would get past it.
+5. **Never run, opened or drawn:** scripts, attachments, forms' actions, links, pictures, fonts. Only the text is taken.
+6. **Limits:** 25 MB, the first 1000 pages, 3,000,000 characters, 30 seconds after the download, 1 GB of memory (a thread of its own watches it, since most
+   lies outside V8's heap) and 512 MB of heap. Two PDFs at once.
+7. **A PDF without text** is an error that says it seems to be scanned. A damaged, locked, too large or too costly one says so too. Pages without text and pages
+   that could not be read are named in a note.
+
+`find` in a PDF pauses every 200,000 characters: a text built for it would otherwise hold main up for most of a second per million.
+
+**What it adds:** 4.3 MB to the desktop app and the same to the server (about 1.7 MB compressed): 3.1 MB of code and 1.2 MB of character maps, which many Chinese, Japanese and
+Korean PDFs need. pdf.js's optional drawing library, 35 MB of native code per CPU, is left out in `.pnpmfile.cjs`. Three pages take about
+0.4 seconds, 194 pages 1.4 (measured), with a process of up to about 200 MB while they are read.
+
+**Consequences:** the order of words is the file's, so a page in two columns or with a complex table can come out mixed, and an empty table cell leaves no trace. No text
+recognition. Telemetry `web_page_read` says `kind` (page or pdf) and has the new outcomes.

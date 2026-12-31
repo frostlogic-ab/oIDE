@@ -31,6 +31,8 @@ export interface WebConfig {
   hostEntry: string;
   /** `out/server/watch-worker.js` (the file watcher process, main/watcher). */
   watcherEntry: string;
+  /** `out/server/pdf-worker.js` (the PDF reader process, main/pdf). */
+  pdfEntry: string;
   /** `out/server/stt-worker.js` and `tts-worker.js` (the speech and voice helpers, main/voice). */
   sttEntry: string;
   ttsEntry: string;
@@ -107,6 +109,7 @@ export function readWebConfig(env: NodeJS.ProcessEnv, serverDir: string): WebCon
     runtimeFile: join(out, 'artifact-runtime', 'react-runtime.js'),
     hostEntry: join(serverDir, 'host-process.js'),
     watcherEntry: join(serverDir, 'watch-worker.js'),
+    pdfEntry: join(serverDir, 'pdf-worker.js'),
     sttEntry: join(serverDir, 'stt-worker.js'),
     ttsEntry: join(serverDir, 'tts-worker.js'),
     extensionsDir: join(root, 'extensions'),

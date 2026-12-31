@@ -1,5 +1,6 @@
 import { WEB_READ_LIMITS } from '@oide/protocol';
 import { defaultTreeAdapter, html as spec, Parser, type DefaultTreeAdapterMap, type TreeAdapter } from 'parse5';
+import { visible } from './visible.js';
 
 /**
  * The words of an HTML page as Markdown, for `web_read` (web-read.ts, ADR 0072). Headings, lists, tables, code and links
@@ -47,11 +48,6 @@ export interface PageText {
   /** The page has scripts, so it may draw more than its HTML holds. */
   scripts: boolean;
 }
-
-const KEEP: ReadonlySet<string> = new Set(['\n', '\t', '\u200c', '\u200d']);
-/** Without control and format characters: they are invisible, and some can carry text only a model sees. */
-export const visible = (s: string): string =>
-  s.replace(/\r\n?/g, '\n').replace(/[\p{Cc}\p{Cf}\u{e0100}-\u{e01ef}]/gu, (c) => (KEEP.has(c) || (c >= '\u0600' && c <= '\u0605') ? c : ''));
 
 const oneLine = (s: string): string => visible(s).replace(/\s+/g, ' ').trim();
 

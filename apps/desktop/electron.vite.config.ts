@@ -5,6 +5,7 @@ import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import type { Plugin } from 'vite';
 import { excalidrawAssets } from './excalidraw-assets';
+import { pdfCharacterMaps } from './pdf-cmaps';
 import { buildCsp } from './src/main/security/csp';
 import { OFFICIAL_UMAMI_HOST, OFFICIAL_UMAMI_WEBSITE_ID } from '../../packages/protocol/src/distribution';
 
@@ -63,6 +64,7 @@ const changelogDefines = {
 
 export default defineConfig({
   main: {
+    plugins: [pdfCharacterMaps()],
     define: { ...publishDefines, ...telemetryDefines, ...changelogDefines },
     build: {
       outDir: 'out/main',
@@ -76,6 +78,8 @@ export default defineConfig({
           'tree-delete': resolve(root, '../../packages/git/src/tree-delete-worker.ts'),
           // Checkouts are watched in a utility process (out/main/watch-worker.js; src/main/watcher/watcher-process.ts).
           'watch-worker': resolve(root, 'src/main/watcher/watch-worker.ts'),
+          // web_read parses each PDF in a utility process of its own (out/main/pdf-worker.js; src/main/pdf/pdf-process.ts).
+          'pdf-worker': resolve(root, 'src/main/pdf/pdf-worker.ts'),
           // On-device speech-to-text runs in its own utility process (out/main/stt-worker.js; src/main/voice/stt-engine.ts).
           'stt-worker': resolve(root, 'src/main/voice/stt-worker.ts'),
           // Voice out: Kokoro speaks in its own long-lived utility process (out/main/tts-worker.js; src/main/voice/tts-engine.ts).

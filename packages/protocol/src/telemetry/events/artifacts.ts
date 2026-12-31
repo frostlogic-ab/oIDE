@@ -6,7 +6,7 @@ import { CountBucket } from '../buckets.js';
 import { Ms, SmallCount, def } from '../define.js';
 import { VideoAspect } from '../../video-export.js';
 import { VideoVoiceId } from '../../video-voices.js';
-import { WebReadOutcome } from '../../evidence.js';
+import { WebReadKind, WebReadOutcome } from '../../evidence.js';
 import { ResearchDepth, ResearchHandoffTo, ResearchSource } from '../../research.js';
 import { ModelFamilyValue } from '../values.js';
 
@@ -202,8 +202,8 @@ export const ARTIFACT_EVENTS = {
   web_page_read: def({
     from: 'main',
     question:
-      "Do the subagents of research agents read public pages word for word (web_read, ADR 0072), a whole page, a further part of a long one or the places where a text occurs, and how often does that fail, and why (drawn by script, not text, refused, no such page, a sign-in, blocked by the site, too many redirects, timed out, unreachable)? Never a URL, a host, the text looked for or anything of the page.",
-    props: z.object({ outcome: WebReadOutcome, how: z.enum(['page', 'part', 'find']) }),
+      "Do the subagents of research agents read public pages word for word (web_read, ADR 0072), web pages or PDFs, a whole page, a further part of a long one or the places where a text occurs, and how often does that fail, and why (drawn by script, not text, refused, no such page, a sign-in, blocked by the site, too many redirects, timed out, unreachable; a PDF that is too large, damaged, encrypted, scanned or too costly to read)? Never a URL, a host, the text looked for or anything of the page.",
+    props: z.object({ outcome: WebReadOutcome, how: z.enum(['page', 'part', 'find']), kind: WebReadKind }),
   }),
   artifact_committed: def({
     from: 'main',

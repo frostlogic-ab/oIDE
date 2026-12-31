@@ -1,7 +1,8 @@
 import { resolve } from 'node:path';
 import type { Logger } from '../ipc/router.js';
 import type { WatchFn } from '../services/git.js';
-import { forkNodeHelper, helperEnv } from '../voice/node-helper.js';
+import { type UtilityProcessLike, utilityProcessHelper } from '../utility-helper.js';
+import { forkNodeHelper } from '../voice/node-helper.js';
 import { type WatchRequest, watchReplySchema } from './watch-messages.js';
 
 /**
@@ -32,46 +33,9 @@ export interface WatcherHelper {
 }
 export type ForkWatcherHelper = () => WatcherHelper;
 
-/** Structural type of Electron's `utilityProcess` module. */
-export interface WatcherUtilityProcessLike {
-  fork(
-    modulePath: string,
-    args?: string[],
-    options?: { serviceName?: string; stdio?: 'pipe' | 'ignore' | 'inherit'; env?: Record<string, string> },
-  ): {
-    /** Undefined until `spawn` and after `exit`. */
-    readonly pid: number | undefined;
-    postMessage(message: unknown): void;
-    on(event: 'message', cb: (message: unknown) => void): void;
-    on(event: 'exit', cb: (code: number) => void): void;
-    on(event: 'spawn', cb: () => void): void;
-  };
-}
-
 /** Electron: the child is a `utilityProcess` running the bundled watch-worker.js. */
-export function utilityProcessWatcherHelper(up: WatcherUtilityProcessLike, entry: string): ForkWatcherHelper {
-  return () => {
-    const child = up.fork(entry, [], { serviceName: 'oIDE file watcher', stdio: 'ignore', env: helperEnv() });
-    let killed = false;
-    // By pid: Electron's own `kill()` takes no signal and sends SIGTERM.
-    const kill = () => {
-      killed = true;
-      if (child.pid === undefined) return;
-      try {
-        process.kill(child.pid, 'SIGKILL');
-      } catch {
-        // Already gone.
-      }
-    };
-    child.on('spawn', () => void (killed && kill()));
-    return {
-      postMessage: (m) => child.postMessage(m),
-      onMessage: (cb) => child.on('message', cb),
-      onExit: (cb) => child.on('exit', (code) => cb(code)),
-      onPid: (cb) => child.on('spawn', () => void (child.pid !== undefined && cb(child.pid))),
-      kill,
-    };
-  };
+export function utilityProcessWatcherHelper(up: UtilityProcessLike, entry: string): ForkWatcherHelper {
+  return () => utilityProcessHelper<WatchRequest>(up, entry, { serviceName: 'oIDE file watcher' });
 }
 
 /** Plain Node (the web server): the child is a child process running the bundled watch-worker.js. */
