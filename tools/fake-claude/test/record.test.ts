@@ -8,6 +8,11 @@ import { allowListEnv, AUTO_SCENARIOS, BACKGROUND_SCENARIOS, createSanitizer, EN
 
 const RECORD = fileURLToPath(new URL('../record.mjs', import.meta.url));
 
+interface RecordedLine {
+  parent_tool_use_id?: string | null;
+  message?: { content?: Array<{ type: string; id?: string; name?: string; input?: { subagent_type?: string }; tool_use_id?: string; is_error?: boolean; content?: unknown }> };
+}
+
 describe('record.mjs sanitizer', () => {
   const ctx = { home: 'C:\\Users\\Ada', user: 'Ada', host: 'ADA-LAPTOP', cwd: 'C:\\Users\\Ada\\AppData\\Local\\Temp\\oide-record-x1', sessionId: '9f1c2d3e-4b5a-4c6d-8e7f-0a1b2c3d4e5f' };
 
@@ -19,6 +24,18 @@ describe('record.mjs sanitizer', () => {
     const out = JSON.parse(s.line(line));
     expect(out).toEqual({ type: 'system', subtype: 'init', cwd: PLACEHOLDER.cwd, path: `${PLACEHOLDER.home}\\.config`, session_id: PLACEHOLDER.sessionId });
     expect(s.line(line)).not.toMatch(/Ada/i);
+  });
+
+  it("keeps oIDE's own server name for a user named oide", () => {
+    const s = createSanitizer({ ...ctx, home: '/home/oide', user: 'oide' });
+    expect(s.text('mcp__oide__web_capture in /home/oide/x')).toBe(`mcp__oide__web_capture in ${PLACEHOLDER.home}/x`);
+  });
+
+  it("replaces the CLI's config folder, whose name can identify an account, and drops usage per account scope", () => {
+    const s = createSanitizer({ home: '/home/ada', user: 'ada', config: '/home/ada/.oide-web/claude-accounts/acc-1a2b3c' });
+    expect(s.text('under /home/ada/.oide-web/claude-accounts/acc-1a2b3c/projects/x/')).toBe(`under ${PLACEHOLDER.config}/projects/x/`);
+    const usage = { type: 'rate_limit_event', rate_limit_info: { status: 'allowed', usageScopes: { others: { '0a1b2c3d4e5f': { utilization: 0 } } } } };
+    expect(JSON.parse(trimFixtureLine(JSON.stringify(usage))!)).toEqual({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed' } });
   });
 
   it('maps uuids and tool/message ids to stable placeholders', () => {
@@ -181,6 +198,35 @@ describe('record.mjs sanitizer', () => {
   it("the research recording launches with a research agent's subagents and path rules (cli-integration, A research agent's subagents)", () => {
     expect(RESEARCH_AGENTS).toEqual(researchAgents({ kind: 'single', lead: { model: 'haiku' } }));
     for (const p of ['C:\\Users\\ada\\AppData\\Local\\Temp\\oide-research-x\\project', '/tmp/oide-research-x/project']) expect(readOnlyRules(p)).toEqual(projectReadOnlyRules(p));
+  });
+
+  it('the CLI gives web-researcher and fact-checker no Bash and no Vault tool (real-research-tools.jsonl, CLI 2.1.358)', () => {
+    const lines = readFileSync(new URL('../fixtures/real-research-tools.jsonl', import.meta.url), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as RecordedLine);
+    const type = new Map<string, string>();
+    const results = new Map<string, { failed: boolean; text: string }>();
+    const uses: Array<{ by: string; name: string; id: string }> = [];
+    for (const m of lines) {
+      if (!Array.isArray(m.message?.content)) continue;
+      for (const c of m.message.content) {
+        if (c.type === 'tool_use' && c.name === 'Agent') type.set(c.id!, c.input!.subagent_type!);
+        else if (c.type === 'tool_use') uses.push({ by: type.get(m.parent_tool_use_id ?? '') ?? 'lead', name: c.name!, id: c.id! });
+        else if (c.type === 'tool_result') results.set(c.tool_use_id!, { failed: c.is_error === true, text: JSON.stringify(c.content) });
+      }
+    }
+    const outcome = (by: string, name: string) => uses.filter((u) => u.by === by && u.name === name).map((u) => results.get(u.id)!);
+    for (const by of ['web-researcher', 'fact-checker']) {
+      for (const name of ['Bash', 'mcp__oide__vault_list']) expect(outcome(by, name), `${by} ${name}`).toEqual([{ failed: true, text: expect.stringContaining(`No such tool available: ${name}`) }]);
+      expect(outcome(by, 'mcp__oide__web_capture'), by).toMatchObject([{ failed: false }]);
+      // Nor can ToolSearch load them.
+      const [found] = outcome(by, 'ToolSearch');
+      expect(found!.text).toContain('mcp__oide__web_capture');
+      expect(found!.text).not.toMatch(/Bash|vault_list/);
+    }
+    expect(outcome('web-researcher', 'Read')).toMatchObject([{ failed: true }]);
+    expect(outcome('fact-checker', 'Read')).toMatchObject([{ failed: false }]);
+    // The same session has them: a subagent without a `tools` list ran Bash, and its Vault call reached the prompt.
+    expect(outcome('general-purpose', 'Bash')).toMatchObject([{ failed: false }]);
+    expect(outcome('general-purpose', 'mcp__oide__vault_list')).toEqual([{ failed: true, text: expect.stringContaining('Denied by the recording prompt server') }]);
   });
 
   it('prints usage without running anything', () => {

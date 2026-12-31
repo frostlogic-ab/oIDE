@@ -102,6 +102,8 @@ A [research agent](/guide/screens/artifacts#research-with-an-agent) can use the 
   before research agents could use the vault. If you do not want that, revoke it and give access to single agents instead.
 - **On a server it is told to run only commands that read**, unless you ask for more. oIDE cannot enforce that. To be sure, give the entry an
   account that has only the rights to read on that server.
+- **Allow once is the safest answer in a research.** The agent works with text from web pages, and a page can hold orders for an agent. Once means
+  you are asked again each time. The agents it hands work to cannot ask for entries at all, but the one that reads your code can use an SSH key you allowed for the session.
 - **A research agent that started before you made the vault** cannot use SSH keys yet: stop it and resume it.
 
 ## Planning agents

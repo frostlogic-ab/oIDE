@@ -195,7 +195,7 @@ export const AUTOPILOT_EVENTS = {
   page_captured: def({
     from: 'main',
     question:
-      "Do agents capture screenshots of the pages they build (capture_page, ADR 0041), do design agents look at their own designs (artifact_capture), do research agents open public pages (web_capture, ADR 0062), and how often is a capture refused (not loopback, not a public https page, a redirect to another site, not a page of the agent's design, the per-turn limit), timed out or failed? Never a URL or a host.",
+      "Do agents capture screenshots of the pages they build (capture_page, ADR 0041), do design agents look at their own designs (artifact_capture), do research agents open public pages (web_capture, ADR 0062), and how often is a capture refused (not loopback, not a public https page, a web page asked for by the research agent itself instead of its subagent, a redirect to another site, not a page of the agent's design, the per-turn limit), timed out or failed? Never a URL or a host.",
     props: z.object({
       outcome: z.enum(['ok', 'refused', 'timeout', 'error']),
       /** `dev-server`: capture_page; `artifact`: artifact_capture of the agent's own design; `web`: web_capture of a public page by a research agent. */

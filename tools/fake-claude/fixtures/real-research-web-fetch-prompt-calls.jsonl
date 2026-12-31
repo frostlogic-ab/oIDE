@@ -1,0 +1,2 @@
+{"call":"permission_prompt","args":{"tool_name":"WebFetch","input":{"url":"https://example.com/","prompt":"What does this page say this domain is for? Provide a short exact quote."},"tool_use_id":"toolu_0003"},"meta":{"claudecode/toolUseId":"toolu_0003","progressToken":2}}
+{"reply":{"behavior":"allow","updatedInput":{"url":"https://example.com/","prompt":"What does this page say this domain is for? Provide a short exact quote."}}}

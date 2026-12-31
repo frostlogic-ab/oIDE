@@ -302,10 +302,19 @@ describe('with a real sshd', () => {
     expect(await asked).toMatchObject({ outcome: 'allowed', how: 'session' });
     expect(await ssh()).toEqual({ code: 0, out: 'in\n' });
     expect(t.logged().at(-1)).toMatchObject({ kind: 'access', agent: { id: 'a' }, target: { host: t.first.host }, reason: 'To see what runs', result: { ok: true, signed: true } });
+  });
 
-    // A known limit (L12 of the security review): a subagent's shell has this environment too, so for the session it is asked nothing.
-    expect(await ssh()).toEqual({ code: 0, out: 'in\n' });
+  it("a known limit (L12 of the security review): access for the session serves every ssh in a research agent's shell, so a subagent's too", async () => {
+    const t = await agent();
+    await t.allow('session');
+    // A subagent's Bash is the same process tree and has the same environment: nothing tells whose `ssh` it is.
+    for (const _by of ['the research agent', 'its code-researcher']) expect(await t.ssh(t.first, 'echo in')).toMatchObject({ code: 0, stdout: 'in\n' });
     expect(t.access.listRequests(desktop)).toEqual([]);
+    // Once is for one login, whoever makes it.
+    const once = await agent();
+    await once.allow('once');
+    expect((await once.ssh(once.first, 'echo in')).code).toBe(0);
+    expect((await once.ssh(once.first, 'echo in')).code).toBe(255);
   });
 
   it('is refused at a second server that is not in the entry, though that one would let the key in', async () => {

@@ -46,6 +46,7 @@ A research agent ([research](research.md)) gets its own named subagents through 
 `code-researcher`, `web-researcher` and `fact-checker` (`RESEARCH_AGENT_NAMES`, `researchAgents(strategy)` in
 `args.ts`), plus the routed three on a routed strategy. A definition has no `model` off a routed strategy
 (`SubagentDefinition.model` is optional): the subagent inherits the lead's model, or `CLAUDE_CODE_SUBAGENT_MODEL`.
+`web-researcher` and `fact-checker` have a fixed `tools` list, since they read web pages ([research](research.md#who-reads-web-pages)).
 The tracker treats them like any other subagent; `subagents.test.ts` replays a real research run
 (`real-research-subagents.jsonl`, [cli-integration](cli-integration.md) › A research agent's subagents): both
 appear with their names, reports and models, and their web calls and a refused Edit are attributed to them.

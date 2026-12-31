@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { OideMcpServer, type AgentsBackend } from '@oide/mcp-server';
 import type { AgentEvent, AgentSpecInput, AgentSummary, CustomModel, MessageAttachment, Settings, UserMessage } from '@oide/protocol';
 import { KEEP_PLANNING_MESSAGE } from '@oide/protocol';
-import { fakeCli, tempDir, testSettings, waitFor } from '../test/helpers.js';
+import { fakeCli, fixture, tempDir, testSettings, waitFor } from '../test/helpers.js';
 import { ClaudeCliDriver, type AgentHandle, type DriverStartOptions } from './driver.js';
 import { CHECK_FAILURE_HEADER } from './messages.js';
 import type { ExtensionInstructions } from './args.js';
@@ -2577,6 +2577,37 @@ describe('a research agent (AgentSpec.purpose research, ADR 0056)', () => {
     await idle(h, m!.id);
     void h.mcp.requestPermission(m!.id, 'WebFetch', webFetch, 'tu-4');
     await waitFor(() => asked(h, m!.id).length === 1, 5000, 'WebFetch asked in Manual');
+  }, 60_000);
+
+  it("a WebFetch ask from the CLI's web-fetch subagent (real-research-web-fetch.jsonl) goes without a prompt in Edit automatically and Auto, and is shown as that subagent's in Manual and Plan", async () => {
+    const recorded = fixture('real-research-web-fetch-prompt-calls.jsonl').split('\n').filter(Boolean).map((l) => JSON.parse(l) as { call?: string; args?: { tool_name: string; input: unknown; tool_use_id: string } });
+    const ask = recorded.find((l) => l.call === 'permission_prompt')!.args!;
+    expect(ask.tool_name).toBe('WebFetch');
+    const h = await harness({ extraFlags: '--fake-scenario replay:real-research-web-fetch.jsonl' });
+    const start = async (mode: 'acceptEdits' | 'auto' | 'default' | 'plan') => {
+      const [a] = await h.sup.spawn(research({ mode }));
+      await idle(h, a!.id);
+      // The recording ran in Edit automatically and its init says so: put the agent in the mode under test.
+      if (h.get(a!.id).mode !== mode) await h.sup.setMode(a!.id, mode);
+      await waitFor(() => h.get(a!.id).mode === mode, 5000, `mode ${mode}`);
+      const sub = h.get(a!.id).subagents.find((s) => s.subagentType === 'web-fetch')!;
+      expect(sub).toMatchObject({ status: 'done' });
+      return { id: a!.id, sub };
+    };
+    for (const mode of ['acceptEdits', 'auto'] as const) {
+      const { id } = await start(mode);
+      expect(await h.mcp.requestPermission(id, ask.tool_name, ask.input, ask.tool_use_id)).toEqual({ behavior: 'allow' });
+      expect(asked(h, id)).toHaveLength(0);
+    }
+    for (const mode of ['default', 'plan'] as const) {
+      const { id, sub } = await start(mode);
+      const pending = h.mcp.requestPermission(id, ask.tool_name, ask.input, ask.tool_use_id);
+      await waitFor(() => asked(h, id).length === 1, 5000, `WebFetch asked in ${mode}`);
+      const req = h.get(id).pendingPermission!;
+      expect(req).toMatchObject({ toolName: 'WebFetch', subagentId: sub.id });
+      expect(await h.sup.answerPermission(id, { requestId: req.requestId, behavior: 'allow', always: false })).toBe(true);
+      expect((await pending).behavior).toBe('allow');
+    }
   }, 60_000);
 
   it('its mcp__oide__web_capture ask goes without a prompt in Edit automatically and Auto, and is shown to the person in Manual and Plan (ADR 0062)', async () => {
