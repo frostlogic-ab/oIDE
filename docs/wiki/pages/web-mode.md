@@ -220,7 +220,8 @@ subscription. No test reaches a real push service: after a change here, send a t
   opens it); `trashItem` moves into `<userData>/trash`; extension host code runs under
   `child_process.fork` (`nodeFork`, `out/server/host-process.js`), and so do the
   [file watcher](reliability.md#the-file-watcher-process) (`nodeWatcherHelper`, `out/server/watch-worker.js`: a freeze of the
-  native watcher no longer stops the server) and the [speech and voice helpers](#speech-and-voice-helpers); `cipher.ts` keeps secrets with
+  native watcher no longer stops the server) the [speech and voice helpers](#speech-and-voice-helpers)
+  and the [PDF reader](security.md#pdfs) (`nodePdfHelper`, `out/server/pdf-worker.js`, one process for each PDF); `cipher.ts` keeps secrets with
   AES-256-GCM and a 0600 key file.
 - Renderer: `main.tsx` calls `installWebBridge()` first; with the marker it sets `window.oide` to the
   web bridge and `App` renders `components/WebDialogs.tsx` (confirmations, and a server folder/file

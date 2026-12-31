@@ -462,6 +462,7 @@ the card matches every spec.
   The failure fixture: the reason in a toast and on the tile, no take and nothing in the folder. The agent is
   fake-claude's `video-export` / `video-export-fail` scenario, named in the goal the test types. A real Remotion render with a Kokoro voice is the
   manual check in [artifacts › Checking a real render](artifacts.md#checking-a-real-render).
+- `pdf-reader.spec.ts` ([research](research.md#the-reader-web_read)): the built PDF reader process in Electron, with an attacker's code in it, and in Node.
 - `voice-engine.spec.ts` ([voice-out](voice-out.md#tests)): the built voice helper speaks a line with the real Kokoro
   model in an Electron `utilityProcess`. Skipped, before the app starts, unless `OIDE_TTS_MODEL_DIR` holds every file of
   `KOKORO_MODEL`, so ordinary runs download nothing. The release workflow runs it on all three OSes through
