@@ -1,6 +1,7 @@
 import type { SetupStep } from '@oide/protocol';
 import { useWall } from '../../screens/Wall/wallState';
 import { navigate, useRouter } from '../../stores/router';
+import { useSetup } from '../../stores/setup';
 import { trackSetupOpened, type SetupOpenedFrom } from '../telemetry';
 import { readSetupFacts } from './facts';
 import { firstOpenPage, stepsDone } from './steps';
@@ -18,8 +19,28 @@ export function goOnWithSetup(): void {
   navigate('setup', { step: 'finish' });
 }
 
-/** Skip setup, and Go to Agents on Ready. The screen itself records that it was left, whichever way it goes (`useSetupVisit`). */
+/** Whether setup's screen is drawn, and so saves that it is left. */
+let recording = false;
+
+/** `useSetupVisit` says when it starts and stops recording the visit. */
+export function setupRecording(on: boolean): void {
+  recording = on;
+}
+
+/**
+ * Skip setup, and Go to Agents on Ready. The screen records that it is left (`useSetupVisit`); while it has not loaded, or
+ * after it failed, this saves the same: the step the route is on as visited, and `left`.
+ */
 export function leaveSetup(): void {
+  const { route } = useRouter.getState();
+  if (route.screen === 'setup' && !recording) {
+    const { step } = route.params;
+    void useSetup
+      .getState()
+      .update({ visited: step && step !== 'finish' ? [step] : [], left: true })
+      // As in `useSetupVisit`: nothing the person can act on.
+      .catch(() => undefined);
+  }
   useWall.getState().showLive();
   navigate('wall');
 }
