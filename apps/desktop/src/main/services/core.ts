@@ -929,7 +929,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
     appDataDir: ctx.userDataDir,
     ...(platform.capturePage ? { render: platform.capturePage } : {}),
     ...(platform.captureArtifactPage ? { renderArtifact: platform.captureArtifactPage, artifactPage: (agentId: string, page?: string) => ownDesignPageUrl(ownDesignDeps, agentId, page) } : {}),
-    // Research agents open public pages (web_capture, ADR 0062): desktop only.
+    // Research agents open public pages (web_capture, ADR 0062): the desktop, or a web server with a sandboxed Chromium.
     ...(platform.capturePublicPage ? { renderWeb: platform.capturePublicPage, isResearch: (agentId: string) => late.agents?.supervisor.spec(agentId)?.purpose === 'research' } : {}),
     // Pruning never drops a screenshot the agent's current review shows.
     keep: (agentId) => late.agents?.supervisor.get(agentId)?.review?.evidence?.map((e) => e.id) ?? [],
@@ -1175,10 +1175,11 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
       read: (c, input, signal) => webRead.read(c.agentId, input, signal),
       refused: (_c, input) => webRead.refused(input),
     },
-    ...(capture.available
+    // A web server has no capture_page, and web_capture when it has a sandboxed Chromium (ADR 0062).
+    ...(capture.available || capture.webAvailable
       ? {
           capture: {
-            capture: (c, input, signal) => capture.capture(c.agentId, input, signal),
+            ...(capture.available ? { capture: (c: { agentId: string }, input: Parameters<typeof capture.capture>[1], signal?: AbortSignal) => capture.capture(c.agentId, input, signal) } : {}),
             checkEvidence: (c, evidence) => capture.checkEvidence(c.agentId, evidence),
             refused: () => capture.refused(),
             ...(capture.artifactsAvailable
@@ -1910,6 +1911,7 @@ export async function createCoreServices(opts: CoreOptions): Promise<Services> {
   late.starter = agentStarter;
   agents.canStartAgents = (id) => agentStarter.canStart(id);
   agents.capturePages = () => capture.available;
+  agents.webCapture = () => capture.webAvailable;
   agents.hasVault = hasVault;
   agents.sshAgent = (spec, id, cwd) => vaultSockets.open(spec, id, cwd);
   // The builder's contract names the designs on its card (ADR 0041 amendment "Review compares with the design").

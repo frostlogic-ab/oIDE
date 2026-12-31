@@ -284,8 +284,9 @@ export interface CaptureBackend {
   /**
    * Render the page in a hidden, sandboxed window and store the PNG under the agent's folder. Main
    * checks the URL again, the per-turn limit and the size; throws with a reason the agent can act on.
+   * None on a web server: `capture_page` and `evidence` are then not offered, whatever else this backend can do.
    */
-  capture(ctx: ArtifactContext, input: CaptureInput, signal?: AbortSignal): Promise<CaptureResult>;
+  capture?(ctx: ArtifactContext, input: CaptureInput, signal?: AbortSignal): Promise<CaptureResult>;
   /**
    * The evidence of a review, checked: every id must be a capture of this agent (else it throws and
    * names the unknown ids). An empty caption takes the one given at capture time.
@@ -308,7 +309,7 @@ export interface CaptureBackend {
   refusedArtifact?(ctx: ArtifactContext): void;
   /**
    * `web_capture` (ADR 0062): true when this agent is a research agent (ADR 0056) and main can open public
-   * pages (desktop). Without it, or false, the tool is not offered and a call is refused.
+   * pages (the desktop, or a web server with a sandboxed Chromium). Without it, or false, the tool is not offered and a call is refused.
    */
   research?(ctx: ArtifactContext): boolean;
   /**
@@ -734,7 +735,7 @@ export interface OideMcpServerOptions {
   agents?: AgentsBackend;
   /** Reviewer agents (ADR 0034): `review_diff` and `submit_verdict`, listed only for them. */
   reviews?: ReviewsBackend;
-  /** Screenshots of the agent's dev server (ADR 0041): `capture_page`, and `evidence` on submit_for_review. Desktop only. */
+  /** Screenshots of the agent's dev server (ADR 0041): `capture_page`, and `evidence` on submit_for_review. Desktop only, but for `web_capture` (ADR 0062). */
   capture?: CaptureBackend;
   /** The web pages a research agent's subagents read word for word (ADR 0072): `web_read`. Desktop and web mode. */
   webRead?: WebReadBackend;

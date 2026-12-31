@@ -881,6 +881,7 @@ export class Supervisor {
         ...(reviewer || planner || orchestrator ? { startAgents: false } : this.deps.settings.startAgents ? { startAgents: this.deps.settings.startAgents(rec.spec, rec.id) } : {}),
         ...(firstAttachments ? { firstAttachments } : {}),
         ...(capturePages ? { capturePages: true } : {}),
+        ...(rec.spec.purpose === 'research' && this.deps.settings.webCapture?.() === true ? { webCapture: true } : {}),
         ...(mayUseVault(rec.spec) && this.deps.settings.vault?.() === true ? { vault: true } : {}),
         ...(rec.spec.purpose === 'research' && this.deps.settings.researchHandoff?.() === true ? { researchHandoff: true } : {}),
         ...(linkedDesigns?.length ? { linkedDesigns: linkedDesigns.slice(0, 10) } : {}),

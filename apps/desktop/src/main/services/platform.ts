@@ -133,7 +133,8 @@ export interface Platform {
   captureArtifactPage?: CapturePageFn;
   /**
    * Renders a public https page for a research agent's `web_capture` (ADR 0062) in the same hidden window,
-   * with a session of its own whose every connection goes through the research proxy. None in web mode.
+   * with a session of its own whose every connection goes through the research proxy. In web mode: the
+   * server's headless Chromium (server/web-capture.ts), when it has one that runs in its own sandbox; none in plain Node.
    */
   capturePublicPage?: CapturePageFn;
   /**

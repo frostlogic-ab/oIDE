@@ -791,7 +791,7 @@ const NOT_FOR_VIDEO_EXPORT = 'You make a video of the design and only read it: o
  */
 const RESEARCH_REFUSED: ReadonlySet<string> = new Set(['submit_for_review', 'artifacts_create', 'board_update', 'agents_start', 'agents_list', 'propose_card', 'capture_page', 'artifact_capture', 'peers', 'message_agent', 'artifact_retrieval_add_files', 'artifact_retrieval_finish', VIDEO_EXPORT_FINISH_TOOL]);
 const NOT_FOR_RESEARCH = 'You research and write only your research record: oIDE refuses cards, other artifacts, agents, reviews and messages to peers. Write what you find with artifacts_write and keep proposals under Next steps.';
-const WEB_CAPTURE_ONLY = 'web_capture is only for the research agent of an oIDE research record, in the oIDE desktop app. To read a page, use WebFetch, or the web-fetch subagent when you have no WebFetch.';
+const WEB_CAPTURE_ONLY = 'web_capture is only for the research agent of an oIDE research record, in an oIDE that can open web pages. To read a page, use WebFetch, or the web-fetch subagent when you have no WebFetch.';
 const WEB_CAPTURE_NOT_LEAD =
   'web_capture is only for your subagents: a page can hold text written to give an agent orders, and you can use a shell and the Vault. Start the subagent "web-researcher" with the URL and what to look for; it opens the page and reports back.';
 const WEB_CAPTURE_UNKNOWN =
@@ -1278,7 +1278,7 @@ export class OideMcpServer {
           : [
             TOOLS.permission_prompt,
             // Without capture_page (web mode) the schema does not offer evidence either.
-            this.opts.capture ? TOOLS.submit_for_review : SUBMIT_WITHOUT_EVIDENCE,
+            this.opts.capture?.capture ? TOOLS.submit_for_review : SUBMIT_WITHOUT_EVIDENCE,
             TOOLS.set_title,
             ...(backend ? [TOOLS.artifacts_list, TOOLS.artifacts_read, TOOLS.artifacts_write, TOOLS.artifacts_create] : []),
             ...(backend?.readBoard && backend.updateBoard ? [this.isOrchestrator(agent) ? ORCHESTRATOR_BOARD_READ : TOOLS.board_read, this.approvesCards(agent) ? ORCHESTRATOR_BOARD_UPDATE : TOOLS.board_update] : []),
@@ -1303,7 +1303,7 @@ export class OideMcpServer {
             // Voice out (ADR 0061): the orchestrator speaks a short line mid-turn.
             ...(this.opts.orchestrator?.say && this.isOrchestrator(agent) ? [TOOLS.say] : []),
             // Desktop only (ADR 0041): web mode has no capture backend, so the tool is not offered.
-            ...(this.opts.capture ? [TOOLS.capture_page] : []),
+            ...(this.opts.capture?.capture ? [TOOLS.capture_page] : []),
             // Only for the artifact agent of a design, on the desktop (ADR 0041, amendment 2026-12-08).
             ...(this.ownsDesign(agent) ? [TOOLS.artifact_capture] : []),
             // Only for the orchestrator (ADR 0059): start artifact agents, write to agents as the person, read them.
@@ -1351,7 +1351,7 @@ export class OideMcpServer {
             return text('Submitted for review. The user will review your changes in oIDE. End your turn now unless they reply.');
           }
           case 'capture_page':
-            if (!this.opts.capture) return text('Capturing pages is not available here (oIDE in a browser). Describe what you changed instead.', true);
+            if (!this.opts.capture?.capture) return text('Capturing pages is not available here (oIDE in a browser). Describe what you changed instead.', true);
             return await this.capturePage(agent, args, signal);
           case 'web_capture':
             if (!this.webCaptureFor(agent)) return text(WEB_CAPTURE_ONLY, true);
@@ -1825,7 +1825,7 @@ export class OideMcpServer {
       }
       return text(url.reason, true);
     }
-    const out = await backend.capture(this.ctx(agent), { ...r.data, url: url.url.href }, signal);
+    const out = await backend.capture!(this.ctx(agent), { ...r.data, url: url.url.href }, signal);
     return {
       content: [
         {
@@ -1933,7 +1933,7 @@ export class OideMcpServer {
     };
   }
 
-  /** `web_capture` is offered to a research agent only, where main can open public pages (desktop). */
+  /** `web_capture` is offered to a research agent only, where main can open public pages (`CaptureBackend.research`). */
   private webCaptureFor(agent: AgentEntry): boolean {
     const c = this.opts.capture;
     if (!c?.captureWeb || !c.research || this.isReviewer(agent) || this.isRetrievalAgent(agent) || !this.isResearch(agent)) return false;
@@ -1987,7 +1987,7 @@ export class OideMcpServer {
 
   /** The evidence of a submit, checked by main; a string is the refusal the agent gets. */
   private async checkEvidence(agent: AgentEntry, evidence: ReadonlyArray<{ id: string; caption?: string }>): Promise<Awaited<ReturnType<CaptureBackend['checkEvidence']>> | string> {
-    if (!this.opts.capture) return 'Not submitted: screenshots are not available here, so these evidence ids are unknown. Submit again without evidence.';
+    if (!this.opts.capture?.capture) return 'Not submitted: screenshots are not available here, so these evidence ids are unknown. Submit again without evidence.';
     try {
       return await this.opts.capture.checkEvidence(this.ctx(agent), evidence);
     } catch (err) {

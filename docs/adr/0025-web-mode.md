@@ -118,3 +118,16 @@ through the server's own router, the one the tabs use, as `ORCHESTRATOR_SENDER`.
 - It uses the plan of the CLI signed in on the server, for everyone who types to it.
 - It speaks and listens there too (ADR 0061 and ADR 0060, amendments of the same day). Drive mode moves one tab, the one the person asked in, for the length of a drive; only
   that tab shows the banner and can pause, resume or stop it from there.
+
+## Amendment (2026-12-31): the server's Chromium opens web pages for a research
+
+A research agent's `web_capture` (ADR 0062, amendment of the same day) runs in the Chromium of the 2026-12-08 amendment, **only while its
+sandbox is on**. A design's Export keeps its dead proxy and still renders with the sandbox off: its page is the project's own and has no
+network. A page of the open web has neither excuse.
+
+### Consequences
+- The Docker image keeps `OIDE_WEB_CHROMIUM_SANDBOX=off`, so research agents there have no browser until the operator allows user
+  namespaces and sets it to `on` (guide, Run on a server). Not made the default: it needs a seccomp profile of its own, which loosens Docker's for
+  everything in the container, the agents' commands included.
+- The server makes outgoing HTTPS connections to whatever public site a research opens, through the research proxy.
+- `capture_page` and `artifact_capture` stay desktop only.

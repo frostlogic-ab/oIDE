@@ -23,6 +23,7 @@ import { WebDialogBroker } from './dialogs.js';
 import { registerWebHandlers } from './handlers.js';
 import { createDesignRenderer } from './design-render.js';
 import { createWebServer } from './http.js';
+import { webPageCapturer } from './web-capture.js';
 import { webPlatform } from './platform.js';
 import { PushService } from './push.js';
 
@@ -121,12 +122,16 @@ async function start(): Promise<void> {
       })
     : undefined;
   if (config.chromiumPath) log.info('design export renders in Chromium', { sandbox: !config.chromiumNoSandbox });
+  // A research's web_capture opens public pages in the same Chromium, only with its sandbox on (web-capture.ts).
+  const webCapturer = webPageCapturer(config, log);
+  if (webCapturer) ctx.onQuit(() => webCapturer.close(), 'web capture');
+  log.info(webCapturer ? 'research agents can open web pages in Chromium' : 'research agents cannot open web pages: no Chromium, or its sandbox is off');
   // Before the services: the orchestrator can start inside createCoreServices, and its `oide_invoke`, `cards_approve`
   // and `project_status` (ADR 0059) run commands through this same router.
   const router = new IpcRouter({ log, validateOutput: true });
   ctx.invoke = (request) => router.dispatch(request, ORCHESTRATOR_SENDER);
   const { cpuLoad } = config;
-  const services = await createCoreServices({ ctx, platform: webPlatform({ config, broker, emit, terminals, log, ...(exportArtifactPage ? { exportArtifactPage } : {}) }), terminals, store, ...(cpuLoad !== undefined ? { cpuLoad: () => cpuLoad } : {}) });
+  const services = await createCoreServices({ ctx, platform: webPlatform({ config, broker, emit, terminals, log, ...(exportArtifactPage ? { exportArtifactPage } : {}), ...(webCapturer ? { capturePublicPage: webCapturer.capture } : {}) }), terminals, store, ...(cpuLoad !== undefined ? { cpuLoad: () => cpuLoad } : {}) });
   late.services = services;
   ctx.onQuit(() => services.dispose(), 'services');
 

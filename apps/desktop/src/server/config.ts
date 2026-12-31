@@ -54,11 +54,12 @@ export interface WebConfig {
   /** E2E only (`OIDE_E2E_CPU_LOAD`, 0..1), read as `scriptedStt` is: the CPU load the checks' capacity check sees, as on the desktop. */
   cpuLoad?: number;
   /**
-   * The headless Chromium that renders a design's Export › PNG / PDF (design-render.ts): `OIDE_WEB_CHROMIUM`
+   * The headless Chromium that renders a design's Export › PNG / PDF (design-render.ts) and opens a research's web pages
+   * (web-capture.ts): `OIDE_WEB_CHROMIUM`
    * (an absolute path, or `off`), else the first usual install path that exists. None: Export stays hidden.
    */
   chromiumPath?: string;
-  /** `OIDE_WEB_CHROMIUM_SANDBOX=off`: run it with `--no-sandbox` (containers without user namespaces). */
+  /** `OIDE_WEB_CHROMIUM_SANDBOX=off`: run it with `--no-sandbox` (containers without user namespaces); it then opens no web page. */
   chromiumNoSandbox: boolean;
 }
 
