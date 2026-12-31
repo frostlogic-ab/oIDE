@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PHONE_QUERY, TOUCH_QUERY } from '@oide/ui';
-import { TIP_IDS, type AgentSummary, type AgentVerification, type CliInfo, type OideBridge, type TipId } from '@oide/protocol';
+import { summarizeTool, TIP_IDS, type AgentSummary, type AgentVerification, type CliInfo, type OideBridge, type TipId } from '@oide/protocol';
 import { installFallbackBridge } from '../../lib/bridge';
 import { keymap } from '../../lib/keymap';
 import { agents, projects, settings } from '../../lib/mock/fixtures';
@@ -529,6 +529,25 @@ describe('a request that is cut off on its tile', () => {
     // Selecting text in it does not open the agent.
     fireEvent.click(whole()!);
     expect(useRouter.getState().route.screen).toBe('wall');
+  });
+
+  it("a planning agent's command on a server is there in full, line breaks included, before it can be allowed", () => {
+    const ssh = (command: string) => {
+      const input = { entry: 'Server key', host: 'web.example.com', port: 2222, user: 'deploy', command, reason: 'To look' };
+      return { toolName: 'mcp__oide__vault_ssh', input, summary: summarizeTool('mcp__oide__vault_ssh', input), suggestedRule: undefined };
+    };
+    const shown = (text: string) => t().queryByText((_, el) => el?.textContent === text && el.className.includes('whitespace-pre-wrap'));
+    render(<WallScreen />);
+    ask('perm-lines', '', ssh('uptime #\nsudo rm -rf /srv/data'));
+    expect(shown('deploy@web.example.com:2222\nuptime #\nsudo rm -rf /srv/data')).toBeTruthy();
+    expect(buttons()).toContain('Allow once');
+
+    const long = `${'journalctl -u nginx | tail; '.repeat(20)}sudo systemctl stop nginx`;
+    ask('perm-end', '', ssh(long));
+    expect(buttons()).toEqual(['Show all', 'Deny']);
+    fireEvent.click(t().getByRole('button', { name: 'Show all' }), { detail: 1 });
+    expect(whole()!.textContent).toBe(`deploy@web.example.com:2222\n${long}`);
+    expect(buttons()).toContain('Allow once');
   });
 
   it('can be denied without showing all of it', async () => {

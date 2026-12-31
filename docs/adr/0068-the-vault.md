@@ -133,8 +133,24 @@ A planner may have to read an API that needs a token, as a research agent may. S
 - **With `vault_run` a planner can run a program on this computer for the first time.** The person reads the exact command each time, unless they gave lasting access for it.
 - **Not its subagents.** They see all MCP tools of their session, so main refuses all four when one of them calls (`ToolUseOrigins`, as for `board_update`), also where there is access.
   A call that cannot be told apart from a subagent's is refused as well.
-- **No SSH keys yet** (`mayUseVaultSsh`): it has no shell to run `ssh` in, so it gets no socket, and `vault_ask` for a key is refused at once, without asking the person.
+- **No SSH keys yet** (until the next amendment): it has no shell to run `ssh` in, so it gets no socket, and `vault_ask` for a key is refused at once, without asking the person.
 - **Its contract** says, when there is a Vault, to use it only when the plan needs it, to change nothing at the service and to write no secret into a card. **oIDE cannot enforce the first two.**
 - **Always for a whole project now also covers its planning agents**, also where it was given before this change.
 
 Still without the Vault: the orchestrator, reviewers, a board's triage agent, and video export and retrieval agents.
+
+## Amendment (2026-12-31): a planning agent runs a command on a server with `vault_ssh`
+A planner may have to look at a server to plan. A code agent runs `ssh` in its shell and the Vault's SSH agent signs the login; a planner has no shell. So oIDE runs `ssh` for it:
+`vault_ssh { entry, host, port?, user, command, reason }`, one command for each call.
+
+- **Why not allow `Bash(ssh:*)`**: options of `ssh` such as `ProxyCommand` and `LocalCommand` run programs on this computer, so that rule is a general shell. For the same reason the tool
+  has no field for an option, main refuses a user or host that could be read as one, and no config file is read. The command is one argument, and no shell of this computer sees it.
+- **Only for planning agents.** Research and code agents have a shell. A planner's subagents are refused, as with the Vault's other tools.
+- **The person allows the key at the host**, as for a code agent: a new server's key is shown with the request, and once is one login. `ssh` is given only the server keys that were allowed.
+  It does not read or write the person's `known_hosts`.
+- **Not pre-allowed in the CLI**, unlike the Vault's other tools. A yes in the Vault is for a key at a host, not for a command, so the permission mode decides on each command as it does on a code agent's
+  `ssh`. "Always" is not offered: a rule can only name the tool, which would be every command on every server.
+- **`AgentSockets` still signs, or refuses, every login.** It also accepts the `ssh` that main itself started, by its process, and only for the entry and host it was started for.
+  The planner's CLI never gets the path of the socket.
+- **oIDE cannot enforce that a command only reads.** The contract asks for it; an account with few rights on the server does it.
+- **Left out**: `~/.ssh/config`, so host aliases and jump hosts do not work here. A `ProxyJump` in it would start a program the person did not see.

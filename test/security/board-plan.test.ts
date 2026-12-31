@@ -137,7 +137,7 @@ describe("a planning agent's subagents cannot use the Vault", { timeout: 60_000 
     cleanup(...dirs.splice(0));
   });
 
-  it('all four calls are refused and nobody is asked, also with access; the planner itself may ask', async () => {
+  it('all five calls are refused and nobody is asked, also with access; the planner itself may ask', async () => {
     h = await startHarness();
     const { call: command, services } = h;
     const repo = makeRepo();
@@ -167,7 +167,10 @@ describe("a planning agent's subagents cannot use the Vault", { timeout: 60_000 
       ['vault_ask', { entry: 'npm', host: 'api.example.test', reason: 'To look.' }],
       ['vault_fetch', { entry: 'npm', url: 'https://api.example.test/v1', reason: 'To look.' }],
       ['vault_run', { entry: 'npm', ...COMMAND, reason: 'To look.' }],
+      ['vault_ssh', { entry: 'server', host: 'web.example.test', user: 'deploy', command: 'uptime', reason: 'To look.' }],
     ];
+    const ssh = (await command('vault.makeSshKey', { name: 'server', hosts: ['web.example.test'] })).id;
+    expect((await client.listTools()).tools.map((t) => t.name)).toContain('vault_ssh');
     const refused = async () => {
       for (const [name, args] of CALLS) expect(await call(name, args, 'subagent'), name).toEqual({ text: expect.stringMatching(/Subagents only read the project: .*cannot use the Vault/), isError: true });
       expect(await command('vault.listRequests', undefined)).toEqual([]);
@@ -175,7 +178,7 @@ describe("a planning agent's subagents cannot use the Vault", { timeout: 60_000 
       expect(readdirSync(worktreePath)).not.toContain('ran');
     };
     await refused();
-    await command('vault.giveAccess', { how: 'session', entry, agent: planner });
+    for (const id of [entry, ssh]) await command('vault.giveAccess', { how: 'session', entry: id, agent: planner });
     await refused();
 
     expect(await call('vault_list', {}, 'planner')).toEqual({ text: expect.stringContaining('"name":"npm"'), isError: false });
@@ -187,6 +190,8 @@ describe("a planning agent's subagents cannot use the Vault", { timeout: 60_000 
     expect(request).toMatchObject({ agent: { id: planner }, project: { id: projectId }, reason: 'To plan.' });
     await command('vault.answerRequest', { id: request!.id, decision: 'denied' });
     expect((await asked).text).toMatch(/^npm was denied\./);
+    // Its own call goes further: main reads what it was given.
+    expect(await call('vault_ssh', { entry: 'npm', host: 'web.example.test', user: 'deploy', command: 'uptime', reason: 'To plan.' }, 'planner')).toEqual({ text: expect.stringContaining('not an SSH key'), isError: true });
     await client.close();
   });
 });

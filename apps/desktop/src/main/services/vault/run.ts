@@ -2,19 +2,17 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { chmodSync, mkdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { posix, win32 } from 'node:path';
-import { allowListEnv, findOnPath, isAllowedEnvKey, killTree, resolveSpawn, type SpawnTarget } from '@oide/agent-core';
-import type { VaultRunBackend, VaultRunOutcome, VaultRunOutput } from '@oide/mcp-server';
+import { allowListEnv, findOnPath, isAllowedEnvKey, resolveSpawn, type SpawnTarget } from '@oide/agent-core';
+import type { VaultRunBackend, VaultRunOutcome } from '@oide/mcp-server';
 import type { VaultEntryKind, VaultLogResult, VaultSecretIn, VaultUseStopped } from '@oide/protocol';
 import type { VaultEntry, VaultStore } from '@oide/store';
 import { IpcError, type Logger } from '../../ipc/router.js';
 import { windowsCmd } from '../lsp/language-servers.js';
 import type { VaultAccess } from './access.js';
 import type { VaultAsks } from './ask.js';
+import { codeOf, notStarted, VaultChildren, type ChildOf } from './children.js';
 import { valueRemover } from './redact.js';
 import type { VaultService } from './vault.js';
-
-/** `kept`: bytes of each stream, its end. `answer`: characters of that which the agent gets. `grace`: before SIGKILL. */
-export const VAULT_RUN_LIMITS = { timeMs: 10 * 60_000, graceMs: 2000, pipesMs: 1000, kept: 1024 * 1024, answer: 30_000 } as const;
 
 export interface VaultRunsOptions {
   store: Pick<VaultStore, 'readEntry'>;
@@ -30,14 +28,6 @@ export interface VaultRunsOptions {
   log: Pick<Logger, 'warn'>;
   env?: () => Record<string, string | undefined>;
   timeMs?: number;
-}
-
-/** A command under way. */
-interface Run {
-  agent: string;
-  entry: string;
-  access: string;
-  stop: (why: VaultUseStopped) => void;
 }
 
 /** What runs, before there is a secret in it. */
@@ -57,15 +47,16 @@ interface Command {
  * the value or send it elsewhere, and other programs of the same OS user can read it while it runs.
  */
 export class VaultRuns implements VaultRunBackend {
-  private readonly runs = new Set<Run>();
+  private readonly children: VaultChildren;
   private disposed = false;
 
   constructor(private readonly o: VaultRunsOptions) {
     // Left by a crash: nothing uses them any more.
     this.remove(o.dir);
-    o.access.countOpen(() => [...this.runs].map((r) => r.access));
-    o.access.onEnd(({ entry, access }) => this.stop((r) => r.entry === entry && (access === undefined || r.access === access), access === undefined ? 'removed' : 'revoked'));
-    o.vault.onLock(() => this.stop(() => true, 'locked'));
+    this.children = new VaultChildren(o.timeMs);
+    o.access.countOpen(() => this.children.open());
+    o.access.onEnd((end) => this.children.accessEnded(end));
+    o.vault.onLock(() => this.children.stop(() => true, 'locked'));
   }
 
   async run(ctx: { agentId: string }, input: Parameters<VaultRunBackend['run']>[1], signal?: AbortSignal): Promise<VaultRunOutcome> {
@@ -93,20 +84,14 @@ export class VaultRuns implements VaultRunBackend {
 
   /** Archived or removed. */
   agentGone(agent: string): void {
-    this.stop((r) => r.agent === agent, 'archived');
+    this.children.stop((r) => r.agent === agent, 'archived');
   }
 
   /** At quit, before the Vault closes: ends every command at once and deletes the files. */
   dispose(): void {
     this.disposed = true;
-    this.stop(() => true, 'quit');
+    this.children.stop(() => true, 'quit');
     this.remove(this.o.dir);
-  }
-
-  private stop(which: (r: Run) => boolean, why: VaultUseStopped): number {
-    const runs = [...this.runs].filter(which);
-    for (const r of runs) r.stop(why);
-    return runs.length;
   }
 
   private read(agent: string, { program, args, secretIn }: Parameters<VaultRunBackend['run']>[1]): Command {
@@ -126,9 +111,8 @@ export class VaultRuns implements VaultRunBackend {
     return { program: file, args, cwd, env, text: commandText(shown, args), secretIn };
   }
 
-  private start(about: Omit<Run, 'stop'>, command: Command, done: (r: VaultLogResult) => void, signal?: AbortSignal): Promise<VaultRunOutcome> {
+  private start(about: ChildOf, command: Command, done: (r: VaultLogResult) => void, signal?: AbortSignal): Promise<VaultRunOutcome> {
     const { secretIn } = command;
-    const began = Date.now();
     let file: string | undefined;
     let child: ChildProcess;
     let clean: ReturnType<typeof valueRemover>;
@@ -163,84 +147,24 @@ export class VaultRuns implements VaultRunBackend {
     } catch (e) {
       if (file) this.remove(file);
       done({ ok: false });
-      // Never the error's own text: Node quotes the value it could not take.
-      throw refused(`The command could not be started (${codeOf(e)}).`);
+      throw refused(notStarted(e));
     }
 
     return new Promise((resolve) => {
-      const [out, err] = [new Tail(), new Tail()];
-      // Without free file descriptors Node makes no streams at all, and says so with 'error' in the next tick.
-      child.stdout?.on('data', (b: Buffer) => out.push(b));
-      child.stderr?.on('data', (b: Buffer) => err.push(b));
-      let stopped: VaultUseStopped | undefined;
-      let failed: string | undefined;
-      let hard: NodeJS.Timeout | undefined;
-      let over = false;
-      let settled = false;
-
-      /** The command itself has ended. What it left running still has the secret, so it ends too. */
-      const ended = () => {
-        if (over) return;
-        over = true;
-        clearTimeout(limit);
-        clearTimeout(hard);
-        endGroup(child, 'SIGKILL');
-        if (file) this.remove(file);
-        file = undefined;
-      };
-      const settle = () => {
-        if (settled) return;
-        settled = true;
-        ended();
-        this.runs.delete(run);
-        signal?.removeEventListener('abort', cancelled);
-        child.stdout?.destroy();
-        child.stderr?.destroy();
-        const code = child.exitCode !== null && child.exitCode >= 0 ? child.exitCode : undefined;
-        const ok = code === 0 && !stopped && !failed;
-        done({ ok, ...(code !== undefined ? { code } : {}), ...(stopped ? { stopped } : {}) });
-        this.o.ran?.(about.agent, { kind, way: secretIn.way, outcome: stopped ?? (ok ? 'ok' : 'failed'), ms: Date.now() - began });
-        resolve({
-          outcome: 'ran',
-          command: command.text,
-          ...(code !== undefined ? { code } : {}),
-          ...(stopped ? { stopped } : {}),
-          stdout: out.read(clean),
-          stderr: failed ? { text: failed, cut: false } : err.read(clean),
-        });
-      };
-      const run: Run = {
-        ...about,
-        stop: (why) => {
-          if (!over) stopped ??= why;
-          // No time to wait for it: oIDE is going away.
-          if (why === 'quit') return settle();
-          if (over || hard) return;
-          endGroup(child, 'SIGTERM');
-          hard = setTimeout(() => {
-            endGroup(child, 'SIGKILL');
-            pipes();
-          }, VAULT_RUN_LIMITS.graceMs);
+      this.children.follow(about, child, {
+        signal,
+        clean,
+        exited: () => {
+          if (file) this.remove(file);
         },
-      };
-      /** A process that got away can hold the output open. */
-      const pipes = () => void setTimeout(settle, VAULT_RUN_LIMITS.pipesMs);
-      const cancelled = () => run.stop('cancelled');
-      const limit = setTimeout(() => run.stop('timed-out'), this.o.timeMs ?? VAULT_RUN_LIMITS.timeMs);
-
-      this.runs.add(run);
-      signal?.addEventListener('abort', cancelled, { once: true });
-      child.on('error', (e) => {
-        if (child.pid !== undefined) return;
-        failed = `The command could not be started (${codeOf(e)}).`;
-        settle();
+        settled: ({ code, stopped, failed, ms, stdout, stderr }) => {
+          const ok = code === 0 && !stopped && !failed;
+          const how = { ...(code !== undefined ? { code } : {}), ...(stopped ? { stopped } : {}) };
+          done({ ok, ...how });
+          this.o.ran?.(about.agent, { kind, way: secretIn.way, outcome: stopped ?? (ok ? 'ok' : 'failed'), ms });
+          resolve({ outcome: 'ran', command: command.text, ...how, stdout, stderr });
+        },
       });
-      child.on('exit', () => {
-        ended();
-        pipes();
-      });
-      child.on('close', settle);
-      if (signal?.aborted) cancelled();
     });
   }
 
@@ -268,10 +192,6 @@ const platformPath = windows ? win32 : posix;
 const FILE = '{file}';
 
 const refused = (message: string) => new IpcError(message, 'invalid_input');
-const codeOf = (e: unknown): string => {
-  const code = (e as { code?: unknown } | undefined)?.code;
-  return typeof code === 'string' ? code : 'unknown';
-};
 const isFolder = (p: string): boolean => statSync(p, { throwIfNoEntry: false })?.isDirectory() === true;
 const isFile = (p: string): boolean => statSync(p, { throwIfNoEntry: false })?.isFile() === true;
 
@@ -372,40 +292,4 @@ export const CMD_READS = /[&|<>^%!"()\r\n]/;
 /** Only a `.cmd` or `.bat` file goes through cmd.exe, which cannot be avoided: Windows' own, with every argument in quotes. */
 export function startOf(file: string, args: string[], env: Record<string, string | undefined>, platform: NodeJS.Platform = process.platform): SpawnTarget {
   return isBatch(file, platform) ? { ...resolveSpawn(file, args, platform), file: windowsCmd(env) } : { file, args };
-}
-
-/** The command and all it started. After the command itself has ended, Windows cannot find the rest any more. */
-function endGroup(child: ChildProcess, signal: 'SIGTERM' | 'SIGKILL'): void {
-  if (child.pid === undefined) return;
-  if (windows) return killTree(child);
-  try {
-    process.kill(-child.pid, signal);
-  } catch {
-    /* nothing of it runs any more */
-  }
-}
-
-// ---------------------------------------------------------------- the output
-
-/** Keeps the end of a stream: that is where a command says what went wrong. */
-class Tail {
-  private chunks: Buffer[] = [];
-  private size = 0;
-  private cut = false;
-
-  push(chunk: Buffer): void {
-    this.chunks.push(chunk);
-    this.size += chunk.length;
-    while (this.size - this.chunks[0]!.length >= VAULT_RUN_LIMITS.kept) {
-      this.size -= this.chunks.shift()!.length;
-      this.cut = true;
-    }
-  }
-
-  /** The secret goes before anything is cut to the answer's length, so no piece of it is left at an edge. */
-  read(clean: (text: string, cut?: boolean) => string): VaultRunOutput {
-    const text = clean(Buffer.concat(this.chunks).toString('utf8'), this.cut);
-    this.chunks = [];
-    return text.length > VAULT_RUN_LIMITS.answer ? { text: text.slice(-VAULT_RUN_LIMITS.answer), cut: true } : { text, cut: this.cut };
-  }
 }

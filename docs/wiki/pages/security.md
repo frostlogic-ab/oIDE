@@ -865,6 +865,8 @@ on, text from agents, cards and files that steers the orchestrator meets no coun
 - **Web requests** ([`vault_fetch`](vault.md#web-requests-vault_fetch)) are the one place where main itself sends a value over the network: over HTTPS, to the entry's hosts or one
   the person allowed for that one request, with no redirect and no proxy. The agent gets the answer with the value removed. This keeps it from accidents and echoing services;
   a service at an allowed host that hides it on purpose can still pass it on, and an agent can misuse what a request may do.
+- **Commands on a server** ([`vault_ssh`](vault-ssh.md#for-a-planning-agent-vault_ssh)): main runs `ssh` for a planning agent, which has no shell. It takes no option, no config file and only the server keys the person
+  allowed, since options of `ssh` run programs on this computer. The access is for a key at a host; the permission mode decides on the command. oIDE cannot enforce that it only reads.
 - **Commands with a secret** ([`vault_run`](vault.md#commands-with-a-secret-vault_run)): main runs the command the person allowed, without a shell, and removes the value
   from the output. This keeps a value out of the conversation by accident only; a hostile command, or another program of the same OS
   user, can still get it ([limits](vault.md#what-vault_run-does-not-protect-against)).

@@ -15,7 +15,7 @@ export function mayUseVault(x: { kind?: string | undefined; reviewOf?: string | 
   return x.kind !== 'orchestrator' && x.reviewOf === undefined && !x.boardTriage && (x.purpose === undefined || x.purpose === 'research');
 }
 
-/** Which of them can log in with an SSH key, and so get an SSH agent: not a board's planning agent, which has no shell to run `ssh` in. */
+/** Which of them run `ssh` themselves, and so get the path of their SSH agent: not a board's planning agent, which has no shell to run `ssh` in: main runs it (`vault_ssh`). */
 export function mayUseVaultSsh(x: Parameters<typeof mayUseVault>[0]): boolean {
   return mayUseVault(x) && !x.boardPlan;
 }

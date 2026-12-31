@@ -103,6 +103,11 @@ describe('subagents', () => {
     expect(permissionCopy({ ...req, toolName: 'edit_file', input: { Path: '/wt/a.ts', Target: 'a', Replacement: 'b' } })).toEqual({ verb: 'wants to edit a file', detail: '/wt/a.ts' });
     expect(permissionCopy({ ...req, toolName: 'write_file', input: { Path: '/wt/b.ts', Content: '' } })).toEqual({ verb: 'wants to write a file', detail: '/wt/b.ts' });
     expect(permissionCopy({ ...req, toolName: 'mcp_github_create_pr', input: {}, summary: 'github: create_pr' })).toEqual({ verb: 'wants to use MCP: github_create_pr', detail: 'github: create_pr' });
+    // A planning agent's command on a server: all of it, though the summary is one cut line (lib/serverCommand.test.ts).
+    const ssh = { ...req, toolName: 'mcp__oide__vault_ssh', summary: 'Run on deploy@web.example.com: uptime # sudo rm -rf /srv/data', input: { entry: 'k', host: 'web.example.com', port: 2222, user: 'deploy', command: 'uptime #\nsudo rm -rf /srv/data', reason: 'To look' } };
+    expect(permissionCopy(ssh)).toEqual({ verb: 'wants to run on a server', detail: 'deploy@web.example.com:2222\nuptime #\nsudo rm -rf /srv/data' });
+    // Not a command to run again on this computer.
+    expect(toolCallTarget(ssh.toolName, ssh.input)).toEqual({});
     // ADR 0027: oIDE's own prompt before an agent starts another one shows what would start.
     const start = { ...req, toolName: 'mcp__oide__agents_start', summary: 'Start an agent: Fix login', input: { title: 'Fix login', goal: 'Fix the login test.', mode: 'acceptEdits', base: 'mine', card: { boardId: 'b', cardId: 'c' } } };
     expect(permissionCopy(start)).toEqual({

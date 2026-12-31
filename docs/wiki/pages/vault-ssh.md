@@ -35,7 +35,8 @@ socket (103 bytes). On Windows it is a pipe.
 
 - **The environment.** Claude Code, Antigravity and Codex get `SSH_AUTH_SOCK` and `GIT_SSH_COMMAND` through `LaunchContext.sshAgent`
   (`sshAgentEnv` in `packages/agent-core/src/args.ts`), not through `extraEnv`. The person's own `SSH_AUTH_SOCK` is never passed on.
-- **Who has none**: the orchestrator, reviewers, a board's planning and triage agents and video export agents (`mayUseVaultSsh` in `@oide/protocol`, checked by the
+- **A board's planning agent** has one too, but its CLI does not get the path: main uses it for [`vault_ssh`](#for-a-planning-agent-vault_ssh).
+- **Who has none**: the orchestrator, reviewers, a board's triage agent and video export agents (`mayUseVaultSsh` in `@oide/protocol`, which also leaves planning agents out of the environment, checked by the
   supervisor, by `open` and again in the launch), and retrieval agents (`isRetrievalAgent`, from core). Research agents have one. Nobody while there is no Vault:
   an agent that started before it was made gets its socket at the next stop and resume.
 - **`GIT_SSH_COMMAND`** is `ssh -o ControlMaster=no -o ControlPath=none`, so that a login is not shared with later commands. It is not
@@ -69,13 +70,39 @@ the same OS user and could write its own server into `known_hosts` just before, 
 ### Ending a session (`processes.ts`)
 
 `ssh` needs the agent only for the login, so closing the socket ends no session. oIDE therefore finds the `ssh` that a login is for
-**before** it signs: among the processes under the agent's CLI, or with this `SSH_AUTH_SOCK` (Linux), the one connected to the socket,
+**before** it signs: among the processes under the agent's CLI, with this `SSH_AUTH_SOCK` (Linux), or started by main for this agent, the one connected to the socket,
 found by its path (`ss` on Linux, `lsof` on macOS). Where that does not tell, all that could be it count. **When there is none, it does not sign**
 (`no_process`), since it could not end it later.
 
 Revoke, removing the entry, archive and lock stop signing at once, close the socket's connections (all of that agent's, also a login with another
 key at that moment; it can be run again) and end those `ssh` with SIGKILL. `vault.revokeAccess` answers how many. On Linux an `ssh -f` that went to the background is found by the pipes
 and sockets it kept.
+
+### For a planning agent (`vault_ssh`)
+
+A board's [planning agent](kanban-boards.md#plan-with-an-agent) has no shell, so main runs `ssh` for it: `VaultSshRuns` (`services/vault/ssh-run.ts`). `vault_ssh { entry, host, port?, user, command, reason }`
+runs one command and answers with its exit code and the end of its output. Why it is not `Bash(ssh:*)`: [ADR 0068](../../adr/0068-the-vault.md), last amendment.
+
+- **Nothing in it is an option.** `user` is letters, digits and `. _ + @ -`, `host` a full name or IPv4 address (`readHost`); neither may begin with `-` or hold a space. Checked before the person is asked. `ssh` is started
+  without a shell, with `-l user -p port -- host command`, so the command is one argument and goes to the user's shell on the server as it is. The person's Claude sign-in in it is refused.
+- **Fixed options** (`sshArgs`): `-F none` (no config file), `BatchMode`, public key only, only this entry's key (`IdentitiesOnly`), no terminal, no input, no forwarding, no `ControlMaster`, no `ProxyCommand`.
+- **The server's key** must be one the person allowed for that host: a `known_hosts` file made for this one call has only those, `StrictHostKeyChecking=yes` and `UpdateHostKeys=no`. The person's own file is neither read nor changed.
+  That file and the public key are in `<userData>/vault-ssh/`, deleted when `ssh` ends and at every start.
+- **Asking** is `vault_ask`'s: for the key at the host, [10 minutes at most](vault.md#no-answer-yet), and a once is one login. A once that led to no login, because the server was away for example, is there for the next call.
+- **The permission mode asks about the command**: the tool is not pre-allowed in the CLI, and "Always" is not offered (`suggestRule`). So in Manual the person is asked twice at first: for the command, then for the key.
+  Focus, the tile and the Line show `user@host:port` and the whole command with its line breaks (`lib/serverCommand.ts`), never the one-line summary, which is cut and would hide a second line. Characters nobody sees are written out.
+- **Signing**: `AgentSockets.socketFor` makes the agent's socket at the first use, also when the Vault was made after the agent started. `follow` names the process main started, so `maySign` knows it on every system, though
+  it is not below the agent's CLI. It signs once for it, for that entry at that host.
+- **It ends** as a command of [`vault_run`](vault.md#commands-with-a-secret-vault_run) does (both use `services/vault/children.ts`, with the same limits for time and output): on revoke, removal, lock, archive, quit, a dropped call and after 10 minutes, also while it still connects.
+- **Refused**: any other agent, and the planner's subagents (`PLANNER_SUBAGENT_NO_VAULT`).
+- **Logged and counted** as every login, with the agent, project, host and reason (that of the call the `ssh` was started for: `MainSsh`). The command is not in the Vault's log; it is in the agent's transcript.
+
+Limits:
+
+- **oIDE cannot enforce that a command only reads.** The contract says so; an account with few rights on the server makes sure.
+- **Host aliases and jump hosts do not work**, since `~/.ssh/config` is not read.
+- **What a command started on the server can go on there** after oIDE ended the `ssh`: without a terminal the server does not stop it.
+- On Windows two calls of one agent at the same moment can be taken for each other in the log, if both servers have the same key.
 
 ### Limits
 
@@ -88,8 +115,7 @@ and sockets it kept.
 - Only the usual `known_hosts` files are read, not those named in `~/.ssh/config`.
 - **Several logins at the same moment** can be ended together, and are counted together, where the system does not say which is which.
 - On macOS and Windows an `ssh -f` in the background is not found by a revoke.
-- **An agent that started before the Vault was made** has no socket. `vault_ask` says so (`no_ssh_agent`): stop and resume it.
-- **A board's planning agent** may use the rest of the Vault but has no shell to run `ssh` in. `vault_ask` for a key tells it so, and does not ask the person.
+- **An agent that started before the Vault was made** has no socket (a planning agent gets one when it needs it). `vault_ask` says so (`no_ssh_agent`): stop and resume it.
 
 ## The agent (`agent.ts`)
 
@@ -127,7 +153,7 @@ So `ssh-keygen -Y sign` and signed git commits do not work with these keys.
 RFC 9987 (the agent protocol), RFC 4252 section 7 (the login request), OpenSSH's `PROTOCOL.agent`, `PROTOCOL` (3.1),
 `PROTOCOL.key` and `ssh-agent.c`. The tests log in to a real local `sshd` with every kind of key, and were also run once
 with Electron's Node, whose cryptography is BoringSSL. `agent-sockets.test.ts` pushes with real `git` through a local `sshd`, tries a second
-server, a second login after a `once`, and a revoke during a session; it skips those, and says so, where `sshd` is missing.
+server, a second login after a `once`, and a revoke during a session, and `services/vault/ssh-run.test.ts` does the same for `vault_ssh`; they skip those, and say so, where `sshd` is missing.
 Their `sshd` runs with `PerSourcePenalties no`: from 9.8 on it shuts an address out for a while after a few refused logins, and
 the tests are refused on purpose, all from 127.0.0.1. How `lsof` names a Unix socket on macOS is from Apple's source (`dsock.c`): an
 accepted connection has the path of the socket, the other end `->` and an address.
