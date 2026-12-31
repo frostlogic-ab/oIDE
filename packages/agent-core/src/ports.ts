@@ -137,6 +137,8 @@ export interface SettingsProvider {
   startAgents?(spec: AgentSpec, agentId: string): boolean;
   /** `mcp__oide__capture_page` is offered (desktop only, ADR 0041): the contract then asks for screenshots as evidence. */
   capturePages?(): boolean;
+  /** `mcp__oide__web_capture` is offered to research agents (ADR 0062: the desktop, or a web server with a sandboxed Chromium). */
+  webCapture?(): boolean;
   /** There is a Vault, locked or not (ADR 0068), read at every launch: the contract of an agent that may use it can then say so. */
   vault?(): boolean;
   /** A research agent is offered `mcp__oide__research_handoff` (ADR 0056): its contract says when to call it. */

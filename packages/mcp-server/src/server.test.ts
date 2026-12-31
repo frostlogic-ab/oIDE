@@ -1725,7 +1725,7 @@ describe('web_capture (ADR 0062)', () => {
   /** A call that a subagent of the research agent made. */
   const SUB = { _meta: { 'claudecode/toolUseId': 'toolu_sub' } };
 
-  async function setupWeb(opts: { capture?: 'none' | 'no-web' | 'web'; mainSaysResearch?: boolean; noCaller?: boolean } = {}) {
+  async function setupWeb(opts: { capture?: 'none' | 'no-web' | 'web' | 'web-only'; mainSaysResearch?: boolean; noCaller?: boolean } = {}) {
     const appDataDir = mkdtempSync(join(tmpdir(), 'oide-mcp-web-'));
     const calls: Array<{ agentId: string; input: unknown }> = [];
     const refused: string[] = [];
@@ -1752,7 +1752,7 @@ describe('web_capture (ADR 0062)', () => {
         };
       },
     };
-    const capture = opts.capture === 'none' ? undefined : opts.capture === 'no-web' ? base : web;
+    const capture = opts.capture === 'none' ? undefined : opts.capture === 'no-web' ? base : opts.capture === 'web-only' ? { ...web, capture: undefined } : web;
     const server = new OideMcpServer({ appDataDir, artifacts: memoryArtifacts(), research: { isResearch: (id: string) => id === 'agent-research' }, ...(capture ? { capture } : {}) });
     servers.push(server);
     await server.start();
@@ -1777,6 +1777,15 @@ describe('web_capture (ADR 0062)', () => {
       expect(res.isError).toBe(true);
       expect(textOf(res)).toMatch(/only for the research agent/);
     }
+  });
+
+  it('on a web server (web pages, no capture_page) it is the only capture tool', async () => {
+    const { clients } = await setupWeb({ capture: 'web-only' });
+    expect(await names(clients['agent-research'])).toContain('web_capture');
+    for (const id of AGENTS) expect(await names(clients[id]), id).not.toContain('capture_page');
+    expect(textOf(await clients['agent-plain'].callTool({ name: 'capture_page', arguments: { url: 'http://localhost:3000/' } }))).toMatch(/not available here/);
+    const submit = await clients['agent-plain'].callTool({ name: 'submit_for_review', arguments: { summary: 'Done', evidence: [{ id: 'ev-0123456789abcdef01234567' }] } });
+    expect(textOf(submit)).toMatch(/screenshots are not available here/);
   });
 
   it("refuses any other agent's call before main sees it", async () => {

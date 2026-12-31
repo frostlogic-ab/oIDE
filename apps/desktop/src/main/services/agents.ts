@@ -380,6 +380,8 @@ export class AgentsService {
   canStartAgents: ((agentId: string) => boolean) | undefined;
   /** `capture_page` is offered (desktop, ADR 0041): set by core.ts. */
   capturePages: (() => boolean) | undefined;
+  /** `web_capture` is offered to research agents (ADR 0062): set by core.ts. */
+  webCapture: (() => boolean) | undefined;
   /** There is a Vault, locked or not: set by core. */
   hasVault: (() => boolean) | undefined;
   /** The Vault's SSH agent for an agent (`AgentSockets.open`); set by core. */
@@ -924,6 +926,7 @@ export class AgentsService {
       orchestratorBypass: () => o.settings.get().orchestrator.bypassApprovals,
       startAgents: (_spec, agentId) => this.canStartAgents?.(agentId) ?? false,
       capturePages: () => this.capturePages?.() ?? false,
+      webCapture: () => this.webCapture?.() ?? false,
       vault: () => this.hasVault?.() ?? false,
       researchHandoff: () => this.researchHandoff?.() ?? false,
       linkedDesigns: (spec, agentId) => this.linkedDesigns?.(spec, agentId) ?? [],

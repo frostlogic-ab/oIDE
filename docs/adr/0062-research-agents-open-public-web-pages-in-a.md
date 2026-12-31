@@ -85,3 +85,28 @@ agent that has them, and "it is data" is only a request to the model.
 The cost: the lead no longer looks at a page itself; it gets a report, and the screenshot is in the subagent's transcript. Rejected:
 taking the shell or the Vault from the lead, which research needs to look at a server. What this does not stop is in
 [security](../wiki/pages/security.md#web-pages-in-a-research).
+
+## Amendment (2026-12-31): web mode opens pages too, in the server's sandboxed Chromium
+
+"Web mode has no capture backend: the tool is not offered there" no longer holds. The web server can already start a headless
+Chromium for a design's Export (ADR 0025, amendment 2026-12-08), so `web_capture` runs in it (`server/web-capture.ts`,
+`Platform.capturePublicPage`), with the desktop's input, limits, result and rules.
+
+- **Only with Chromium's own sandbox on.** The page is a stranger's code. With `--no-sandbox` a page that broke out of the renderer
+  would run as oIDE's own user, next to the CLI's sign-in and the projects. With `OIDE_WEB_CHROMIUM_SANDBOX=off` (the Docker image's
+  default) or without a Chromium the tool is not listed, and no contract, subagent prompt or tools list names it (`webCapture`
+  in `args.ts`, apart from `capturePages`: `capture_page` stays desktop only).
+- **A new browser and profile per capture**, deleted afterwards, also after a timeout, a cancel or the server's stop.
+- **Every connection through the research proxy**, loopback and WebRTC included. The browser resolves no name itself. The proxy
+  answers only from the navigation to the end of the capture, so what Chrome asks its maker for at start goes nowhere.
+- **The page rules on every request**, paused at browser level (`Fetch`), which also covers frames of other sites, workers and the
+  scripts of service workers. The capture's CSP `sandbox` is added to every document. What `Fetch` does not see (WebSocket, WebRTC,
+  WebTransport) meets the proxy.
+
+**Found on the way:** Chrome ignores `--force-webrtc-ip-handling-policy` (seen on 159): WebRTC sent UDP straight to loopback, past the proxy.
+The name that works is `--webrtc-ip-handling-policy`; both are passed now, for a design's Export too.
+
+**What stays open:** whether the sandbox can start is known only when a Chromium runs. On a server that has it on but cannot (Ubuntu 23.10+
+for a binary without an AppArmor profile, root), the tool is offered and each call fails with a sentence that sends the agent to WebFetch
+and the operator to the guide. Rejected: starting a browser at every server start to find out. The browser says it is headless in its
+User-Agent, so some sites show it a bot check.

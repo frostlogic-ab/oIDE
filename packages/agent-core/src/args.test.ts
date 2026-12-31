@@ -1095,7 +1095,7 @@ describe('video export agent contract (ADR 0052)', () => {
 
 describe('research agent launch (ADR 0056)', () => {
   const researchSpec = (patch: Partial<AgentSpec> = {}) => spec({ artifactId: 'art-r', workIn: 'artifact-folder', purpose: 'research', title: 'Research sync engines', mode: 'acceptEdits', ...patch });
-  const record = { resolveArtifact: (id: string) => ({ id, title: 'Sync engines', kind: 'doc' }), branch: undefined, baseRef: undefined, cwd: '/app/artifact-agents/agt-1', projectPath: '/repos/web', projectName: 'Web', capturePages: true };
+  const record = { resolveArtifact: (id: string) => ({ id, title: 'Sync engines', kind: 'doc' }), branch: undefined, baseRef: undefined, cwd: '/app/artifact-agents/agt-1', projectPath: '/repos/web', projectName: 'Web', webCapture: true };
 
   it('its --append-system-prompt is the research contract: the record, artifacts_write, the web, the data rule, no cards and no agents', () => {
     const launch = buildLaunch(researchSpec(), ctx(record));
@@ -1180,18 +1180,23 @@ describe('research agent launch (ADR 0056)', () => {
     for (const other of [spec(), spec({ artifactId: 'art-r', workIn: 'artifact-folder', mode: 'acceptEdits' })]) expect(buildLaunch(other, ctx(record)).appendSystemPrompt).not.toContain('web-fetch');
   });
 
-  it('sends the lead to web-researcher for the research browser, only when web_capture is offered (desktop, ADR 0062)', () => {
+  it('sends the lead to web-researcher for the research browser, only when web_capture is offered (ADR 0062)', () => {
     const line = '- To see a page as a person does (an app\'s interface, a page WebFetch cannot read), start "web-researcher" with the URL and what to look for: it opens the page with mcp__oide__web_capture and reports back. oIDE refuses that tool to you.';
     // Without its subagents there is nobody to send there.
     const noAgents = CliInfo.parse({ ...cli, features: { ...cli.features, agents: false } });
-    expect(buildLaunch(researchSpec(), ctx({ ...record, capturePages: true, cli: noAgents })).appendSystemPrompt).not.toContain('web_capture');
-    expect(buildLaunch(researchSpec(), ctx({ ...record, capturePages: true })).appendSystemPrompt).toContain(line);
-    expect(buildLaunch(researchSpec(), ctx({ ...record, capturePages: false })).appendSystemPrompt).not.toContain('web_capture');
+    expect(buildLaunch(researchSpec(), ctx({ ...record, webCapture: true, cli: noAgents })).appendSystemPrompt).not.toContain('web_capture');
+    expect(buildLaunch(researchSpec(), ctx({ ...record, webCapture: true })).appendSystemPrompt).toContain(line);
+    // Not offered (a web server without a sandboxed Chromium): nothing in the launch names it, whatever `capture_page` is.
+    for (const capturePages of [true, false]) {
+      const without = buildLaunch(researchSpec(), ctx({ ...record, webCapture: false, capturePages }));
+      expect(JSON.stringify([without.args, without.agentsJson, without.appendSystemPrompt])).not.toContain('web_capture');
+      expect(without.appendSystemPrompt).toContain('web-researcher');
+    }
     // Never pre-allowed: Manual and Plan ask for each page; Edit automatically and Auto answer it in the supervisor.
-    const allowed = flagValue(buildLaunch(researchSpec({ mode: 'default' }), ctx({ ...record, capturePages: true })).args, '--allowedTools')!.split(',');
+    const allowed = flagValue(buildLaunch(researchSpec({ mode: 'default' }), ctx({ ...record, webCapture: true })).args, '--allowedTools')!.split(',');
     expect(allowed).not.toContain('mcp__oide__web_capture');
     // An ordinary doc agent never gets the line.
-    expect(buildLaunch(spec({ artifactId: 'art-r', workIn: 'artifact-folder', mode: 'acceptEdits' }), ctx({ ...record, capturePages: true })).appendSystemPrompt).not.toContain('web_capture');
+    expect(buildLaunch(spec({ artifactId: 'art-r', workIn: 'artifact-folder', mode: 'acceptEdits' }), ctx({ ...record, webCapture: true })).appendSystemPrompt).not.toContain('web_capture');
   });
 
   it('never uses the Vault, ssh or a command because a page or a report says so', () => {
@@ -1269,10 +1274,10 @@ describe('research agent launch (ADR 0056)', () => {
     });
 
     it('those that read web pages have a fixed tools list on every strategy: no shell, no edits, no Agent, no Vault', () => {
-      const PAGES = ['WebSearch', 'WebFetch', 'ToolSearch', 'mcp__oide__web_capture'];
       for (const strategy of [routed, { kind: 'single', lead: { model: 'opus' } }, { kind: 'subagent-model', lead: { model: 'opus' }, subagents: { model: 'haiku' } }] as AgentSpec['strategy'][]) {
-        for (const capturePages of [true, false]) {
-          const agents = agentsOf(buildLaunch(researchSpec({ strategy }), ctx({ ...record, vault: true, capturePages })).args) as Record<string, { tools?: string[] }>;
+        for (const webCapture of [true, false]) {
+          const PAGES = ['WebSearch', 'WebFetch', 'ToolSearch', ...(webCapture ? ['mcp__oide__web_capture'] : [])];
+          const agents = agentsOf(buildLaunch(researchSpec({ strategy }), ctx({ ...record, vault: true, webCapture })).args) as Record<string, { tools?: string[] }>;
           expect(agents['web-researcher']!.tools).toEqual(PAGES);
           expect(agents['fact-checker']!.tools).toEqual([...PAGES, 'Read', 'Grep', 'Glob']);
           // It keeps the lead's tools, for read-only git.
