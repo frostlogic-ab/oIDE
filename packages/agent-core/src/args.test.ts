@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { AgentSpec, CliInfo, GATES_TECHNIQUE_TEXT, Technique } from '@oide/protocol';
-import { allowListEnv, ARTIFACT_SUBAGENTS_CONTRACT, ORCHESTRATOR_LOOKUP_TOOLS, ORCHESTRATOR_TOOLS_BUILTIN, orchestratorAgents, artifactContract, askRuleCovers, CONVENTIONAL_COMMITS_CONTRACT, prContract, researchAgents, researchContract, RESEARCH_AGENT_NAMES, RESEARCH_VAULT_CONTRACT, subagentTiers, videoExportContract, buildLaunch, projectReadOnlyRules, editStaysInside, requestTargetsProtectedPath, customModelEnv, disallowedModelEnvKeys, filterExtraFlags, isAllowedModelEnvEntry, isAllowedModelEnvKey, LaunchError, shellSplit, type LaunchContext } from './args.js';
+import { allowListEnv, ARTIFACT_SUBAGENTS_CONTRACT, ORCHESTRATOR_LOOKUP_TOOLS, ORCHESTRATOR_TOOLS_BUILTIN, orchestratorAgents, artifactContract, askRuleCovers, CONVENTIONAL_COMMITS_CONTRACT, prContract, researchAgents, researchContract, RESEARCH_AGENT_NAMES, RESEARCH_VAULT_CONTRACT, PLANNER_VAULT_CONTRACT, subagentTiers, videoExportContract, buildLaunch, projectReadOnlyRules, editStaysInside, requestTargetsProtectedPath, customModelEnv, disallowedModelEnvKeys, filterExtraFlags, isAllowedModelEnvEntry, isAllowedModelEnvKey, LaunchError, shellSplit, type LaunchContext } from './args.js';
 import { linkSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tempDir, testSettings } from '../test/helpers.js';
@@ -107,10 +107,11 @@ describe('buildLaunch', () => {
     for (const p of [given, auto]) expect(flagValue(p.args, '--allowedTools')!.split(',')).toContain('mcp__oide__set_title');
   });
 
-  it('pre-allows the Vault tools in every mode, since oIDE asks the person itself; not for reviewers, planners and triage agents', () => {
+  it('pre-allows the Vault tools in every mode, since oIDE asks the person itself; not for reviewers and triage agents', () => {
     const tools = (s: Parameters<typeof spec>[0]) => flagValue(buildLaunch(spec(s), ctx({ settings: testSettings({ allowBypass: true }) })).args, '--allowedTools')!.split(',').filter((t) => t.includes('vault'));
     for (const mode of ['default', 'acceptEdits', 'plan', 'auto', 'bypassPermissions'] as const) expect(tools({ mode }).sort(), mode).toEqual(['mcp__oide__vault_ask', 'mcp__oide__vault_fetch', 'mcp__oide__vault_list', 'mcp__oide__vault_run']);
-    for (const role of [{ reviewOf: 'agt-b' }, { boardPlan: true, artifactId: 'art-b' }, { boardTriage: true, artifactId: 'art-b' }] as const) expect(tools({ mode: 'default', ...role }), JSON.stringify(role)).toEqual([]);
+    for (const mode of ['default', 'plan', 'auto'] as const) expect(tools({ mode, boardPlan: true, artifactId: 'art-b' }).sort(), mode).toEqual(['mcp__oide__vault_ask', 'mcp__oide__vault_fetch', 'mcp__oide__vault_list', 'mcp__oide__vault_run']);
+    for (const role of [{ reviewOf: 'agt-b' }, { boardTriage: true, artifactId: 'art-b' }] as const) expect(tools({ mode: 'default', ...role }), JSON.stringify(role)).toEqual([]);
   });
 
   it('tells agents how to start agents only when Settings allows it and they were not started by an agent (ADR 0027)', () => {
@@ -1356,7 +1357,7 @@ describe('buildLaunch for a board planning agent (Plan with an agent)', () => {
     const p = buildLaunch(planner(), pctx());
     expect(flagValue(p.args, '--tools')).toBe('Read,Grep,Glob,ToolSearch,Agent');
     expect(flagValue(p.args, '--add-dir')).toBe('/repos/web');
-    expect(flagValue(p.args, '--allowedTools')).toBe('Read,Grep,Glob,ToolSearch,Agent,mcp__oide__board_read');
+    expect(flagValue(p.args, '--allowedTools')).toBe('Read,Grep,Glob,ToolSearch,Agent,mcp__oide__board_read,mcp__oide__vault_list,mcp__oide__vault_ask,mcp__oide__vault_fetch,mcp__oide__vault_run');
     const deny = flagValue(p.args, '--disallowedTools')!;
     expect(deny).toMatch(/^Edit,Write,MultiEdit,NotebookEdit,Bash,PowerShell,WebFetch,WebSearch/);
     expect(deny.split(',')).not.toContain('Agent');
@@ -1374,6 +1375,22 @@ describe('buildLaunch for a board planning agent (Plan with an agent)', () => {
     expect(p.firstMessage && JSON.stringify(p.firstMessage)).not.toContain('Write a failing test first.');
     expect(p.args.join(' ')).not.toContain('mcp__db__query');
     expect(p.appendSystemPrompt).not.toMatch(/agents_start/);
+  });
+
+  it('says how to use the Vault only when there is one (ADR 0068), and what it still cannot do', () => {
+    const without = buildLaunch(planner(), pctx());
+    expect(without.appendSystemPrompt).not.toMatch(/vault/i);
+    expect(without.appendSystemPrompt).toContain('- You only read: you cannot edit files, run commands, browse the web');
+    const p = buildLaunch(planner(), pctx({ vault: true }));
+    for (const line of PLANNER_VAULT_CONTRACT) expect(p.appendSystemPrompt).toContain(line);
+    expect(p.appendSystemPrompt).toContain('- You only read: you cannot edit files, run commands (but for one that needs a secret, with mcp__oide__vault_run), browse the web');
+    expect(p.appendSystemPrompt).toMatch(/Use the Vault only when the plan needs it/);
+    expect(p.appendSystemPrompt).toMatch(/Change nothing at the service/);
+    expect(p.appendSystemPrompt).toContain('Never write a secret into a card.');
+    for (const flag of ['--tools', '--allowedTools', '--disallowedTools']) expect(flagValue(p.args, flag), flag).toBe(flagValue(without.args, flag));
+    // A triage agent's contract never does.
+    const triage = planner({ boardPlan: undefined, boardTriage: true, mode: 'default' });
+    expect(buildLaunch(triage, pctx({ vault: true })).appendSystemPrompt).not.toMatch(/vault/i);
   });
 
   it('never runs in Bypass', () => {

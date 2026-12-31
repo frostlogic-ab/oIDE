@@ -1,7 +1,7 @@
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { SshAgentRef } from '@oide/agent-core';
-import { mayUseVault, type AgentSpec, type VaultEntrySummary, type VaultHostKey, type VaultUse } from '@oide/protocol';
+import { mayUseVaultSsh, type AgentSpec, type VaultEntrySummary, type VaultHostKey, type VaultUse } from '@oide/protocol';
 import type { VaultStore } from '@oide/store';
 import { IpcError, type Logger } from '../../../ipc/router.js';
 import type { VaultAccess, VaultAccessEnd } from '../access.js';
@@ -22,7 +22,7 @@ export interface AgentSocketsOptions {
   /** There is a Vault, locked or not. */
   available: () => boolean;
   agent: (id: string) => { live: boolean } | undefined;
-  /** Its spec does not tell, so `mayUseVault` cannot. */
+  /** Its spec does not tell, so `mayUseVaultSsh` cannot. */
   isRetrievalAgent?: (id: string) => boolean;
   /** The process of the agent's CLI. */
   pid: (agent: string) => number | undefined;
@@ -74,9 +74,9 @@ export class AgentSockets {
 
   // ---------------------------------------------------------------- an agent's life
 
-  /** At each start of the agent; it keeps its socket until `close`. Undefined for an agent that never uses the Vault, and without one. */
+  /** At each start of the agent; it keeps its socket until `close`. Undefined for an agent that never logs in with a key of the Vault, and without one. */
   async open(spec: AgentSpec, agentId: string, cwd: string): Promise<SshAgentRef | undefined> {
-    if (!this.o.available() || !mayUseVault(spec) || this.o.isRetrievalAgent?.(agentId) || !this.o.agent(agentId)?.live) return undefined;
+    if (!this.o.available() || !mayUseVaultSsh(spec) || this.o.isRetrievalAgent?.(agentId) || !this.o.agent(agentId)?.live) return undefined;
     let socket = this.sockets.get(agentId);
     if (!socket) this.sockets.set(agentId, (socket = this.start(agentId)));
     let path: string;

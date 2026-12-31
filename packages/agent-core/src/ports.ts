@@ -111,7 +111,7 @@ export interface SettingsProvider {
   extraEnv?(spec: AgentSpec, agentId: string): Record<string, string> | Promise<Record<string, string>>;
   /**
    * The agent's own SSH agent for keys in the Vault, asked at every launch; `cwd` is its folder. Undefined without a
-   * Vault. Never asked for an agent that may not use it (`mayUseVault`).
+   * Vault. Never asked for an agent that may not log in with a key of it (`mayUseVaultSsh`).
    */
   sshAgent?(spec: AgentSpec, agentId: string, cwd: string): Promise<SshAgentRef | undefined>;
   customModel?(id: string): CustomModel | undefined | Promise<CustomModel | undefined>;

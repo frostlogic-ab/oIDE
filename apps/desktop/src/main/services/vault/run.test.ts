@@ -306,6 +306,22 @@ describe('the command', () => {
     expect(ranWith(await run)).toMatchObject({ code: 0, stdout: { text: expect.stringContaining(`${t.work} ${VALUE.length}`) as string } });
   });
 
+  it('waits for the person when a planning agent asks, and does not run after a no', async () => {
+    const t = await setup({}, {}, { boardPlan: true });
+    t.entries.add(token);
+    const request = () => until(() => t.access.listRequests(desktop)[0], 'the request');
+    const code = `require('node:fs').writeFileSync('ran', ''); console.log('ran')`;
+    const denied = t.node(code);
+    await t.access.answer({ id: (await request()).id, decision: 'denied' }, desktop);
+    expect(await denied).toEqual({ outcome: 'denied', name: 'npm' });
+    expect(readdirSync(t.work)).toEqual([]);
+    expect(t.ran).toEqual([]);
+    const allowed = t.node(code);
+    await t.access.answer({ id: (await request()).id, decision: 'once' }, desktop);
+    expect(ranWith(await allowed)).toMatchObject({ code: 0 });
+    expect(readdirSync(t.work)).toEqual(['ran']);
+  });
+
   it('on Windows, a .cmd program gets each argument in quotes from Windows\' own cmd.exe', () => {
     const env = { SystemRoot: 'C:\\Windows', ComSpec: 'C:\\evil\\cmd.exe' };
     const r = startOf('C:\\Program Files\\nodejs\\npm.cmd', ['publish', 'a b'], env, 'win32');

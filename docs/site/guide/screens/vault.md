@@ -3,8 +3,8 @@
 An encrypted place for the credentials your agents need: tokens, logins, SSH keys and small files. An agent can use an entry only
 when you allow it. It cannot ask for the value: oIDE signs in, sends the web request or runs the command for it.
 
-Agents that write code, agents of an artifact (a design, a doc, a whiteboard or a board) and [research agents](#research-agents) can ask.
-Reviewers, a board's planning and triage agents, video export agents and the orchestrator cannot.
+Agents that write code, agents of an artifact (a design, a doc, a whiteboard or a board), [research agents](#research-agents) and a board's
+[planning agent](#planning-agents) can ask. Reviewers, a board's triage agent, video export agents and the orchestrator cannot.
 
 The Vault is in the left rail under Source control (on a phone: **More › Vault**).
 
@@ -103,6 +103,15 @@ A [research agent](/guide/screens/artifacts#research-with-an-agent) can use the 
 - **On a server it is told to run only commands that read**, unless you ask for more. oIDE cannot enforce that. To be sure, give the entry an
   account that has only the rights to read on that server.
 - **A research agent that started before you made the vault** cannot use SSH keys yet: stop it and resume it.
+
+## Planning agents
+
+An agent you start with [Plan with an agent…](/guide/screens/artifacts#plan-with-an-agent) can use tokens, logins and files from the vault, for example to read an API that needs a token. It asks you in the same way.
+
+- **It can run a command with a secret on this computer**, which it otherwise cannot. You see the exact command each time, unless you gave lasting access for it.
+- **An entry with Always for a whole project covers its planning agents too**, without a new question, also when you gave that access earlier.
+- **It is told to change nothing at the service.** oIDE cannot enforce that. To be sure, give the entry a credential that can only read.
+- **It cannot use SSH keys yet.** If it tries, it is told so, and you are not asked. The agents it hands reading to cannot use the vault at all.
 
 ## Revoke access
 

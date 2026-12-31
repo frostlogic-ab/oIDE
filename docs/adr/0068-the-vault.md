@@ -123,4 +123,18 @@ One that had to run read-only checks on a server had no SSH agent and no way to 
   An account with few rights on the server does.
 - **Always for a whole project now also covers its research agents**, without a new question, also where it was given before this change.
 
-Still without the Vault: the orchestrator, reviewers, a board's planning and triage agents, and video export and retrieval agents.
+Still without the Vault: the orchestrator, reviewers, a board's planning and triage agents, and video export and retrieval agents. (Planning agents: until the next amendment.)
+
+## Amendment (2026-12-31): a board's planning agent may use the Vault, but not its SSH keys yet
+A planner may have to read an API that needs a token, as a research agent may. So this reverses its exclusion too:
+
+- **It gets `vault_list`, `vault_ask`, `vault_fetch` and `vault_run`**, pre-allowed since oIDE asks the person itself. The answers, the limits and the log are those of a code agent.
+  The rest of what it may do is unchanged: no Bash, no edits, no web tools, no MCP servers, and only its own cards on the board.
+- **With `vault_run` a planner can run a program on this computer for the first time.** The person reads the exact command each time, unless they gave lasting access for it.
+- **Not its subagents.** They see all MCP tools of their session, so main refuses all four when one of them calls (`ToolUseOrigins`, as for `board_update`), also where there is access.
+  A call that cannot be told apart from a subagent's is refused as well.
+- **No SSH keys yet** (`mayUseVaultSsh`): it has no shell to run `ssh` in, so it gets no socket, and `vault_ask` for a key is refused at once, without asking the person.
+- **Its contract** says, when there is a Vault, to use it only when the plan needs it, to change nothing at the service and to write no secret into a card. **oIDE cannot enforce the first two.**
+- **Always for a whole project now also covers its planning agents**, also where it was given before this change.
+
+Still without the Vault: the orchestrator, reviewers, a board's triage agent, and video export and retrieval agents.

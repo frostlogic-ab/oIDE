@@ -9,11 +9,15 @@ import { Id } from './id.js';
 
 /**
  * Which agents may use the Vault, from the spec or the summary (wiki vault.md › Asking): not the orchestrator, a reviewer,
- * a board's planning or triage agent, or an agent with a purpose, except research. The one rule for the tools, the SSH agent
- * and Give access. Retrieval agents may not either, but nothing here tells one: main and the MCP server check that.
+ * a board's triage agent, or an agent with a purpose, except research. The one rule for the tools and Give access. Retrieval agents may not either, but nothing here tells one: main and the MCP server check that.
  */
-export function mayUseVault(x: { kind?: string | undefined; reviewOf?: string | undefined; boardPlan?: boolean | undefined; boardTriage?: boolean | undefined; purpose?: string | undefined }): boolean {
-  return x.kind !== 'orchestrator' && x.reviewOf === undefined && !x.boardPlan && !x.boardTriage && (x.purpose === undefined || x.purpose === 'research');
+export function mayUseVault(x: { kind?: string | undefined; reviewOf?: string | undefined; /** Only `mayUseVaultSsh` reads it. */ boardPlan?: boolean | undefined; boardTriage?: boolean | undefined; purpose?: string | undefined }): boolean {
+  return x.kind !== 'orchestrator' && x.reviewOf === undefined && !x.boardTriage && (x.purpose === undefined || x.purpose === 'research');
+}
+
+/** Which of them can log in with an SSH key, and so get an SSH agent: not a board's planning agent, which has no shell to run `ssh` in. */
+export function mayUseVaultSsh(x: Parameters<typeof mayUseVault>[0]): boolean {
+  return mayUseVault(x) && !x.boardPlan;
 }
 
 export const VAULT_PASSPHRASE_LIMITS = { min: 12, max: 1024 } as const;

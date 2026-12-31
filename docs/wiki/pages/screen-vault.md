@@ -134,7 +134,7 @@ The tab Access of an entry (`AccessTab.tsx`, words in `access.ts`). What access 
 
 - On a server main answers `needs_proof` for a session: only then the field comes, and the next send calls `vault.confirmTab` first.
 - Projects and agents that have access already say so in the list. Choosing such a project shows the tick as it is now, and giving again
-  changes it. Agents that never get the Vault's tools (`mayUseVault`: the orchestrator, reviewers, planners, triage, video export) are not offered.
+  changes it. Agents that never get the Vault's tools (`mayUseVault`: the orchestrator, reviewers, triage, video export) are not offered.
 - A chosen agent or project that goes away while the form is open leaves the choice empty: no other takes its place.
 
 **Revoke** works at once, without a question. The message says who lost access and how many SSH connections were closed (for other kinds:

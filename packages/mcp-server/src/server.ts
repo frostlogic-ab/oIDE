@@ -22,7 +22,7 @@ import { ORCHESTRATOR_WISH_TOOL_DEFS, ORCHESTRATOR_WISHES_ONLY } from './orchest
 import { idsIn, limitResult, ORCHESTRATOR_RESULT_ONLY, readResult, RESULT_TOOL_DEF, ResultReadInput, ResultStore } from './result-limit.js';
 import { askedUse, formatVaultAnswer, formatVaultFetch, formatVaultList, VAULT_TOOL_DEFS, VAULT_UNAVAILABLE, VaultAskInput, VaultFetchInput } from './vault.js';
 import { formatVaultRun, VAULT_RUN_TOOL_DEF, VaultRunInput } from './vault-run.js';
-import type { AcpMcpServer, AgentArtifactFolder, AgentToolHandlers, ArtifactContext, CaptureBackend, McpServerEntry, OideMcpServerOptions, ProposeCardResult, RegisteredAgent, RegisterOptions, ResearchHandoffRequest, ReviewsBackend, StartAgentRequest } from './types.js';
+import type { AcpMcpServer, AgentArtifactFolder, AgentToolHandlers, ArtifactContext, CaptureBackend, McpServerEntry, OideMcpServerOptions, ProposeCardResult, RegisteredAgent, RegisterOptions, ResearchHandoffRequest, ReviewsBackend, StartAgentRequest, VaultCall } from './types.js';
 
 /**
  * oIDE's own MCP server (Streamable HTTP on 127.0.0.1, random port). Each agent gets its own endpoint
@@ -904,6 +904,12 @@ const RESEARCH_HANDOFF_DECLINED = 'The person declined: do not try another way.'
 const AGENTS_UNAVAILABLE = 'Starting agents is not available to you: it is off in Settings › Agents, or you were started by another agent. Tell the user instead.';
 
 type ToolResult = { content: Array<{ type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string }>; isError?: boolean };
+/** Which call it was, for main: `meta` is the call's `_meta`. */
+const vaultCall = (meta: Record<string, unknown>): VaultCall => {
+  const id = meta['claudecode/toolUseId'];
+  return typeof id === 'string' ? { toolUseId: id } : {};
+};
+
 const text = (t: string, isError = false): ToolResult => ({ content: [{ type: 'text', text: t }], ...(isError ? { isError: true } : {}) });
 
 /** How many cards a batch put into the queue column and left there (a reorder inside the queue is no move). */
@@ -1382,16 +1388,16 @@ export class OideMcpServer {
             return await this.messageAgent(agent, args);
           case 'vault_list':
             if (!this.vaultFor(agent)) return text(VAULT_UNAVAILABLE, true);
-            return text(formatVaultList(this.opts.vault!.list(this.ctx(agent))));
+            return text(formatVaultList(await this.opts.vault!.list(this.ctx(agent), vaultCall(meta))));
           case 'vault_ask':
             if (!this.vaultFor(agent)) return text(VAULT_UNAVAILABLE, true);
-            return await this.vaultAsk(agent, args, signal);
+            return await this.vaultAsk(agent, args, signal, vaultCall(meta));
           case 'vault_fetch':
             if (!this.vaultFor(agent)) return text(VAULT_UNAVAILABLE, true);
-            return await this.vaultFetch(agent, args, signal);
+            return await this.vaultFetch(agent, args, signal, vaultCall(meta));
           case 'vault_run':
             if (!this.opts.vaultRun || !this.vaultFor(agent)) return text(VAULT_UNAVAILABLE, true);
-            return await this.vaultRun(agent, args, signal);
+            return await this.vaultRun(agent, args, signal, vaultCall(meta));
           case ORCHESTRATOR_PROMPT_TOOLS.list:
           case ORCHESTRATOR_PROMPT_TOOLS.answer:
             return await this.promptTool(agent, req.params.name, args, signal);
@@ -2132,26 +2138,26 @@ export class OideMcpServer {
   }
 
   /** `vault_ask`: oIDE asks the person itself, whatever the agent's mode, and never through a permission prompt. */
-  private async vaultAsk(agent: AgentEntry, args: unknown, signal?: AbortSignal): Promise<ToolResult> {
+  private async vaultAsk(agent: AgentEntry, args: unknown, signal: AbortSignal | undefined, call: VaultCall): Promise<ToolResult> {
     const r = VaultAskInput.safeParse(args);
     if (!r.success) return text(`Invalid input: ${r.error.issues.map((i) => `${i.path.join('.') || 'input'}: ${i.message}`).join('; ')}`, true);
-    const answer = formatVaultAnswer(await this.opts.vault!.ask(this.ctx(agent), { entry: r.data.entry, use: askedUse(r.data), reason: r.data.reason }, signal));
+    const answer = formatVaultAnswer(await this.opts.vault!.ask(this.ctx(agent), { entry: r.data.entry, use: askedUse(r.data), reason: r.data.reason }, signal, call));
     return text(answer.text, answer.isError);
   }
 
   /** `vault_fetch`: main asks the person itself, as for `vault_ask`, then sends the request. */
-  private async vaultFetch(agent: AgentEntry, args: unknown, signal?: AbortSignal): Promise<ToolResult> {
+  private async vaultFetch(agent: AgentEntry, args: unknown, signal: AbortSignal | undefined, call: VaultCall): Promise<ToolResult> {
     const r = VaultFetchInput.safeParse(args);
     if (!r.success) return text(`Invalid input: ${r.error.issues.map((i) => `${i.path.join('.') || 'input'}: ${i.message}`).join('; ')}`, true);
-    const answer = formatVaultFetch(await this.opts.vault!.fetch(this.ctx(agent), r.data, signal));
+    const answer = formatVaultFetch(await this.opts.vault!.fetch(this.ctx(agent), r.data, signal, call));
     return text(answer.text, answer.isError);
   }
 
   /** `vault_run`: like `vault_ask`, it waits for the person where there is no access. */
-  private async vaultRun(agent: AgentEntry, args: unknown, signal?: AbortSignal): Promise<ToolResult> {
+  private async vaultRun(agent: AgentEntry, args: unknown, signal: AbortSignal | undefined, call: VaultCall): Promise<ToolResult> {
     const r = VaultRunInput.safeParse(args);
     if (!r.success) return text(`Invalid input: ${r.error.issues.map((i) => `${i.path.join('.') || 'input'}: ${i.message}`).join('; ')}`, true);
-    const answer = formatVaultRun(await this.opts.vaultRun!.run(this.ctx(agent), r.data, signal));
+    const answer = formatVaultRun(await this.opts.vaultRun!.run(this.ctx(agent), r.data, signal, call));
     return text(answer.text, answer.isError);
   }
 

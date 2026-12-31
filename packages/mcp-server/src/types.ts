@@ -674,18 +674,23 @@ export type VaultFetchOutcome =
   | { outcome: 'stopped'; why: VaultUseStopped | VaultFetchFailed; code?: string }
   | Exclude<VaultAskOutcome, { outcome: 'allowed' }>;
 
+/** `toolUseId`: the CLI's id of the call, as for `updateBoard`: main refuses the calls of a planning agent's subagents. */
+export interface VaultCall {
+  toolUseId?: string;
+}
+
 /**
  * Implemented in main (`services/vault/ask.ts`, `fetch.ts`): agents see the Vault's entries and ask the person to use one
  * (ADR 0068). Who asks is `ctx.agentId`, from the endpoint that was called; main knows the rest about that agent.
  */
 export interface VaultBackend {
-  /** True when the tools are offered to this agent: there is a Vault, and it is no orchestrator, reviewer, planner or triage agent. */
+  /** True when the tools are offered to this agent: there is a Vault, and the agent may use it (`mayUseVault`). */
   available(ctx: ArtifactContext): boolean;
-  list(ctx: ArtifactContext): VaultListing;
+  list(ctx: ArtifactContext, call?: VaultCall): VaultListing | Promise<VaultListing>;
   /** Waits for the person, in every permission mode, for `VAULT_ANSWER_WAIT_MS` at most. `signal`: the CLI dropped the call. */
-  ask(ctx: ArtifactContext, input: { entry: string; use: VaultUse; reason: string }, signal?: AbortSignal): Promise<VaultAskOutcome>;
+  ask(ctx: ArtifactContext, input: { entry: string; use: VaultUse; reason: string }, signal?: AbortSignal, call?: VaultCall): Promise<VaultAskOutcome>;
   /** Sends one web request with the credential added, after the person allowed it. Throws, with the reason, for one it never sends. */
-  fetch(ctx: ArtifactContext, input: VaultFetchInput, signal?: AbortSignal): Promise<VaultFetchOutcome>;
+  fetch(ctx: ArtifactContext, input: VaultFetchInput, signal?: AbortSignal, call?: VaultCall): Promise<VaultFetchOutcome>;
 }
 
 /** One stream of a command's output, without the secret. `cut`: only its end is here. */
@@ -701,7 +706,7 @@ export type VaultRunOutcome =
 
 /** Implemented in main (`services/vault/run.ts`): runs one command with a secret, once the person allows it. Offered to whom `VaultBackend` is. */
 export interface VaultRunBackend {
-  run(ctx: ArtifactContext, input: { entry: string; program: string; args: string[]; secretIn: VaultSecretIn; reason: string }, signal?: AbortSignal): Promise<VaultRunOutcome>;
+  run(ctx: ArtifactContext, input: { entry: string; program: string; args: string[]; secretIn: VaultSecretIn; reason: string }, signal?: AbortSignal, call?: VaultCall): Promise<VaultRunOutcome>;
 }
 
 export interface OideMcpServerOptions {

@@ -360,7 +360,7 @@ Recorded 2026-12-21 from the real CLI **2.1.333** on Windows 11 (`--model haiku`
 `node tools/fake-claude/record.mjs --out <dir> --planner`, to check what the subagents of a board's planning agent
 ([kanban-boards](kanban-boards.md) › Plan with an agent) can do. The session gets a planner's tool flags
 (`PLANNER_LAUNCH` in the recorder, equal to `buildLaunch`'s by a test: `--tools
-Read,Grep,Glob,ToolSearch,Agent`, `--allowedTools` the same plus `mcp__oide__board_read`, `--disallowedTools
+Read,Grep,Glob,ToolSearch,Agent`, `--allowedTools` the same plus `mcp__oide__board_read` (and since 2026-12-31 the Vault's four tools, which the recording did not have), `--disallowedTools
 Edit,Write,MultiEdit,NotebookEdit,Bash,PowerShell,WebFetch,WebSearch`), `--add-dir` of a throwaway project,
 `--permission-mode auto`, and an `oide` server (`prompt-server.mjs --board`) that offers `board_read` and a
 `board_update` that changes nothing and logs every call. The lead starts a `general-purpose` and then an `Explore`
@@ -382,7 +382,7 @@ So the flags alone leave a planner's subagent able to change the board. oIDE clo
 server passes `_meta["claudecode/toolUseId"]` with every `board_update`, and `ToolUseOrigins` (agent-core) looks
 up that id's tool_use line; when it carries a `parent_tool_use_id` (or has not arrived within 3 s), main refuses a
 planner's update with reason `subagent` ([kanban-boards](kanban-boards.md) › Plan with an agent;
-`tool-use-origins.test.ts` replays this recording). With that, a planner's subagent reads the project and can
+`tool-use-origins.test.ts` replays this recording). It refuses the [Vault's tools](vault.md#asking-vault_list-and-vault_ask) to them in the same way. With that, a planner's subagent reads the project and can
 neither edit, run commands nor change the board. Reviewers still deny `Agent` and `Task`
 (`REVIEWER_DISALLOWED_TOOLS`); a planner has its own `PLANNER_DISALLOWED_TOOLS` without them.
 

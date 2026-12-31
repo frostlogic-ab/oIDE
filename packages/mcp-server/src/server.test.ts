@@ -2384,6 +2384,30 @@ describe('the Vault: vault_list, vault_ask and vault_fetch (ADR 0068)', () => {
     expect(ran).toHaveLength(1);
   });
 
+  it("hands main the CLI's id of each call, so that it can tell a planner's subagent", async () => {
+    const calls: unknown[] = [];
+    const denied = { outcome: 'denied', name: 'npm' } as const;
+    const vault: VaultBackend = {
+      available: () => true,
+      list: async (_c, call) => (calls.push(call), { locked: true }),
+      ask: async (_c, _i, _s, call) => (calls.push(call), denied),
+      fetch: async (_c, _i, _s, call) => (calls.push(call), denied),
+    };
+    const server = new OideMcpServer({ appDataDir: mkdtempSync(join(tmpdir(), 'oide-mcp-')), vault, vaultRun: { run: async (_c, _i, _s, call) => (calls.push(call), denied) } });
+    servers.push(server);
+    await server.start();
+    // As main registers a planning agent: an ordinary one to the server, all four offered.
+    const reg = await server.registerAgent('planner', recorder().handlers, {}, { projectId: 'p1' });
+    const client = await connect(reg.url, reg.secret);
+    expect((await client.listTools()).tools.map((t) => t.name).filter((n) => n.startsWith('vault_'))).toEqual(['vault_list', 'vault_ask', 'vault_fetch', 'vault_run']);
+    const RUN = { entry: 'npm', program: 'npm', secretIn: { way: 'stdin' }, reason: 'To look.' };
+    for (const [name, args] of [['vault_list', {}], ['vault_ask', ASK], ['vault_fetch', FETCH], ['vault_run', RUN]] as const) {
+      await client.callTool({ name, arguments: args, _meta: { 'claudecode/toolUseId': `toolu_${name}` } });
+    }
+    await client.callTool({ name: 'vault_list', arguments: {} });
+    expect(calls).toEqual([{ toolUseId: 'toolu_vault_list' }, { toolUseId: 'toolu_vault_ask' }, { toolUseId: 'toolu_vault_fetch' }, { toolUseId: 'toolu_vault_run' }, {}]);
+  });
+
   it('offers all four to a research agent when there is a Vault, locked or not, beside its own tools', async () => {
     const vaultRun: VaultRunBackend = { run: async () => ({ outcome: 'denied', name: 'npm' }) };
     const research = { isResearch: () => true };
@@ -2431,7 +2455,7 @@ describe('the Vault: vault_list, vault_ask and vault_fetch (ADR 0068)', () => {
   });
 
   it.each<[string, Partial<VaultBackend>, Partial<ConstructorParameters<typeof OideMcpServer>[0]>]>([
-    ['an agent main does not offer them (a planner, or no Vault)', { available: () => false }, {}],
+    ['a planning or any other agent without a Vault', { available: () => false }, {}],
     ['the orchestrator', {}, { orchestrator: { isOrchestrator: () => true, uiOpen: () => ({ ok: true }) as never } }],
     ['a reviewer', {}, { reviews: { isReviewer: () => true } as never }],
     ['a triage agent', {}, { artifacts: { ...memoryArtifacts(), isTriageAgent: () => true, triageCard: async () => ({}) as never } }],
