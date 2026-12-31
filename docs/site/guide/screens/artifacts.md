@@ -205,13 +205,17 @@ new record with its Agent panel on the research conversation; the strip under th
 "Researching…" while it works.
 
 **What the agent reads.** The project, **read-only** (it can never edit a file, commit or run your
-checks), the web through your own Claude Code CLI (WebSearch and WebFetch), and its own subagents
+checks), the web through your own Claude Code CLI, and its own subagents
 working in parallel: one reads the code, one searches the web, one checks claims against their
-sources. It never puts your code, file contents or secrets into a search or a URL. Research runs on
+sources. The agent searches with WebSearch and reads a page with WebFetch. With some sign-ins Claude Code gives
+the main conversation no WebFetch; the agent then reads the page through Claude Code's `web-fetch`
+subagent, which you see as a subagent in the conversation. Its other subagents have WebFetch either way. This is
+the same in every mode; the mode only decides who is asked. It never puts your code, file contents or secrets into a search or a URL. Research runs on
 Claude Code only.
 
-**When it asks you.** In **Edit automatically** and **Auto** it searches and reads pages without asking.
-In **Manual** and **Plan** it asks before every search and every page it opens. It **never runs in
+**When it asks you.** In **Edit automatically** and **Auto** it and its subagents search and read pages without
+asking (in Auto, Claude Code's own check can still block a call). In **Manual** and **Plan** you are asked before
+every search and every page, whether the agent or a subagent opens it. It **never runs in
 Bypass**, even with Allow Bypass on: it reads pages from the open web. When something only you can
 answer would change what it researches, it asks a question first; the strip then says "The research agent
 has a question for you", and **Answer** takes you to it: the Agent panel shows that conversation at its latest
