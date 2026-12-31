@@ -90,9 +90,13 @@ open the app, and [Settings > Updates](/guide/screens/settings#updates) for how 
 
 ## Does oIDE update itself?
 
-Packaged builds look for updates on GitHub Releases (Stable or Beta channel). oIDE downloads an update
-only when you click, and installs it only when you choose to restart. Unsigned macOS builds cannot
-install updates themselves and link to the release page instead; Linux .deb and .rpm installs update
+Yes, by default. Packaged builds look for updates on GitHub Releases (Stable or Beta channel), download
+a new version in the background and install it when you quit oIDE. To restart into it at once, click
+**Restart to update** and confirm. You can turn off **Download automatically** and **Install when oIDE
+closes** in [Settings > Updates](/guide/screens/settings#updates).
+
+Nothing downloads or installs by itself on two kinds of build: unsigned macOS builds cannot install
+updates themselves and link to the release page instead, and Linux .deb and .rpm installs update
 through your package manager.
 
 ## Where is my data?
