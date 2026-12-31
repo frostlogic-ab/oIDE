@@ -32,12 +32,15 @@ Markdown, so it works on the desktop and in web mode.
 8. **Permission** as for WebFetch: no prompt in Edit automatically and Auto; Manual and Plan ask for each call, with no "Always".
 
 ### Why in main's own process
-Parsing a stranger's HTML in main could block all of oIDE. `parse5` is fed in pieces with a pause after each, and it stops at a depth of 512,
-300,000 elements or 3 seconds of work. Pages of 5 MB built to be costly held main up for at most about a third of a second. A process of its
+Working on a stranger's HTML in main could block all of oIDE. `parse5` is fed in pieces, and writing the Markdown is a generator that yields after
+20 ms. Both pause after each piece, where a timeout or a cancel takes effect, and each stops after 3 seconds of work, the parser also at a depth of
+512 or 300,000 elements. Nothing can stop a regular expression once it runs, so each one used on a page must take linear time on any text; where that
+is not plain to see, the code scans with `indexOf` or `trimEnd`. In the 18 pages of up to 5 MB built to be costly in `web-read.test.ts`, the longest
+hold-up measured was under 0.1 seconds. Plain text and `find` are not sliced: the worst built for them took 0.37 and 0.46 seconds. A process of its
 own (ADR 0071) would add a start and a protocol for no more safety: the parser is JavaScript and runs nothing of the page.
 
 ### Rejected
-- **Making `web_capture` do it.** A hidden browser is heavier, shows cookie walls first, and web mode had none.
+- **Making `web_capture` do it.** A hidden browser is heavier, shows cookie walls first, and a web server may have none.
 - **The shared research proxy** (ADR 0062). It exists because Chromium makes the connections. Here main makes them and can check and connect in one place.
 - **Following stylesheets** to find hidden text. A class such as `hidden md:block` hides on one screen only, so words a reader sees would get lost.
 

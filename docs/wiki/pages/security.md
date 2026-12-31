@@ -165,7 +165,10 @@ public web page ([research](research.md#the-reader-web_read)). Main asks for the
   characters in between, loses its `<` (`&lt;`). Control and format characters are removed: some of them can carry text only a model sees. Everything
   outside the tags is oIDE's own; an error never repeats words or addresses of the page.
 - **Limits:** 5 MB after unpacking (so no compression bomb), 1,000,000 characters, 30 seconds in all, 200 calls per turn of the agent with its
-  subagents, 8 pages at once. The parser stops at 512 levels, 300,000 elements or 3 seconds, and pauses between pieces, so a page cannot hold up oIDE.
+  subagents, 8 pages at once. The parser stops at 512 levels, 300,000 elements or 3 seconds, and writing the Markdown at 3 seconds.
+  Both work in short pieces with a pause after each, where the 30 seconds and a cancel take effect. Every regular expression used on a page takes linear
+  time, since nothing can stop one. A page built to be costly can hold oIDE up for about half a second at worst (measured, ADR 0072). A title is cut at
+  300 characters, one match of `find` at 1,000.
 - **Telemetry and logs:** `web_page_read { outcome, how }` only.
 
 **Limits of this:** text hidden by a stylesheet, or by its colour, comes through. An agent can put text into the address it asks for, as with WebFetch;

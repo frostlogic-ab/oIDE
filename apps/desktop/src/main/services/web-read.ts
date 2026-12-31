@@ -230,7 +230,7 @@ export class WebReadService {
     // No type given: look at how it starts.
     if (!kind) {
       if (bytes.subarray(0, 1024).includes(0) && !bom(bytes)) throw unsupported(undefined, bytes.length);
-      kind = /^\s*(?:<!--.*?-->\s*)*<(?:!doctype\s+html|html|head|body)\b/is.test(bytes.subarray(0, 1024).toString('latin1')) ? 'html' : 'text';
+      kind = startsAsHtml(bytes.subarray(0, 1024).toString('latin1')) ? 'html' : 'text';
     }
     const raw = decode(bytes, res.headers['content-type'], kind === 'html');
     const notes: string[] = [];
@@ -322,6 +322,20 @@ function kindOf(type: string): Kind | undefined {
   return type.startsWith('text/') || /^application\/(?:[a-z0-9.-]+\+)?(?:json|xml|yaml)$/.test(type) || /^application\/(?:x-)?(?:ndjson|yaml|markdown)$/.test(type) || type === 'image/svg+xml' ? 'text' : undefined;
 }
 
+/**
+ * Whether a text begins like an HTML page, after white space and comments. A plain scan, not one regular expression: a
+ * lazy comment body inside a repeated group backtracks exponentially.
+ */
+function startsAsHtml(text: string): boolean {
+  let rest = text.trimStart();
+  while (rest.startsWith('<!--')) {
+    const end = rest.indexOf('-->', 4);
+    if (end < 0) return false;
+    rest = rest.slice(end + 3).trimStart();
+  }
+  return /^<(?:!doctype\s+html|html|head|body)\b/i.test(rest);
+}
+
 /** At most `max` bytes, counted unpacked, so a small file that unpacks to a huge one stops there. */
 async function readBody(res: IncomingMessage, max: number): Promise<{ bytes: Buffer; cut: boolean }> {
   const coding = (res.headers['content-encoding'] ?? '').trim().toLowerCase();
@@ -354,7 +368,7 @@ function decode(bytes: Buffer, type: string | undefined, html: boolean): string 
   const named = [
     bom(bytes),
     /;\s*charset\s*=\s*["']?([^\s;"']+)/i.exec(type ?? '')?.[1],
-    html ? /<meta[^>]{0,500}?charset\s*=\s*["']?\s*([^\s;"'/>]+)/i.exec(bytes.subarray(0, 4096).toString('latin1'))?.[1] : undefined,
+    html ? /<meta[^>]{0,500}?charset\s*=\s*(?:["']\s*)?([^\s;"'/>]+)/i.exec(bytes.subarray(0, 4096).toString('latin1'))?.[1] : undefined,
   ];
   for (const label of named) {
     if (!label) continue;
@@ -477,6 +491,9 @@ function searchFor(wanted: string): RegExp {
   return new RegExp(source, 'giu');
 }
 
+/** Characters shown of one match. */
+const MAX_MATCH = 1000;
+
 function placesOf(text: string, marks: readonly number[], find: string, from: number): NonNullable<WebReadResult['places']> {
   const { plain, back } = plainOf(text, marks);
   const re = searchFor(find);
@@ -485,7 +502,8 @@ function placesOf(text: string, marks: readonly number[], find: string, from: nu
     for (const m of s.matchAll(re)) {
       if (!m[0]) break;
       const at = to(m.index);
-      if (at >= from) all.push([at, to(m.index + m[0].length - 1) + 1]);
+      // Of a match with a great deal of white space or a long address inside, the start is enough.
+      if (at >= from) all.push([at, Math.min(to(m.index + m[0].length - 1) + 1, at + MAX_MATCH)]);
     }
     return all;
   };

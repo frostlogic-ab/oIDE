@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { formatWebRead, type WebReadInput } from '@oide/mcp-server';
 import { WEB_READ_LIMITS, type WebReadOutcome } from '@oide/protocol';
 import type { ResolvedAddress } from '../security/research-proxy.js';
-import { dayOf, HTML_LIMITS, pageText } from './web-read-text.js';
+import { dayOf, HTML_LIMITS, PageTooComplex, pageText, Slices } from './web-read-text.js';
 import { tlsTo, WebReadService, type WebReadHow, type WebReadOptions } from './web-read.js';
 
 /** The network is never reached: `lookup` answers from DNS below, and `connect` goes to a server of this test. */
@@ -468,8 +468,13 @@ describe('limits', () => {
     const base = new URL('https://example.com/');
     const size = 5_000_000;
     const fill = (s: string) => s.repeat(Math.ceil(size / s.length));
-    let ticks = 0;
-    const timer = setInterval(() => ticks++, 5);
+    // The longest time the rest of oIDE had to wait.
+    let last = 0;
+    let longest = 0;
+    const timer = setInterval(() => {
+      longest = Math.max(longest, performance.now() - last);
+      last = performance.now();
+    }, 1);
     cleanups.push(() => clearInterval(timer));
     for (const [name, html] of [
       ['deep', fill('<div>')],
@@ -478,14 +483,65 @@ describe('limits', () => {
       ['nested code', `${'<code>'.repeat(400)}${fill('word ')}`],
       ['nested sup', `${'<sup>'.repeat(400)}${'<i></i>'.repeat(250_000)}`],
       ['wide spans', `<table>${`<tr>${'<td colspan=1000 rowspan=1000>x'.repeat(5)}`.repeat(30_000)}`],
+      ['spaces in code', `<pre>a${' '.repeat(4_900_000)}b</pre>`],
+      ['spaces in inline code', `<code>a${' '.repeat(4_900_000)}b</code>`],
+      ['line breaks in code', `<pre>a${'\n'.repeat(4_900_000)}b</pre>`],
+      ['spaces in a paragraph', `<p>a${' '.repeat(4_900_000)}b`],
+      ['one long text', `<p>${'word '.repeat(980_000)}`],
+      ['unclosed comments in styles', `<i style="${'/*a'.repeat(1666)}">x</i>`.repeat(990)],
+      ['zeros in styles', `<i style="opacity:${'0'.repeat(4900)}x">x</i>`.repeat(990)],
+      ['unseen characters', `<p>${'\u200b'.repeat(1_600_000)}`],
+      ['unseen characters in code', `<pre>${'\u200b'.repeat(1_600_000)}`],
+      ['a long title', `<title>${'t '.repeat(2_400_000)}</title>`],
+      ['a long image text', `<img alt="${'a '.repeat(2_400_000)}">`],
+      ['nested tables', `${'<i></i><table><tr><td>a<td>'.repeat(100)}${'<i>x</i>'.repeat(250_000)}`],
     ] as const) {
+      last = performance.now();
+      longest = 0;
       const start = performance.now();
       const text = await pageText(html, base, WEB_READ_LIMITS.text).then((p) => p.text, () => '');
       expect(performance.now() - start, name).toBeLessThan(HTML_LIMITS.parseMs * 4);
       expect(text.length, name).toBeLessThan(WEB_READ_LIMITS.text * 2);
+      await new Promise((r) => setTimeout(r, 5));
+      // Far more than it takes, for a busy computer.
+      expect(longest, name).toBeLessThan(2000);
     }
-    // The rest of oIDE ran meanwhile.
-    expect(ticks).toBeGreaterThan(5);
+  });
+
+  it('writing the text ends on a timeout or a cancel, and at its time limit', async () => {
+    const endless = (slices: Slices) =>
+      (function* () {
+        for (;;) if (slices.due()) yield;
+      })();
+    const a = new Slices();
+    await expect(a.run(endless(a), AbortSignal.timeout(50))).rejects.toThrow(/timeout/i);
+    const b = new Slices();
+    await expect(b.run(endless(b))).rejects.toBeInstanceOf(PageTooComplex);
+  });
+
+  it('many comments before a page without a type', async () => {
+    const untyped = (body: string) => setup((_req, res) => void res.writeHead(200).end(body));
+    for (const [body, text] of [
+      [`${'<!---->'.repeat(140)}x`, `${'<!---->'.repeat(140)}x`],
+      ['<!-- never closed <html>', '<!-- never closed <html>'],
+      [` ${'<!-- a -->\n'.repeat(80)}<!DOCTYPE html><p>Hi</p>`, 'Hi'],
+    ] as const) {
+      const { read } = await untyped(body);
+      expect((await read()).part?.text.trim()).toBe(text);
+    }
+  });
+
+  it('a long title is cut', async () => {
+    const { read } = await setup(send(`<title>${'a'.repeat(299)}😀${'b'.repeat(9000)}</title><p>x`));
+    expect((await read()).title).toBe('a'.repeat(299));
+  });
+
+  it('a long match is cut, and what follows it is still found', async () => {
+    const { read } = await setup(send(`one${' '.repeat(500_000)}two and one two`, 'text/plain'));
+    const { places } = await read({ find: 'one two' });
+    expect(places!.found).toBe(2);
+    expect(places!.shown.map((p) => p.at)).toEqual([0, 500_011]);
+    for (const p of places!.shown) expect(p.text.length).toBeLessThan(2000);
   });
 });
 

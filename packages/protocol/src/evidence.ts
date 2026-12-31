@@ -113,6 +113,8 @@ export const WEB_READ_LIMITS = {
   places: 10,
   /** Characters shown before and after each place. */
   around: 300,
+  /** Characters of the page's title handed back. */
+  title: 300,
   /** Bytes of a page oIDE reads, unpacked. */
   bytes: 5_000_000,
   /** Characters of a page's text oIDE keeps. */
