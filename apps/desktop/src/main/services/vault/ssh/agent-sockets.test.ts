@@ -3,8 +3,9 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir, userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { AgentSpec, type VaultHostKey } from '@oide/protocol';
-import { openDatabase, VaultStore } from '@oide/store';
+import { buildLaunch } from '@oide/agent-core';
+import { AgentSpec, CliInfo, type VaultHostKey } from '@oide/protocol';
+import { defaultSettings, openDatabase, VaultStore } from '@oide/store';
 import type { InvokeMeta } from '../../../ipc/router.js';
 import { VaultAccess, type VaultAgent } from '../access.js';
 import { VaultAsks } from '../ask.js';
@@ -262,6 +263,58 @@ describe('with a real sshd', () => {
     const text = t.store.readEntry(t.entry.id) as { secret: { privateKey: string } };
     const line = text.secret.privateKey.split('\n')[2]!;
     for (const f of readdirSync(home, { recursive: true, encoding: 'utf8' })) if (statSync(join(home, f)).isFile()) expect(readFileSync(join(home, f), 'latin1')).not.toContain(line);
+  });
+
+  // On 2026-12-31 a research agent could not log in to a server: it had no SSH agent and no way to ask for the key.
+  it("a research agent's own launch environment: ssh is refused before the person's yes, and logs in after it", async () => {
+    const t = await agent();
+    const research = spec({ purpose: 'research', artifactId: 'rec', workIn: 'artifact-folder', title: 'Research: what runs on the server?' });
+    const sshAgent = (await t.sockets.open(research, 'a', home))!;
+    const { env, command } = buildLaunch(research, {
+      agentId: 'a',
+      sessionId: '11111111-2222-4333-8444-555555555555',
+      cwd: home,
+      cli: CliInfo.parse({ found: true, path: '/usr/bin/claude', version: '2.1.333', inTestedRange: true, features: {} }),
+      settings: defaultSettings(),
+      sshAgent,
+      vault: true,
+      // An agent of the person's own that is not to be used, and a variable that is not to get through.
+      baseEnv: { ...process.env, SSH_AUTH_SOCK: '/nowhere/agent.sock', SOME_TOKEN: 'x' },
+    });
+    expect(command).toBe('/usr/bin/claude');
+    expect(env).toMatchObject({ SSH_AUTH_SOCK: sshAgent.socket });
+    expect(env).not.toHaveProperty('SOME_TOKEN');
+    /** As its Bash tool does: with this environment and nothing of ours. */
+    const ssh = () =>
+      new Promise<{ code: number | null; out: string }>((resolve) => {
+        const child = spawn(openssh.ssh!, t.args(t.first, 'echo in'), { env, stdio: ['ignore', 'pipe', 'pipe'] });
+        let out = '';
+        for (const stream of [child.stdout, child.stderr]) stream.on('data', (d) => (out += String(d)));
+        child.once('close', (code) => resolve({ code, out }));
+      });
+
+    expect(await ssh()).toEqual({ code: 255, out: expect.stringContaining('Permission denied (publickey)') });
+    const asked = t.asks.ask({ agentId: 'a' }, { entry: t.entry.id, use: { host: t.first.host }, reason: 'To see what runs' });
+    await expect.poll(() => t.access.listRequests(desktop).length, { timeout: 10_000 }).toBe(1);
+    expect((await ssh()).code, 'while the person has not answered').toBe(255);
+    expect(t.outcomes).toEqual([]);
+    await t.access.answer({ id: t.access.listRequests(desktop)[0]!.id, decision: 'session' }, desktop);
+    expect(await asked).toMatchObject({ outcome: 'allowed', how: 'session' });
+    expect(await ssh()).toEqual({ code: 0, out: 'in\n' });
+    expect(t.logged().at(-1)).toMatchObject({ kind: 'access', agent: { id: 'a' }, target: { host: t.first.host }, reason: 'To see what runs', result: { ok: true, signed: true } });
+  });
+
+  it("a known limit (L12 of the security review): access for the session serves every ssh in a research agent's shell, so a subagent's too", async () => {
+    const t = await agent();
+    await t.allow('session');
+    // A subagent's Bash is the same process tree and has the same environment: nothing tells whose `ssh` it is.
+    for (const _by of ['the research agent', 'its code-researcher']) expect(await t.ssh(t.first, 'echo in')).toMatchObject({ code: 0, stdout: 'in\n' });
+    expect(t.access.listRequests(desktop)).toEqual([]);
+    // Once is for one login, whoever makes it.
+    const once = await agent();
+    await once.allow('once');
+    expect((await once.ssh(once.first, 'echo in')).code).toBe(0);
+    expect((await once.ssh(once.first, 'echo in')).code).toBe(255);
   });
 
   it('is refused at a second server that is not in the entry, though that one would let the key in', async () => {

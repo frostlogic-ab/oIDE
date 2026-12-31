@@ -1488,6 +1488,8 @@ const SCENARIOS = {
   async 'mcp-tool'(userText) {
     let tool = /\[fake-tool:(mcp__[A-Za-z0-9_-]+?__[A-Za-z0-9_-]+)\]/.exec(userText)?.[1];
     const args = safeJson(/\[fake-args:(\{[^\]]*\})\]/.exec(userText)?.[1] ?? '{}') ?? {};
+    // `[fake-subagent:<type>]`: a subagent in the foreground makes the call, and the lead repeats its report.
+    const subagent = /\[fake-subagent:([a-z-]+)\]/.exec(userText)?.[1];
     if (!tool) {
       for (const [name, s] of Object.entries(mcpServers)) {
         if (!s?.command) continue;
@@ -1504,8 +1506,11 @@ const SCENARIOS = {
       await result(text);
       return;
     }
-    await useTool('ToolSearch', { query: `select:${tool}`, max_results: 1 });
-    const r = await useTool(tool, args);
+    const ptu = subagent ? toolId() : null;
+    if (ptu) await assistant([{ type: 'tool_use', id: ptu, name: 'Agent', input: { subagent_type: subagent, description: 'Make the call', prompt: `Call ${tool}.` } }]);
+    await useTool('ToolSearch', { query: `select:${tool}`, max_results: 1 }, { ptu });
+    const r = await useTool(tool, args, { ptu });
+    if (ptu) await toolResult(ptu, [{ type: 'text', text: r.text }]);
     const text = r.ok ? `The ${tool} tool returned: ${r.text}` : `The ${tool} tool failed: ${r.text}`;
     await assistant([{ type: 'text', text }], { streamText: text });
     await result(text);

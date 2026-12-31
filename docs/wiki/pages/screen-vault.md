@@ -153,7 +153,7 @@ the rows come from: [vault](vault.md#the-audit-log-storevaultlog-vaultlogts).
   their own in the log, joined by their `ask`. The row stands where the newest of them is.
 - **A closed row**: time, agent, project, in the whole log the entry, the reason in quotes, the host or command, the decision, who made it
   ("by you", "from the access you gave") and the result. **Open**: who started the agent, its card or schedule, the whole reason and command,
-  the decision with its date, the result, Open agent when the agent is still there, and Revoke access while the access that let it in still exists.
+  the decision with its date, the result, Open agent when the agent is still there (`lib/openAgent.ts`: a research or planning agent opens on its record or board), and Revoke access while the access that let it in still exists.
 - **What the person or oIDE did** is a plain row: the Vault itself, an entry, access given in advance or revoked. An entry that is gone says "(removed)". So is what concerns [what oIDE keeps for itself](#used-by-oide): moved, saved, removed, and which agent started with it.
 - **The agent's words and names are plain text** (`lib/visibleText.tsx`): control and direction characters show as marks, so a reason cannot
   look like something else.

@@ -36,14 +36,24 @@ export interface Asked {
   secretIn?: { way: string; variable?: string };
 }
 
+/** For a goal or a question typed in a dialog: the fake CLI then makes this one call and says what it answered. */
+export const toolCall = (tool: string, args: Record<string, unknown>): string => `[fake-scenario:mcp-tool] [fake-tool:mcp__oide__${tool}] [fake-args:${JSON.stringify(args)}]`;
+
+/** The id of the live agent of a research record or a board, once it is there: the one whose title begins with this. */
+export async function artifactAgent(invoke: Invoke, title: string): Promise<string> {
+  const find = async () => ((await invoke('agents.list', undefined)) as Array<{ id: string; title: string; artifactId?: string }>).find((a) => a.artifactId && a.title.startsWith(title))?.id;
+  await expect.poll(find, { timeout: 30_000 }).toBeTruthy();
+  return (await find())!;
+}
+
 /** Starts an agent whose only step is this call: `vault_run` with a program, `vault_fetch` with a url, else `vault_ask`. Resolves to its id. */
 export async function askAs(invoke: Invoke, projectId: string, title: string, asked: Asked, more: Record<string, unknown> = {}): Promise<string> {
   const args = { entry: TOKEN, reason: 'Version 1.14.1 is tagged and all checks passed. Publishing it is the last step.', ...asked };
-  const tool = `mcp__oide__vault_${asked.program ? 'run' : asked.url ? 'fetch' : 'ask'}`;
+  const tool = `vault_${asked.program ? 'run' : asked.url ? 'fetch' : 'ask'}`;
   const [agent] = (await invoke('agents.spawn', {
     projectId,
     title,
-    goal: `[fake-scenario:mcp-tool] [fake-tool:${tool}] [fake-args:${JSON.stringify(args)}]`,
+    goal: toolCall(tool, args),
     mode: 'default',
     strategy: { kind: 'single', lead: { model: 'sonnet' } },
     ...more,

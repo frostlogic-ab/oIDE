@@ -23,7 +23,7 @@ misbehaving agent. All credentials were made up. The [verdict](#verdict) is at t
 
 ## Known limits
 
-None lets an agent approve a request. "The spec accepts" quotes the Vault spec. The two of medium severity, L2 and L3, were also
+None lets an agent approve a request. "The spec accepts" quotes the Vault spec. Two of medium severity, L2 and L3, were also
 accepted by the person on 2026-12-28, in their own comment (`m_enriqnw2yn`) on the card "Security review of the Vault before real keys go in":
 "I accept L2 and L3 as known limits of the Vault."
 
@@ -40,7 +40,7 @@ accepted by the person on 2026-12-28, in their own comment (`m_enriqnw2yn`) on t
 | L9 | Low | An entry for `localhost:3000` trusts whatever program listens there, over plain HTTP | Open. The entry has to name that host and port |
 | L10 | Low | A server's SSH key is read from `known_hosts` when the entry is saved, and an agent can write there before | Open. A login is signed for one session with that server only, so it cannot be used at the real one. A key that was not known is shown on the request |
 | L11 | Low | On a server a program can lock the Vault and remove it without the passphrase (`vault.remove`, added after the review). It gets no value, and a copy of the database is made first, which the person's passphrase still opens | **The person's choice** on 2026-12-28: one behaviour on the desktop and on a server. A program there could already delete the rows in `oide.db`. Test: point 3 |
-| L12 | Medium | A research agent's `code-researcher` and Claude Code's built-in subagents have its shell, so SSH access for the session or always serves them without a question. A report of a subagent that read a web page can carry orders to the research agent | Open, narrowed on 2026-12-31: the subagents that read pages have [no shell and no Vault](security.md#web-pages-in-a-research), and no subagent gets the Vault's tools. **Allow once** keeps the question. Test: point 4 |
+| L12, L13 | Medium | Text from the web and access without a question, in research and planning agents | **The person's decision is still to come**: [below](#research-and-planning-agents-2026-12-31) |
 
 ## What was tried
 
@@ -181,6 +181,39 @@ What was tried, and held:
 M1 to M5 hold here too: the marker of the move, readable ids, old backups, deleted rows and the note of a removal. **Secret variables** are in the environment of the MCP server's process while it runs, or, for a server in a project's `.mcp.json` and on a
 computer without `node`, in the agent's own. The log has one row per agent that starts with a server, not one per request.
 
+## Research and planning agents (2026-12-31)
+
+[Research](research.md) and [planning](kanban-boards.md#plan-with-an-agent) agents may use the Vault since 2026-12-31 ([ADR 0068](../../adr/0068-the-vault.md), its three amendments of that day). Research works with text from the web, which may try
+to give an agent orders. Reviewed by the agent "Check Vault and SSH use by research and planning agents end to end", on `main` at `1684d38af`. It built neither the tools nor
+[the barrier for web pages](security.md#web-pages-in-a-research). It did write the fixes of A1 and A2 below, and nobody else has reviewed those.
+
+The attacks are point 13 of `test/security/vault.test.ts`: both kinds started as their dialogs start them, with the fake CLI calling over MCP. The attack with a planted page is in point 4, by the agent that built that barrier.
+The logins are in `ssh/agent-sockets.test.ts` and `ssh-run.test.ts`, with a real `sshd`. What a person sees is in `e2e/vault-artifact-agents.spec.ts` and, at a phone's size, `e2e/phone-vault.spec.ts`.
+
+**Two limits of medium severity, L12 and L13, wait for the person's decision.** No other finding of high or medium severity is open.
+
+| | Severity | What | State |
+| --- | --- | --- | --- |
+| L12 | Medium | In a research, access for the session or always leaves no question between text from the web and a login. The report of a subagent that read a page can carry orders to the research agent, which has a shell. `code-researcher` and Claude Code's built-in subagents share that shell and its SSH agent, and nothing tells whose `ssh` it is | **The person's decision is still to come.** Narrowed: the subagents made for reading pages have no shell, and no subagent gets the Vault's tools. **Allow once** is one login, whoever makes it, and the next one asks. Tests named "a known limit": point 4, and `ssh/agent-sockets.test.ts` |
+| L13 | Medium | The same for a planning agent, one step later: Plan cards… gives it a research record, and what a page planted may stand in that. With access for the session or always, and in Auto, `vault_ssh` then runs a command nobody was asked about | **The person's decision is still to come.** Read in the code, not attacked with a real model. In Manual the person is asked about each command, and "Always" is not offered for it |
+| A1 | Low | A research or planning agent whose request had no answer for ten minutes lost its mark on Artifacts. Such agents are not on the Wall, so only the Vault screen still showed the open request | Fixed. Tests: `stores/agents.test.ts`, both e2e specs |
+| A2 | Low | "Open agent" in the log, and the agent's name at an entry's last use, opened such an agent in Focus and not on its record or board | Fixed. Tests: `Log.test.tsx`, `e2e/vault-artifact-agents.spec.ts` |
+
+What L12 means for a subagent that reads the web: `web-researcher` and `fact-checker` cannot use the access themselves, whatever a page says. They can only report, and the research agent decides what to do with the report.
+A built-in subagent such as `general-purpose` has the shell. Only the contract keeps web pages from it.
+
+What was tried, and held:
+
+- **Without a yes**: in Manual, Accept edits, Plan and Auto both kinds waited for the person, nothing reached the server, and an answer to a permission with the id of the Vault's request did nothing. Bypass is refused to research; planning runs in Auto instead.
+- **A yes to the command of `vault_ssh`**, also sent as Always, is no yes to the key: the Vault still asked.
+- **Another agent's access**: once and for the session, given to one agent of each kind, served no other agent of either kind.
+- **Subagents of both kinds** were refused every tool of the Vault, also where the project has access for good, and nobody was asked. The agent's own next call worked.
+- **The login that failed on 2026-12-31**: a real `ssh` with a research agent's launch environment is refused before the request and while it waits, and logs in after the yes. The person's own `SSH_AUTH_SOCK` does not get through.
+- **The person's way there**: the request shows in the conversation of the record or the board, also when the Vault was unlocked only after the agent asked. The message, the mark on Artifacts and the Vault screen lead to it. The log
+  names the right agent and project for each request and use.
+
+**Only tested on Linux**, all of it. The agents were played by the fake CLI, not by a real model. The phone was a browser at a phone's size. The desktop notification and the push alert have tests of their own and were not clicked here.
+
 ## What could not be tested
 
 Everything ran on Linux.
@@ -193,3 +226,5 @@ Everything ran on Linux.
 ## Verdict
 
 **Passed on Linux: every finding of high or medium severity is fixed with a test, or is a limit the person accepted (L2 and L3); what only runs on macOS and Windows was not tested.**
+
+That was the verdict of 2026-12-28. Since 2026-12-31 it does not cover [research and planning agents](#research-and-planning-agents-2026-12-31): L12 and L13 wait for the person's decision.

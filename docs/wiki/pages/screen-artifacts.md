@@ -61,7 +61,7 @@ Artifacts" is found by boards and kanban too.
   content` badge. Icon plus text everywhere, never colour alone. Selected card = accent border.
   A dot after the title marks an artifact whose agent works (green, "Agent working": queued, starting,
   running) or waits for a permission or an answer, or its turn ended on an action Auto mode blocked (`autoBlocked`, until
-  the person writes) (amber, "Agent needs you"; `artifactAgentWaits`); the reason is its tooltip
+  the person writes) or without the [Vault](vault.md)'s answer (`restsOnVault`) (amber, "Agent needs you"; `artifactAgentWaits`); the reason is its tooltip
   and accessible name (`artifactAgentMarks` in `stores/agents.ts`). Artifact agents are not on the Wall,
   so this, the rail and notifications are where the person sees them (see *Where artifact agents live*).
   Double-click opens it. Dropping files on the grid opens New artifact on the Files import with
@@ -1890,7 +1890,7 @@ it shows the Agent panel (`useArtifactFeedback.setPanelOpen(true)`) and navigate
 | --- | --- |
 | Command bar (sessions and commands) | Finds the agent by title (`agentsInScope(…, { artifactAgents: true })`); Enter opens its artifact, not Focus |
 | Desktop notification (needs permission, a question, finished, error) | Main's click handler (`showAgentFromNotification`) brings the window forward and sends `artifacts.openRequested { id, agentId }` to the window used last; the renderer opens the artifact (`connectArtifactOpenRequests`) |
-| Rail › Artifacts | An amber count of artifact agents waiting for a permission or an answer (`useArtifactAgentsWaiting`; accessible name "Artifacts: an artifact agent needs you"); a click then opens the first waiting agent's artifact, else the grid |
+| Rail › Artifacts | An amber count of artifact agents waiting for a permission or an answer, the Vault's too, also once the turn is over (`useArtifactAgentsWaiting`; accessible name "Artifacts: an artifact agent needs you"); a click then opens the first waiting agent's artifact, else the grid |
 | Toast | Its needs-permission / question toast shows unless the person is on that artifact (`promptOnScreen` with `artifactId`), with **Open** (`connectNotifications`' `openFor`) |
 | Grid card | The working / needs-you dot above |
 

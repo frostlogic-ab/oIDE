@@ -3,7 +3,7 @@ import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { expectFieldText, expectFingerSize, expectInReach, goToScreen, phoneShot } from './phone';
-import { askAs, KEY, knownServer, makeEntries, press, saidBy, SHORT_WAIT_ENV, TOKEN, type Asked } from './vault-ask';
+import { askAs, KEY, knownServer, makeEntries, press, saidBy, SHORT_WAIT_ENV, TOKEN, toolCall, type Asked } from './vault-ask';
 import { addCommandToken, damageLog, expectAsksAndDeny, expectSaid, giveAccess, invoker, makePrograms, makeRepo, RELEASE, runWithToken, startService, toastsIn, useEntry } from './vault-setup';
 import { launchWebApp, type LaunchedWebApp } from './web-app';
 
@@ -629,5 +629,37 @@ test.describe('an agent asks for an entry', () => {
     await shot('12-the-turn-ended');
     await press(card(), /^Deny/, true);
     await expect(card()).toBeHidden();
+  });
+
+  test('a research agent asks in its record; the person gets there from Artifacts and allows it', async () => {
+    const title = 'Research: Is staging on the newest release?';
+    const view = own.page.getByRole('region', { name: `${title} (open)` });
+    const request = view.getByRole('group', { name: 'Vault request' });
+    const { agent } = (await invoke('artifacts.startResearch', {
+      projectId,
+      question: `Is staging on the newest release?\n${toolCall('vault_ask', { entry: KEY, host: 'staging.example.com', reason: 'I compare the version on the server.' })}`,
+      source: 'artifacts',
+    })) as { agent: { id: string } };
+    await goToScreen(own.page, 'Agents');
+    const artifacts = own.page.getByRole('navigation', { name: 'Primary' }).getByRole('button', { name: 'Artifacts: an artifact agent needs you' });
+    await expect(artifacts).toBeVisible({ timeout: 30_000 });
+    // The ten minutes are two seconds here: the turn is over, and the mark stays for the request that is still open.
+    await saidBy(invoke, agent.id);
+    await expect(artifacts).toBeVisible();
+    await shot('13-research-needs-you');
+    await artifacts.tap();
+    await expect(view).toBeVisible();
+    await expect(request).toContainText(`Wants to use ${KEY}`);
+    await expect(request).toContainText('I compare the version on the server.');
+    await expectForFinger(request, false);
+    for (const answer of [/^Allow once/, /^Deny/]) {
+      await request.getByRole('button', { name: answer }).scrollIntoViewIfNeeded();
+      await expect(request.getByRole('button', { name: answer })).toBeInViewport({ ratio: 1 });
+    }
+    await shot('14-research-asks');
+    await press(request, 'This session', true);
+    await expect(request).toBeHidden();
+    await expect(view.getByText(`oIDE told the agent that it can use ${KEY} now`)).toBeVisible();
+    await shot('15-research-allowed');
   });
 });

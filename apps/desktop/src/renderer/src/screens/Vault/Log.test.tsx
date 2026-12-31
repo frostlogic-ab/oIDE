@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { VaultLogEvent, VaultLogQuery, type OideBridge, type VaultAccessInfo, type VaultEntrySummary, type VaultLogProblem, type VaultLogRow, type VaultLogTarget } from '@oide/protocol';
+import { VaultLogEvent, VaultLogQuery, type AgentSummary, type OideBridge, type VaultAccessInfo, type VaultEntrySummary, type VaultLogProblem, type VaultLogRow, type VaultLogTarget } from '@oide/protocol';
 import { installFallbackBridge } from '../../lib/bridge';
+import { useAgents } from '../../stores/agents';
 import { useRouter } from '../../stores/router';
 import { useVault } from '../../stores/vault';
 import VaultScreen from './index';
@@ -86,6 +87,7 @@ beforeEach(() => {
 });
 afterEach(async () => {
   cleanup();
+  useAgents.setState({ byId: {} });
   await new Promise((done) => setTimeout(done, 0));
 });
 
@@ -241,6 +243,15 @@ describe('an open row', () => {
     await waitFor(() => expect(within(panel).queryByRole('button', { name: /^Revoke/ })).toBeNull());
     fireEvent.click(within(panel).getByRole('button', { name: 'Open agent' }));
     expect(useRouter.getState().route).toEqual({ screen: 'focus', params: { agentId: PUBLISH.id } });
+  });
+
+  it('Open agent goes to the artifact of a research or planning agent, not to Focus', async () => {
+    useAgents.setState({ byId: { [PUBLISH.id]: { id: PUBLISH.id, projectId: OIDE.id, artifactId: 'rec-1', purpose: 'research' } as AgentSummary } });
+    use();
+    const panel = await openEntry();
+    fireEvent.click(rowOf(panel, /Publish version/));
+    fireEvent.click(within(panel).getByRole('button', { name: 'Open agent' }));
+    expect(useRouter.getState().route).toEqual({ screen: 'artifacts', params: { artifactId: 'rec-1', open: true } });
   });
 
   it('an agent that is gone cannot be opened', async () => {
