@@ -48,6 +48,10 @@ export function suggestRule(toolName: string, input: unknown): string | undefine
     // A research agent's web_capture (ADR 0062) asks per page in Manual and Plan: never "Always".
     case 'mcp__oide__web_capture':
       return undefined;
+    // A rule can only name the tool, so "Always" would allow every command on every server; for `ssh` in Bash it is that one command.
+    case 'mcp__oide__vault_ssh':
+    case 'mcp_oide_vault_ssh':
+      return undefined;
     // Allowing ExitPlanMode approves one plan: never approve every future plan in advance.
     case 'ExitPlanMode':
       return undefined;

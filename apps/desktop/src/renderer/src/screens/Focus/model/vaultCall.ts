@@ -4,7 +4,7 @@ import { visibleText } from '../../../lib/visibleText';
 import type { ToolCall, ToolMeta } from './transcript';
 
 /** The tools that wait for the person, as Claude Code and Codex name them and as Antigravity does. */
-const ASKS = /^(?:mcp__oide__|mcp_oide_)vault_(?:ask|run|fetch)$/;
+const ASKS = /^(?:mcp__oide__|mcp_oide_)vault_(?:ask|run|fetch|ssh)$/;
 export const isVaultAsk = (toolName: string): boolean => ASKS.test(toolName);
 
 /** An agent may name an entry by its id, which says nothing to a person. */
@@ -49,11 +49,12 @@ export function vaultCallMeta({ result }: Pick<ToolCall, 'result'>): ToolMeta | 
   // `vault_fetch`: the status on the first line, then what the service said.
   const status = /^Answered (\d{3})(?:\n|$)/.exec(text)?.[1];
   if (status !== undefined) return { text: `allowed, answer ${status}`, tone: status < '400' ? 'ok' : 'bad' };
-  // `vault_run`: the command on the first line, how it ended on the second, then its output, which could say anything.
+  // `vault_run` and `vault_ssh`: the command on the first line, how it ended on the second, then its output, which could say anything.
   const how = text.split('\n', 2)[1] ?? '';
   const code = /^It ended with exit code (-?\d+)\.$/.exec(how)?.[1];
   if (code !== undefined) return { text: `allowed, exit ${code}`, tone: code === '0' ? 'ok' : 'bad' };
   if (how.startsWith('oIDE stopped it: ')) return { text: 'allowed, then stopped', tone: 'bad' };
+  if (how === 'ssh did not log in, so the command did not run.') return { text: 'allowed, not logged in', tone: 'bad' };
   if (how === 'It was ended by a signal.') return { text: 'allowed, ended by a signal', tone: 'bad' };
   const failed = result!.isError && FETCH_FAILED.find(([words]) => text.includes(words));
   if (failed) return { text: failed[1], tone: 'bad' };

@@ -21,7 +21,7 @@ export interface AgentSocketsOptions {
   access: Pick<VaultAccess, 'sshKeys' | 'useSshKey' | 'saveHostKeys'>;
   /** There is a Vault, locked or not. */
   available: () => boolean;
-  agent: (id: string) => { live: boolean } | undefined;
+  agent: (id: string) => { live: boolean; spec: Pick<AgentSpec, 'boardPlan'> } | undefined;
   /** Its spec does not tell, so `mayUseVaultSsh` cannot. */
   isRetrievalAgent?: (id: string) => boolean;
   /** The process of the agent's CLI. */
@@ -43,6 +43,17 @@ interface Login {
   ssh: SshProcess[];
 }
 
+/** An `ssh` that main runs for an agent (`vault_ssh`): one login, with one entry, at one host. */
+export interface MainSsh {
+  entry: string;
+  host: string;
+  /** Why the agent runs this one, for the log: others at the same host can have other reasons. */
+  reason: string;
+  /** Set at its login: the access that was used. */
+  access?: string;
+  signed?: boolean;
+}
+
 interface AgentSocket {
   started: Promise<SshAgent>;
   /** Set once it listens. */
@@ -50,6 +61,8 @@ interface AgentSocket {
   /** Entries whose key it has listed. */
   offered: Set<string>;
   logins: Login[];
+  /** By process. */
+  main: Map<number, MainSsh>;
 }
 
 /** A Unix socket's path has at most 103 bytes on macOS and 107 on Linux. */
@@ -77,17 +90,36 @@ export class AgentSockets {
   /** At each start of the agent; it keeps its socket until `close`. Undefined for an agent that never logs in with a key of the Vault, and without one. */
   async open(spec: AgentSpec, agentId: string, cwd: string): Promise<SshAgentRef | undefined> {
     if (!this.o.available() || !mayUseVaultSsh(spec) || this.o.isRetrievalAgent?.(agentId) || !this.o.agent(agentId)?.live) return undefined;
+    const path = await this.listening(agentId);
+    const git = await gitSshCommand(cwd).catch(() => undefined);
+    return { socket: path, ...(git ? { gitSshCommand: git } : {}) };
+  }
+
+  /**
+   * The socket of an agent for which main runs `ssh`: a board's planning agent, which has no shell. Made at its first use,
+   * and the path is for that `ssh` only, never for the agent's CLI.
+   */
+  async socketFor(agentId: string): Promise<string> {
+    if (!this.o.available() || !this.o.agent(agentId)?.live) throw new IpcError('There is no such agent at work, or no Vault.', 'no_ssh_agent');
+    return this.listening(agentId);
+  }
+
+  /** Main started this `ssh` for the agent: it may sign, though it is not below the agent's CLI. Until the returned function is called. */
+  follow(agentId: string, pid: number, ssh: MainSsh): () => void {
+    const main = this.sockets.get(agentId)?.main;
+    main?.set(pid, ssh);
+    return () => void main?.delete(pid);
+  }
+
+  private async listening(agentId: string): Promise<string> {
     let socket = this.sockets.get(agentId);
     if (!socket) this.sockets.set(agentId, (socket = this.start(agentId)));
-    let path: string;
     try {
-      ({ path } = await socket.started);
+      return (await socket.started).path;
     } catch (e) {
       if (this.sockets.get(agentId) === socket) this.sockets.delete(agentId);
       throw e;
     }
-    const git = await gitSshCommand(cwd).catch(() => undefined);
-    return { socket: path, ...(git ? { gitSshCommand: git } : {}) };
   }
 
   /** Archived or removed. */
@@ -153,6 +185,7 @@ export class AgentSockets {
     const socket: AgentSocket = {
       offered: new Set(),
       logins: [],
+      main: new Map(),
       started: startSshAgent({
         dir,
         keys: () => this.keysFor(agentId, socket).map((k) => k.key),
@@ -200,22 +233,29 @@ export class AgentSockets {
     const running = await this.processes.list();
     const root = this.o.pid(agentId);
     const path = socket.agent?.path;
-    const mine = running.filter((p) => p.socket === path || (root !== undefined && p.parents.includes(root)));
+    const mine = running.filter((p) => p.socket === path || socket.main.has(p.pid) || (root !== undefined && p.parents.includes(root)));
     const ssh = path === undefined ? [] : await this.processes.askingAt(path, mine);
     if (!ssh.length) return refuse('no_process');
 
     // No wait from here on: a revoke, a lock or the end of the agent comes before all of this or after it.
     let refused: 'host_key' | 'no_access' = 'no_access';
     // The same key can be in several entries, each for its own hosts.
-    for (const { entry } of this.keysFor(agentId, socket).filter((k) => k.key.blob.equals(key.blob))) {
-      const use = this.o.access.useSshKey({ agent: agentId, entry: entry.id, hostKey: hostKey.blob.toString('base64') });
+    const entries = this.keysFor(agentId, socket).filter((k) => k.key.blob.equals(key.blob)).map((k) => k.entry.id);
+    const main = ssh.flatMap((p) => socket.main.get(p.pid) ?? []);
+    // Main's own `ssh` is for one entry at one host, and logs in once.
+    const tries: Array<{ entry: string; main?: MainSsh }> =
+      main.length === ssh.length ? main.filter((m) => m.access === undefined && entries.includes(m.entry)).map((m) => ({ entry: m.entry, main: m })) : entries.map((entry) => ({ entry }));
+    for (const { entry, main: own } of tries) {
+      const use = this.o.access.useSshKey({ agent: agentId, entry, hostKey: hostKey.blob.toString('base64'), ...(own ? { only: own.host, reason: own.reason } : {}) });
       if ('refused' in use) {
         if (use.refused === 'host_key') refused = 'host_key';
         continue;
       }
       const open = socket.logins.filter((l) => l.ssh.some((s) => running.some((p) => sameSsh(s, p))));
-      socket.logins = [...open, { entry: entry.id, access: use.access.id, ssh }];
+      socket.logins = [...open, { entry, access: use.access.id, ssh }];
+      if (own) own.access = use.access.id;
       return (signed) => {
+        if (own) own.signed = signed;
         use.done(signed ? { ok: true, signed } : { ok: false });
         this.o.login?.(agentId, signed ? 'signed' : 'failed');
       };
@@ -234,7 +274,8 @@ export class AgentSockets {
     const host = entry.kind === 'ssh-key' && 'host' in use ? readHost(use.host, entry.kind) : undefined;
     if (entry.kind !== 'ssh-key' || host === undefined) return undefined; // `VaultAccess.ask` says what is wrong
     await (this.o.requireOpenSsh ?? requireOpenSsh)();
-    if (!this.sockets.has(agentId)) {
+    // For a board's planning agent main runs `ssh` itself, and makes the socket then.
+    if (!this.sockets.has(agentId) && !this.o.agent(agentId)?.spec.boardPlan) {
       throw new IpcError("git and ssh cannot reach the Vault's keys from here: you were started before there was a Vault. Ask the user to stop and resume you, and say what is blocked.", 'no_ssh_agent');
     }
     if (entry.hostKeys.some((k) => k.host === host)) return undefined;

@@ -108,6 +108,13 @@ describe('permissionView', () => {
     expect(view).toMatchObject({ verb: 'wants to run:', target: command });
   });
 
+  it("shows all of a planning agent's command on a server, with who and where, not its cut summary", () => {
+    const command = `uptime #\nsudo rm -rf /srv/data; ${'x'.repeat(300)}`;
+    const input = { entry: 'k', host: 'web.example.com', user: 'deploy', command, reason: 'To plan the update' };
+    const view = permissionView({ requestId: 'r', agentId: 'a', toolName: 'mcp__oide__vault_ssh', input, summary: 'Run on deploy@web.example.com: uptime…', createdAt: 1 }, []);
+    expect(view).toEqual({ subagent: undefined, verb: 'wants to run on a server:', target: `deploy@web.example.com:22\n${command}`, note: 'To plan the update' });
+  });
+
   it('names the subagent and shows the command', () => {
     const a = byId['a-bridge']!;
     expect(permissionView(a.pendingPermission!, a.subagents)).toEqual({
