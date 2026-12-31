@@ -90,8 +90,8 @@ Skip setup is in the frame's top bar (`SetupHeader.tsx`), so there is a way out 
   with a CLI that can start, and Voice while it downloads go on with Continue.
 - **Leaving** (`useSetupVisit.ts`): going away from a step marks it visited. Any other screen, whichever way it opens, sets `left`.
 - **On a phone** ([phone](phone.md)) it is one column. The list is a sheet behind "Step 2 of 6" in the bar, which stands above the safe area and gives
-  way to the on-screen keyboard. Toasts and the voice pills ([voice-in](voice-in.md), [voice-out](voice-out.md)) stand above the bar at every
-  width (`--toast-lift`).
+  way to the on-screen keyboard. Toasts, the voice pills ([voice-in](voice-in.md), [voice-out](voice-out.md)) and web mode's
+  connection banner ([web-mode](web-mode.md)) stand above the bar at every width (`--toast-lift`).
 
 `openSetup(from, step?)` (`lib/setup/open.ts`) is what an entry point calls: it opens that step, else the first one that is not done, or Ready, and sends
 `setup_opened`. Where setup is open already it does nothing, so the orchestrator never moves a person to another step.
