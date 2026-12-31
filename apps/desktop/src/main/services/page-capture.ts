@@ -20,7 +20,7 @@ import { matchesImageExt } from './image-files.js';
  *
  * `web_capture` (ADR 0062) lands here too: a research agent opens a public https page (`publicPageUrl`,
  * checked here again). Main renders it in the research window (`capturePublicPage`: its own session,
- * every connection through the research proxy) and hands back, beside the PNG, the final URL, the title,
+ * every connection through the research proxy; in web mode the server's headless Chromium, server/web-capture.ts) and hands back, beside the PNG, the final URL, the title,
  * the visible text and the page's https links, cut to WEB_CAPTURE_LIMITS (`cleanWebPage`). It shares
  * the per-turn count and the evidence folder; the page's text and links are kept in the capture's metadata.
  */
@@ -84,7 +84,7 @@ export interface PageCaptureOptions {
    * Throws with a reason the agent can act on (not a design's artifact agent, not a page of it).
    */
   artifactPage?: (agentId: string, page?: string) => Promise<string>;
-  /** Renders a public https page in the research window (desktop only); with `isResearch`, `web_capture` is offered. */
+  /** Renders a public https page in the research window (the desktop, or a web server's sandboxed Chromium); with `isResearch`, `web_capture` is offered. */
   renderWeb?: CapturePageFn;
   /** True for a research agent (ADR 0056): the only agents that may open a public page. */
   isResearch?: (agentId: string) => boolean;
@@ -195,12 +195,12 @@ export class PageCaptureService {
     return !!this.o.renderArtifact && !!this.o.artifactPage;
   }
 
-  /** True when this oIDE can open public pages for research agents (the desktop app). */
+  /** True when this oIDE can open public pages for research agents (the desktop app, or a web server with a sandboxed Chromium). */
   get webAvailable(): boolean {
     return !!this.o.renderWeb && !!this.o.isResearch;
   }
 
-  /** True when `agentId` may call `web_capture`: a research agent, on the desktop. */
+  /** True when `agentId` may call `web_capture`: a research agent, where this oIDE can open public pages. */
   mayCaptureWeb(agentId: string): boolean {
     try {
       return this.webAvailable && this.o.isResearch!(agentId) === true;

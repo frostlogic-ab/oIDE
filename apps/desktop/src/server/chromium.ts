@@ -8,7 +8,7 @@ import { ArtifactHost } from '@oide/protocol';
 
 /**
  * The web server's headless Chromium (ADR 0025 amendment 2026-12-08): the renderer web mode lacks for
- * a design's Export › PNG / PDF (design-render.ts). Chromium is the operator's own install (the Docker
+ * a design's Export › PNG / PDF (design-render.ts) and a research's `web_capture` (web-capture.ts). Chromium is the operator's own install (the Docker
  * image adds Debian's `chromium`); oIDE bundles none. Each render launches a fresh one:
  *
  * - Driven over `--remote-debugging-pipe` (fds 3 and 4), never a debugging port another local process
@@ -18,13 +18,18 @@ import { ArtifactHost } from '@oide/protocol';
  * - No network: every connection goes to a proxy that does not exist (`http://127.0.0.1:9`), loopback
  *   included (`<-loopback>`), so a page cannot reach the server's own ports or its network; only the
  *   web hosts the user allowed the artifact (ADR 0032) bypass it. WebRTC may only use the proxy.
+ *   A web capture names the research proxy instead (`proxyPort`), and then nothing bypasses it.
  *   The artifact's own files never touch the network: design-render.ts answers them in-process.
  * - Its environment comes from an allow-list (no tokens or keys from the server's env).
  */
 
-/** The flags of a render's Chromium; `hosts`: the artifact's allowed web hosts (exact names). */
-export function chromiumArgs(o: { profileDir: string; hosts: readonly string[]; noSandbox: boolean }): string[] {
-  const bypass = ['<-loopback>', ...[...new Set(o.hosts)].filter((h) => ArtifactHost.safeParse(h).success).sort()].join(';');
+/**
+ * The flags of a render's Chromium. `hosts`: the artifact's allowed web hosts (exact names), which bypass the dead
+ * proxy. `proxyPort`: the research proxy on 127.0.0.1 instead; no host bypasses it, and Chromium resolves no name itself.
+ */
+export function chromiumArgs(o: { profileDir: string; hosts: readonly string[]; noSandbox: boolean; proxyPort?: number }): string[] {
+  const hosts = o.proxyPort === undefined ? o.hosts : [];
+  const bypass = ['<-loopback>', ...[...new Set(hosts)].filter((h) => ArtifactHost.safeParse(h).success).sort()].join(';');
   return [
     '--headless',
     '--remote-debugging-pipe',
@@ -48,8 +53,11 @@ export function chromiumArgs(o: { profileDir: string; hosts: readonly string[]; 
     '--hide-scrollbars',
     // Docker gives /dev/shm 64 MB: a large page would crash the renderer there.
     '--disable-dev-shm-usage',
-    '--proxy-server=http://127.0.0.1:9',
+    `--proxy-server=http://127.0.0.1:${o.proxyPort ?? 9}`,
     `--proxy-bypass-list=${bypass}`,
+    ...(o.proxyPort === undefined ? [] : ['--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1']),
+    // Chrome 159 ignores the name with `force-` (WebRTC then sends UDP past the proxy); older ones may know only that one.
+    '--webrtc-ip-handling-policy=disable_non_proxied_udp',
     '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
     ...(o.noSandbox ? ['--no-sandbox'] : []),
     'about:blank',
@@ -164,6 +172,8 @@ export class CdpPipe {
 
 export interface RunningChromium {
   cdp: CdpPipe;
+  /** The browser process; none when it did not start. */
+  pid?: number;
   /** Resolves when the process has exited (crash or close). */
   exited: Promise<void>;
   /** Close it (Browser.close, then kill) and delete its profile. Safe to call twice. */
@@ -174,11 +184,11 @@ export interface RunningChromium {
 const CLOSE_GRACE_MS = 2_000;
 
 /** Launch a fresh headless Chromium for one render (see the top of this file). */
-export async function launchChromium(o: { path: string; hosts: readonly string[]; noSandbox: boolean; env?: NodeJS.ProcessEnv; onStderr?: (chunk: string) => void }): Promise<RunningChromium> {
+export async function launchChromium(o: { path: string; hosts: readonly string[]; noSandbox: boolean; proxyPort?: number; env?: NodeJS.ProcessEnv; onStderr?: (chunk: string) => void }): Promise<RunningChromium> {
   const profileDir = await mkdtemp(join(tmpdir(), 'oide-render-'));
   let child: ChildProcess;
   try {
-    child = spawn(o.path, chromiumArgs({ profileDir, hosts: o.hosts, noSandbox: o.noSandbox }), {
+    child = spawn(o.path, chromiumArgs({ profileDir, hosts: o.hosts, noSandbox: o.noSandbox, ...(o.proxyPort === undefined ? {} : { proxyPort: o.proxyPort }) }), {
       stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'],
       env: chromiumEnv(o.env ?? process.env),
       windowsHide: true,
@@ -211,5 +221,5 @@ export async function launchChromium(o: { path: string; hosts: readonly string[]
       // Chromium may hold files a moment after it exits (Windows): retry the delete.
       await rm(profileDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => undefined);
     })());
-  return { cdp, exited, dispose };
+  return { cdp, ...(child.pid === undefined ? {} : { pid: child.pid }), exited, dispose };
 }
