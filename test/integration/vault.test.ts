@@ -89,9 +89,10 @@ describe('the Vault in the main services', { timeout: 60_000 }, () => {
     };
 
     const without = await run('without');
-    // Besides the allow-list only what oIDE sets for every agent. On Windows libuv adds these two to every process it starts.
-    const fromLibuv = process.platform === 'win32' ? ['LOGONSERVER', 'USERDOMAIN'] : [];
-    const own = without.env.filter((k) => !isAllowedEnvKey(k) && !fromLibuv.includes(k));
+    // Besides the allow-list only what oIDE sets for every agent. On Windows libuv adds these two to every process it starts;
+    // on macOS the system's CoreFoundation, which Node loads, sets this one in its own process.
+    const fromSystem = { win32: ['LOGONSERVER', 'USERDOMAIN'], darwin: ['__CF_USER_TEXT_ENCODING'] }[process.platform as string] ?? [];
+    const own = without.env.filter((k) => !isAllowedEnvKey(k) && !fromSystem.includes(k));
     expect(own.filter((k) => !/^(?:OIDE_|CLAUDE_|NoDefaultCurrentDirectoryInExePath$)/.test(k))).toEqual([]);
     expect(without.tools).toContain('submit_for_review');
     expect(without.tools.filter((t) => t.startsWith('vault_'))).toEqual([]);

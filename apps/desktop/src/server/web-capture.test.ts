@@ -251,23 +251,24 @@ try { new WebTransport('https://127.0.0.1:${udp}/').ready.then(() => log('webtra
   it('no popup, download, permission, dialog, password prompt or service worker, and nothing kept between captures', async () => {
     pages.set('/sw.js', (res) => void res.writeHead(200, { 'content-type': 'text/javascript' }).end(''));
     pages.set('/file', (res) => void res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-disposition': 'attachment; filename=x.bin' }).end('x'));
-    pages.set('/rules', (res) =>
-      html(
-        res,
-        `<body><pre id="log"></pre><script>
+    pages.set('/rules', (res) => {
+      // The page ends, and so loads and is read, once it has all three answers: on a Mac the camera's can take longer than a capture waits.
+      pages.set('/answered', (r) => void (r.writeHead(204).end(), res.end()));
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': "default-src * 'unsafe-inline'" });
+      res.write(`<!doctype html><body><pre id="log"></pre><script>
 const log = (s) => document.getElementById('log').append(s + '\\n');
+let waiting = 3;
+const answer = (s) => { log(s); if (!--waiting) fetch('/answered'); };
 log('visits: ' + (localStorage.v = Number(localStorage.v || 0) + 1) + ' ' + document.cookie); document.cookie = 'seen=1';
 log('popup: ' + (window.open('https://popup.example.com/') ? 'open' : 'blocked'));
 alert('hi'); log('confirm: ' + confirm('ok?'));
 log('notifications: ' + (Notification.permission === 'granted'));
-navigator.geolocation.getCurrentPosition(() => log('location: given'), () => log('location: denied'));
-navigator.mediaDevices.getUserMedia({ audio: true, video: true }).then(() => log('camera: given'), () => log('camera: denied'));
-navigator.serviceWorker.register('/sw.js').then(() => log('worker: registered'), () => log('worker: refused'));
+navigator.geolocation.getCurrentPosition(() => answer('location: given'), () => answer('location: denied'));
+navigator.mediaDevices.getUserMedia({ audio: true, video: true }).then(() => answer('camera: given'), () => answer('camera: denied'));
+navigator.serviceWorker.register('/sw.js').then(() => answer('worker: registered'), () => answer('worker: refused'));
 const a = document.createElement('a'); a.href = '/file'; a.download = 'x.bin'; document.body.append(a); a.click();
-</script>`,
-        { 'content-security-policy': "default-src * 'unsafe-inline'" },
-      ),
-    );
+</script>`);
+    });
     for (let i = 0; i < 2; i++) {
       const text = String(shown(await capturer.capture(page('https://www.example.com/rules'))).page!.text);
       for (const line of ['visits: 1 \n', 'popup: blocked', 'confirm: false', 'notifications: false', 'location: denied', 'camera: denied', 'worker: refused']) expect(text).toContain(line);

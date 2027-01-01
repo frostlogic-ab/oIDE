@@ -649,8 +649,8 @@ const DASH = /[-‐‑‒–—]/;
 
 /** Characters shown of one match. */
 const MAX_MATCH = 1000;
-/** In a PDF, `find` pauses after this many characters: a text built for it can cost most of a second per million. */
-const FIND_WINDOW = 200_000;
+/** In a PDF, `find` pauses after this many characters: a text built for it can cost a second per million on a slow computer. */
+const FIND_WINDOW = 50_000;
 /** A match that starts in one window may go on this far into the next. (In other texts white space can be any length, so they are searched whole.) */
 const FIND_OVER = 5000;
 

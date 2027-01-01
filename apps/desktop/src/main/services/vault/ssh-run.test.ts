@@ -137,6 +137,14 @@ describe('what the agent may give', () => {
 });
 
 describe('asking', () => {
+  /** It takes the connection and never says anything. On Windows the end of an `ssh` resets it, an error nobody else would catch. */
+  async function silentServer(): Promise<string> {
+    const server = createServer((socket) => void socket.on('error', () => undefined)).listen(0, '127.0.0.1');
+    await new Promise((resolve) => server.once('listening', resolve));
+    cleanups.push(() => server.close());
+    return `127.0.0.1:${(server.address() as AddressInfo).port}`;
+  }
+
   it('waits for the person, and starts no ssh after a no', async () => {
     const t = await setup(['web.example.com'], { hostKeys: async (host) => [{ ...KEY, host }] });
     let over = false;
@@ -151,11 +159,7 @@ describe('asking', () => {
   });
 
   it('a revoke or the end of the call stops an ssh that is not logged in yet', async () => {
-    // It takes the connection and never says anything.
-    const silent = createServer(() => {}).listen(0, '127.0.0.1');
-    await new Promise((resolve) => silent.once('listening', resolve));
-    cleanups.push(() => silent.close());
-    const host = `127.0.0.1:${(silent.address() as AddressInfo).port}`;
+    const host = await silentServer();
     const t = await setup([host], { hostKeys: async (h) => [{ ...KEY, host: h }] });
     const revoked = t.call('uptime');
     await t.answer('session');
@@ -173,10 +177,7 @@ describe('asking', () => {
   });
 
   it('stops at the time limit', async () => {
-    const silent = createServer(() => {}).listen(0, '127.0.0.1');
-    await new Promise((resolve) => silent.once('listening', resolve));
-    cleanups.push(() => silent.close());
-    const t = await setup([`127.0.0.1:${(silent.address() as AddressInfo).port}`], { hostKeys: async (host) => [{ ...KEY, host }], timeMs: 200 });
+    const t = await setup([await silentServer()], { hostKeys: async (host) => [{ ...KEY, host }], timeMs: 200 });
     const asked = t.call('uptime');
     await t.answer('session');
     expect(await asked).toMatchObject({ stopped: 'timed-out' });

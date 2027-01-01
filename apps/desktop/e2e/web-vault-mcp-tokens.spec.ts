@@ -88,6 +88,8 @@ test('locked: the agent waits and says why, Add custom says to unlock first, and
   // Its dialog is above this one and takes the keyboard.
   await add.getByRole('button', { name: 'Unlock the vault' }).click();
   await expect(page.getByRole('dialog', { name: 'Unlock the vault' }).getByLabel('Passphrase')).toBeFocused();
+  // The unlock also says that this tab is the person's, with a command of its own that ends after the dialog closed.
+  const confirmed = page.waitForResponse((r) => r.url().endsWith('/_oide/invoke') && (r.request().postData() ?? '').includes('vault.confirmTab'));
   await page.keyboard.type(PASSPHRASE);
   await page.keyboard.press('Enter');
   await expect(add.getByLabel('Token', { exact: true })).toBeEnabled();
@@ -95,10 +97,9 @@ test('locked: the agent waits and says why, Add custom says to unlock first, and
   await expect.poll(async () => ((await invoke('agents.list')) as Array<{ id: string; status: string }>).find((a) => a.id === agent!.id)?.status, { timeout: 30_000 }).not.toBe('queued');
 
   await add.getByLabel('Token', { exact: true }).fill('made-up-token');
+  // So nothing asks for the passphrase again: the tool is added at once.
+  await (await confirmed).finished();
   await add.getByRole('button', { name: 'Add tool' }).click();
-  // The lock ended what this tab had shown.
-  await page.getByRole('dialog', { name: 'Confirm that it is you' }).getByLabel('Passphrase').fill(PASSPHRASE);
-  await page.keyboard.press('Enter');
   await expect(add).toBeHidden();
   expect(((await invoke('custom.tokens')) as { place: string; inVault: string[] }).inVault).toHaveLength(2);
 });
