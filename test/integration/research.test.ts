@@ -119,6 +119,8 @@ describe('research (main services, fake-claude)', () => {
     h.allowOpen(repo);
     const p = (await h.call('projects.open', { path: repo }))!;
     const { agent } = await h.call('artifacts.startResearch', { projectId: p.id, question: 'What are the limits?', source: 'artifacts' });
+    // Its launch registers it too: two at the same time would each make a secret, and the later one counts.
+    await waitFor(async () => (await live(h, agent.id))?.status === 'ready-for-review', 'research agent idle');
     const reg = await h.services.mcp.registerAgent(agent.id, { onPermissionRequest: () => {}, onPermissionResolved: () => {}, onReview: () => {} }, {}, { projectId: p.id });
     const client = new Client({ name: 'research', version: '1' });
     await client.connect(new StreamableHTTPClientTransport(new URL(reg.url), { requestInit: { headers: { 'X-Oide-Secret': reg.secret } } }));

@@ -190,6 +190,19 @@ through the gate, so the suite must pass under load.
   be enough. A test that expects silence (`.git`, `node_modules`) first waits for a report, or its silence proves nothing. To
   reproduce without Windows: Node for Windows and the `win32-x64` package run under Wine; keep two CPUs busy and write as soon as
   `subscribe` ends (13 of 48 such writes were never reported, and none of the 48 later ones).
+- **Registering an agent that is still starting gives it two secrets** (2027-01-01): a test that calls
+  `h.services.mcp.registerAgent` to get an MCP client can meet the agent's own launch doing the same. The later one counts, so
+  the client got "Missing or wrong secret", on Windows runners every time. Wait for the end of its first turn first
+  (`ready-for-review`). oIDE itself never launches an agent twice at once. To reproduce, let `registerAgent` wait 300 ms
+  before it writes its file.
+- **What only one system does** (2027-01-01): on Windows a program that is ended resets its connections, so a test's server needs
+  an `error` handler on every socket, or Vitest reports an uncaught `ECONNRESET` (`silentServer` in `ssh-run.test.ts`). Node has
+  `__CF_USER_TEXT_ENCODING` in its environment on macOS, and `LOGONSERVER` and `USERDOMAIN` on Windows, whatever it was given:
+  a test that looks at a process's environment leaves them out (`test/integration/vault.test.ts`).
+- **Passing only when the test, or the system, is quick** (2027-01-01): after an unlock in a browser tab `vault.confirmTab` takes some
+  0.3 s more, and `web-vault-mcp-tokens.spec.ts` expected the passphrase prompt that comes only before it ends. It now waits
+  for that answer. A web capture reads a page one second after it loaded, and on a Mac the camera can answer later: the page
+  in `web-capture.test.ts` (`/rules`) now ends only once it has every answer.
 - **Rules**: wait for an event or a state, never for a fixed time; a test that needs a git repo, a temp
   folder or a port makes its own; on Windows, expect a file another part of the app reads to be open
   at any moment. Raise a timeout only where the work is genuinely slow, with a comment saying why.

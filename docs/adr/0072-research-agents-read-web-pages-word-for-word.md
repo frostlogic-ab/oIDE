@@ -74,7 +74,7 @@ after about 40,000 characters, and no text. So nothing in a research could read 
 7. **A PDF without text** is an error that says it seems to be scanned. A damaged, locked, too large or too costly one says so too. Pages without text and pages
    that could not be read are named in a note.
 
-`find` in a PDF pauses every 200,000 characters: a text built for it would otherwise hold main up for most of a second per million.
+`find` in a PDF pauses every 50,000 characters: a text built for it would otherwise hold main up for as much as a second per million.
 
 **What it adds:** 4.3 MB to the desktop app and the same to the server (about 1.7 MB compressed): 3.1 MB of code and 1.2 MB of character maps, which many Chinese, Japanese and
 Korean PDFs need. pdf.js's optional drawing library, 35 MB of native code per CPU, is left out in `.pnpmfile.cjs`. Three pages take about
