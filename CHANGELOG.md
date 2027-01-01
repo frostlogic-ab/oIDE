@@ -10,6 +10,34 @@ Conventional Commit titles of merged pull requests, in the release pull request 
 `main`. Do not add entries by hand; give your pull request a good title instead. The pipeline is
 described in [docs/wiki/pages/release-pipeline.md](docs/wiki/pages/release-pipeline.md).
 
+## [1.18.0](https://github.com/frostlogic-ab/oIDE/compare/v1.17.0...v1.18.0) (2027-01-01)
+
+
+### Added
+
+* **research:** long PDFs, such as a standard of 750 pages, are read to the end ([145a1e5](https://github.com/frostlogic-ab/oIDE/commit/145a1e5aef91c616dd63441db3f66d97f23fb3f2))
+* **research:** research agents can read PDFs from the web, page by page ([6e8275c](https://github.com/frostlogic-ab/oIDE/commit/6e8275c7a1012d2fd5975b5ef2a8424fabb844b9))
+* **research:** research agents open web pages in web mode too, in the server's sandboxed Chromium ([87ee82c](https://github.com/frostlogic-ab/oIDE/commit/87ee82cab313d1dbb0c041e60dbebfa31209216f))
+* **research:** research agents read web pages word for word ([d954963](https://github.com/frostlogic-ab/oIDE/commit/d954963d74ba6524663c264fc8b4a6a432d79785))
+* **research:** the page reader says where a page's main part starts ([3ec80a3](https://github.com/frostlogic-ab/oIDE/commit/3ec80a3944bdcaac7e4bb9f8afbe1bd177ac4710))
+* **vault:** a board's planning agent can run a command on a server with an SSH key from the Vault ([fd8929f](https://github.com/frostlogic-ab/oIDE/commit/fd8929ff08ea3a85895ebb98f0c5775cd2144c16))
+* **vault:** a board's planning agent can use tokens, logins and files from the Vault ([0617ab8](https://github.com/frostlogic-ab/oIDE/commit/0617ab84b1defa3c3473784293e5ef4145831cbf))
+* **vault:** research agents can use the Vault and its SSH keys ([5288dbc](https://github.com/frostlogic-ab/oIDE/commit/5288dbc754f51862867199ac4479fc8155a6de53))
+
+
+### Fixed
+
+* **autopilot:** readiness names the reviewer CLI that was found, not one that is not installed ([4a9257c](https://github.com/frostlogic-ab/oIDE/commit/4a9257c3160ae32e70ff0cdc6acccb469acd583e))
+* **research:** a web page built to be costly can no longer hold up oIDE ([580101c](https://github.com/frostlogic-ab/oIDE/commit/580101c64d3b24c042e5c30b30beacea959eeae6))
+* **research:** tell research agents how to read a page when Claude Code gives them no WebFetch ([1b9c20d](https://github.com/frostlogic-ab/oIDE/commit/1b9c20d69e837ce4ecaed2e5328ed85e2d9c71f8))
+* **research:** web pages no longer reach an agent that has a shell or the Vault ([8c2c6ef](https://github.com/frostlogic-ab/oIDE/commit/8c2c6ef1f83e35dd34388ab09112f317021202e4))
+* **setup:** remember Skip setup when it is pressed before setup's screen has loaded ([f69d0b1](https://github.com/frostlogic-ab/oIDE/commit/f69d0b10b41569db5df109088c345d4b5c1d23fa))
+* **spawn:** a goal typed before the first project is added keeps its text and takes that project ([d70fb21](https://github.com/frostlogic-ab/oIDE/commit/d70fb219e26d0a1efd1e1c33296c2a51ca5e000c))
+* **vault:** Artifacts keeps its needs-you mark for an agent that ended its turn without the Vault's answer, and the Vault opens such an agent on its artifact ([6dddb1f](https://github.com/frostlogic-ab/oIDE/commit/6dddb1f543b02ec5a8c529517ba798a80e935e2e))
+* **vault:** show the whole server command before a planning agent's vault_ssh is allowed ([ee2ddde](https://github.com/frostlogic-ab/oIDE/commit/ee2dddee658d809581338d46c8eee13d8b28c7fb))
+* **voice:** voice pills stand above setup's Back and Continue bar ([52b260a](https://github.com/frostlogic-ab/oIDE/commit/52b260a9b24d14434685128999aa9f3c40591848))
+* **web:** the connection banner stands above a screen's lower bar ([90b0a09](https://github.com/frostlogic-ab/oIDE/commit/90b0a095c156ba39267d719f2e33bc7eecc25025))
+
 ## [1.17.0](https://github.com/frostlogic-ab/oIDE/compare/v1.16.0...v1.17.0) (2026-12-30)
 
 
