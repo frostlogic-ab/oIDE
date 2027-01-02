@@ -28,6 +28,7 @@ import {
 import { agentStatusMeta, statusColors } from '@oide/ui';
 import { flowDuration, plural } from '../../lib/format';
 import { isNeedsYou, isReview, isRunning } from '../../stores/agents';
+import { heldByVault } from '../../stores/vaultRequests';
 import { asksQuestion } from '../Wall/logic';
 
 /** Entered, never stayed in: they show only their count. */
@@ -246,7 +247,7 @@ export function timeFill(share: number, maxShare: number): string | undefined {
 export interface LiveMarker {
   agentId: string;
   title: string;
-  /** "Running", "Needs permission", "Has a question", "Ready for review", "Error". */
+  /** "Running", "Needs permission", "Waits for the vault", "Has a question", "Ready for review", "Error". */
   status: string;
   color: string;
 }
@@ -254,6 +255,7 @@ export interface LiveMarker {
 /** A live agent's status as the marker shows it: running green, needs you amber, review blue, error red. */
 export function liveStatus(a: AgentSummary): { status: string; color: string } {
   if (a.status === 'error') return { status: 'Error', color: statusColors.bad };
+  if (heldByVault(a)) return { status: 'Waits for the vault', color: statusColors.warn };
   if (asksQuestion(a)) return { status: 'Has a question', color: statusColors.warn };
   if (isNeedsYou(a)) return { status: NEEDS_YOU.has(a.status) ? agentStatusMeta(a.status).label : 'Needs you', color: statusColors.warn };
   if (isReview(a)) return { status: 'Ready for review', color: statusColors.review };
