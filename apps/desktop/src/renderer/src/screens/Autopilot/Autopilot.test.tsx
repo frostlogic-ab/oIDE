@@ -284,6 +284,24 @@ describe('Autopilot screen, past runs and live agents', () => {
     expect(markers.map((b) => b.getAttribute('aria-label'))).toEqual(['Invoice rounding, Has a question', 'Tokens per card, Needs permission']);
     for (const m of markers) expect(m.querySelector('span')!.style.background).toBe('var(--color-warn)');
   });
+
+  it('says "Waits for the vault" for an agent the Vault holds, in the amber of a permission, until the wait ends', () => {
+    const asking: AgentSummary = { ...liveAgent('a-ask', 'Invoice rounding', 'needs-permission'), pendingPermission: undefined, vaultWait: { since: 60_000, locked: false, requestId: 'r1' } };
+    // It cannot start before the unlock: the key of its model is in the Vault.
+    const queued: AgentSummary = { ...liveAgent('a-queued', 'Tokens per card', 'queued'), vaultWait: { since: 60_000, locked: true, modelKey: true } };
+    useAgents.setState({ byId: { [asking.id]: asking, [queued.id]: queued }, order: [asking.id, queued.id] });
+    render(<AutopilotScreen />);
+    const marker = (stage: string) => within(screen.getByRole('list', { name: `Agents in ${stage}` })).getByRole('button');
+    for (const [stage, name] of [['Build', 'Invoice rounding, Waits for the vault'], ['Dispatch', 'Tokens per card, Waits for the vault']] as const) {
+      expect(marker(stage).getAttribute('aria-label')).toBe(name);
+      expect(marker(stage).querySelector('span')!.style.background).toBe('var(--color-warn)');
+    }
+    // Only the wait ends, with the status as it was: main sends the summary without it.
+    act(() => useAgents.getState().applySummary({ ...asking, vaultWait: undefined }));
+    expect(marker('Build').getAttribute('aria-label')).toBe('Invoice rounding, Needs permission');
+    act(() => useAgents.getState().applySummary({ ...queued, vaultWait: undefined }));
+    expect(marker('Dispatch').getAttribute('aria-label')).toBe('Tokens per card, Queued');
+  });
 });
 
 describe('Autopilot screen, whether it is on and why it waits', () => {
