@@ -829,7 +829,10 @@ Freefall pattern; ADR 0059 decision 8). Contract: `packages/protocol/src/orchest
   any other agent, pre-allowed in the CLI like `agents_start` because oIDE asks itself):
   - `prompts_list {}`: every pending permission prompt and AskUserQuestion of the other agents, oldest first
     (`ListedPrompt`: `requestId`, `agentId`, `agent` title, `kind` permission / question / plan / agent-start,
-    `summary`, `toolName`, `suggestedRule` for Always, `questions` with option labels, `waitingMs`). Its own prompts and
+    `summary`, `command`, `toolName`, `suggestedRule` for Always, `questions` with option labels, `waitingMs`). `summary` is one
+    line, cut at 120 characters; `command` is all of a shell command, with its line breaks (`wholeCommand`, below), so it does
+    not describe a cut one. Past 20,000 characters (`LISTED_COMMAND_MAX`) its end is left out and `commandNotShown` says how
+    many characters that is: a longer answer could reach the orchestrator as an error, without the other prompts. Its own prompts and
     archived agents' are left out. Read-only: no countdown.
   - `prompt_answer { requestId, decision: allow | deny | always, answers? }`: `deny` goes straight through. `allow` and
     `always` go through the countdown first; `always` only where Always is offered (a permission with a suggested
@@ -839,7 +842,7 @@ Freefall pattern; ADR 0059 decision 8). Contract: `packages/protocol/src/orchest
     `NO_UI_APPROVAL_MESSAGE`); a prompt answered elsewhere, or a tool call the CLI cancelled, ends it `gone`.
   - `cards_approve { boardId, cardIds, version, asIs?, mode? }`: approve 1 to 20 board cards for the person; see
     [Approving cards](#approving-cards-cards_approve).
-- **`ConfirmationService`** runs each countdown: it pushes `orchestrator.event` `confirm { id, for, label, seconds }`
+- **`ConfirmationService`** runs each countdown: it pushes `orchestrator.event` `confirm { id, for, label, command?, seconds }`
   (`label` like "Allow Run npm test for Fix the login"; [voice out](voice-out.md) speaks the same line, or the caller's
   `spoken` one where the label does not read well aloud: `cards_approve`) and goes ahead when
   `confirmSeconds` run out. The pill's Cancel or Esc (`orchestrator.confirmAnswer { id, action: 'cancel' }`), or a
@@ -889,6 +892,16 @@ Freefall pattern; ADR 0059 decision 8). Contract: `packages/protocol/src/orchest
   under the top bar, warn border, the line, a ring counting down from `seconds` (a `progressbar` with the seconds
   left), Cancel (Esc) and Now. The line wraps and is never cut: 120 characters take two lines, a longer one or a narrow
   window more. It shows the newest countdown; main decides when one ends.
+- **The whole command, on the pill.** The line is made from the request's summary: one line, cut at 120 characters, so the end
+  of a long command or a second line could be missed. For a prompt to run a shell command (Bash, PowerShell, agy's `run_command` and
+  [`vault_ssh`](vault-ssh.md#for-a-planning-agent-vault_ssh)) the event also has `command`: all of what would run, with its
+  line breaks and no limit (`wholeCommand` in `packages/protocol/src/tool-summary.ts`). The pill shows it under the line, each
+  line on its own, in a box that scrolls; the ring, Cancel and Now stand beside the box (on a phone the buttons under it) and stay in view.
+  For `vault_ssh` it is the text Focus shows: `user@host:port`, then the command. Characters nobody sees are written out
+  (`lib/visibleText.tsx`), for every one of these tools. Any other prompt and every IPC command has the line alone.
+- **The voice says the short line only**, never the command: "Allow Run uptime # sudo rm -rf /srv/data for Fix the login", cut at
+  120 characters of the summary. **Limit**: with a voice session and no window in view, the person hears no more than that, so
+  the end of a long command is only on the pill, in Focus and on the Wall.
 
 ### One question, not two
 
@@ -928,9 +941,9 @@ person who let it run out thought the step was done while the dialog waited
   `orchestrator-commands.test.ts` runs every entry of `CONFIRM_COMMANDS`.
 
 Tests: `apps/desktop/src/main/services/orchestrator-approvals.test.ts` (an allow goes ahead only after the countdown;
-Cancel or a spoken "stop" denies; Now at once; no window denies; deny goes straight through; gone; questions),
+Cancel or a spoken "stop" denies; Now at once; no window denies; deny goes straight through; gone; questions; all of a command),
 `packages/mcp-server/src/prompt-tools.test.ts`, `packages/protocol/src/orchestrator-approvals.test.ts` and
-`ApprovalPill.test.tsx` (ring, Cancel, Now, Esc, the host).
+`ApprovalPill.test.tsx` (ring, Cancel, Now, Esc, the command's box, the host).
 
 ### Approving cards (`cards_approve`)
 
@@ -1662,11 +1675,11 @@ In a window narrower than 700px ([phone](phone.md)). With a mouse at 1280px noth
   voice setup offer waits until the keyboard is closed.
 - **The countdown, the voice lines and the driving banner** stand in the column at the bottom of the window
   ([Lines at the bottom](phone.md#the-frame)), so none covers another. The countdown is the lowest, so nothing that comes or
-  goes moves Cancel and Now away from a finger: the full width, its whole label, both buttons 44px high. Over the panel the column stands above
+  goes moves Cancel and Now away from a finger: the full width, its whole label, a command in a box that scrolls, both buttons 44px high. Over the panel the column stands above
   what is under the chat (`--panel-lift`, set by the panel).
 
 Tests: `e2e/phone-orchestrator.spec.ts` (by touch at 390 and 360px and 420px high: the sheet, a request, a question, a permission
-prompt, a countdown cancelled, a drive stopped, all lines at once, and the panel at 1280px), and "on a phone" cases in
+prompt, a countdown cancelled, one for a long command, a drive stopped, all lines at once, and the panel at 1280px), and "on a phone" cases in
 `OrchestratorPanel`, `ApprovalPill`, `DriveBanner`, `VoicePill`, `VoiceSetupLine` and `stores/orchestrator` tests.
 
 #### One continuous thread

@@ -576,7 +576,7 @@ const TOOLS = {
   prompts_list: {
     name: ORCHESTRATOR_PROMPT_TOOLS.list,
     description:
-      "Every pending permission prompt and question of the other agents (the person's Needs you), oldest first: requestId, agentId, agent (its title), kind (permission, question, plan, agent-start), summary (\"Run npm test\"), toolName, suggestedRule (what always would save), questions (with their option labels) and waitingMs. Read-only.",
+      "Every pending permission prompt and question of the other agents (the person's Needs you), oldest first: requestId, agentId, agent (its title), kind (permission, question, plan, agent-start), summary (\"Run npm test\": one line, cut), command (a shell command: all of what would run, with its line breaks; go by this and not by summary when you say what it does, and read every line of it; commandNotShown: how many characters at its end are left out, say so), toolName, suggestedRule (what always would save), questions (with their option labels) and waitingMs. Read-only.",
     inputSchema: { type: 'object', properties: {} },
     annotations: { readOnlyHint: true },
   },

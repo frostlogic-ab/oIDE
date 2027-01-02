@@ -8,7 +8,7 @@ import { launchWebApp, type LaunchedWebApp } from './web-app';
 /**
  * The orchestrator on a phone (wiki orchestrator.md › On a phone), on the built web server in a real browser with touch: its
  * panel as a sheet, also as low as with the keyboard, a request, its question and permission prompt, a countdown cancelled
- * with the panel open and closed, a drive stopped, and a drive, a countdown and a voice line at once. The microphone is
+ * with the panel open and closed, one for a long command, a drive stopped, and a drive, a countdown and a voice line at once. The microphone is
  * Chromium's fake one (as in web-voice.spec.ts). The last test looks at the panel at 1280px with a mouse's layout.
  */
 
@@ -329,6 +329,30 @@ test('a drive, a countdown and a voice line at once stand apart, with the panel 
   await fromServer('orchestrator.event', { kind: 'drive', state: 'off' });
   await voice().getByRole('button', { name: 'Cancel' }).tap();
   await expect(voice()).toBeHidden();
+});
+
+test('a countdown for a long command: its last line can be scrolled to, and the ring, Cancel and Now stay in view', async () => {
+  const command = [...Array.from({ length: 40 }, (_, i) => `echo step ${i} ${'and a long argument '.repeat(4)}`), 'sudo rm -rf /srv/data'].join('\n');
+  const label = `Allow Run ${command.replace(/\s+/g, ' ').slice(0, 115)}… for ${SHORT}`;
+  await fromServer('orchestrator.event', { kind: 'confirm', id: 'confirm-long', for: 'permission', label, command, seconds: 15 });
+  const pill = pills();
+  const text = pill.getByRole('region', { name: 'All of what it asks for' });
+  for (const where of ['closed', 'open']) {
+    await (where === 'open' ? openPanel() : closePanel());
+    for (const size of [SMALL_PHONE, KEYBOARD, PHONE, { width: 1280, height: 800 }]) {
+      await resize(size);
+      if (size.width < 700) await expectWhole(pill);
+      await expect(pill).toBeInViewport({ ratio: 0.999 });
+      for (const part of [pill.getByRole('progressbar'), ...(await pill.getByRole('button').all())]) await expect(part).toBeInViewport({ ratio: 0.999 });
+      expect(await text.evaluate((el) => el.clientHeight)).toBeGreaterThan(60);
+      // To the end: the last line of the command is the last line of the box.
+      expect(await text.evaluate((el) => (el.scrollTo(0, el.scrollHeight), el.scrollTop > 0 && el.textContent!.endsWith('\nsudo rm -rf /srv/data')))).toBe(true);
+      await phoneShot(page, AREA, `countdown-command-panel-${where}`);
+    }
+    await resize(PHONE);
+  }
+  await fromServer('orchestrator.event', { kind: 'confirm-ended', id: 'confirm-long', outcome: 'cancelled' });
+  await expect(pill).toBeHidden();
 });
 
 test('at 1280px the pinned panel is back at its width, and unpinned it hangs under its button', async () => {

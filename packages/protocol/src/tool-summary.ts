@@ -44,6 +44,39 @@ export function splitClaudeMcpName(toolName: string): { server: string; tool: st
   return { server: rest.slice(0, i), tool: rest.slice(i + 2) };
 }
 
+/** `vault_ssh`, as Claude Code names it and as Antigravity does. */
+const VAULT_SSH = /^(?:mcp__oide__|mcp_oide_)vault_ssh$/;
+
+/**
+ * All of what a planning agent's `vault_ssh` runs: `user@host:port`, then the whole command from the next line on, with its
+ * own line breaks. Undefined for another tool, and for a call without these fields, which oIDE refuses.
+ */
+export function serverCommandText(toolName: string, input: unknown): string | undefined {
+  if (!VAULT_SSH.test(toolName)) return undefined;
+  const [user, host, command] = [str(input, 'user'), str(input, 'host'), str(input, 'command')];
+  if (user === undefined || host === undefined || command === undefined) return undefined;
+  const port = (input as { port?: unknown }).port;
+  // The host may have the port in it.
+  const at = typeof port === 'number' ? `:${port}` : /:\d+$/.test(host) ? '' : ':22';
+  return `${user}@${host}${at}\n${command}`;
+}
+
+/**
+ * All of what a shell tool would run (Bash, PowerShell, agy's run_command, `vault_ssh`), as it is: every line, never cut.
+ * `summarizeTool` is one line and cut, which can hide a second command. Undefined for every other tool.
+ */
+export function wholeCommand(toolName: string, input: unknown): string | undefined {
+  switch (toolName) {
+    case 'Bash':
+    case 'PowerShell':
+      return str(input, 'command') || undefined;
+    case 'run_command':
+      return str(input, 'CommandLine') || undefined;
+    default:
+      return serverCommandText(toolName, input);
+  }
+}
+
 /** Short summary for the tile, e.g. "Run npm test", "Edit src/x.ts". */
 export function summarizeTool(toolName: string, input: unknown): string {
   const path = str(input, 'file_path') ?? str(input, 'notebook_path') ?? str(input, 'path') ?? str(input, 'Path');
