@@ -49,10 +49,10 @@ describe('orchestrator transcript entries', () => {
     ];
     const entries = transcriptEntries(events);
     expect(entries.map((e) => [e.seq, e.line.at, transcriptLineText(e.line)])).toEqual([
-      [0, 10, 'Opened the Wall'],
+      [0, 10, 'Opened the Agents screen'],
       [2, 30, 'Thanks'],
-      [3, 40, 'Could not open the Wall'],
-      [5, 60, 'Opened the Wall…'],
+      [3, 40, 'Could not open the Agents screen'],
+      [5, 60, 'Opened the Agents screen…'],
     ]);
     expect(entries.map((e) => e.line)).toEqual(transcriptLines(events));
   });

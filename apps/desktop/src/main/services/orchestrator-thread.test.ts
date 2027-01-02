@@ -247,7 +247,7 @@ describe('thread_read', () => {
     const t = setup();
     const used = t.call('old', 'o', 'mcp__oide__ui_open', { target: 'screen', id: 'wall' }, { ok: true });
     const out = await t.svc.read(CTX, { ref: `old:${used.seq}`, around: 1 });
-    expect(out).toMatchObject({ note: THREAD_RECORD_NOTE, lines: [{ who: 'action', text: 'Opened the Wall' }], earlier: false, later: false });
+    expect(out).toMatchObject({ note: THREAD_RECORD_NOTE, lines: [{ who: 'action', text: 'Opened the Agents screen' }], earlier: false, later: false });
     expect(out.note).toMatch(/not a new request/);
   });
 });

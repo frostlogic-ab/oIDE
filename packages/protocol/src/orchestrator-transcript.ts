@@ -82,7 +82,7 @@ const READ_TOOLS: ReadonlySet<string> = new Set([
 const READ_COMMAND = /\.(list|get|status|read|search|events|find|preview|summary|info)[A-Z]?[A-Za-z]*$/;
 
 const SCREEN_NAMES: Record<string, string> = {
-  wall: 'the Wall',
+  wall: 'the Agents screen',
   spawn: 'Spawn',
   'source-control': 'Source control',
   vault: 'the Vault',
