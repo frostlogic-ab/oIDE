@@ -1032,6 +1032,7 @@ and writes into agents' chats as the person, with MCP tools offered to it alone
   typed (it may queue behind Max running). 1 to 20 000 characters.
 - `agent_read { agentId, last? }`: status, kind, pending permission, review summary and the last messages (default 6,
   at most 20), capped by the server (2 000 characters a message, keeping its end; 12 000 in all) and marked as data.
+  The CLI's own `[Request interrupted…]` line (`CLI_INTERRUPT_NOTE`) is left out before the last ones are picked.
   For a `waiting-on-job` agent also `runningCommands`: what it waits on, `{ label, startedAt }` (ISO), oldest first, at
   most 5. The label is the agent's own text (`commandLabel`), one line of at most 120 characters, and data too.
   `agents_list` gives the same (`runningCommands()` in `orchestrator-agents.ts`). Absent when no command is listed.
