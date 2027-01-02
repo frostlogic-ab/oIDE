@@ -10,6 +10,20 @@ Conventional Commit titles of merged pull requests, in the release pull request 
 `main`. Do not add entries by hand; give your pull request a good title instead. The pipeline is
 described in [docs/wiki/pages/release-pipeline.md](docs/wiki/pages/release-pipeline.md).
 
+## [1.18.1](https://github.com/frostlogic-ab/oIDE/compare/v1.18.0...v1.18.1) (2027-01-02)
+
+
+### Fixed
+
+* **accounts:** the Claude Code card keeps its sign-in state after a restart ([d5505f9](https://github.com/frostlogic-ab/oIDE/commit/d5505f9ab18435feda4b7ba46e0c57340d619527))
+* **autopilot:** the line says "Waits for the vault" for an agent the Vault holds ([39db339](https://github.com/frostlogic-ab/oIDE/commit/39db33944bf6cdb37acdb1bef73913deedb8d64e))
+* **focus:** the permission prompt shows the whole input of an MCP tool ([b3b9c26](https://github.com/frostlogic-ab/oIDE/commit/b3b9c26ddce34ea6158769bca19a1dd3cf0b3576))
+* **orchestrator:** an interrupted turn is no longer read as something you said to an agent ([0ef0dcc](https://github.com/frostlogic-ab/oIDE/commit/0ef0dccb0bdf3c7e789c81bd1620510bd0e91c16))
+* **orchestrator:** the Allow countdown shows the whole command, with every line of it ([b52b652](https://github.com/frostlogic-ab/oIDE/commit/b52b652347c3ac594b8981dd27b45acf7a5a8761))
+* **schedules:** skipped runs and the orchestrator's thread say "the Agents screen", not "the Wall" ([28e26a4](https://github.com/frostlogic-ab/oIDE/commit/28e26a45a9d0d7e4e35cac5bfe70ddc5d3e4f306))
+* **settings:** a change saved while a confirmation is open no longer takes effect unasked ([5ad7dc1](https://github.com/frostlogic-ab/oIDE/commit/5ad7dc158df9f47582b541e87771ffe02ace68d5))
+* **worktrees:** an archived agent's kept worktree is no longer watched until oIDE restarts ([4abe4f8](https://github.com/frostlogic-ab/oIDE/commit/4abe4f8c9c24eb4edafdcdd7886141d8d1bca5e4))
+
 ## [1.18.0](https://github.com/frostlogic-ab/oIDE/compare/v1.17.0...v1.18.0) (2027-01-01)
 
 
