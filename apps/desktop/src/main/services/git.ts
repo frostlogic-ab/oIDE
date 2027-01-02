@@ -415,6 +415,8 @@ export class GitService {
   /** Whether each project has a git remote (`git remote`), refreshed on fetch or after REMOTE_TTL_MS. */
   private readonly remotes = new Map<string, { at: number; has: boolean }>();
   private readonly watchers = new Map<string, CheckoutWatch>();
+  /** Checkouts whose watcher is being closed (`unwatch`). */
+  private readonly closing = new Map<string, Promise<void>>();
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
   private fetchTimer: ReturnType<typeof setInterval> | undefined;
   private startupFetchTimer: ReturnType<typeof setTimeout> | undefined;
@@ -3839,12 +3841,18 @@ export class GitService {
     if (wasLive) this.checkoutChanged(path, entry.projectId, null);
   }
 
+  /** Resolves once the folder is let go, also when an earlier call is still closing its watcher (Windows cannot delete it before). */
   async unwatch(path: string): Promise<void> {
     const w = this.watchers.get(path);
-    if (!w) return;
-    this.watchers.delete(path);
-    if (w.retry) clearTimeout(w.retry);
-    await (await w.sub)?.unsubscribe().catch(() => undefined);
+    if (w) {
+      this.watchers.delete(path);
+      if (w.retry) clearTimeout(w.retry);
+      const closing: Promise<void> = Promise.all([this.closing.get(path), w.sub.then((sub) => sub?.unsubscribe()).catch(() => undefined)]).then(() => {
+        if (this.closing.get(path) === closing) this.closing.delete(path);
+      });
+      this.closing.set(path, closing);
+    }
+    await this.closing.get(path);
   }
 
   async unwatchProject(projectId: string): Promise<void> {
@@ -3928,7 +3936,7 @@ export class GitService {
     this.timers.clear();
     // Close watchers and let in-flight git commands finish (capped) before the caller removes
     // worktrees or exits: on Windows a running `git diff` keeps files in the worktree open.
-    await Promise.all([...this.watchers.keys()].map((p) => this.unwatch(p)));
+    await Promise.all([...this.watchers.keys(), ...this.closing.keys()].map((p) => this.unwatch(p)));
     if (this.inflight.size) {
       let timer: ReturnType<typeof setTimeout> | undefined;
       const cap = new Promise<void>((r) => (timer = setTimeout(r, this.o.disposeWaitMs ?? 5000)));

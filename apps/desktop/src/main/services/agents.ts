@@ -456,7 +456,10 @@ export class AgentsService {
       this.extensions?.revokeAgent(s.id);
       const safe = this.contractSafe(s);
       if (safe) o.ctx.emit('agents.archived', safe);
-      if (!s.archived?.worktreeRemoved) this.checkLeftovers(s);
+      if (!s.archived?.worktreeRemoved) {
+        this.checkLeftovers(s);
+        this.letGoOfWorktree(s);
+      }
       this.updateAttention();
     });
     // Settings › Notifications › badge on or off: redraw (or clear) the app icon badge at once.
@@ -609,6 +612,18 @@ export class AgentsService {
   private openWorktree(path: string, p: Project): void {
     this.o.ctx.roots.add(path, 'worktree');
     if (p.trusted) this.git?.watch(path, p.id);
+  }
+
+  /**
+   * An agent archived with its worktree kept: nothing shows its diff counts live any more, so the folder is not watched
+   * (Unarchive watches it again). It stays a root, so its files still open. Not while another agent on the Wall works
+   * there, and never a project's own folder. Not awaited: a delete of the folder waits for it (`GitService.unwatch`).
+   */
+  private letGoOfWorktree(s: AgentSummary): void {
+    const wt = s.worktreePath;
+    if (!wt || !this.git || this.o.projects.list().some((p) => samePath(p.path, wt))) return;
+    if (this.supervisor.list().some((a) => a.id !== s.id && a.worktreePath && samePath(a.worktreePath, wt))) return;
+    void this.git.unwatch(wt);
   }
 
   /** What `WorktreeManager.create` and `adopt` need for an agent's worktree. */

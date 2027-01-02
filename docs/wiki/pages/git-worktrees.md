@@ -354,7 +354,10 @@ the background too (`ReviewerService.recover`). Tests: `startup-cleanup.test.ts`
     that failed to start or waits to restart) notifies on every refresh without reading the state.
   - Checkouts are watched in the [file watcher process](reliability.md#the-file-watcher-process), never in main: in a
     trusted project its own folder, and each agent's worktree from when the agent gets it, again after a restart of oIDE
-    or Unarchive (`AgentsService.openWorktree`), until it is deleted. So a file anyone changes there moves the diff counts. A running
+    or Unarchive (`AgentsService.openWorktree`), until it is deleted or the agent is archived. So a file anyone changes there
+    moves the diff counts. An archived agent's kept worktree is let go (`letGoOfWorktree`) unless another agent on the Wall works
+    there, and its files still open; a project's own folder is never let go this way. `unwatch` resolves once the watcher is
+    closed, also for a second caller, so a delete right after the archive waits for it (Windows). A running
     watcher that reports an error (events lost, or that process was lost) is
     closed and started again for the same checkout (`GitService.watchLost`): after 1 s, doubling while
     errors repeat up to 5 min (`WATCH_RETRY_MS`, `WATCH_RETRY_MAX_MS`), from 1 s again once one ran for a
