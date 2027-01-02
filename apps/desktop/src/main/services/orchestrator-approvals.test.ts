@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { CANCELLED_APPROVAL_MESSAGE, NO_UI_APPROVAL_MESSAGE, type AgentSummary, type OrchestratorEvent, type PermissionAnswer, type PermissionRequest } from '@oide/protocol';
+import { CANCELLED_APPROVAL_MESSAGE, LISTED_COMMAND_MAX, summarizeTool, NO_UI_APPROVAL_MESSAGE, type AgentSummary, type OrchestratorEvent, type PermissionAnswer, type PermissionRequest } from '@oide/protocol';
 import { openDatabase, VaultStore } from '@oide/store';
 import { registerVaultHandlers } from '../handlers/vault.js';
 import { IpcRouter, ORCHESTRATOR_SENDER } from '../ipc/router.js';
@@ -371,8 +371,68 @@ describe('voice approvals: prompts_list', () => {
     const t = setup();
     expect(t.approvals.list()).toEqual([
       { requestId: 'perm-q', agentId: 'agt-1', agent: 'Agent agt-1', kind: 'question', summary: 'Questions', toolName: 'AskUserQuestion', questions: [{ question: 'Which database?', options: ['Postgres', 'SQLite'] }], waitingMs: 2_500 },
-      { requestId: 'perm-1', agentId: 'agt-1', agent: 'Agent agt-1', kind: 'permission', summary: 'Run npm test', toolName: 'Bash', suggestedRule: 'Bash(npm test)', waitingMs: 2_000 },
+      { requestId: 'perm-1', agentId: 'agt-1', agent: 'Agent agt-1', kind: 'permission', summary: 'Run npm test', command: 'npm test', toolName: 'Bash', suggestedRule: 'Bash(npm test)', waitingMs: 2_000 },
     ]);
+  });
+});
+
+describe('voice approvals: all of a command', () => {
+  const LONG = `echo ${'a'.repeat(400)} && rm -rf /srv/data`;
+  const TWO_LINES = 'uptime #\n  sudo rm -rf /srv/data\n';
+  const server = { entry: 'key', host: 'web.example.com', user: 'deploy', reason: 'To look' };
+  const tools: Array<[string, (command: string) => unknown, string]> = [
+    ['Bash', (command) => ({ command, description: 'Look' }), ''],
+    ['PowerShell', (command) => ({ command }), ''],
+    ['run_command', (CommandLine) => ({ CommandLine, Cwd: '/repo' }), ''],
+    ['mcp__oide__vault_ssh', (command) => ({ ...server, command }), 'deploy@web.example.com:22\n'],
+    ['mcp_oide_vault_ssh', (command) => ({ ...server, port: 2222, command }), 'deploy@web.example.com:2222\n'],
+  ];
+  const asked = (toolName: string, input: unknown) => {
+    const t = setup();
+    t.pending.set('agt-1', [request('perm-c', 'agt-1', { toolName, input, summary: summarizeTool(toolName, input), suggestedRule: undefined })]);
+    return t;
+  };
+
+  it.each(tools)('%s: the countdown and prompts_list have every line of it, and the voice says the short line', async (toolName, input, before) => {
+    for (const command of [LONG, TWO_LINES]) {
+      const t = asked(toolName, input(command));
+      expect(t.approvals.list()[0]).toMatchObject({ requestId: 'perm-c', command: before + command });
+      expect(t.approvals.list()[0]).not.toHaveProperty('commandNotShown');
+      const out = t.approvals.answer({ requestId: 'perm-c', decision: 'allow' });
+      const { label, command: shown } = t.lastConfirm();
+      expect(shown).toBe(before + command);
+      expect(label).toBe(`Allow ${summarizeTool(toolName, input(command))} for Agent agt-1`);
+      expect(t.spoken).toEqual([label]);
+      t.confirmations.cancelAll();
+      expect(await out).toEqual({ outcome: 'cancelled' });
+    }
+  });
+
+  it('prompts_list says how much of a very long one it leaves out; the countdown leaves out nothing', async () => {
+    const command = 'x'.repeat(LISTED_COMMAND_MAX + 7);
+    const t = asked('Bash', { command });
+    expect(t.approvals.list()[0]).toMatchObject({ command: command.slice(7), commandNotShown: 7 });
+    const out = t.approvals.answer({ requestId: 'perm-c', decision: 'allow' });
+    expect(t.lastConfirm().command).toBe(command);
+    t.confirmations.cancelAll();
+    await out;
+  });
+
+  it('another tool, a question and a command of oIDE have the line alone', async () => {
+    const t = asked('Edit', { file_path: 'src/x.ts', command: 'not a command' });
+    const edit = t.approvals.answer({ requestId: 'perm-c', decision: 'allow' });
+    expect(t.lastConfirm()).toEqual({ kind: 'confirm', id: expect.any(String), for: 'permission', label: 'Allow Edit src/x.ts for Agent agt-1', seconds: 5 });
+    expect(t.approvals.list()[0]).not.toHaveProperty('command');
+    const merge = t.confirmations.confirm({ for: 'command', label: 'Merge work' });
+    expect(t.lastConfirm()).not.toHaveProperty('command');
+    t.confirmations.cancelAll();
+    await Promise.all([edit, merge]);
+
+    const q = setup();
+    const answered = q.approvals.answer({ requestId: 'perm-q', decision: 'allow', answers: { 'Which database?': 'SQLite' } });
+    expect(q.lastConfirm()).not.toHaveProperty('command');
+    q.confirmations.cancelAll();
+    await answered;
   });
 });
 
