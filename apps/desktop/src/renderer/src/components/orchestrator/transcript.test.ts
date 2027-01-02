@@ -163,7 +163,7 @@ describe('orchestrator transcript', () => {
       ...call('h', 'mcp__oide__work_follow', { agentId: 'ag2', on: false }, { ok: true, following: [] }),
     ]);
     expect(lines.map((l) => l.kind === 'action' && [l.verb, l.name, l.open])).toEqual([
-      ['Opened', 'the Wall', { to: 'screen', screen: 'wall' }],
+      ['Opened', 'the Agents screen', { to: 'screen', screen: 'wall' }],
       ['Started agent', 'Fix it', { to: 'agent', agentId: 'ag1' }],
       ['Started a conversation on', 'an artifact', { to: 'agent', agentId: 'ag2', artifactId: 'art1' }],
       ['Wrote to', 'Design chat', { to: 'agent', agentId: 'ag2' }],

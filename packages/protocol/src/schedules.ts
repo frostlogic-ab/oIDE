@@ -191,7 +191,7 @@ export function scheduleOutcomeText(run: Pick<ScheduleRun, 'outcome' | 'hold' | 
     case 'missed':
       return 'Missed: oIDE was closed or the computer asleep';
     case 'live':
-      return 'Skipped: the previous run is still on the Wall (working, or waiting for you)';
+      return 'Skipped: the previous run is still on the Agents screen (working, or waiting for you)';
     case 'limits':
       return `Skipped: ${governorHoldText(run.hold ?? 'no_slot')}`;
     case 'failed':
