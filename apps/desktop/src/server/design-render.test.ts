@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { artifactCsp } from '../main/services/artifact-network.js';
 import { CdpError, CdpPipe, chromiumArgs, chromiumEnv, findChromium, type launchChromium } from './chromium.js';
 import { chromiumSandboxUnusable, createDesignRenderer, DESIGN_ORIGIN, designPageUrl, routeRequest, SANDBOX_UNUSABLE_MESSAGE, type ResolvedFile } from './design-render.js';
+import { startTestSite } from './web-capture-test-site.js';
 
 const silent = { debug() {}, warn() {}, error() {}, info() {} };
 
@@ -324,4 +325,48 @@ describe.skipIf(!chromium)('createDesignRenderer with Chromium', () => {
     if (pdf.ok) expect(pdf.data.subarray(0, 5).toString('latin1')).toBe('%PDF-');
     expect(probe.hits).toEqual([]);
   }, 90_000);
+
+  it('a design that opens a WebRTC connection sends nothing past the dead proxy', async () => {
+    const site = await startTestSite((_host, _path, res) => void res.end());
+    try {
+      const requested: string[] = [];
+      let tried = () => {};
+      const hadTime = new Promise<void>((r) => (tried = r));
+      logged = [];
+      const render = createDesignRenderer({
+        chromiumPath: chromium!,
+        noSandbox,
+        resolve: async (url) => {
+          requested.push(url);
+          if (url === 'oide-artifact://d1/index.html') {
+            return {
+              mime: 'text/html; charset=utf-8',
+              // The script asks for tried.png once WebRTC has given up or had 3 s to send. If it never does, the render times out.
+              body: `<!doctype html><html><body><h1>Hello</h1>
+<script>
+const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:127.0.0.1:${site.probe.udp}' }] });
+const gathered = new Promise((r) => { pc.onicegatheringstatechange = () => { if (pc.iceGatheringState === 'complete') r(); }; });
+pc.createDataChannel('x');
+pc.createOffer().then((d) => pc.setLocalDescription(d)).then(() => Promise.race([gathered, new Promise((r) => setTimeout(r, 3000))])).then(() => { new Image().src = '/tried.png'; });
+</script><img src="/last.png"></body></html>`,
+            };
+          }
+          if (url === 'oide-artifact://d1/tried.png') tried();
+          // Held back, so the page has not loaded, and the render does not end, before the script is done.
+          if (url === 'oide-artifact://d1/last.png') await hadTime;
+          return null;
+        },
+        csp: () => artifactCsp(),
+        hosts: () => [],
+        log: recording,
+      });
+      const out = await render({ url: 'oide-artifact://d1/index.html', width: 400, height: 300, fullPage: false, as: 'png', scale: 1 });
+      expect(out.ok, show(out)).toBe(true);
+      expect(requested).toContain('oide-artifact://d1/last.png');
+      expect(requested).toContain('oide-artifact://d1/tried.png');
+      expect(site.leaks).toEqual([]);
+    } finally {
+      await site.close();
+    }
+  }, 60_000);
 });

@@ -41,6 +41,12 @@ export type PromptAnswerInput = z.infer<typeof PromptAnswerInput>;
 export const PromptKind = z.enum(['permission', 'question', 'plan', 'agent-start']);
 export type PromptKind = z.infer<typeof PromptKind>;
 
+/**
+ * Longest `command` in `prompts_list`: one command that writes a whole file must not make the answer too long for the
+ * CLI, which would hide every other prompt with it. The pill has no such limit.
+ */
+export const LISTED_COMMAND_MAX = 20_000;
+
 /** One pending prompt as `prompts_list` hands it to the orchestrator. */
 export interface ListedPrompt {
   requestId: string;
@@ -48,8 +54,12 @@ export interface ListedPrompt {
   /** The agent's title, as the Wall shows it. */
   agent: string;
   kind: PromptKind;
-  /** Short human summary ("Run npm test"). */
+  /** Short human summary ("Run npm test"): one line, cut at 120 characters. */
   summary: string;
+  /** A shell command (`wholeCommand`): all of what would run, with its line breaks, up to `LISTED_COMMAND_MAX` characters. */
+  command?: string;
+  /** How many characters of `command` were left out at its end; absent when it is whole. */
+  commandNotShown?: number;
   toolName: string;
   /** The rule `always` would save ("Bash(npm test)"); absent when Always is not offered. */
   suggestedRule?: string;

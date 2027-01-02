@@ -7,9 +7,11 @@ import {
   EXIT_PLAN_TOOL,
   hasCancelWord,
   isOrchestratorCancelOnly,
+  LISTED_COMMAND_MAX,
   NO_UI_APPROVAL_MESSAGE,
   ORCHESTRATOR_CONFIRM_SECONDS,
   promptConfirmLabel,
+  wholeCommand,
   type AgentSummary,
   type ListedPrompt,
   type OrchestratorConfirmAction,
@@ -80,10 +82,11 @@ export class ConfirmationService {
 
   /**
    * Run one countdown for `label` and resolve with how it ended. `spoken` is what the voice says when the pill's label
-   * does not read well aloud (a list of cards). `signal` ends it early as `aborted` (the pill goes away; no answer is
+   * does not read well aloud (a list of cards). `command` is all of a shell command the pill shows under its label,
+   * passed on as it is; the voice does not say it. `signal` ends it early as `aborted` (the pill goes away; no answer is
    * recorded).
    */
-  confirm(req: { for: OrchestratorConfirmFor; label: string; spoken?: string; signal?: AbortSignal }): Promise<ConfirmResult> {
+  confirm(req: { for: OrchestratorConfirmFor; label: string; spoken?: string; command?: string; signal?: AbortSignal }): Promise<ConfirmResult> {
     if (req.signal?.aborted) return Promise.resolve('aborted');
     if (this.d.bypass?.() === true) {
       this.d.track?.({ outcome: 'skipped', for: req.for });
@@ -113,7 +116,7 @@ export class ConfirmationService {
       const timer = setTimeout(() => finish(this.presentable() ? 'allowed' : 'denied-no-ui'), seconds * 1000);
       this.open.set(id, { for: req.for, timer, finish });
       req.signal?.addEventListener('abort', onAbort, { once: true });
-      this.d.emit({ kind: 'confirm', id, for: req.for, label, seconds });
+      this.d.emit({ kind: 'confirm', id, for: req.for, label, ...(req.command ? { command: req.command } : {}), seconds });
       this.d.speak?.(req.spoken ?? label);
     });
   }
@@ -201,12 +204,15 @@ export class PromptApprovals {
     const out: ListedPrompt[] = [];
     for (const [a, r] of this.pendingAll()) {
       const questions = askedQuestions(r);
+      const command = wholeCommand(r.toolName, r.input);
       out.push({
         requestId: r.requestId,
         agentId: a.id,
         agent: a.title,
         kind: kindOf(r),
         summary: r.summary,
+        ...(command ? { command: command.slice(0, LISTED_COMMAND_MAX) } : {}),
+        ...(command && command.length > LISTED_COMMAND_MAX ? { commandNotShown: command.length - LISTED_COMMAND_MAX } : {}),
         toolName: r.toolName,
         ...(r.suggestedRule && kindOf(r) === 'permission' ? { suggestedRule: r.suggestedRule } : {}),
         ...(questions ? { questions: questions.map((q) => ({ question: q.question, options: q.options.map((o) => o.label), ...(q.multiSelect ? { multiSelect: true } : {}) })) } : {}),
@@ -242,7 +248,7 @@ export class PromptApprovals {
     const signals = signal ? AbortSignal.any([signal, abort.signal]) : abort.signal;
     let result: ConfirmResult;
     try {
-      result = await this.d.confirmations.confirm({ for: 'permission', label: labelFor(input.decision, req, agent), signal: signals });
+      result = await this.d.confirmations.confirm({ for: 'permission', label: labelFor(input.decision, req, agent), command: wholeCommand(req.toolName, req.input), signal: signals });
     } finally {
       this.waiting.delete(req.requestId);
     }

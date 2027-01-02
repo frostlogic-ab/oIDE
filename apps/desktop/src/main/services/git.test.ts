@@ -287,6 +287,25 @@ describe('GitService: a running watcher that reports an error', () => {
     expect(svc.isWatching(wt)).toBe(false);
     await svc.dispose();
   });
+
+  it('a second unwatch, and dispose, wait for the watcher an earlier one is still closing', async () => {
+    let closed = () => {};
+    const { svc, wt } = service({
+      diffStat: async () => ({ files: 1, additions: 1, deletions: 0 }),
+      watch: async () => ({ unsubscribe: () => new Promise<void>((r) => (closed = r)) }),
+    });
+    svc.watch(wt, 'p1');
+    const done: string[] = [];
+    void svc.unwatch(wt).then(() => done.push('first'));
+    void svc.unwatch(wt).then(() => done.push('second'));
+    const disposed = svc.dispose().then(() => done.push('dispose'));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(svc.isWatching(wt)).toBe(false);
+    expect(done).toEqual([]);
+    closed();
+    await disposed;
+    expect(done.sort()).toEqual(['dispose', 'first', 'second']);
+  });
 });
 
 describe('GitService shutdown', () => {

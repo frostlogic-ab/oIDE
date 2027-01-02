@@ -638,12 +638,16 @@ export const OrchestratorEvent = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('reply'), text: z.string().max(ORCHESTRATOR_SEND_MAX), speak: z.boolean() }),
   /** One tool call of the running turn, as a short line ("oide_invoke agents.spawn"); never its input. */
   z.object({ kind: z.literal('activity'), text: z.string().max(ORCHESTRATOR_ACTIVITY_MAX) }),
-  /** Show the countdown pill (Cancel / Now). `label` says in a few words what goes ahead. */
+  /**
+   * Show the countdown pill (Cancel / Now). `label` says in a few words what goes ahead. `command`: for a prompt to run a
+   * shell command, all of it, with its line breaks. No length limit: what the person lets run is never cut.
+   */
   z.object({
     kind: z.literal('confirm'),
     id: z.string().min(1).max(64),
     for: OrchestratorConfirmFor,
     label: z.string().max(300),
+    command: z.string().optional(),
     seconds: z.number().int().min(ORCHESTRATOR_CONFIRM_SECONDS.min).max(ORCHESTRATOR_CONFIRM_SECONDS.max),
   }),
   z.object({ kind: z.literal('confirm-ended'), id: z.string().min(1).max(64), outcome: OrchestratorConfirmOutcome }),

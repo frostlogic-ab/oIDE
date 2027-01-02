@@ -1,8 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@oide/ui';
 import type { OrchestratorConfirmAction, OrchestratorEvent } from '@oide/protocol';
 import { oide } from '../../lib/bridge';
 import { useTouch } from '../../lib/phone';
+import { visibleText } from '../../lib/visibleText';
+import { WholeText } from '../../screens/Wall/components/WholeRequest';
 import { useOrchestrator, type OrchestratorPanelMode } from '../../stores/orchestrator';
 
 /**
@@ -31,6 +33,8 @@ const PILL_MIN_ROOM = 480;
 export interface ApprovalPillProps {
   /** What goes ahead ("Allow Run npm test for Fix the login"). */
   label: string;
+  /** All of the shell command that would run, where the label has only one cut line of it. */
+  command?: string;
   /** The countdown's length, as main sent it. */
   seconds: number;
   onCancel(): void;
@@ -39,10 +43,12 @@ export interface ApprovalPillProps {
   now?: () => number;
 }
 
-/** The pill itself: the line, a ring counting down from `seconds`, Cancel and Now. Esc cancels. */
-export function ApprovalPill({ label, seconds, onCancel, onNow, now = Date.now }: ApprovalPillProps) {
+/** The pill itself: the line, the whole command under it, a ring counting down from `seconds`, Cancel and Now. Esc cancels. */
+export function ApprovalPill({ label, command, seconds, onCancel, onNow, now = Date.now }: ApprovalPillProps) {
   const panel = useOrchestrator((st) => st.panel);
   const touch = useTouch();
+  // Not again at every tick of the ring: a command can be long.
+  const whole = useMemo(() => (command ? visibleText(command) : undefined), [command]);
   const started = useRef(now());
   const [elapsed, setElapsed] = useState(0);
   const answered = useRef(false);
@@ -113,7 +119,11 @@ export function ApprovalPill({ label, seconds, onCancel, onNow, now = Date.now }
         <span className="absolute inset-0 flex items-center justify-center font-mono text-[11px] text-ink-2">{shown}</span>
       </div>
       {/* Never cut: 120 characters fit two lines here, and a longer line or a narrow window takes the lines it needs. */}
-      <span className="min-w-0 leading-snug [overflow-wrap:anywhere] phone:flex-1">{label}</span>
+      <div className="flex min-w-0 flex-col gap-1.5 phone:flex-1">
+        <span className="leading-snug [overflow-wrap:anywhere]">{label}</span>
+        {/* Its height is limited, never its text: the ring, Cancel and Now beside it stay in view. */}
+        {whole && <WholeText text={whole} className="max-h-[min(280px,30dvh)] bg-chrome px-2 py-1.5" />}
+      </div>
       <div className="flex shrink-0 items-center gap-1.5 phone:w-full">
         <Button variant="secondary" kbd={touch ? undefined : 'Esc'} className="phone:flex-1 phone:min-h-11" onClick={() => answer(onCancel)}>
           Cancel
@@ -157,5 +167,5 @@ export function ApprovalPillHost() {
     setOpen((list) => list.filter((c) => c.id !== top.id));
     void oide.invoke('orchestrator.confirmAnswer', { id: top.id, action }).catch(() => undefined);
   };
-  return <ApprovalPill key={top.id} label={top.label} seconds={top.seconds} onCancel={() => send('cancel')} onNow={() => send('now')} />;
+  return <ApprovalPill key={top.id} label={top.label} command={top.command} seconds={top.seconds} onCancel={() => send('cancel')} onNow={() => send('now')} />;
 }

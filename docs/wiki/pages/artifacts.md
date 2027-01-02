@@ -882,7 +882,7 @@ failure's reason; the real render is the manual check above).
 Tests: `test/integration/artifact-export.test.ts` (handlers, web-mode downloads, 2× and a variation's page,
 Show in folder only for what an export wrote), `e2e/artifact-export.spec.ts` (a React design in Electron, its
 PNG at 2× too), `server/design-render.test.ts` (request routing, Chromium flags and, when a Chromium is
-installed, real PNG, 2× PNG, full-page and PDF renders that reach nothing on loopback) and
+installed, real PNG, 2× PNG, full-page and PDF renders that reach nothing on loopback, by HTTP or by WebRTC's UDP) and
 `screens/Artifacts/exportDesign.test.ts` (the menu with a page and unsaved edits, progress text, the download).
 
 ## MCP tools and agents
