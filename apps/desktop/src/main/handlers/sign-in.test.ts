@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { CliInfo } from '@oide/protocol';
+import type { AgentEvent, CliInfo } from '@oide/protocol';
 import { defaultSettings, openStore } from '@oide/store';
+import { AccountsService } from '../services/accounts.js';
 import { CliService } from '../services/cli.js';
 import { registerAccountHandlers, registerCliHandlers } from './projects.js';
 
@@ -63,5 +64,46 @@ describe('checking Claude Code again', () => {
     const t = await setup();
     expect(await t.call(name, input)).toMatchObject({ signedIn: 'no' });
     expect(t.accounts.signInStarted).not.toHaveBeenCalled();
+  });
+});
+
+describe('after a restart with a stored "not signed in"', () => {
+  /** Both services as `createCoreServices` makes them, on a store where the last run left the default account signed out. */
+  async function restarted() {
+    const store = openStore(':memory:');
+    const emit = vi.fn();
+    const makeAccounts = () =>
+      new AccountsService({ settings: store.settings, kv: store.ui.kv, usage: store.usage, planUsage: store.planUsage, emit, userDataDir: '/data' });
+    makeAccounts().observe('default', { type: 'error', code: 'auth', message: 'Please run /login', agentId: 'a1', seq: 0, ts: 0 } as AgentEvent);
+
+    const detect = async (): Promise<CliInfo> => ({ found: true, path: '/claude', version: '2.1.354', inTestedRange: true, signedIn: 'unknown', features: {} });
+    const cli = new CliService({ settings: store.settings, kv: store.ui.kv, emit, detect });
+    const accounts = makeAccounts();
+    await cli.ensure();
+    const handlers = new Map<string, (input: unknown) => unknown>();
+    const router = { register: (name: string, fn: (input: unknown) => unknown) => void handlers.set(name, fn) } as never;
+    const services = { cli, accounts, platform: { terminals: { create: async () => ({ terminalId: 't1' }) } } } as never;
+    const ctx = { userDataDir: '/data', platform: 'linux' } as never;
+    registerCliHandlers(router, services, ctx);
+    registerAccountHandlers(router, services, ctx);
+    return {
+      call: (name: string, input?: unknown) => handlers.get(name)!(input),
+      states: () => ({ cli: cli.current().signedIn, account: accounts.snapshot()[0]?.signedIn }),
+      /** What the next start would read. */
+      nextStart: () => new CliService({ settings: store.settings, kv: store.ui.kv, emit, detect }).current().signedIn,
+    };
+  }
+
+  it.each([
+    ['Check again', 'providers.detect', { provider: 'claude', refresh: true }],
+    ['Sign in on the card', 'cli.openSignIn', undefined],
+    ['Sign in from a CLI notice', 'providers.openSignIn', { provider: 'claude' }],
+    ['Sign in on the default account', 'accounts.openSignIn', { id: 'default' }],
+  ])('%s sets the CLI and the default account to unknown', async (_what, name, input) => {
+    const t = await restarted();
+    expect(t.states()).toEqual({ cli: 'no', account: 'no' });
+    await t.call(name, input);
+    expect(t.states()).toEqual({ cli: 'unknown', account: 'unknown' });
+    expect(t.nextStart()).toBe('unknown');
   });
 });

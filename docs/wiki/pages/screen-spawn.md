@@ -67,7 +67,7 @@ What counts as a problem is in `lib/cliReady.ts`.
 - The notice reads the CLI stores, so it goes away by itself, and the draft is untouched. Focus that was on it moves to
   the goal.
 - Claude Code does not say whether it is signed in; only an agent's `init` does. So opening its sign-in sets a known
-  "signed out" back to unknown in main (`CliService.signInStarted`, `accounts.signInStarted`). Without that the notice
+  "signed out", also one kept from before a restart, back to unknown in main (`CliService.signInStarted`, `accounts.signInStarted`). Without that the notice
   would stop every Spawn for good. Closing the dialog without signing in therefore also hides the notice, until an agent
   reports again.
 - Telemetry: `cli_notice_used`. In dev:web, `?clis=missing` and `?clis=signed-out` show it.

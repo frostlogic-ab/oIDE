@@ -11,7 +11,9 @@ import {
   AgentEvent,
   isArtifactConversation,
   type AccountUsage,
+  type CliInfo,
   Commands,
+  DEFAULT_ACCOUNT,
   Events,
   type AgentSummary,
   applySetupUpdate,
@@ -126,12 +128,28 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
     setTimeout(() => emit('notify', { level: 'warning', message: '6 approved cards on Product Backlog have waited more than 4 hours: 4 because Autopilot is paused, 2 for other reasons.', openArtifact: { id: 'art-backlog' } }), 300);
   }
 
+  // `?clis=all`: Antigravity and Codex installed and signed in beside Claude Code (the status bar's Agent CLIs chip);
+  // `?clis=problems`: Antigravity signed out and Codex at its usage limit (their own warn chips). Without it, as
+  // before: neither is installed in dev:web. `?clis=missing` / `?clis=signed-out`: Claude Code is, so no CLI can run an agent
+  // (`missing` has no git either; `signed-out` has Codex signed out too). `?clis=unchecked`: Claude Code's sign-in is not known.
+  const clisParam = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('clis') : null;
+  // Claude Code's own sign-in is also the default account's, as in main: one value for the CLI and that account.
+  let claudeSignedIn: CliInfo['signedIn'] = clisParam === 'signed-out' ? 'no' : clisParam === 'missing' || clisParam === 'unchecked' ? 'unknown' : fx.cli.signedIn;
+  const claudeInfo = (): CliInfo => ({ ...fx.cli, ...(clisParam === 'missing' ? { found: false } : {}), signedIn: claudeSignedIn });
+  /** Check again or Sign in: a known "signed out" is not known to hold any more. */
+  const claudeSignInStarted = () => {
+    if (claudeSignedIn !== 'no') return;
+    claudeSignedIn = 'unknown';
+    emit('cli.changed', claudeInfo());
+    emit('accounts.usage', accountUsage());
+  };
+
   // Claude Code accounts (ADR 0021): made-up usage so the status bar shows meters in dev:web.
   const accountUsage = (): AccountUsage[] =>
     accountKeys(settings.accounts).map((key, i) => ({
       accountId: key,
       label: accountLabel(settings.accounts, key) ?? key,
-      signedIn: i === 2 ? ('no' as const) : key === SETUP_WORK_ACCOUNT ? ('unknown' as const) : ('yes' as const),
+      signedIn: key === DEFAULT_ACCOUNT ? claudeSignedIn : i === 2 ? ('no' as const) : key === SETUP_WORK_ACCOUNT ? ('unknown' as const) : ('yes' as const),
       windows: i === 2 ? [] : [{ window: 'five_hour', status: 'allowed', utilization: [0.42, 0.78, 0.1][i % 3]!, resetsAt: Date.now() + (i + 1) * 3_600_000, seenAt: Date.now() - i * 600_000 }],
       tokensToday: [182_000, 64_500, 0][i % 3]!,
     }));
@@ -199,11 +217,6 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
       })),
     };
   };
-  // `?clis=all`: Antigravity and Codex installed and signed in beside Claude Code (the status bar's Agent CLIs chip);
-  // `?clis=problems`: Antigravity signed out and Codex at its usage limit (their own warn chips). Without it, as
-  // before: neither is installed in dev:web. `?clis=missing` / `?clis=signed-out`: Claude Code is, so no CLI can run an agent
-  // (`missing` has no git either; `signed-out` has Codex signed out too). `?clis=unchecked`: Claude Code's sign-in is not known.
-  const clisParam = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('clis') : null;
   const providerInfo = (provider: 'antigravity' | 'codex') => {
     if (provider === 'codex' && clisParam === 'signed-out') return { provider, found: true, version: '0.172.0', inTestedRange: true, signedIn: 'no' as const, features: {} };
     if (clisParam !== 'all' && clisParam !== 'problems') throw new Error(`[not_implemented] Mock bridge has no ${provider} CLI (add ?clis=all)`);
@@ -348,17 +361,12 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
     'app.retryCleanup': () => ({ removed: [], stillPending: [], gaveUp: [] }),
     'app.cleanupHolders': () => ({ supported: false, holders: [] }),
     'app.reportError': () => ({ ok: true as const }),
-    'cli.detect': () => (clisParam === 'missing' ? { ...fx.cli, found: false, signedIn: 'unknown' as const } : clisParam === 'signed-out' ? { ...fx.cli, signedIn: 'no' as const } : clisParam === 'unchecked' ? { ...fx.cli, signedIn: 'unknown' as const } : fx.cli),
-    'providers.detect': ({ provider, refresh }) =>
-      provider !== 'claude'
-        ? providerInfo(provider)
-        : clisParam === 'missing'
-          ? { ...fx.cli, found: false, signedIn: 'unknown' as const }
-          : clisParam === 'signed-out'
-            ? { ...fx.cli, signedIn: refresh ? ('unknown' as const) : ('no' as const) }
-            : clisParam === 'unchecked'
-              ? { ...fx.cli, signedIn: 'unknown' as const }
-              : fx.cli,
+    'cli.detect': () => claudeInfo(),
+    'providers.detect': ({ provider, refresh }) => {
+      if (provider !== 'claude') return providerInfo(provider);
+      if (refresh) claudeSignInStarted();
+      return claudeInfo();
+    },
     'projects.list': () => projectList,
     // Remove / Remove & delete (Projects sidebar › right click): no folder to trash in a browser.
     'projects.remove': ({ projectId }) => {
@@ -643,7 +651,10 @@ export function createMockBridge(opts: MockBridgeOptions = {}): OideBridge & { e
       saveAccounts({ ...rest, ...(spawnDefault && spawnDefault !== id ? { spawnDefault } : {}), list: a.list.filter((x) => x.id !== id) });
       return { ok: true as const };
     },
-    'accounts.openSignIn': () => ({ terminalId: 'term-signin' }),
+    'accounts.openSignIn': ({ id }) => {
+      if (id === DEFAULT_ACCOUNT) claudeSignInStarted();
+      return { terminalId: 'term-signin' };
+    },
     'usage.stats': ({ range, oideVersion }) => mockUsageStats(range, Date.now(), oideVersion),
     'usage.subscriptions': ({ range, key, window }) => mockSubscriptionUsage(settings.accounts, range, key, window),
     'usage.boardFlow': () => ({ shipped: 14, medianLeadMs: 5 * 3_600_000, leadFrom: 'approval' as const }),

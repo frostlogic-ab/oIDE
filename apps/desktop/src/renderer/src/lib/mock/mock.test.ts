@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Commands } from '@oide/protocol';
 import { agents } from './fixtures';
+import { createMockBridge } from './mockBridge';
 import { diffsByAgent, worktrees } from './scm';
 import { mockSubscriptionUsage } from './usage';
 
@@ -37,5 +38,30 @@ describe('mock usage.subscriptions', () => {
     expect(ag.window).toBeUndefined();
     expect(ag.buckets.every((b) => b.burnPerHour === undefined)).toBe(true);
     expect(mockSubscriptionUsage(accounts, '7d', 'claude:acc-nobody1').buckets).toEqual([]);
+  });
+});
+
+/** In the app the CLI's own sign-in is the default account's (main's `CliService` starts from it), so the mock has one value too. */
+describe("mock Claude Code sign-in (`?clis=`)", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const bridge = (clis: string) => {
+    vi.stubGlobal('location', { search: `?setup=agents&clis=${clis}` });
+    const b = createMockBridge({ live: false, latency: 0 });
+    return { b, states: async () => ({ cli: (await b.invoke('cli.detect', undefined)).signedIn, account: (await b.invoke('accounts.usage', undefined))[0]?.signedIn }) };
+  };
+
+  it.each([
+    ['unchecked', 'unknown'],
+    ['signed-out', 'no'],
+    ['all', 'yes'],
+  ])('%s is the same for the CLI and the default account', async (clis, state) => {
+    expect(await bridge(clis).states()).toEqual({ cli: state, account: state });
+  });
+
+  it('Check again clears a "signed out" of both', async () => {
+    const { b, states } = bridge('signed-out');
+    await b.invoke('providers.detect', { provider: 'claude', refresh: true });
+    expect(await states()).toEqual({ cli: 'unknown', account: 'unknown' });
   });
 });
