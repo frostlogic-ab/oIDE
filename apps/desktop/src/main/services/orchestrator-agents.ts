@@ -1,5 +1,5 @@
 import type { ArtifactContext, OrchestratorAgentsBackend, OrchestratorAgentView, OrchestratorArtifactStart, OrchestratorFollowed, OrchestratorFollowResult, OrchestratorRunningCommand, OrchestratorReadMessage, OrchestratorSendResult } from '@oide/mcp-server';
-import { commandLabel, ORCHESTRATOR_AGENT_LIMITS, type AgentEvent, type AgentSpec, type AgentSummary, type OrchestratorAgentTool, type OrchestratorAnnounceScope, type UserMessage } from '@oide/protocol';
+import { CLI_INTERRUPT_NOTE, commandLabel, ORCHESTRATOR_AGENT_LIMITS, type AgentEvent, type AgentSpec, type AgentSummary, type OrchestratorAgentTool, type OrchestratorAnnounceScope, type UserMessage } from '@oide/protocol';
 import { IpcError } from '../ipc/router.js';
 import type { StartArtifactAgentInput } from './artifact-agent.js';
 import type { FollowedItem, OrchestratorHandedOff } from './orchestrator-handed-off.js';
@@ -240,12 +240,14 @@ export function runningCommands(a: AgentSummary): { runningCommands?: Orchestrat
 
 /**
  * The conversation in an agent's events: the person's messages, oIDE's (a notice line, or text oIDE wrote), and the
- * agent's replies (text blocks of one message joined). The newest `last`, oldest first.
+ * agent's replies (text blocks of one message joined). The CLI's own line about an interruption is nobody's message and
+ * is left out. The newest `last`, oldest first.
  */
 export function conversationMessages(events: readonly AgentEvent[], last: number): OrchestratorReadMessage[] {
   const out: Array<OrchestratorReadMessage & { messageId?: string }> = [];
   for (const e of events) {
     if (e.type === 'user-text') {
+      if (CLI_INTERRUPT_NOTE.test(e.text)) continue;
       out.push({ from: e.origin === 'oide' ? 'oide' : 'person', text: e.origin === 'oide' && e.notice ? e.notice : e.text });
     } else if (e.type === 'assistant-text') {
       const prev = out[out.length - 1];

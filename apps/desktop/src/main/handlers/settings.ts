@@ -319,19 +319,36 @@ export function registerSettingsHandlers(router: IpcRouter, s: Services, ctx: Ma
  * new values, secret-looking env values as names only. SEC-31: the base URL must be http(s) with no
  * user:password part, the dialog shows its origin in full, and every value is escaped
  * (`safeDialogText`), so a crafted value cannot add lines or push the origin out of view.
+ *
+ * Nothing holds other saves back while a dialog is open (another window, the phone, the orchestrator), so the patch is
+ * planned again after the last answer: when it now needs a question these dialogs did not ask word for word, it is a `conflict`.
  */
 export async function confirmExecSettings(s: Services, ctx: MainContext, patch: Record<string, unknown>, asksEnough: (plan: SettingsPlan) => boolean = (plan) => tellsAll(s, patch, plan)): Promise<() => void> {
   const plan = await execSettingsPlan(s, patch);
   // Its countdown was skipped for these dialogs: what they no longer tell (confirmed or picked meanwhile) is not saved unasked.
-  if (confirmOwed() && !asksEnough(plan)) throw new IpcError('The settings changed meanwhile, so nothing was saved. Try again.', 'conflict');
+  if (confirmOwed() && !asksEnough(plan)) throw new IpcError(CHANGED_MEANWHILE, 'conflict');
   for (const key of plan.picked) s.pickedCli.delete(key);
   for (const q of plan.questions) if (!(await confirmNative(ctx, q.ask))) throw new IpcError(q.refused, 'forbidden');
+  const now = await planOfNow(s, patch, plan.picked);
+  if (!now.questions.every((q) => plan.questions.some((asked) => isDeepStrictEqual(asked.ask, q.ask)))) throw new IpcError(CHANGED_MEANWHILE, 'conflict');
+  for (const key of now.picked) s.pickedCli.delete(key);
   // Recorded only once the patch was saved: a refused or invalid save asks again next time.
   return () => {
     for (const key of plan.confirmed) s.store.ui.kv.set(key, Date.now());
     // Which mode people choose per project; never the project.
-    for (const mode of plan.modes) void ctx.telemetry?.service.track('landing_mode_changed', { mode });
+    for (const mode of now.modes) void ctx.telemetry?.service.track('landing_mode_changed', { mode });
   };
+}
+
+const CHANGED_MEANWHILE = 'The settings changed meanwhile, so nothing was saved. Try again.';
+
+/** The plan for the settings as they are when it returns: planning reads files, and a save meanwhile makes it plan again. */
+async function planOfNow(s: Services, patch: Record<string, unknown>, picked: readonly string[]): Promise<SettingsPlan> {
+  for (;;) {
+    const before = s.store.settings.get();
+    const plan = await execSettingsPlan(s, patch, picked);
+    if (isDeepStrictEqual(before, s.store.settings.get())) return plan;
+  }
 }
 
 /** One native confirmation a settings patch needs. */
@@ -353,8 +370,11 @@ interface SettingsPlan {
   picked: string[];
 }
 
-/** Everything `confirmExecSettings` asks for a patch, in order. Throws for a patch that is refused; changes nothing. */
-async function execSettingsPlan(s: Services, patch: Record<string, unknown>): Promise<SettingsPlan> {
+/**
+ * Everything `confirmExecSettings` asks for a patch, in order. Throws for a patch that is refused; changes nothing.
+ * `usedPicks`: picked CLI paths this patch already used up, which still count as picked for it.
+ */
+async function execSettingsPlan(s: Services, patch: Record<string, unknown>, usedPicks: readonly string[] = []): Promise<SettingsPlan> {
   const plan: SettingsPlan = { questions: [], confirmed: [], modes: [], picked: [] };
   planAutoMerge(s, patch.agents, plan);
   await planLanding(s, patch.agents, plan);
@@ -370,7 +390,7 @@ async function execSettingsPlan(s: Services, patch: Record<string, unknown>): Pr
     if (typeof c.cliPath === 'string' && c.cliPath.trim() && c.cliPath !== cur.cliPath) {
       const picked = pathKey(resolve(c.cliPath));
       // Once: a second CLI in the same patch does not share the pick.
-      if (s.pickedCli.has(picked) && !plan.picked.includes(picked)) plan.picked.push(picked);
+      if ((usedPicks.includes(picked) || s.pickedCli.has(picked)) && !plan.picked.includes(picked)) plan.picked.push(picked);
       else
         plan.questions.push({
           ask: {
