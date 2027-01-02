@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { AgentEvent, type AgentEventDraft } from '@oide/protocol';
 import { composeMessage, modeChoices, nextMode, permissionCopy, subagentStatusText, subagentSummary, subagentTokenShare, timeline, toolCallTarget, worktreeRelativePath } from './focus';
 import { mergeOlder, mergeTail } from './history';
+import { requestText } from '../../Wall/line/asks';
 
 describe('composer → UserMessage shapes', () => {
   it('sends plain text', () => {
@@ -131,6 +132,23 @@ describe('subagents', () => {
     expect(long.fields![0]).toEqual({ label: 'Title', value: 'T Mode: Plan mode' });
     expect(long.fields!.find((f) => f.label === 'Mode')!.value).toBe('Manual mode');
     expect(permissionCopy({ ...start, input: {} })).toEqual({ verb: 'wants to start a new agent', detail: 'Start an agent: Fix login' });
+  });
+});
+
+describe('permission prompt of an MCP tool', () => {
+  const req = { requestId: 'r', agentId: 'a', summary: 'Use create_pr (github)', createdAt: 0 };
+  const input = { title: 'Fix login', body: `First line\n${'x'.repeat(5000)} the end`, draft: false, labels: ['bug'] };
+  it.each([
+    ['mcp__github__create_pr', 'wants to use github: create_pr'],
+    ['mcp_github_create_pr', 'wants to use MCP: github_create_pr'],
+  ])('shows the whole input, as the answer cards do: %s', (toolName, verb) => {
+    const copy = permissionCopy({ ...req, toolName, input });
+    expect(copy).toEqual({ verb, detail: JSON.stringify(input, null, 2) });
+    expect(copy.detail).toBe(requestText({ ...req, toolName, input }).target);
+    for (const empty of [undefined, null, {}, [], '']) expect(permissionCopy({ ...req, toolName, input: empty })).toEqual({ verb, detail: req.summary });
+  });
+  it('keeps the summary of a tool that is not an MCP tool', () => {
+    expect(permissionCopy({ ...req, toolName: 'Skill', summary: 'Use Skill', input: { skill: 'run' } })).toEqual({ verb: 'wants to use Skill', detail: 'Use Skill' });
   });
 });
 

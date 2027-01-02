@@ -6,6 +6,7 @@
 import { ASK_USER_QUESTION_TOOL, plainText, type AgentSummary, type PermissionRequest } from '@oide/protocol';
 import { formatResetTime } from '../../../lib/format';
 import { lineMarkOf, lineOrder, lineStepOf, sortStep } from '../../../lib/line';
+import { wholeInput } from '../../../lib/wholeInput';
 import { isNeedsYou, waitsForChecksAccept, workNeedsYou } from '../../../stores/agents';
 import { sinceTime } from '../../Vault/time';
 import { allowedFromTile, permissionView } from '../logic';
@@ -306,7 +307,7 @@ export function requestText(request: PermissionRequest): { does: string; target:
   const does = verb.replace(/^wants /, '').replace(/:$/, '');
   if (does === 'to run') return { does: '', target };
   // For any other tool the view has only a short summary, and that is not enough to allow it.
-  if (does.startsWith('to use ')) return { does, target: JSON.stringify(request.input, null, 2) ?? '' };
+  if (does.startsWith('to use ')) return { does, target: wholeInput(request.input) };
   return { does, target };
 }
 

@@ -144,6 +144,17 @@ describe('PermissionPrompt', () => {
     expect(screen.getByLabelText('What it asks for').textContent).toBe(`deploy@web.example.com:22\n${command}`);
   });
 
+  it.each([
+    ['mcp__github__create_pr', 'Wants to use github: create_pr'],
+    ['mcp_github_create_pr', 'Wants to use MCP: github_create_pr'],
+  ])('shows every field an MCP tool is called with, a long one to its end: %s', (toolName, title) => {
+    const input = { title: 'Fix login', body: `${'word '.repeat(1000)}the end`, draft: false, base: { branch: 'main' } };
+    const { subagentId: _sub, ...lead } = request;
+    render(<PermissionPrompt agentId="a-bridge" request={{ ...lead, toolName, input, summary: summarizeTool(toolName, input) }} projectName="oide" />);
+    expect(screen.getByText(title)).toBeTruthy();
+    expect(JSON.parse(screen.getByLabelText('What it asks for').textContent!)).toEqual(input);
+  });
+
   it('offers no "Always" when the request carries no rule to save', () => {
     const { suggestedRule: _none, ...noRule } = request;
     render(<PermissionPrompt agentId="a-bridge" request={noRule} projectName="oide" />);
