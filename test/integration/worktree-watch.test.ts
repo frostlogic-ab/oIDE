@@ -1,12 +1,14 @@
-import { writeFileSync } from 'node:fs';
+import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { afterEach, expect, it } from 'vitest';
-import type { AgentSummary } from '../../packages/protocol/src/index.js';
+import type { AgentSummary, Project } from '../../packages/protocol/src/index.js';
 import { cleanup, makeRepo, startHarness, tempDir, waitFor, type Harness } from './harness.js';
 
 /**
  * Which worktrees are watched (docs/wiki/pages/git-worktrees.md): an agent's own from its start and again after a
- * restart, so a file changed by anyone refreshes its diff counts; none in a project that is not trusted.
+ * restart, so a file changed by anyone refreshes its diff counts; not while it is archived, unless another agent works
+ * there; none in a project that is not trusted.
  */
 
 let open: Harness | undefined;
@@ -40,6 +42,10 @@ async function spawn(h: Harness): Promise<AgentSummary> {
   h.allowOpen(repo);
   const project = (await h.call('projects.open', { path: repo }))!;
   await h.call('settings.update', { patch: { agents: { worktrees: { pool: { [project.id]: 0 } } } } });
+  return spawnIn(h, project);
+}
+
+async function spawnIn(h: Harness, project: Pick<Project, 'id'>): Promise<AgentSummary> {
   const [a] = await h.call('agents.spawn', { projectId: project.id, title: 'Say hello', goal: 'Say hello', mode: 'acceptEdits', strategy: { kind: 'single', lead: { model: 'sonnet' } } });
   return waitFor(async () => {
     const s = await agent(h, a!.id);
@@ -68,6 +74,46 @@ it('a new agent’s worktree is watched, also after a restart, and let go when i
   await addsAFile(second.h, second.watched, a, 'later.txt', 2);
   await second.h.call('agents.remove', { agentId: a.id, deleteWorktree: true });
   await waitFor(() => !second.watched.has(a.worktreePath!), 'the worktree to be let go');
+}, 60_000);
+
+it('an agent archived with its worktree kept is not watched until it is unarchived; the project folder still is', async () => {
+  const userData = tempDir('oide-int-data-');
+  dirs.push(userData);
+  const { h, watched } = await start(userData);
+  const a = await spawn(h);
+  const project = (await h.call('projects.list', undefined)).find((p) => p.id === a.projectId)!;
+  expect([...watched.keys()].sort()).toEqual([project.path, a.worktreePath!].sort());
+
+  const archived = await h.call('agents.archive', { agentId: a.id });
+  expect(archived.archived?.worktreeRemoved).toBe(false);
+  await waitFor(() => !watched.has(a.worktreePath!), 'the worktree to be let go');
+  expect([...watched.keys()]).toEqual([project.path]);
+  // Its files still open.
+  expect(existsSync(a.worktreePath!)).toBe(true);
+  expect(h.ctx.roots.list('worktree')).toContain(a.worktreePath);
+
+  await h.call('agents.unarchive', { agentId: a.id });
+  expect([...watched.keys()]).toContain(a.worktreePath);
+  await addsAFile(h, watched, a, 'by-hand.txt', 1);
+}, 60_000);
+
+it('a folder two agents work in stays watched until both are archived', async () => {
+  const userData = tempDir('oide-int-data-');
+  dirs.push(userData);
+  const first = await start(userData);
+  const a = await spawn(first.h);
+  const b = await spawnIn(first.h, { id: a.projectId });
+  await first.h.close();
+  const db = new DatabaseSync(join(userData, 'oide.db'));
+  db.prepare("UPDATE agents SET worktree_path = ?, summary = json_set(summary, '$.worktreePath', ?) WHERE id = ?").run(a.worktreePath!, a.worktreePath!, b.id);
+  db.close();
+
+  const { h, watched } = await start(userData);
+  expect((await agent(h, b.id))?.worktreePath).toBe(a.worktreePath);
+  await h.call('agents.archive', { agentId: a.id });
+  await addsAFile(h, watched, { ...b, worktreePath: a.worktreePath! }, 'by-hand.txt', 1);
+  await h.call('agents.archive', { agentId: b.id });
+  await waitFor(() => !watched.has(a.worktreePath!), 'the worktree to be let go');
 }, 60_000);
 
 it('nothing is watched in a project that is not trusted', async () => {
