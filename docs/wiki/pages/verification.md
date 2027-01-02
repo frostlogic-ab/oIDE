@@ -1892,7 +1892,10 @@ What happens after Verified is measured too when the landing queue merges the wo
   accepted ([orchestrator](orchestrator.md#every-command-oide_commands-and-oide_invoke)).
   After that first time, every change that makes "And push main" take effect asks "Also push main in … after each
   merge?": push turned on under Merge into main, or Merge into main chosen again with push on, in the same change or
-  saved before. Declined, nothing of the change is saved. Push saved under another mode does nothing and asks nothing
+  saved before. Declined, nothing of the change is saved. Other settings can be saved while a question is open, so after the
+  last yes main plans the change again: when it now needs a question that was not asked in those words (push was saved
+  meanwhile), it is refused as `conflict` ("The settings changed meanwhile, so nothing was saved. Try again."). This holds
+  for every question of `settings.update` and `settings.saveCustomModel` (`confirmExecSettings`). Push saved under another mode does nothing and asks nothing
   until then; Merge into main again with push off, push off and Manual ask nothing. The switches from before (`openPr: 'verified'`,
   `localMerge.*.on: true`) are refused, so nothing gets around these rules.
 - **Migration.** Once, at startup (`migrateLandingModes`, core): a project with the local merge queue on starts on
