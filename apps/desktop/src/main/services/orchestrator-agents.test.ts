@@ -254,4 +254,23 @@ describe('OrchestratorAgentsService (ADR 0059)', () => {
     const out = conversationMessages(events, 5);
     expect(out.map((m) => m.text)).toEqual(['m25', 'm26', 'm27', 'm28', 'm29']);
   });
+
+  describe("conversationMessages and the CLI's own interruption line", () => {
+    const said = (...texts: string[]) => texts.map((text, i) => ({ agentId: 'a', seq: i, ts: i, type: 'user-text', text }) as AgentEvent);
+
+    it('is not a message of the person', () => {
+      const out = conversationMessages(said('Make a login page', '[Request interrupted by user]', '[Request interrupted by user for tool use]', 'Use blue'), 10);
+      expect(out).toEqual([{ from: 'person', text: 'Make a login page' }, { from: 'person', text: 'Use blue' }]);
+    });
+
+    it('does not use up one of the newest messages', () => {
+      const out = conversationMessages(said('m0', 'm1', 'm2', '[Request interrupted by user]', 'm3'), 3);
+      expect(out.map((m) => m.text)).toEqual(['m1', 'm2', 'm3']);
+    });
+
+    it('stays when the person only mentions it further on', () => {
+      const text = 'why does it say [Request interrupted by user]?';
+      expect(conversationMessages(said(text), 5)).toEqual([{ from: 'person', text }]);
+    });
+  });
 });
