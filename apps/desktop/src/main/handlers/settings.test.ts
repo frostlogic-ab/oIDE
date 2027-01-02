@@ -53,6 +53,27 @@ describe('a CLI path picked in dialog.pickCli', () => {
     expect(asked).toEqual(['Use this Codex CLI?']);
     expect(pickedCli.size).toBe(0);
   });
+
+  it('is saved with no question and no conflict, and asks the next time', async () => {
+    const asked: string[] = [];
+    setConfirmOverride((o) => {
+      asked.push(o.title);
+      return true;
+    });
+    const store = openStore(':memory:');
+    const pickedCli = new Set([pathKey(resolve('/opt/x'))]);
+    const router = new IpcRouter();
+    registerSettingsHandlers(router, { store, pickedCli, modelKeys: { has: () => false } } as unknown as Services, { log: { debug() {}, warn() {}, error() {} } } as unknown as MainContext);
+    const use = (cliPath: string) => router.dispatch({ command: 'settings.update', input: { patch: { claude: { cliPath } } } }, meta);
+    expect(await use('/opt/x')).toMatchObject({ ok: true });
+    expect(store.settings.get().claude.cliPath).toBe('/opt/x');
+    expect(asked).toEqual([]);
+    expect(pickedCli.size).toBe(0);
+
+    await use('');
+    expect(await use('/opt/x')).toMatchObject({ ok: true });
+    expect(asked).toEqual(['Use this Claude Code CLI?']);
+  });
 });
 
 describe('a model key that goes to the Vault, on a server', () => {
@@ -231,8 +252,15 @@ describe('How work lands through settings.update', () => {
   function landing(answer = true) {
     const store = openStore(':memory:');
     const seen: ConfirmOptions[] = [];
-    const person = { answer };
-    setConfirmOverride((o) => (seen.push(o), person.answer));
+    /** `whileOpen` runs once, while the next dialog is open. */
+    const person: { answer: boolean; whileOpen?: () => Promise<unknown> } = { answer };
+    setConfirmOverride(async (o) => {
+      seen.push(o);
+      const meanwhile = person.whileOpen;
+      delete person.whileOpen;
+      await meanwhile?.();
+      return person.answer;
+    });
     const services = {
       store,
       projects: { get: (id: string) => (['p1', 'p2'].includes(id) ? { id, name: id, trusted: true } : undefined) },
@@ -245,7 +273,7 @@ describe('How work lands through settings.update', () => {
       return r.ok ? undefined : r.error;
     };
     const asks = (patch: Record<string, unknown>) => settingsUpdateAsks(services as unknown as Services, { patch });
-    return { update, asks, seen, person, titles: () => seen.map((o) => o.title), mode: (id: string) => landingModeOf(store.settings.get(), id), landing: () => store.settings.get().agents.landing };
+    return { update, asks, seen, person, store, services, titles: () => seen.map((o) => o.title), mode: (id: string) => landingModeOf(store.settings.get(), id), landing: () => store.settings.get().agents.landing };
   }
 
   it.each([
@@ -374,6 +402,59 @@ describe('How work lands through settings.update', () => {
       expect(await savedBefore.update(push(true))).toBeUndefined();
       expect(await savedBefore.update(to('merge_main'))).toBeUndefined();
       expect(savedBefore.titles()).toEqual(['Merge Verified work into main in p1 and push it?']);
+    });
+
+    it('push saved while the dialog for Merge into main is open: the yes did not cover it, so nothing is saved', async () => {
+      const t = landing();
+      t.person.whileOpen = async () => expect(await t.update(push(true))).toBeUndefined();
+      expect(await t.update(to('merge_main'))).toMatchObject({ code: 'conflict', message: 'The settings changed meanwhile, so nothing was saved. Try again.' });
+      expect(t.titles()).toEqual(['Merge Verified work into main in p1?']);
+      expect(t.mode('p1')).toBe('manual');
+      // Trying again asks about both; the refused save did not count as the one-time yes.
+      expect(await t.update(to('merge_main'))).toBeUndefined();
+      expect(t.titles()).toEqual(['Merge Verified work into main in p1?', 'Merge Verified work into main in p1 and push it?']);
+      expect(t.mode('p1')).toBe('merge_main');
+    });
+
+    it('push saved while the checks are read, with no dialog to open, is not turned on unasked either', async () => {
+      const t = await confirmedBefore();
+      const { forProject } = t.services.checks;
+      let first = true;
+      t.services.checks.forProject = async (id) => {
+        if (first) {
+          first = false;
+          expect(await t.update(push(true))).toBeUndefined();
+        }
+        return forProject(id);
+      };
+      expect(await t.update(to('merge_main'))).toMatchObject({ code: 'conflict' });
+      expect(t.seen).toEqual([]);
+      expect(t.mode('p1')).toBe('manual');
+    });
+
+    it('push turned off while the dialog that names it is open asks less, but in other words: refused', async () => {
+      const t = landing();
+      await t.update(push(true));
+      t.person.whileOpen = () => t.update(push(false));
+      expect(await t.update(to('merge_main'))).toMatchObject({ code: 'conflict' });
+      expect(t.mode('p1')).toBe('manual');
+    });
+
+    it('another setting saved while the dialog is open stays, and the confirmed change is saved', async () => {
+      const t = landing();
+      t.person.whileOpen = async () => expect(await t.update({ agents: { maxRunning: 7 } })).toBeUndefined();
+      expect(await t.update(to('merge_main'))).toBeUndefined();
+      expect(t.seen).toHaveLength(1);
+      expect(t.mode('p1')).toBe('merge_main');
+      expect(t.store.settings.get().agents.maxRunning).toBe(7);
+    });
+
+    it('the same change confirmed elsewhere while the dialog is open leaves nothing to ask, and is saved', async () => {
+      const t = landing();
+      t.person.whileOpen = async () => expect(await t.update(to('merge_main'))).toBeUndefined();
+      expect(await t.update(to('merge_main'))).toBeUndefined();
+      expect(t.seen).toHaveLength(2);
+      expect(t.mode('p1')).toBe('merge_main');
     });
   });
 });
