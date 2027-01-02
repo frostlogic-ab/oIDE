@@ -8,6 +8,7 @@ import { modelFamily } from '@oide/ui';
 import { attachmentOnlyText } from '../../../lib/attachments';
 import { formatDuration } from '../../../lib/format';
 import { serverCommand } from '../../../lib/serverCommand';
+import { hasInput, wholeInput } from '../../../lib/wholeInput';
 import { toolPath } from './transcript';
 import { SKIPPED_QUESTIONS } from './questions';
 
@@ -208,8 +209,10 @@ export function permissionCopy(req: PermissionRequest): { verb: string; detail: 
       const onServer = serverCommand(req.toolName, input);
       if (onServer !== undefined) return { verb: 'wants to run on a server', detail: onServer };
       const m = /^mcp__(.+?)__(.+)$/.exec(req.toolName);
-      if (!m && req.toolName.startsWith('mcp_')) return { verb: `wants to use MCP: ${req.toolName.slice(4)}`, detail: req.summary };
-      return { verb: m ? `wants to use ${m[1]}: ${m[2]}` : `wants to use ${req.toolName}`, detail: req.summary };
+      if (!m && !req.toolName.startsWith('mcp_')) return { verb: `wants to use ${req.toolName}`, detail: req.summary };
+      // An MCP tool's summary says only its name, and that is not enough to allow it.
+      const detail = hasInput(input) ? wholeInput(input) : req.summary;
+      return { verb: m ? `wants to use ${m[1]}: ${m[2]}` : `wants to use MCP: ${req.toolName.slice(4)}`, detail };
     }
   }
 }
