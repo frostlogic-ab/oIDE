@@ -30,6 +30,12 @@ const Stored = z.record(
 type Stored = z.infer<typeof Stored>;
 
 const KV_KEY = 'accounts:usage';
+
+/** The sign-in stored for an account, readable before `AccountsService` exists (`CliService` starts from the default account's). */
+export function storedSignIn(kv: KvRepo, key: AccountKey): AccountUsage['signedIn'] {
+  return kv.get(KV_KEY, Stored)?.[key]?.signedIn ?? 'unknown';
+}
+
 /** Folder under userData holding one CLAUDE_CONFIG_DIR per extra account. */
 export const ACCOUNTS_DIR = 'claude-accounts';
 

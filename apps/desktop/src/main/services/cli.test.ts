@@ -4,18 +4,19 @@ import { defaultSettings, openStore } from '@oide/store';
 import { CliService } from './cli.js';
 
 /** Claude Code's own sign-in as oIDE knows it: `claude` never says it, so only agents and the person change it. */
-async function setup() {
+async function setup(kv = openStore(':memory:').ui.kv) {
   const settings = defaultSettings();
   const emit = vi.fn();
   const pending: Array<() => void> = [];
   const detect = () =>
     new Promise<CliInfo>((resolve) => pending.push(() => resolve({ found: true, path: '/claude', version: '2.1.354', inTestedRange: true, signedIn: 'unknown', features: {} })));
-  const svc = new CliService({ settings: { get: () => settings, onChange: () => () => {} } as never, kv: openStore(':memory:').ui.kv, emit, detect });
+  const svc = new CliService({ settings: { get: () => settings, onChange: () => () => {} } as never, kv, emit, detect });
+  const atStart = svc.current().signedIn;
   const answer = () => pending.shift()!();
   const first = svc.ensure();
   answer();
   await first;
-  return { svc, emit, answer };
+  return { svc, emit, answer, atStart };
 }
 
 describe('CliService sign-in', () => {
@@ -63,5 +64,32 @@ describe('CliService sign-in', () => {
     expect(svc.current().signedIn).toBe('yes');
     answer();
     expect((await recheck).signedIn).toBe('yes');
+  });
+});
+
+describe('CliService sign-in after a restart', () => {
+  const stored = (accounts: Record<string, { signedIn: 'yes' | 'no' }>) => {
+    const { kv } = openStore(':memory:').ui;
+    kv.set('accounts:usage', accounts);
+    return kv;
+  };
+
+  it.each(['yes', 'no'] as const)('starts from the "%s" stored for the default account, and its first detection keeps it', async (signedIn) => {
+    const { svc, atStart, emit } = await setup(stored({ default: { signedIn } }));
+    expect(atStart).toBe(signedIn);
+    expect(svc.current()).toMatchObject({ found: true, signedIn });
+    expect(emit).toHaveBeenLastCalledWith('cli.changed', expect.objectContaining({ signedIn }));
+  });
+
+  it('is unknown with nothing stored', async () => {
+    const { svc, atStart } = await setup();
+    expect(atStart).toBe('unknown');
+    expect(svc.current().signedIn).toBe('unknown');
+  });
+
+  it.each(['yes', 'no'] as const)('is unknown when "%s" is stored only for another account', async (signedIn) => {
+    const { svc, atStart } = await setup(stored({ 'acc-work01': { signedIn } }));
+    expect(atStart).toBe('unknown');
+    expect(svc.current().signedIn).toBe('unknown');
   });
 });

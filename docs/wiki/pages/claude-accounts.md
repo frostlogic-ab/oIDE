@@ -61,7 +61,13 @@ CLI"). Agents on extra accounts no longer change it.
 
 ### What the CLI status says before a sign-in is known
 
-`CliInfo.signedIn` starts as `unknown` at every launch. oIDE learns it for Claude Code only from agents on the
+The CLI's own sign-in is the default account's, and it is stored once, in `accounts:usage`. At launch `CliService` starts
+`CliInfo.signedIn` from that value (`storedSignIn` in `accounts.ts`), a `yes` and a `no` alike, so the status card and the
+default account's row say the same after a restart; an extra account's value never counts. It is `unknown` while nothing is
+stored. A stored `no` therefore still stops Spawn after a restart, as it holds Autopilot, until Check again or Sign in.
+While oIDE runs, both services follow the same agent events.
+
+oIDE learns the sign-in for Claude Code only from agents on the
 default account (`init` is yes, an auth error is no): finding the CLI runs `--version` and `--help`, which say
 nothing about a sign-in. So "found" is not "connected". `cliHealth`, `agyHealth` and `codexHealth` (`stores/cli.ts`)
 keep them apart, for the Agent CLIs chip and popover ([desktop-shell](desktop-shell.md)) and the status cards in

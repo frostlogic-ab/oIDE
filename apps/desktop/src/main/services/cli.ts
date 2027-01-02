@@ -1,21 +1,23 @@
 import { detectAntigravity, detectCli, detectCodex } from '@oide/agent-core';
-import { CliInfo, LatestModels, type AgentProvider, type ModelFamily } from '@oide/protocol';
+import { CliInfo, DEFAULT_ACCOUNT, LatestModels, type AgentProvider, type ModelFamily } from '@oide/protocol';
 import type { KvRepo, SettingsService } from '@oide/store';
 import type { Emit } from '../ipc/emit.js';
+import { storedSignIn } from './accounts.js';
 
 /** `ui_state` key: the model each family alias ran (`CliInfo.latestModels`), so Settings can name it after a restart. */
 export const LATEST_MODELS_KEY = 'cli:latest-models';
 
 /**
  * Finds and checks the user's `claude` binary (`--version` / `--help` only; no model call, no
- * credentials). Sign-in state is learned from agents (init → yes, auth error → no), and so is the model
- * each family alias runs (`noteLatestModel`, kept in `ui_state`). Re-detects
+ * credentials). Sign-in state is learned from agents (init → yes, auth error → no) and starts from what
+ * `AccountsService` stored for the default account, which is the same sign-in; it is not stored here. The model
+ * each family alias runs is learned too (`noteLatestModel`, kept in `ui_state`). Re-detects
  * when Settings > Claude Code > CLI path changes. `override` (OIDE_CLAUDE_PATH) wins for tests.
  */
 export class CliService {
   private info: CliInfo;
   private detected: Promise<CliInfo> | undefined;
-  private signedIn: CliInfo['signedIn'] = 'unknown';
+  private signedIn: CliInfo['signedIn'];
   private latestModels: LatestModels;
   private lastPath: string | undefined;
   /** Numbers detections, so only the latest one's answer is kept. */
@@ -25,7 +27,8 @@ export class CliService {
     private readonly o: { settings: SettingsService; kv: KvRepo; emit: Emit; override?: string | undefined; detect?: typeof detectCli },
   ) {
     this.latestModels = o.kv.get(LATEST_MODELS_KEY, LatestModels) ?? {};
-    this.info = CliInfo.parse({ found: false, latestModels: this.latestModels });
+    this.signedIn = storedSignIn(o.kv, DEFAULT_ACCOUNT);
+    this.info = CliInfo.parse({ found: false, signedIn: this.signedIn, latestModels: this.latestModels });
     this.lastPath = o.settings.get().claude.cliPath;
     o.settings.onChange((s) => {
       if (s.claude.cliPath !== this.lastPath) {
